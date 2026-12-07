@@ -1,0 +1,823 @@
+{
+ "source": "vanilla 1.21.1 server, /setblock + block_change capture (RCON harness)",
+ "note": "states the server rewrote on placement (fence connections, redstone power, chest type, ...) are excluded",
+ "vectors": [
+  {
+   "block": "chest",
+   "properties": {
+    "facing": "north",
+    "type": "single",
+    "waterlogged": "false"
+   },
+   "stateId": 2955
+  },
+  {
+   "block": "chest",
+   "properties": {
+    "facing": "south",
+    "type": "single",
+    "waterlogged": "false"
+   },
+   "stateId": 2961
+  },
+  {
+   "block": "chest",
+   "properties": {
+    "facing": "north",
+    "type": "single",
+    "waterlogged": "true"
+   },
+   "stateId": 2954
+  },
+  {
+   "block": "furnace",
+   "properties": {
+    "facing": "north",
+    "lit": "false"
+   },
+   "stateId": 4295
+  },
+  {
+   "block": "furnace",
+   "properties": {
+    "facing": "south",
+    "lit": "false"
+   },
+   "stateId": 4297
+  },
+  {
+   "block": "furnace",
+   "properties": {
+    "facing": "north",
+    "lit": "true"
+   },
+   "stateId": 4294
+  },
+  {
+   "block": "repeater",
+   "properties": {
+    "delay": "1",
+    "facing": "north",
+    "locked": "false",
+    "powered": "false"
+   },
+   "stateId": 5884
+  },
+  {
+   "block": "repeater",
+   "properties": {
+    "delay": "2",
+    "facing": "north",
+    "locked": "false",
+    "powered": "false"
+   },
+   "stateId": 5900
+  },
+  {
+   "block": "repeater",
+   "properties": {
+    "delay": "1",
+    "facing": "south",
+    "locked": "false",
+    "powered": "false"
+   },
+   "stateId": 5888
+  },
+  {
+   "block": "repeater",
+   "properties": {
+    "delay": "1",
+    "facing": "north",
+    "locked": "false",
+    "powered": "true"
+   },
+   "stateId": 5883
+  },
+  {
+   "block": "grass_block",
+   "properties": {
+    "snowy": "false"
+   },
+   "stateId": 9
+  },
+  {
+   "block": "oak_fence",
+   "properties": {
+    "east": "false",
+    "north": "false",
+    "south": "false",
+    "waterlogged": "false",
+    "west": "false"
+   },
+   "stateId": 5848
+  },
+  {
+   "block": "oak_fence",
+   "properties": {
+    "east": "false",
+    "north": "false",
+    "south": "false",
+    "waterlogged": "true",
+    "west": "false"
+   },
+   "stateId": 5846
+  },
+  {
+   "block": "barrel",
+   "properties": {
+    "facing": "north",
+    "open": "false"
+   },
+   "stateId": 18409
+  },
+  {
+   "block": "barrel",
+   "properties": {
+    "facing": "east",
+    "open": "false"
+   },
+   "stateId": 18411
+  },
+  {
+   "block": "barrel",
+   "properties": {
+    "facing": "north",
+    "open": "true"
+   },
+   "stateId": 18408
+  },
+  {
+   "block": "oak_trapdoor",
+   "properties": {
+    "facing": "north",
+    "half": "top",
+    "open": "false",
+    "powered": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 5968
+  },
+  {
+   "block": "oak_trapdoor",
+   "properties": {
+    "facing": "south",
+    "half": "top",
+    "open": "false",
+    "powered": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 5984
+  },
+  {
+   "block": "oak_trapdoor",
+   "properties": {
+    "facing": "north",
+    "half": "bottom",
+    "open": "false",
+    "powered": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 5976
+  },
+  {
+   "block": "oak_trapdoor",
+   "properties": {
+    "facing": "north",
+    "half": "top",
+    "open": "true",
+    "powered": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 5964
+  },
+  {
+   "block": "oak_trapdoor",
+   "properties": {
+    "facing": "north",
+    "half": "top",
+    "open": "false",
+    "powered": "true",
+    "waterlogged": "false"
+   },
+   "stateId": 5966
+  },
+  {
+   "block": "oak_trapdoor",
+   "properties": {
+    "facing": "north",
+    "half": "top",
+    "open": "false",
+    "powered": "false",
+    "waterlogged": "true"
+   },
+   "stateId": 5967
+  },
+  {
+   "block": "ladder",
+   "properties": {
+    "facing": "north",
+    "waterlogged": "false"
+   },
+   "stateId": 4655
+  },
+  {
+   "block": "ladder",
+   "properties": {
+    "facing": "south",
+    "waterlogged": "false"
+   },
+   "stateId": 4657
+  },
+  {
+   "block": "ladder",
+   "properties": {
+    "facing": "north",
+    "waterlogged": "true"
+   },
+   "stateId": 4654
+  },
+  {
+   "block": "lever",
+   "properties": {
+    "face": "floor",
+    "facing": "north",
+    "powered": "false"
+   },
+   "stateId": 5627
+  },
+  {
+   "block": "lever",
+   "properties": {
+    "face": "wall",
+    "facing": "north",
+    "powered": "false"
+   },
+   "stateId": 5635
+  },
+  {
+   "block": "lever",
+   "properties": {
+    "face": "floor",
+    "facing": "south",
+    "powered": "false"
+   },
+   "stateId": 5629
+  },
+  {
+   "block": "lever",
+   "properties": {
+    "face": "floor",
+    "facing": "north",
+    "powered": "true"
+   },
+   "stateId": 5626
+  },
+  {
+   "block": "dispenser",
+   "properties": {
+    "facing": "north",
+    "triggered": "false"
+   },
+   "stateId": 524
+  },
+  {
+   "block": "dispenser",
+   "properties": {
+    "facing": "east",
+    "triggered": "false"
+   },
+   "stateId": 526
+  },
+  {
+   "block": "dispenser",
+   "properties": {
+    "facing": "north",
+    "triggered": "true"
+   },
+   "stateId": 523
+  },
+  {
+   "block": "piston",
+   "properties": {
+    "extended": "false",
+    "facing": "north"
+   },
+   "stateId": 2017
+  },
+  {
+   "block": "piston",
+   "properties": {
+    "extended": "true",
+    "facing": "north"
+   },
+   "stateId": 2011
+  },
+  {
+   "block": "piston",
+   "properties": {
+    "extended": "false",
+    "facing": "east"
+   },
+   "stateId": 2018
+  },
+  {
+   "block": "observer",
+   "properties": {
+    "facing": "north",
+    "powered": "false"
+   },
+   "stateId": 12551
+  },
+  {
+   "block": "observer",
+   "properties": {
+    "facing": "east",
+    "powered": "false"
+   },
+   "stateId": 12553
+  },
+  {
+   "block": "note_block",
+   "properties": {
+    "instrument": "harp",
+    "note": "0",
+    "powered": "false"
+   },
+   "stateId": 539
+  },
+  {
+   "block": "note_block",
+   "properties": {
+    "instrument": "harp",
+    "note": "1",
+    "powered": "false"
+   },
+   "stateId": 541
+  },
+  {
+   "block": "note_block",
+   "properties": {
+    "instrument": "harp",
+    "note": "0",
+    "powered": "true"
+   },
+   "stateId": 538
+  },
+  {
+   "block": "comparator",
+   "properties": {
+    "facing": "north",
+    "mode": "compare",
+    "powered": "false"
+   },
+   "stateId": 9176
+  },
+  {
+   "block": "comparator",
+   "properties": {
+    "facing": "south",
+    "mode": "compare",
+    "powered": "false"
+   },
+   "stateId": 9180
+  },
+  {
+   "block": "comparator",
+   "properties": {
+    "facing": "north",
+    "mode": "subtract",
+    "powered": "false"
+   },
+   "stateId": 9178
+  },
+  {
+   "block": "comparator",
+   "properties": {
+    "facing": "north",
+    "mode": "compare",
+    "powered": "true"
+   },
+   "stateId": 9175
+  },
+  {
+   "block": "end_portal_frame",
+   "properties": {
+    "eye": "false",
+    "facing": "north"
+   },
+   "stateId": 7411
+  },
+  {
+   "block": "end_portal_frame",
+   "properties": {
+    "eye": "true",
+    "facing": "north"
+   },
+   "stateId": 7407
+  },
+  {
+   "block": "end_portal_frame",
+   "properties": {
+    "eye": "false",
+    "facing": "south"
+   },
+   "stateId": 7412
+  },
+  {
+   "block": "red_bed",
+   "properties": {
+    "facing": "north",
+    "occupied": "false",
+    "part": "head"
+   },
+   "stateId": 1914
+  },
+  {
+   "block": "red_bed",
+   "properties": {
+    "facing": "south",
+    "occupied": "false",
+    "part": "head"
+   },
+   "stateId": 1918
+  },
+  {
+   "block": "red_bed",
+   "properties": {
+    "facing": "north",
+    "occupied": "true",
+    "part": "head"
+   },
+   "stateId": 1912
+  },
+  {
+   "block": "red_bed",
+   "properties": {
+    "facing": "north",
+    "occupied": "false",
+    "part": "foot"
+   },
+   "stateId": 1915
+  },
+  {
+   "block": "anvil",
+   "properties": {
+    "facing": "north"
+   },
+   "stateId": 9107
+  },
+  {
+   "block": "anvil",
+   "properties": {
+    "facing": "south"
+   },
+   "stateId": 9108
+  },
+  {
+   "block": "shulker_box",
+   "properties": {
+    "facing": "north"
+   },
+   "stateId": 12562
+  },
+  {
+   "block": "shulker_box",
+   "properties": {
+    "facing": "east"
+   },
+   "stateId": 12563
+  },
+  {
+   "block": "campfire",
+   "properties": {
+    "facing": "north",
+    "lit": "false",
+    "signal_fire": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 18518
+  },
+  {
+   "block": "campfire",
+   "properties": {
+    "facing": "south",
+    "lit": "false",
+    "signal_fire": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 18526
+  },
+  {
+   "block": "campfire",
+   "properties": {
+    "facing": "north",
+    "lit": "true",
+    "signal_fire": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 18514
+  },
+  {
+   "block": "campfire",
+   "properties": {
+    "facing": "north",
+    "lit": "false",
+    "signal_fire": "false",
+    "waterlogged": "true"
+   },
+   "stateId": 18517
+  },
+  {
+   "block": "lantern",
+   "properties": {
+    "hanging": "false",
+    "waterlogged": "false"
+   },
+   "stateId": 18506
+  },
+  {
+   "block": "lantern",
+   "properties": {
+    "hanging": "true",
+    "waterlogged": "false"
+   },
+   "stateId": 18504
+  },
+  {
+   "block": "lantern",
+   "properties": {
+    "hanging": "false",
+    "waterlogged": "true"
+   },
+   "stateId": 18505
+  },
+  {
+   "block": "chain",
+   "properties": {
+    "axis": "x",
+    "waterlogged": "false"
+   },
+   "stateId": 6774
+  },
+  {
+   "block": "chain",
+   "properties": {
+    "axis": "y",
+    "waterlogged": "false"
+   },
+   "stateId": 6776
+  },
+  {
+   "block": "chain",
+   "properties": {
+    "axis": "x",
+    "waterlogged": "true"
+   },
+   "stateId": 6773
+  },
+  {
+   "block": "brewing_stand",
+   "properties": {
+    "has_bottle_0": "false",
+    "has_bottle_1": "false",
+    "has_bottle_2": "false"
+   },
+   "stateId": 7397
+  },
+  {
+   "block": "brewing_stand",
+   "properties": {
+    "has_bottle_0": "true",
+    "has_bottle_1": "false",
+    "has_bottle_2": "false"
+   },
+   "stateId": 7393
+  },
+  {
+   "block": "brewing_stand",
+   "properties": {
+    "has_bottle_0": "false",
+    "has_bottle_1": "true",
+    "has_bottle_2": "false"
+   },
+   "stateId": 7395
+  },
+  {
+   "block": "brewing_stand",
+   "properties": {
+    "has_bottle_0": "false",
+    "has_bottle_1": "false",
+    "has_bottle_2": "true"
+   },
+   "stateId": 7396
+  },
+  {
+   "block": "cake",
+   "properties": {
+    "bites": "0"
+   },
+   "stateId": 5874
+  },
+  {
+   "block": "cake",
+   "properties": {
+    "bites": "1"
+   },
+   "stateId": 5875
+  },
+  {
+   "block": "cauldron",
+   "properties": {},
+   "stateId": 7398
+  },
+  {
+   "block": "hopper",
+   "properties": {
+    "enabled": "true",
+    "facing": "down"
+   },
+   "stateId": 9225
+  },
+  {
+   "block": "daylight_detector",
+   "properties": {
+    "inverted": "false",
+    "power": "0"
+   },
+   "stateId": 9207
+  },
+  {
+   "block": "daylight_detector",
+   "properties": {
+    "inverted": "true",
+    "power": "0"
+   },
+   "stateId": 9191
+  },
+  {
+   "block": "daylight_detector",
+   "properties": {
+    "inverted": "false",
+    "power": "1"
+   },
+   "stateId": 9208
+  },
+  {
+   "block": "target",
+   "properties": {
+    "power": "0"
+   },
+   "stateId": 19381
+  },
+  {
+   "block": "sculk_sensor",
+   "properties": {
+    "power": "0",
+    "sculk_sensor_phase": "inactive",
+    "waterlogged": "false"
+   },
+   "stateId": 22320
+  },
+  {
+   "block": "sculk_sensor",
+   "properties": {
+    "power": "0",
+    "sculk_sensor_phase": "active",
+    "waterlogged": "false"
+   },
+   "stateId": 22322
+  },
+  {
+   "block": "sculk_sensor",
+   "properties": {
+    "power": "0",
+    "sculk_sensor_phase": "inactive",
+    "waterlogged": "true"
+   },
+   "stateId": 22319
+  },
+  {
+   "block": "amethyst_cluster",
+   "properties": {
+    "facing": "north",
+    "waterlogged": "false"
+   },
+   "stateId": 21034
+  },
+  {
+   "block": "amethyst_cluster",
+   "properties": {
+    "facing": "east",
+    "waterlogged": "false"
+   },
+   "stateId": 21036
+  },
+  {
+   "block": "amethyst_cluster",
+   "properties": {
+    "facing": "north",
+    "waterlogged": "true"
+   },
+   "stateId": 21033
+  },
+  {
+   "block": "oak_door",
+   "properties": {
+    "facing": "north",
+    "half": "upper",
+    "hinge": "left",
+    "open": "false",
+    "powered": "false"
+   },
+   "stateId": 4593
+  },
+  {
+   "block": "oak_door",
+   "properties": {
+    "facing": "south",
+    "half": "upper",
+    "hinge": "left",
+    "open": "false",
+    "powered": "false"
+   },
+   "stateId": 4609
+  },
+  {
+   "block": "oak_door",
+   "properties": {
+    "facing": "north",
+    "half": "lower",
+    "hinge": "left",
+    "open": "false",
+    "powered": "false"
+   },
+   "stateId": 4601
+  },
+  {
+   "block": "oak_door",
+   "properties": {
+    "facing": "north",
+    "half": "upper",
+    "hinge": "right",
+    "open": "false",
+    "powered": "false"
+   },
+   "stateId": 4597
+  },
+  {
+   "block": "oak_door",
+   "properties": {
+    "facing": "north",
+    "half": "upper",
+    "hinge": "left",
+    "open": "true",
+    "powered": "false"
+   },
+   "stateId": 4591
+  },
+  {
+   "block": "oak_door",
+   "properties": {
+    "facing": "north",
+    "half": "upper",
+    "hinge": "left",
+    "open": "false",
+    "powered": "true"
+   },
+   "stateId": 4592
+  },
+  {
+   "block": "glass_pane",
+   "properties": {
+    "east": "false",
+    "north": "false",
+    "south": "false",
+    "waterlogged": "false",
+    "west": "false"
+   },
+   "stateId": 6810
+  },
+  {
+   "block": "glass_pane",
+   "properties": {
+    "east": "false",
+    "north": "false",
+    "south": "false",
+    "waterlogged": "true",
+    "west": "false"
+   },
+   "stateId": 6808
+  },
+  {
+   "block": "iron_bars",
+   "properties": {
+    "east": "false",
+    "north": "false",
+    "south": "false",
+    "waterlogged": "false",
+    "west": "false"
+   },
+   "stateId": 6772
+  }
+ ]
+}

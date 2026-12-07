@@ -1,0 +1,37 @@
+{
+ "source": "captured from a live vanilla 1.21.1 server (protocol 767), offline mode",
+ "packets": [
+  {
+   "file": "0x77_declare_recipes.bin",
+   "state": "play",
+   "direction": "toClient",
+   "packetId": 119,
+   "name": "declare_recipes",
+   "bytes": 108270
+  },
+  {
+   "file": "0x13_window_items.bin",
+   "state": "play",
+   "direction": "toClient",
+   "packetId": 19,
+   "name": "window_items",
+   "bytes": 86
+  },
+  {
+   "file": "map_chunk_overworld.bin",
+   "kind": "chunkData",
+   "x": -1,
+   "z": -1,
+   "sections": 24,
+   "bytes": 24964
+  },
+  {
+   "file": "map_chunk_superflat.bin",
+   "kind": "chunkData",
+   "x": -1,
+   "z": -1,
+   "sections": 24,
+   "bytes": 2245
+  }
+ ]
+}
