@@ -44,6 +44,8 @@ INVENTORY_BASE = 9
 ARMOR_SLOTS = (5, 6, 7, 8)
 OFFHAND_SLOT = 45
 CURSOR_WINDOW = -1
+#: the last 36 slots of any container screen are ours (27 rows + hotbar)
+PLAYER_TAIL = 36
 
 AIR = {"itemCount": 0}
 
@@ -189,11 +191,7 @@ class Inventory:
     # -- lookups -----------------------------------------------------------
     def slot(self, where, window: int | None = None) -> ItemStack:
         """Fetch a slot by window id, or by name (``"hotbar.0"``, ``"offhand"``)."""
-        if isinstance(where, str):
-            matches = [index for index, name in SLOT_NAMES.items() if name == where]
-            if not matches:
-                raise KeyError(f"unknown player slot {where!r}")
-            where = matches[0]
+        where = self.slot_index(where)
         target = self.slots if window in (None, 0) else (self.windows.get(window) or {}).get("slots", {})
         return target.get(int(where), ItemStack())
 
@@ -235,6 +233,49 @@ class Inventory:
 
     def empty_hotbar(self) -> list[int]:
         return [i for i in range(9) if self.slot(HOTBAR_BASE + i).is_air]
+
+    # -- container numbering -----------------------------------------------
+    def player_base(self, window: int) -> int | None:
+        """Where the player's own 36 slots start inside an open ``window``.
+
+        Every container screen ends with the same 36 slots -- 27 inventory rows
+        first, then the hotbar -- so the offset is the slot count minus 36.  A
+        chest is 27 + 36 = 63 slots, so its copy of hotbar slot 0 is slot 54;
+        addressing ``36`` there would be the fourth chest row instead.
+        """
+        info = self.windows.get(int(window))
+        if not info:
+            return None
+        slots = info.get("slots") or {}
+        total = (max(slots) + 1) if slots else int(info.get("count") or 0)
+        if total <= PLAYER_TAIL:
+            return None
+        return total - PLAYER_TAIL
+
+    def to_window_slot(self, where, window: int) -> int:
+        """Re-express a player-screen slot in ``window``'s numbering."""
+        index = where if isinstance(where, int) else self.slot_index(where)
+        if window in (0, None) or index < INVENTORY_BASE:
+            return index
+        base = self.player_base(window)
+        if base is None:
+            raise KeyError(f"window {window} has no player inventory mapped")
+        if index < HOTBAR_BASE:
+            return base + (index - INVENTORY_BASE)
+        if index < HOTBAR_BASE + 9:
+            return base + 27 + (index - HOTBAR_BASE)
+        if index == OFFHAND_SLOT:
+            raise KeyError("the offhand is not part of a container window")
+        raise KeyError(f"{index} is not a player inventory slot")
+
+    def slot_index(self, where) -> int:
+        """``"hotbar.0"``/``"offhand"`` -> the window-0 slot id."""
+        if isinstance(where, int):
+            return where
+        matches = [index for index, name in SLOT_NAMES.items() if name == where]
+        if not matches:
+            raise KeyError(f"unknown player slot {where!r}")
+        return matches[0]
 
     def damageable(self) -> list[tuple[str, int, int]]:
         """[(slot, damage, max_damage)] for anything that can break."""

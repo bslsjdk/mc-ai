@@ -340,6 +340,17 @@ class EntityManager:
         if uuid:
             entity.uuid = uuid
 
+    def reset(self, keep_id: int | None = None) -> None:
+        """Drop every entity, keeping only ourselves if we know who that is.
+
+        A respawn into another dimension invalidates the whole tracker: the
+        server reuses ids and sends a fresh set of spawns.
+        """
+        keep = self.entities.get(keep_id) if keep_id is not None else None
+        self.entities.clear()
+        if keep is not None:
+            self.entities[keep.id] = keep
+
     # -- queries -----------------------------------------------------------
     def get(self, entity_id: int) -> Entity | None:
         return self.entities.get(int(entity_id))

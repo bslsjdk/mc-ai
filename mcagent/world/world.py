@@ -50,6 +50,24 @@ class Vec3:
         return math.hypot(self.x - o[0], self.z - o[2])
 
 
+def as_vec(value) -> Vec3:
+    """Coerce a tuple, mapping, entity or Vec3 into a :class:`Vec3`.
+
+    The rest of the package works in plain tuples, so every public World query
+    accepts one and converts here.
+    """
+    if isinstance(value, Vec3):
+        return value
+    if isinstance(value, dict):
+        return Vec3(float(value.get("x", 0.0)), float(value.get("y", 0.0)),
+                    float(value.get("z", 0.0)))
+    position = getattr(value, "position", None)
+    if position is not None:
+        return as_vec(position)
+    x, y, z = value
+    return Vec3(float(x), float(y), float(z))
+
+
 class Registries:
     """The dynamic registries a 1.20.5+ server ships during configuration.
 
@@ -361,8 +379,9 @@ class World:
         nibble = section[index >> 1]
         return nibble >> 4 if index & 1 else nibble & 0xF
 
-    def scan(self, center: Vec3, radius: int, accept) -> list[tuple[Vec3, int]]:
+    def scan(self, center, radius: int, accept) -> list[tuple[Vec3, int]]:
         """Every block within ``radius`` for which ``accept(name, state)`` holds."""
+        center = as_vec(center)
         found: list[tuple[Vec3, int]] = []
         cx0 = int(math.floor(center.x - radius)) >> 4
         cx1 = int(math.floor(center.x + radius)) >> 4
@@ -401,9 +420,9 @@ class World:
         hits = self.find_blocks(name, near, radius, 1)
         return hits[0] if hits else None
 
-    def nearby_summary(self, center: Vec3, radius: int = 6, limit: int = 12) -> list[dict]:
+    def nearby_summary(self, center, radius: int = 6, limit: int = 12) -> list[dict]:
         counts: dict[str, int] = {}
-        for _, state in self.scan(center, radius, lambda n, s: n != "air"):
+        for _, state in self.scan(as_vec(center), radius, lambda n, s: n != "air"):
             name = self.blocks.name(state)
             counts[name] = counts.get(name, 0) + 1
         ranked = sorted(counts.items(), key=lambda kv: -kv[1])[:limit]
