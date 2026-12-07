@@ -1,0 +1,37 @@
+{
+  "version": "1.21.1",
+  "protocol": 767,
+  "notes": {
+    "replace_types": "minecraft-data types every anonymous network NBT as anonOptionalNbt, i.e. a presence byte in front of the tag. A live vanilla 1.21.1 server writes the bare tag: a sign update is 0a 0a 00 09 'back_text'..., where a swallowed presence byte yields an empty compound, and set-container-items carries lore as 08 00 02 'hi' directly after the array count. Reading a bare tag still returns None on TAG_End, so payloads that really are absent keep working. Affects the six types listed in replace_types. Regression test: tests/test_decode_vectors.py.",
+    "patch_mappers": "minecraft-data's recipe type table still lists minecraft:crafting_special_repairitem at id 15, which 1.21.1 dropped from the recipe serializer registry, so every later id is off by one. With this correction the 1290-recipe declare_recipes packet from a vanilla 1.21.1 server decodes completely.",
+    "purpose": "This file is also the hook the mod adapter uses: injected packets and rewritten type tables, no change to the vendored vanilla description."
+  },
+  "replace_types": [
+    {
+      "find": "anonOptionalNbt",
+      "with": "anonymousNbt",
+      "affects": [
+        "SlotComponent",
+        "ItemBlockPredicate",
+        "ItemWrittenBookPage",
+        "chunkBlockEntity",
+        "packet_tile_entity_data",
+        "packet_nbt_query_response"
+      ]
+    }
+  ],
+  "patch_mappers": [
+    {
+      "in": [
+        "packet_declare_recipes"
+      ],
+      "drop": [
+        "minecraft:crafting_special_repairitem"
+      ],
+      "shift": {
+        "min": 16,
+        "by": -1
+      }
+    }
+  ]
+}
