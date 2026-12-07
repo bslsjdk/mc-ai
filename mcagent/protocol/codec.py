@@ -95,6 +95,20 @@ def normalise_mappings(mappings: dict) -> dict:
     return out
 
 
+def _fixed_count(args) -> int | None:
+    """Byte length a ``buffer``/``ByteArray`` must occupy, if the schema fixes it.
+
+    ``{"count": 256}`` means "exactly 256 bytes, no length prefix" -- the shape
+    used by chat signatures and the 3-byte acknowledged counter. A string count
+    is a scope path and therefore only known while decoding.
+    """
+    if isinstance(args, dict):
+        c = args.get("count")
+        if isinstance(c, int) and not isinstance(c, bool):
+            return c
+    return None
+
+
 class Scope:
     """Field-name lookup stack used by ``compareTo`` / ``count`` paths."""
 
@@ -461,12 +475,20 @@ class Codec:
 
     def _enc_buffer(self, w, args, value, scope):
         b = bytes(value or b"")
-        self._write_count(w, args, len(b), scope)
+        fixed = _fixed_count(args)
+        if fixed is None:
+            self._write_count(w, args, len(b), scope)
+        else:  # the schema says exactly this many bytes: pad or truncate
+            b = b[:fixed].ljust(fixed, b"\x00")
         w.write(b)
 
     def _enc_ByteArray(self, w, args, value, scope):
         b = bytes(value or b"")
-        self._write_count(w, args, len(b), scope)
+        fixed = _fixed_count(args)
+        if fixed is None:
+            self._write_count(w, args, len(b), scope)
+        else:
+            b = b[:fixed].ljust(fixed, b"\x00")
         w.write(b)
 
     def _enc_restBuffer(self, w, args, value, scope):
