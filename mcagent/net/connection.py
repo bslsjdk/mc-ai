@@ -154,6 +154,14 @@ class Connection:
             data = {}
             self._record_error(f"{self.state}/0x{pid:x}: {type(exc).__name__}: {exc}", body)
         self.stats["rx"] += 1
+        if name == "compress" and self.state == "login":
+            # Switch framing *here*, not in the login coroutine: the server often
+            # puts compression_begin and login_success in the same TCP segment, so
+            # a queue-based handoff would decode the second frame uncompressed.
+            try:
+                self.set_compression(int(data["threshold"]))
+            except (KeyError, TypeError, ValueError):
+                self._record_error(f"bad compress payload {data!r}", body)
         self._put(Packet(self.state, name, pid, data, body))
 
     def _put(self, pkt: Packet) -> None:
