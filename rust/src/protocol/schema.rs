@@ -42,7 +42,7 @@ pub enum SchemaError {
     Json(#[from] serde_json::Error),
     #[error("invalid protocol schema: {0}")]
     Invalid(String),
-    #[error("no schema registered for {state}/{direction}")]
+    #[error("no schema registered for {state:?}/{direction:?}")]
     MissingState {
         state: ProtocolState,
         direction: Direction,
@@ -145,7 +145,7 @@ pub enum TypePlan {
     },
     Mapper {
         base: Box<TypePlan>,
-        mappings: HashMap<i32, Value>,
+        mappings: HashMap<String, Value>,
     },
     Option(Box<TypePlan>),
     BitFlags {
@@ -651,7 +651,10 @@ fn compile_structural(
             let mut mappings = HashMap::new();
             if let Some(raw) = args.get("mappings").and_then(Value::as_object) {
                 for (id, value) in raw {
-                    mappings.insert(parse_mapping_id(id)?, value.clone());
+                    let key = parse_mapping_id(id)
+                        .map(|number| number.to_string())
+                        .unwrap_or_else(|_| id.clone());
+                    mappings.insert(key, value.clone());
                 }
             }
             TypePlan::Mapper {
@@ -1026,16 +1029,16 @@ mod tests {
             .packet_by_name("set_protocol")
             .unwrap();
         assert_eq!(set_protocol.fields().len(), 4);
-        assert!(matches!(set_protocol.fields()[0].ty, TypePlan::VarInt));
-        assert!(matches!(set_protocol.fields()[1].ty, TypePlan::String(_)));
-        assert!(matches!(set_protocol.fields()[2].ty, TypePlan::U16));
+        assert!(matches!(&set_protocol.fields()[0].ty, TypePlan::VarInt));
+        assert!(matches!(&set_protocol.fields()[1].ty, TypePlan::String(_)));
+        assert!(matches!(&set_protocol.fields()[2].ty, TypePlan::U16));
 
         let compress = schema
             .state(ProtocolState::Login, Direction::Clientbound)
             .unwrap()
             .packet_by_name("compress")
             .unwrap();
-        assert!(matches!(compress.fields()[0].ty, TypePlan::VarInt));
+        assert!(matches!(&compress.fields()[0].ty, TypePlan::VarInt));
     }
 
     #[test]
@@ -1051,7 +1054,7 @@ mod tests {
             panic!("tile entity packet should compile as a container");
         };
         assert!(
-            fields.iter().any(|field| matches!(field.ty, TypePlan::AnonymousNbt)),
+            fields.iter().any(|field| matches!(&field.ty, TypePlan::AnonymousNbt)),
             "the vanilla 1.21.1 override must keep the root tag anonymous"
         );
 
@@ -1060,6 +1063,6 @@ mod tests {
             .unwrap()
             .packet_by_name("declare_recipes")
             .unwrap();
-        assert!(recipes.fields().iter().any(|field| !matches!(field.ty, TypePlan::Dynamic { .. })));
+        assert!(recipes.fields().iter().any(|field| !matches!(&field.ty, TypePlan::Dynamic { .. })));
     }
 }
