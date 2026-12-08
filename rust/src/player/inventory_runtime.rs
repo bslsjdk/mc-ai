@@ -63,6 +63,18 @@ pub enum InventoryRuntimeError {
         expected: usize,
         actual: usize,
     },
+    #[error("there is no active container window for this operation")]
+    NoActiveWindow,
+    #[error("quick-move routing is not defined for vanilla screen-handler type {0:?}")]
+    UnsupportedQuickMoveHandler(Option<i32>),
+    #[error(
+        "screen-handler type {inventory_type} expects {expected_slots} slots, but received {actual_slots}"
+    )]
+    InvalidQuickMoveLayout {
+        inventory_type: i32,
+        expected_slots: usize,
+        actual_slots: usize,
+    },
     #[error("active inventory window {0} is missing from runtime state")]
     MissingActiveWindow(u8),
     #[error(transparent)]
@@ -595,6 +607,62 @@ impl InventoryRuntime {
         {
             // Keep window-0 revision independent from the active window's ID.
             *target = stack;
+        }
+    }
+
+    /// Return the vanilla destination traversal order for a generic 9-slot-row
+    /// container (chest-like or 3x3 dispenser/dropper).
+    ///
+    /// Protocol 767 screen-handler type IDs 0..=5 are generic_9x1 through
+    /// generic_9x6; ID 6 is generic_3x3. Other handlers have specialized
+    /// slot rules and must use their own adapter rather than this fallback.
+    ///
+    /// A source in the container area moves toward the 36 player slots in
+    /// reverse order (hotbar first); a source in the player tail moves toward
+    /// the container area in forward order.
+    pub fn generic_container_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        let inventory_type = window.inventory_type;
+        let own_slots = match inventory_type {
+            Some(0..=5) => (inventory_type.unwrap() as usize + 1) * 9,
+            Some(6) => 9,
+            _ => {
+                return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                    inventory_type,
+                ));
+            }
+        };
+        let expected_slots = own_slots + PLAYER_TAIL_SLOTS;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != expected_slots {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: inventory_type.expect("supported type was matched"),
+                expected_slots,
+                actual_slots,
+            });
+        }
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+
+        if source_index < own_slots {
+            Ok((own_slots..actual_slots).rev().collect())
+        } else {
+            Ok((0..own_slots).collect())
         }
     }
 
@@ -1454,6 +1522,130 @@ mod tests {
                     if actual == slot
             ));
         }
+    }
+
+    fn open_generic_window(inventory_type: i32, own_slots: usize) -> InventoryRuntime {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": inventory_type,
+                    "windowTitle": { "text": "Generic container" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 3,
+                    "items": vec![json!({ "itemCount": 0 }); own_slots + 36],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        inventory
+    }
+
+    #[test]
+    fn generic_9x3_quick_move_routes_container_to_player_tail_in_reverse_order() {
+        let inventory = open_generic_window(2, 27);
+        assert_eq!(
+            inventory.generic_container_quick_move_targets(0).unwrap(),
+            (27..63).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.generic_container_quick_move_targets(26).unwrap(),
+            (27..63).rev().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn generic_9x3_quick_move_routes_player_tail_to_container_in_forward_order() {
+        let inventory = open_generic_window(2, 27);
+        assert_eq!(
+            inventory.generic_container_quick_move_targets(27).unwrap(),
+            (0..27).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.generic_container_quick_move_targets(62).unwrap(),
+            (0..27).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn generic_3x3_quick_move_uses_nine_container_slots() {
+        let inventory = open_generic_window(6, 9);
+        assert_eq!(
+            inventory.generic_container_quick_move_targets(0).unwrap(),
+            (9..45).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.generic_container_quick_move_targets(9).unwrap(),
+            (0..9).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn quick_move_does_not_guess_routes_for_specialized_handlers() {
+        let inventory = open_generic_window(14, 3);
+        assert!(matches!(
+            inventory.generic_container_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(Some(14)))
+        ));
+    }
+
+    #[test]
+    fn quick_move_rejects_uninitialized_layout_and_out_of_range_source() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 2,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        assert!(matches!(
+            inventory.generic_container_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 2,
+                expected_slots: 63,
+                actual_slots: 0
+            })
+        ));
+
+        let inventory = open_generic_window(2, 27);
+        assert!(matches!(
+            inventory.generic_container_quick_move_targets(63),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                window_id: 4,
+                slot: 63,
+                slot_count: 63
+            })
+        ));
+        assert!(matches!(
+            inventory.generic_container_quick_move_targets(-1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                window_id: 4,
+                slot: -1,
+                slot_count: 63
+            })
+        ));
+    }
+
+    #[test]
+    fn quick_move_is_not_available_for_player_inventory_screen() {
+        let inventory = InventoryRuntime::default();
+        assert!(matches!(
+            inventory.generic_container_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::NoActiveWindow)
+        ));
     }
 
     #[test]
