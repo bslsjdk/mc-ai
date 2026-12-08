@@ -446,26 +446,43 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             .await
             .expect("send inventory click through ClientRuntime");
         assert_eq!(click.sync_id, 0);
-        assert!(click.changed_slots.iter().any(|entry| entry.slot == 36 && entry.stack.is_empty()));
+        assert!(
+            click
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 36 && entry.stack.is_empty())
+        );
+        eprintln!(
+            "MCAI click request: revision={} payload={}",
+            click.revision,
+            click.payload()
+        );
 
         // Local state is speculative. Require both authoritative server
         // updates before declaring the click accepted.
         let mut server_cleared_hotbar = false;
         let mut server_filled_cursor = false;
+        let mut observed_packets = Vec::new();
         let confirmation_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         while !(server_cleared_hotbar && server_filled_cursor) {
-            assert!(
-                tokio::time::Instant::now() < confirmation_deadline,
-                "server did not confirm inventory click: hotbar={server_cleared_hotbar}, cursor={server_filled_cursor}"
-            );
-            let update = client
-                .next_update()
-                .await
-                .expect("decode post-click authoritative update")
-                .expect("server connection remains open after click");
+            let update = match tokio::time::timeout_at(
+                confirmation_deadline,
+                client.next_update(),
+            )
+            .await
+            {
+                Ok(Ok(Some(update))) => update,
+                Ok(Ok(None)) => panic!("server closed the connection after inventory click"),
+                Ok(Err(error)) => panic!("failed to decode post-click packet: {error:?}"),
+                Err(_) => break,
+            };
             let packet = &update.packet;
             let name = packet.name.as_deref().unwrap_or("<unknown>");
             let data = packet.data.as_ref().cloned().unwrap_or_default();
+            observed_packets.push(format!("{name}: {data}"));
+            if observed_packets.len() > 32 {
+                observed_packets.remove(0);
+            }
 
             if packet.state == ProtocolState::Play {
                 if name == "set_slot" {
@@ -492,6 +509,20 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
                 answer_play_control(&client, name, &data).await;
                 assert_ne!(name, "kick_disconnect", "server disconnected after click: {data}");
             }
+        }
+
+        if !(server_cleared_hotbar && server_filled_cursor) {
+            let server_inventory = rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "data get entity mcai_click Inventory",
+            )
+            .await;
+            panic!(
+                "server did not confirm inventory click: hotbar={server_cleared_hotbar}, cursor={server_filled_cursor}; request={}; observed_packets={observed_packets:?}; server_inventory={server_inventory}",
+                click.payload()
+            );
         }
 
         assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());

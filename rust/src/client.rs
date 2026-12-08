@@ -478,11 +478,7 @@ mod tests {
         assert_eq!(state.player().attributes().get(&18).unwrap().value(), 20.0);
 
         state
-            .apply_inbound(&packet(
-                ProtocolState::Play,
-                "spawn_entity",
-                spawn_entity(),
-            ))
+            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", spawn_entity()))
             .unwrap();
         let remote_metadata = packet(
             ProtocolState::Play,
@@ -528,6 +524,4 @@ mod tests {
             .unwrap();
         assert_eq!(state.player_entity_id(), Some(2));
         assert!(state.player().entity_metadata().is_empty());
-    }
-
-}
+    }}
