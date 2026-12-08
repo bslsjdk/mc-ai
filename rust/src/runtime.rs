@@ -97,13 +97,12 @@ impl ClientRuntime {
             .name
             .clone()
             .unwrap_or_else(|| format!("unknown packet id {}", packet.id));
-        let update = self
-            .state
-            .apply_inbound(&packet)
-            .map_err(|source| ClientRuntimeError::PacketState {
+        let update = self.state.apply_inbound(&packet).map_err(|source| {
+            ClientRuntimeError::PacketState {
                 packet_name,
                 source,
-            })?;
+            }
+        })?;
         let acknowledged_transition = if self.connection.pending_transition().is_some() {
             Some(self.connection.acknowledge_transition().await?)
         } else {
