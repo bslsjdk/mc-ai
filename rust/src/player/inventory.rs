@@ -208,6 +208,9 @@ pub struct ContainerState {
     pub slots: Vec<ItemStack>,
     pub rules: Vec<SlotRule>,
     pub cursor: ItemStack,
+    /// Items the vanilla client would drop when an inventory swap cannot fit
+    /// the displaced stack anywhere in the player inventory.
+    pub pending_drops: Vec<ItemStack>,
     quick_craft: QuickCraftState,
 }
 
@@ -229,6 +232,7 @@ impl ContainerState {
             slots: vec![ItemStack::empty(); slot_count],
             rules: vec![SlotRule::default(); slot_count],
             cursor: ItemStack::empty(),
+            pending_drops: Vec::new(),
             quick_craft: QuickCraftState::default(),
         }
     }
@@ -476,49 +480,62 @@ impl ContainerState {
         }
         let index = self.checked_slot(slot)?;
         let rule = self.rules[index];
-        let player_stack = &mut player_inventory[player_slot];
-        let target = &mut self.slots[index];
 
-        if player_stack.is_empty() && !target.is_empty() {
-            if rule.can_take {
-                *player_stack = std::mem::replace(target, ItemStack::empty());
-            }
-        } else if target.is_empty() && !player_stack.is_empty() {
-            if rule.can_insert {
-                let amount = player_stack.count.min(rule.max_count);
-                *target = player_stack.split_off(amount);
-            }
-        } else if !player_stack.is_empty() && !target.is_empty() && rule.can_take && rule.can_insert
-        {
-            if player_stack.count > rule.max_count {
-                let moved = player_stack.split_off(rule.max_count);
-                let old_target = std::mem::replace(target, moved);
-                if player_stack.is_empty() {
-                    *player_stack = old_target;
+        // Keep the container slot and player inventory borrows scoped. In the
+        // oversized-stack path, vanilla puts the displaced container stack
+        // back into inventory and drops any remainder instead of losing it.
+        let displaced = {
+            let player_stack = &mut player_inventory[player_slot];
+            let target = &mut self.slots[index];
+
+            if player_stack.is_empty() && !target.is_empty() {
+                if rule.can_take {
+                    *player_stack = std::mem::replace(target, ItemStack::empty());
+                }
+                None
+            } else if target.is_empty() && !player_stack.is_empty() {
+                if rule.can_insert {
+                    let amount = player_stack.count.min(rule.max_count);
+                    *target = player_stack.split_off(amount);
+                }
+                None
+            } else if !player_stack.is_empty()
+                && !target.is_empty()
+                && rule.can_take
+                && rule.can_insert
+            {
+                if player_stack.count > rule.max_count {
+                    let moved = player_stack.split_off(rule.max_count);
+                    Some(std::mem::replace(target, moved))
                 } else {
-                    // Vanilla inserts the displaced stack back into the player's
-                    // inventory; the caller handles any remainder as a drop.
-                    let mut displaced = old_target;
-                    for inventory_slot in player_inventory.iter_mut() {
-                        if displaced.is_empty() {
-                            break;
-                        }
-                        if inventory_slot.same_item_and_components(&displaced) {
-                            let room = inventory_slot.room(inventory_slot.max_count);
-                            let moved_count = room.min(displaced.count);
-                            if moved_count > 0 {
-                                inventory_slot.count += displaced.split_off(moved_count).count;
-                            }
-                        }
-                    }
-                    if !displaced.is_empty() {
-                        if let Some(empty_slot) = player_inventory.iter_mut().find(|stack| stack.is_empty()) {
-                            *empty_slot = displaced;
-                        }
-                    }
+                    std::mem::swap(player_stack, target);
+                    None
                 }
             } else {
-                std::mem::swap(player_stack, target);
+                None
+            }
+        };
+
+        if let Some(mut stack) = displaced {
+            // PlayerInventory.insertStack merges before consuming an empty slot.
+            for inventory_stack in player_inventory.iter_mut() {
+                if stack.is_empty() {
+                    break;
+                }
+                if inventory_stack.same_item_and_components(&stack) {
+                    let room = inventory_stack.room(inventory_stack.max_count);
+                    let amount = room.min(stack.count);
+                    if amount > 0 {
+                        inventory_stack.count += stack.split_off(amount).count;
+                    }
+                }
+            }
+            if !stack.is_empty() {
+                if let Some(empty) = player_inventory.iter_mut().find(|entry| entry.is_empty()) {
+                    *empty = stack;
+                } else {
+                    self.pending_drops.push(stack);
+                }
             }
         }
         Ok(())
