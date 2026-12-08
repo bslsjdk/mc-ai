@@ -44,6 +44,8 @@ pub enum ClientRuntimeError {
     },
     #[error(transparent)]
     Inventory(#[from] InventoryRuntimeError),
+    #[error("hotbar slot must be in 0..=8, got {0}")]
+    InvalidHotbarSlot(u8),
 }
 
 /// A usable client-side runtime for the pinned vanilla 1.21.1 protocol.
@@ -153,6 +155,32 @@ impl ClientRuntime {
 
         *self.state.inventory_mut() = predicted;
         Ok(packet)
+    }
+
+    /// Swap a visible container slot with a hotbar slot using one vanilla
+    /// number-key inventory action. This is the semantic operation exposed to
+    /// agents; it does not emulate mouse dragging or Quick Craft.
+    ///
+    /// `source_slot` is indexed in the currently open ScreenHandler. The
+    /// hotbar index is 0..=8 and is translated to the vanilla Swap button.
+    /// As with `click_inventory`, the returned packet only confirms the local
+    /// write; server packets remain authoritative for acceptance/reconciliation.
+    pub async fn swap_inventory_with_hotbar(
+        &mut self,
+        source_slot: i16,
+        hotbar_slot: u8,
+    ) -> Result<ClickPacket, ClientRuntimeError> {
+        if hotbar_slot > 8 {
+            return Err(ClientRuntimeError::InvalidHotbarSlot(hotbar_slot));
+        }
+        self.click_inventory(
+            source_slot,
+            hotbar_slot as i8,
+            SlotClickAction::Swap,
+            false,
+            &[],
+        )
+        .await
     }
 
     /// Send an unknown or modded packet body in the current outbound phase.
