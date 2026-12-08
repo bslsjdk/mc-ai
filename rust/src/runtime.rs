@@ -282,11 +282,7 @@ impl ClientRuntime {
         source_slot: i16,
         hotbar_slot: u8,
     ) -> Result<ClickPacket, ClientRuntimeError> {
-        validate_move_inventory_to_hotbar(
-            self.state.inventory(),
-            source_slot,
-            hotbar_slot,
-        )?;
+        validate_move_inventory_to_hotbar(self.state.inventory(), source_slot, hotbar_slot)?;
         self.swap_inventory_with_hotbar(source_slot, hotbar_slot)
             .await
     }
@@ -399,13 +395,13 @@ mod tests {
     };
 
     use crate::{
+        player::inventory_runtime::InventoryRuntime,
         protocol::{
             FrameDecoder, Reader, Writer,
             codec::encode_packet,
             encode_frame,
             schema::{Direction, ProtocolSchema, ProtocolState},
         },
-        player::inventory_runtime::InventoryRuntime,
         runtime::{ClientRuntime, ClientRuntimeError, validate_move_inventory_to_hotbar},
         session::SessionAction,
     };
@@ -422,8 +418,7 @@ mod tests {
             items[source_slot] = json!({ "itemCount": source_count, "itemId": 1 });
         }
         if hotbar_count > 0 {
-            items[36 + hotbar_slot] =
-                json!({ "itemCount": hotbar_count, "itemId": 2 });
+            items[36 + hotbar_slot] = json!({ "itemCount": hotbar_count, "itemId": 2 });
         }
         inventory
             .apply_packet(
