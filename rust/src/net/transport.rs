@@ -177,3 +177,75 @@ async fn writer_loop(
     }
     let _ = writer.shutdown().await;
 }
+
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use crate::protocol::{encode_frame, FrameDecoder};
+
+    use super::TcpTransport;
+
+    #[tokio::test]
+    async fn loopback_preserves_compression_transition_order() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+
+            // Simulate Set Compression followed by Login Success in the same
+            // TCP write. The second frame already uses the new compression.
+            let control = encode_frame(&[0x03, 0x21], None).unwrap();
+            let success = encode_frame(&[0x02, 0x22, 0x23], Some(1)).unwrap();
+            let mut batch = Vec::with_capacity(control.len() + success.len());
+            batch.extend_from_slice(&control);
+            batch.extend_from_slice(&success);
+            stream.write_all(&batch).await.unwrap();
+
+            // The client's first outbound packet must use the negotiated
+            // compression threshold.
+            let mut decoder = FrameDecoder::default();
+            decoder.set_compression(Some(1));
+            let mut read_buffer = [0_u8; 1024];
+            let packet = loop {
+                if let Some(packet) = decoder.next_packet().unwrap() {
+                    break packet;
+                }
+                let read = stream.read(&mut read_buffer).await.unwrap();
+                assert!(read > 0, "client closed before sending its packet");
+                decoder.push(&read_buffer[..read]).unwrap();
+            };
+            assert_eq!(packet, Bytes::from_static(&[0x01, 0x77]));
+        });
+
+        let mut client = TcpTransport::connect("127.0.0.1", address.port())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            client.recv_packet().await.unwrap().unwrap(),
+            Bytes::from_static(&[0x03, 0x21])
+        );
+
+        // Apply the transition before receiving/decoding the next frame.
+        client.set_compression(Some(1));
+        assert_eq!(
+            client.recv_packet().await.unwrap().unwrap(),
+            Bytes::from_static(&[0x02, 0x22, 0x23])
+        );
+
+        client
+            .sender()
+            .send_bytes(Bytes::from_static(&[0x01, 0x77]))
+            .await
+            .unwrap();
+
+        server.await.unwrap();
+    }
+}
