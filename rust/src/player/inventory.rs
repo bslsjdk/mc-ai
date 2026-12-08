@@ -20,10 +20,9 @@ static ITEM_MAX_STACK_SIZES: OnceLock<HashMap<i32, i32>> = OnceLock::new();
 
 fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
     let catalog = ITEM_MAX_STACK_SIZES.get_or_init(|| {
-        let items: Value = serde_json::from_str(include_str!(
-            "../../../mcagent/data/pc/1.21.1/items.json"
-        ))
-        .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
+        let items: Value =
+            serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/items.json"))
+                .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
         items
             .as_array()
             .expect("Minecraft 1.21.1 item catalog must be an array")
