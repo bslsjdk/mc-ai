@@ -273,7 +273,11 @@ impl NbtValue {
                 check_collection(values.len())?;
                 let values = values
                     .iter()
-                    .map(|value| value_i64(value)?.try_into().map_err(|_| NbtError::IntegerOutOfRange))
+                    .map(|value| {
+                        value_i64(value)?
+                            .try_into()
+                            .map_err(|_| NbtError::IntegerOutOfRange)
+                    })
                     .collect::<Result<_, _>>()?;
                 Ok(Self::IntArray(values))
             }
