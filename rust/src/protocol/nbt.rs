@@ -107,7 +107,12 @@ fn decode_payload(reader: &mut Reader<'_>, tag: u8, depth: usize) -> Result<Valu
         TAG_BYTE_ARRAY => {
             let length = read_length(reader)?;
             let bytes = reader.read(length)?;
-            Value::Array(bytes.iter().map(|value| Value::from(*value as i8)).collect())
+            Value::Array(
+                bytes
+                    .iter()
+                    .map(|value| Value::from(*value as i8))
+                    .collect(),
+            )
         }
         TAG_STRING => Value::String(read_string(reader)?),
         TAG_LIST => {
@@ -253,7 +258,9 @@ fn encode_payload(
 
 fn infer_tag(value: &Value) -> Result<u8, NbtError> {
     match value {
-        Value::Null => Err(NbtError::UnsupportedValue("null cannot be a child tag".into())),
+        Value::Null => Err(NbtError::UnsupportedValue(
+            "null cannot be a child tag".into(),
+        )),
         Value::Bool(_) => Ok(TAG_BYTE),
         Value::Number(number) => {
             if let Some(integer) = number.as_i64() {
