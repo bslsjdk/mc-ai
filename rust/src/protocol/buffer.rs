@@ -5,7 +5,9 @@ use thiserror::Error;
 /// Errors produced while reading or writing protocol data.
 #[derive(Debug, Error)]
 pub enum ProtocolError {
-    #[error("unexpected end of input: requested {requested} bytes at offset {position}, {remaining} remain")]
+    #[error(
+        "unexpected end of input: requested {requested} bytes at offset {position}, {remaining} remain"
+    )]
     UnexpectedEof {
         requested: usize,
         position: usize,
@@ -72,13 +74,14 @@ impl<'a> Reader<'a> {
 
     /// Returns a borrowed slice; no allocation or copy occurs.
     pub fn read(&mut self, length: usize) -> Result<&'a [u8], ProtocolError> {
-        let end = self.position.checked_add(length).ok_or(
-            ProtocolError::UnexpectedEof {
+        let end = self
+            .position
+            .checked_add(length)
+            .ok_or(ProtocolError::UnexpectedEof {
                 requested: length,
                 position: self.position,
                 remaining: self.remaining(),
-            },
-        )?;
+            })?;
         if end > self.data.len() {
             return Err(ProtocolError::UnexpectedEof {
                 requested: length,
@@ -109,32 +112,44 @@ impl<'a> Reader<'a> {
 
     #[inline]
     pub fn u16(&mut self) -> Result<u16, ProtocolError> {
-        Ok(u16::from_be_bytes(self.read(2)?.try_into().expect("exact read")))
+        Ok(u16::from_be_bytes(
+            self.read(2)?.try_into().expect("exact read"),
+        ))
     }
 
     #[inline]
     pub fn i16(&mut self) -> Result<i16, ProtocolError> {
-        Ok(i16::from_be_bytes(self.read(2)?.try_into().expect("exact read")))
+        Ok(i16::from_be_bytes(
+            self.read(2)?.try_into().expect("exact read"),
+        ))
     }
 
     #[inline]
     pub fn u32(&mut self) -> Result<u32, ProtocolError> {
-        Ok(u32::from_be_bytes(self.read(4)?.try_into().expect("exact read")))
+        Ok(u32::from_be_bytes(
+            self.read(4)?.try_into().expect("exact read"),
+        ))
     }
 
     #[inline]
     pub fn i32(&mut self) -> Result<i32, ProtocolError> {
-        Ok(i32::from_be_bytes(self.read(4)?.try_into().expect("exact read")))
+        Ok(i32::from_be_bytes(
+            self.read(4)?.try_into().expect("exact read"),
+        ))
     }
 
     #[inline]
     pub fn u64(&mut self) -> Result<u64, ProtocolError> {
-        Ok(u64::from_be_bytes(self.read(8)?.try_into().expect("exact read")))
+        Ok(u64::from_be_bytes(
+            self.read(8)?.try_into().expect("exact read"),
+        ))
     }
 
     #[inline]
     pub fn i64(&mut self) -> Result<i64, ProtocolError> {
-        Ok(i64::from_be_bytes(self.read(8)?.try_into().expect("exact read")))
+        Ok(i64::from_be_bytes(
+            self.read(8)?.try_into().expect("exact read"),
+        ))
     }
 
     #[inline]
