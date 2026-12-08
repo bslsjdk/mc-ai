@@ -41,7 +41,7 @@ pub enum NbtError {
     CollectionTooLarge { actual: usize, limit: usize },
     #[error("non-empty NBT list cannot have TAG_End elements")]
     EndElementList,
-    #[error("NBT nesting exceeds {MAX_DEPTH}")]
+    #[error("NBT nesting exceeds the maximum depth of 128")]
     NestingLimit,
     #[error("NBT string exceeds the 65535-byte wire limit")]
     StringTooLong,
@@ -174,7 +174,7 @@ fn encode_payload(
     match tag {
         TAG_BYTE => {
             let number = if let Some(boolean) = value.as_bool() {
-                i64::from(boolean)
+                if boolean { 1 } else { 0 }
             } else {
                 value.as_i64().ok_or_else(|| unsupported(value))?
             };
