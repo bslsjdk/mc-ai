@@ -742,6 +742,10 @@ mod tests {
         );
         assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 12);
         assert_eq!(inventory.hotbar_slot(0).unwrap().count, 4);
+        assert_eq!(
+            inventory.player().revision, 0,
+            "syncing a nonzero window must not overwrite the player-screen revision"
+        );
 
         inventory
             .apply_packet(
@@ -756,6 +760,10 @@ mod tests {
             .unwrap();
         assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 13);
         assert_eq!(inventory.hotbar_slot(0).unwrap().count, 2);
+        assert_eq!(
+            inventory.player().revision, 0,
+            "a nonzero-window slot update must not overwrite the player-screen revision"
+        );
 
         assert_eq!(
             inventory
