@@ -95,6 +95,14 @@ impl ClientState {
 
                 let world_update = self.world.apply_play_packet(name, data)?;
                 if world_update != WorldUpdate::Ignored {
+                    // A respawn replaces the client world. Entity IDs may be
+                    // reused by the server, so retaining old tracked entities
+                    // would let stale positions/metadata leak into the new world.
+                    if name == "respawn"
+                        && matches!(world_update, WorldUpdate::DimensionChanged { .. })
+                    {
+                        self.entities = EntityRuntime::default();
+                    }
                     return Ok(ClientUpdate::World(world_update));
                 }
 
@@ -135,7 +143,7 @@ mod tests {
     use bytes::Bytes;
     use serde_json::{Value, json};
 
-    use super::{ClientState, ClientUpdate};
+    use super::{ClientState, ClientUpdate, WorldUpdate};
     use crate::{
         entity_runtime::EntityUpdate, net::InboundPacket, protocol::schema::ProtocolState,
     };
@@ -245,6 +253,19 @@ mod tests {
             state.entities().store().get(99).unwrap().transform.position,
             [1.5, 70.0, 1.0]
         );
+
+        let respawn = packet(
+            ProtocolState::Play,
+            "respawn",
+            json!({ "worldState": { "dimension": 0 } }),
+        );
+        assert_eq!(
+            state.apply_inbound(&respawn).unwrap(),
+            ClientUpdate::World(WorldUpdate::DimensionChanged { dimension_id: 0 })
+        );
+        assert!(state.entities().store().is_empty());
+        // Respawn does not change the connection's local player entity ID.
+        assert_eq!(state.player_entity_id(), Some(7));
 
         let unknown = InboundPacket {
             state: ProtocolState::Play,
