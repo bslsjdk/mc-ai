@@ -6,7 +6,7 @@ use thiserror::Error;
 use crate::{
     entity_runtime::{EntityRuntime, EntityRuntimeError, EntityUpdate},
     net::InboundPacket,
-    protocol::ProtocolState,
+    protocol::schema::ProtocolState,
     world::runtime::{ClientWorld, ClientWorldError, WorldUpdate},
 };
 
@@ -136,7 +136,11 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{ClientState, ClientUpdate};
-    use crate::{entity_runtime::EntityUpdate, net::InboundPacket, protocol::ProtocolState};
+    use crate::{
+        entity_runtime::EntityUpdate,
+        net::InboundPacket,
+        protocol::schema::ProtocolState,
+    };
 
     fn packet(state: ProtocolState, name: &str, data: Value) -> InboundPacket {
         InboundPacket {
