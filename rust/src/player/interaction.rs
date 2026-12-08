@@ -365,7 +365,6 @@ impl SelectedSlotTracker {
     }
 }
 
-
 /// Entity interaction mode. The wire mouse values match 1.21.1:
 /// 0 = interact, 1 = attack, 2 = interact-at.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -493,8 +492,8 @@ impl ItemUse {
 #[cfg(test)]
 mod tests {
     use super::{
-        BlockPos, BlockUse, DigStatus, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningTracker,
-        PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
+        BlockPos, BlockUse, DigStatus, EntityInteraction, Face, Hand, ItemUse, MiningMode,
+        MiningTracker, PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
     };
 
     fn pos() -> BlockPos {
@@ -672,7 +671,6 @@ mod tests {
         };
         assert_eq!(item.payload(&mut sequence)["sequence"], 2);
     }
-
 
     #[test]
     fn entity_interactions_encode_three_distinct_vanilla_forms() {
