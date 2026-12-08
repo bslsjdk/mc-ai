@@ -642,13 +642,16 @@ mod tests {
             )
             .unwrap();
 
+        let mut chest_items = vec![json!({ "itemCount": 0 }); 63];
+        chest_items[27] = stack(2, 10);
+        chest_items[54] = stack(1, 11);
         inventory
             .apply_packet(
                 "window_items",
                 &json!({
                     "windowId": 4,
                     "stateId": 2,
-                    "items": vec![json!({ "itemCount": 0 }); 63],
+                    "items": chest_items,
                     "carriedItem": { "itemCount": 0 }
                 }),
             )
