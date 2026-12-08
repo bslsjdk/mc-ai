@@ -65,6 +65,32 @@ async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
     (request_id, packet_type, payload)
 }
 
+async fn rcon_item_slot_contains(
+    host: &str,
+    port: u16,
+    password: &str,
+    holder: &str,
+    slot: &str,
+) -> bool {
+    let store = format!(
+        "execute store success score {holder} mcai_probe if items entity mcai_click {slot} minecraft:stone"
+    );
+    rcon_command(host, port, password, &store).await;
+
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard players get {holder} mcai_probe"),
+    )
+    .await;
+    assert!(
+        output.contains(" has 0 ") || output.contains(" has 1 "),
+        "RCON scoreboard probe returned an unexpected value for {slot}: {output:?}"
+    );
+    output.contains(" has 1 ")
+}
+
 async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
     let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect((host, port)))
         .await
@@ -221,7 +247,7 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
 }
 
 #[tokio::test]
-async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
+async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
     let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
         eprintln!("skipping live inventory click test: MCAI_LIVE_SERVER_HOST is not set");
         return;
@@ -496,6 +522,18 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
         // A matching prediction is deliberately silent on the wire: the
         // server only sends slot corrections when its result differs. Verify
         // the click with a second dependent action and exact server-side slots.
+        let objective = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard objectives add mcai_probe dummy",
+        )
+        .await;
+        assert!(
+            objective.contains("Added new objective"),
+            "could not create inventory probe objective: {objective:?}"
+        );
+
         let mut observed_packets = Vec::new();
         let first_click_deadline = tokio::time::Instant::now() + Duration::from_millis(500);
         loop {
@@ -530,27 +568,28 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
 
         // Read the actual server-side cursor and source slot before issuing
         // the dependent action. Click Container has no mandatory success ACK.
-        let first_source_slot = rcon_command(
+        let first_source_slot = rcon_item_slot_contains(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "execute if items entity mcai_click hotbar.0 minecraft:stone run say MCAI_SOURCE_SLOT_HAS_STONE",
+            "mcai_source",
+            "hotbar.0",
         )
         .await;
-        let first_cursor_slot = rcon_command(
+        let first_cursor_slot = rcon_item_slot_contains(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "execute if items entity mcai_click player.cursor minecraft:stone run say MCAI_CURSOR_HAS_STONE",
+            "mcai_cursor",
+            "player.cursor",
         )
         .await;
         eprintln!(
-            "MCAI first-click server state: source={first_source_slot:?}, cursor={first_cursor_slot:?}"
+            "MCAI first-click server state: source_has_stone={first_source_slot}, cursor_has_stone={first_cursor_slot}"
         );
         assert!(
-            first_cursor_slot.contains("MCAI_CURSOR_HAS_STONE")
-                && !first_source_slot.contains("MCAI_SOURCE_SLOT_HAS_STONE"),
-            "first click did not move Stone from hotbar to cursor; source={first_source_slot:?}, cursor={first_cursor_slot:?}, packets={observed_packets:?}"
+            first_cursor_slot && !first_source_slot,
+            "first click did not move Stone from hotbar to cursor; source={first_source_slot}, cursor={first_cursor_slot}, packets={observed_packets:?}"
         );
 
         // If click #1 succeeded, the cursor now holds the Stone and this
@@ -613,41 +652,44 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
 
         // RCON checks the exact source and destination slots. This avoids
         // treating a silent, matching server prediction as a failed click.
-        let source_slot = rcon_command(
+        let source_slot = rcon_item_slot_contains(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "execute if items entity mcai_click hotbar.0 minecraft:stone run say MCAI_SOURCE_SLOT_HAS_STONE",
+            "mcai_source_after",
+            "hotbar.0",
         )
         .await;
-        let destination_slot = rcon_command(
+        let destination_slot = rcon_item_slot_contains(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "execute if items entity mcai_click inventory.26 minecraft:stone run say MCAI_TARGET_SLOT_HAS_STONE",
+            "mcai_target_after",
+            "inventory.26",
         )
         .await;
-        let final_cursor_slot = rcon_command(
+        let final_cursor_slot = rcon_item_slot_contains(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "execute if items entity mcai_click player.cursor minecraft:stone run say MCAI_CURSOR_HAS_STONE",
+            "mcai_cursor_after",
+            "player.cursor",
         )
         .await;
         eprintln!(
-            "MCAI authoritative slot probes: source={source_slot:?}, destination={destination_slot:?}, cursor={final_cursor_slot:?}, packets={observed_packets:?}"
+            "MCAI authoritative slot probes: source_has_stone={source_slot}, destination_has_stone={destination_slot}, cursor_has_stone={final_cursor_slot}, packets={observed_packets:?}"
         );
         assert!(
-            destination_slot.contains("MCAI_TARGET_SLOT_HAS_STONE"),
-            "server did not place Stone in target inventory slot 26; source={source_slot:?}, destination={destination_slot:?}, packets={observed_packets:?}"
+            destination_slot,
+            "server did not place Stone in target inventory slot 26; source={source_slot}, destination={destination_slot}, cursor={final_cursor_slot}, packets={observed_packets:?}"
         );
         assert!(
-            !source_slot.contains("MCAI_SOURCE_SLOT_HAS_STONE"),
-            "server still has Stone in hotbar slot 0 after the dependent transfer; source={source_slot:?}, destination={destination_slot:?}, cursor={final_cursor_slot:?}, packets={observed_packets:?}"
+            !source_slot,
+            "server still has Stone in hotbar slot 0 after the dependent transfer; source={source_slot}, destination={destination_slot}, cursor={final_cursor_slot}, packets={observed_packets:?}"
         );
         assert!(
-            !final_cursor_slot.contains("MCAI_CURSOR_HAS_STONE"),
-            "server still has Stone on the cursor after the dependent transfer; source={source_slot:?}, destination={destination_slot:?}, cursor={final_cursor_slot:?}, packets={observed_packets:?}"
+            !final_cursor_slot,
+            "server still has Stone on the cursor after the dependent transfer; source={source_slot}, destination={destination_slot}, cursor={final_cursor_slot}, packets={observed_packets:?}"
         );
         assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());
         assert_eq!(
