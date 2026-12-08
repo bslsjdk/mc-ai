@@ -3,6 +3,7 @@
 mod buffer;
 pub mod codec;
 mod frame;
+pub mod nbt;
 pub mod schema;
 
 pub use buffer::{ProtocolError, Reader, Writer};
