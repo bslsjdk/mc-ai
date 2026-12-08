@@ -488,7 +488,7 @@ impl ContainerState {
 
             if player_stack.is_empty() && !target.is_empty() {
                 if rule.can_take {
-                    *player_stack = std::mem::replace(target, ItemStack::empty());
+                    *player_stack = std::mem::take(target);
                 }
                 None
             } else if target.is_empty() && !player_stack.is_empty() {
