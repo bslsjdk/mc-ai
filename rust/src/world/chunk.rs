@@ -61,6 +61,8 @@ pub enum ChunkDecodeError {
     SectionCountTooLarge(usize),
     #[error("negative or invalid VarInt {0}")]
     InvalidVarInt(i32),
+    #[error("palette index {index} is outside container size {size}")]
+    IndexOutOfBounds { index: usize, size: usize },
 }
 
 /// One decoded vanilla PalettedContainer.
@@ -78,10 +80,7 @@ pub struct PaletteContainer {
 }
 
 impl PaletteContainer {
-    pub fn decode(
-        reader: &mut Reader<'_>,
-        kind: PaletteKind,
-    ) -> Result<Self, ChunkDecodeError> {
+    pub fn decode(reader: &mut Reader<'_>, kind: PaletteKind) -> Result<Self, ChunkDecodeError> {
         let bits = reader.u8()?;
         let min_bits = kind.minimum_local_bits();
         let max_local_bits = kind.maximum_local_bits();
@@ -152,7 +151,10 @@ impl PaletteContainer {
     /// Read a local index or global registry ID at a linear container index.
     pub fn get_index(&self, index: usize) -> Result<i32, ChunkDecodeError> {
         if index >= self.size {
-            return Err(ChunkDecodeError::InvalidVarInt(index.min(i32::MAX as usize) as i32));
+            return Err(ChunkDecodeError::IndexOutOfBounds {
+                index,
+                size: self.size,
+            });
         }
         if self.bits_per_entry == 0 {
             return Ok(self.palette.as_ref().expect("zero-bit palette")[0]);
@@ -166,13 +168,15 @@ impl PaletteContainer {
         let value = ((word >> shift) & mask) as usize;
 
         match &self.palette {
-            Some(palette) => palette
-                .get(value)
-                .copied()
-                .ok_or(ChunkDecodeError::PaletteIndexOutOfRange {
-                    index: value,
-                    length: palette.len(),
-                }),
+            Some(palette) => {
+                palette
+                    .get(value)
+                    .copied()
+                    .ok_or(ChunkDecodeError::PaletteIndexOutOfRange {
+                        index: value,
+                        length: palette.len(),
+                    })
+            }
             None => Ok(value as i32),
         }
     }
