@@ -1312,6 +1312,152 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Pickup All: take a small seed stack, collect partial stacks first,
+        // then top up from a full stack, and finally deposit the cursor so the
+        // server-authoritative total can be inspected through RCON.
+        for command in [
+            "clear mcai_click minecraft:stone",
+            "item replace entity mcai_click inventory.23 with minecraft:stone 64",
+            "item replace entity mcai_click inventory.24 with minecraft:stone 20",
+            "item replace entity mcai_click inventory.25 with minecraft:stone 30",
+            "item replace entity mcai_click inventory.26 with minecraft:stone 5",
+            "item replace entity mcai_click hotbar.0 with air",
+        ] {
+            let output = rcon_command(&rcon_host, rcon_port, &rcon_password, command).await;
+            assert!(
+                !output.to_ascii_lowercase().contains("error"),
+                "RCON setup command failed ({command}): {output}"
+            );
+        }
+
+        let pickup_all_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let slots = &client.state().inventory().player().slots;
+            let seeded = slots.get(32).is_some_and(|stack| stack.item_id == 1 && stack.count == 64)
+                && slots.get(33).is_some_and(|stack| stack.item_id == 1 && stack.count == 20)
+                && slots.get(34).is_some_and(|stack| stack.item_id == 1 && stack.count == 30)
+                && slots.get(35).is_some_and(|stack| stack.item_id == 1 && stack.count == 5)
+                && client.state().inventory().hotbar_slot(0).is_some_and(|stack| stack.is_empty());
+            if seeded {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < pickup_all_seed_deadline,
+                "timed out waiting for server-seeded Pickup All stacks"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Pickup All seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during Pickup All seed: {data}");
+            }
+        }
+
+        let seed_pickup = client
+            .click_inventory(35, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("pick up seed stack for Pickup All");
+        assert_eq!(seed_pickup.cursor.count, 5);
+        assert!(client.state().inventory().player().slots[35].is_empty());
+
+        let pickup_all = client
+            .collect_matching_items(35)
+            .await
+            .expect("collect matching stacks into cursor");
+        assert_eq!(pickup_all.cursor.count, 64);
+        assert!(
+            pickup_all
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 32 && entry.stack.item_id == 1 && entry.stack.count == 55),
+            "Pickup All should take nine items from the full stack after partial stacks: {}",
+            pickup_all.payload()
+        );
+        assert!(
+            pickup_all.changed_slots.iter().any(|entry| entry.slot == 33 && entry.stack.is_empty()),
+            "Pickup All should empty the first partial stack: {}",
+            pickup_all.payload()
+        );
+        assert!(
+            pickup_all.changed_slots.iter().any(|entry| entry.slot == 34 && entry.stack.is_empty()),
+            "Pickup All should empty the second partial stack: {}",
+            pickup_all.payload()
+        );
+
+        let deposit_cursor = client
+            .click_inventory(36, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("deposit collected stack into empty hotbar slot");
+        assert!(deposit_cursor.cursor.is_empty());
+        assert_eq!(client.state().inventory().hotbar_slot(0).unwrap().count, 64);
+
+        let pickup_all_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let full_stack_remainder = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_pickup_all_full",
+                "inventory.23",
+                "minecraft:stone[count=55]",
+            )
+            .await;
+            let first_partial_cleared = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_pickup_all_first_partial",
+                "inventory.24",
+                "minecraft:stone",
+            )
+            .await;
+            let second_partial_cleared = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_pickup_all_second_partial",
+                "inventory.25",
+                "minecraft:stone",
+            )
+            .await;
+            let seed_stack_cleared = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_pickup_all_seed",
+                "inventory.26",
+                "minecraft:stone",
+            )
+            .await;
+            let cursor_deposited = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_pickup_all_deposit",
+                "hotbar.0",
+                "minecraft:stone[count=64]",
+            )
+            .await;
+            if full_stack_remainder
+                && first_partial_cleared
+                && second_partial_cleared
+                && seed_stack_cleared
+                && cursor_deposited
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < pickup_all_deadline,
+                "server Pickup All mismatch: full_remainder={full_stack_remainder}, partials=({first_partial_cleared},{second_partial_cleared}), seed_cleared={seed_stack_cleared}, cursor_deposited={cursor_deposited}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
     })
     .await
     .expect("live inventory click test timed out");

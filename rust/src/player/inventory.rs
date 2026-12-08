@@ -672,20 +672,24 @@ impl ContainerState {
             return Ok(());
         }
 
-        let indices: Vec<usize> = if button == 0 {
-            (0..self.slots.len()).collect()
-        } else {
-            (0..self.slots.len()).rev().collect()
-        };
+        // Vanilla searches partial stacks before full stacks. Traverse by
+        // index instead of materializing a Vec, keeping the two O(n) passes
+        // allocation-free (O(1) auxiliary memory).
+        let slot_count = self.slots.len();
         for partial_only in [true, false] {
-            for index in &indices {
+            for offset in 0..slot_count {
                 if self.cursor.count >= self.cursor.max_count {
                     return Ok(());
                 }
-                if !self.rules[*index].can_take {
+                let index = if button == 0 {
+                    offset
+                } else {
+                    slot_count - 1 - offset
+                };
+                if !self.rules[index].can_take {
                     continue;
                 }
-                let source = &mut self.slots[*index];
+                let source = &mut self.slots[index];
                 if source.is_empty() || !source.same_item_and_components(&self.cursor) {
                     continue;
                 }
@@ -1114,6 +1118,43 @@ mod tests {
 
         assert_eq!(overridden.slots[0].count, 8);
         assert_eq!(overridden.cursor.count, 2);
+    }
+
+    #[test]
+    fn pickup_all_collects_partial_stacks_before_full_stacks_up_to_cursor_limit() {
+        let mut container = ContainerState::new(0, 0, 4);
+        container.cursor = stack(1, 5);
+        container.slots[0] = stack(1, 64);
+        container.slots[1] = stack(1, 20);
+        container.slots[2] = stack(1, 30);
+
+        let packet = container
+            .click(3, 0, SlotClickAction::PickupAll, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(container.cursor.count, 64);
+        assert_eq!(container.slots[0].count, 55);
+        assert!(container.slots[1].is_empty());
+        assert!(container.slots[2].is_empty());
+        assert!(container.slots[3].is_empty());
+        assert_eq!(packet.cursor.count, 64);
+        assert_eq!(packet.changed_slots.len(), 3);
+    }
+
+    #[test]
+    fn pickup_all_button_one_searches_in_reverse_order() {
+        let mut container = ContainerState::new(0, 0, 3);
+        container.cursor = stack(1, 45);
+        container.slots[0] = stack(1, 10);
+        container.slots[2] = stack(1, 20);
+
+        container
+            .click(1, 1, SlotClickAction::PickupAll, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(container.cursor.count, 64);
+        assert_eq!(container.slots[0].count, 10);
+        assert_eq!(container.slots[2].count, 1);
     }
 
     #[test]

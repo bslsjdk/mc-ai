@@ -46,6 +46,10 @@ pub enum ClientRuntimeError {
     Inventory(#[from] InventoryRuntimeError),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(u8),
+    #[error("collecting matching items requires a non-empty cursor stack")]
+    EmptyCursorForPickupAll,
+    #[error("collecting matching items requires an empty slot in the active screen, got {0}")]
+    InvalidPickupAllAnchor(i16),
 }
 
 /// A usable client-side runtime for the pinned vanilla 1.21.1 protocol.
@@ -207,6 +211,44 @@ impl ClientRuntime {
     ) -> Result<ClickPacket, ClientRuntimeError> {
         self.click_inventory(source_slot, 1, SlotClickAction::Throw, false, &[])
             .await
+    }
+
+    /// Collect matching stacks from the active ScreenHandler into the cursor.
+    ///
+    /// The cursor must already hold a non-empty stack, and the anchor slot
+    /// must be empty. This is the semantic counterpart of vanilla PICKUP_ALL
+    /// (left-button scan); it does not emulate timing or mouse events.
+    /// The returned packet confirms only the local write, not server acceptance.
+    pub async fn collect_matching_items(
+        &mut self,
+        empty_anchor_slot: i16,
+    ) -> Result<ClickPacket, ClientRuntimeError> {
+        let inventory = self.state.inventory();
+        if inventory.cursor().is_empty() {
+            return Err(ClientRuntimeError::EmptyCursorForPickupAll);
+        }
+        if empty_anchor_slot < 0 {
+            return Err(ClientRuntimeError::InvalidPickupAllAnchor(empty_anchor_slot));
+        }
+        let anchor = if let Some(window_id) = inventory.opened_window() {
+            inventory
+                .window(window_id)
+                .and_then(|window| window.container.slots.get(empty_anchor_slot as usize))
+        } else {
+            inventory.player().slots.get(empty_anchor_slot as usize)
+        };
+        if !anchor.is_some_and(|stack| stack.is_empty()) {
+            return Err(ClientRuntimeError::InvalidPickupAllAnchor(empty_anchor_slot));
+        }
+
+        self.click_inventory(
+            empty_anchor_slot,
+            0,
+            SlotClickAction::PickupAll,
+            false,
+            &[],
+        )
+        .await
     }
 
     /// Send an unknown or modded packet body in the current outbound phase.
