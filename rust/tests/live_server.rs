@@ -126,7 +126,6 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
     );
 }
 
-
 #[tokio::test]
 async fn joins_live_1_21_1_world_and_receives_chunk_data() {
     let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
@@ -241,10 +240,7 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                         }
                         "ping" => {
                             connection
-                                .send_packet(
-                                    "pong",
-                                    &serde_json::json!({"id": data["id"]}),
-                                )
+                                .send_packet("pong", &serde_json::json!({"id": data["id"]}))
                                 .await
                                 .expect("reply to Configuration ping");
                         }
@@ -280,9 +276,16 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                         }
                         // Registries, tags, feature flags, cookies and custom
                         // payloads are handled as state updates or opaque data.
-                        "registry_data" | "feature_flags" | "tags" | "store_cookie"
-                        | "custom_payload" | "reset_chat" | "server_links"
-                        | "custom_report_details" | "remove_resource_pack" | "transfer" => {}
+                        "registry_data"
+                        | "feature_flags"
+                        | "tags"
+                        | "store_cookie"
+                        | "custom_payload"
+                        | "reset_chat"
+                        | "server_links"
+                        | "custom_report_details"
+                        | "remove_resource_pack"
+                        | "transfer" => {}
                         other => panic!("unexpected Configuration packet: {other} {data}"),
                     }
                 }
@@ -297,7 +300,10 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                             saw_join = true;
                         }
                         "map_chunk" => {
-                            assert!(data["chunkData"].is_array(), "chunk data is decoded: {data}");
+                            assert!(
+                                data["chunkData"].is_array(),
+                                "chunk data is decoded: {data}"
+                            );
                             saw_chunk = true;
                         }
                         "keep_alive" => {
@@ -340,8 +346,14 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
         }
 
         assert!(saw_join, "server must send Join Game");
-        assert!(saw_chunk, "server must send at least one real Chunk Data packet");
-        assert!(config_packets > 0, "Configuration phase must process packets");
+        assert!(
+            saw_chunk,
+            "server must send at least one real Chunk Data packet"
+        );
+        assert!(
+            config_packets > 0,
+            "Configuration phase must process packets"
+        );
     })
     .await
     .expect("live Minecraft login and chunk test timed out");
