@@ -93,7 +93,9 @@ async fn rcon_item_slot_matches(
 }
 
 fn parse_rcon_vec3(output: &str) -> [f64; 3] {
-    let start = output.find('[').expect("RCON position contains an opening bracket");
+    let start = output
+        .find('[')
+        .expect("RCON position contains an opening bracket");
     let end = output[start..]
         .find(']')
         .map(|offset| start + offset)
@@ -108,7 +110,11 @@ fn parse_rcon_vec3(output: &str) -> [f64; 3] {
                 .expect("RCON position component is a number")
         })
         .collect::<Vec<_>>();
-    assert_eq!(values.len(), 3, "RCON position contains three coordinates: {output}");
+    assert_eq!(
+        values.len(),
+        3,
+        "RCON position contains three coordinates: {output}"
+    );
     [values[0], values[1], values[2]]
 }
 
