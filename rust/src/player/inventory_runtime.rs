@@ -1198,6 +1198,7 @@ mod tests {
                 }),
             )
             .unwrap();
+        let player_revision_before_special_updates = inventory.player().revision;
 
         inventory
             .apply_packet(
@@ -1243,7 +1244,10 @@ mod tests {
         // Offhand is present in window 0 but absent from the active 36-slot tail.
         assert_eq!(inventory.offhand().unwrap().item_id, 13);
         assert_eq!(chest.revision, 21);
-        assert_eq!(inventory.player().revision, 14);
+        assert_eq!(
+            inventory.player().revision,
+            player_revision_before_special_updates
+        );
     }
 
     #[test]
