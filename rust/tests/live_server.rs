@@ -319,10 +319,7 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                         }
                         "ping" => {
                             connection
-                                .send_packet(
-                                    "pong",
-                                    &serde_json::json!({"id": data["id"]}),
-                                )
+                                .send_packet("pong", &serde_json::json!({"id": data["id"]}))
                                 .await
                                 .expect("reply to Play ping");
                         }
