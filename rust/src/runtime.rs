@@ -2,7 +2,8 @@
 //!
 //! A single mutable owner drives inbound reads so packet order, decoded state
 //! application and protocol-transition acknowledgements cannot race each other.
-//! Agent/action tasks may call the bounded outbound sender through `send_packet`.
+//! Outbound writes use the connection's bounded queue and are issued between
+//! receive polls; a dedicated command-channel actor can be layered above this API.
 
 use serde_json::Value;
 use thiserror::Error;
@@ -75,9 +76,7 @@ impl ClientRuntime {
     /// The returned packet remains available to the caller for application
     /// policy (cookies, keep-alives, resource packs, extension payloads, etc.).
     /// Protocol phase transitions are acknowledged automatically and in order.
-    pub async fn next_update(
-        &mut self,
-    ) -> Result<Option<ClientPacketUpdate>, ClientRuntimeError> {
+    pub async fn next_update(&mut self) -> Result<Option<ClientPacketUpdate>, ClientRuntimeError> {
         let Some(packet) = self.connection.recv_packet().await? else {
             return Ok(None);
         };
@@ -97,11 +96,7 @@ impl ClientRuntime {
     }
 
     /// Send a named packet in the current outbound protocol phase.
-    pub async fn send_packet(
-        &self,
-        name: &str,
-        data: &Value,
-    ) -> Result<(), ClientRuntimeError> {
+    pub async fn send_packet(&self, name: &str, data: &Value) -> Result<(), ClientRuntimeError> {
         self.connection.send_packet(name, data).await?;
         Ok(())
     }
@@ -153,8 +148,9 @@ mod tests {
 
     use crate::{
         protocol::{
-            FrameDecoder, Reader, Writer, encode_frame,
+            FrameDecoder, Reader, Writer,
             codec::encode_packet,
+            encode_frame,
             schema::{Direction, ProtocolSchema, ProtocolState},
         },
         runtime::ClientRuntime,
@@ -238,15 +234,13 @@ mod tests {
             assert_eq!(reader.varint().unwrap(), 3, "Login Acknowledged");
 
             stream
-                .write_all(
-                    &server_frame(
-                        &schema,
-                        ProtocolState::Configuration,
-                        "finish_configuration",
-                        &json!({}),
-                        Some(0),
-                    ),
-                )
+                .write_all(&server_frame(
+                    &schema,
+                    ProtocolState::Configuration,
+                    "finish_configuration",
+                    &json!({}),
+                    Some(0),
+                ))
                 .await
                 .unwrap();
             let configuration_ack = read_packet(&mut stream, &mut decoder).await;
@@ -254,15 +248,13 @@ mod tests {
             assert_eq!(reader.varint().unwrap(), 3, "Finish Configuration");
 
             stream
-                .write_all(
-                    &server_frame(
-                        &schema,
-                        ProtocolState::Play,
-                        "start_configuration",
-                        &json!({}),
-                        Some(0),
-                    ),
-                )
+                .write_all(&server_frame(
+                    &schema,
+                    ProtocolState::Play,
+                    "start_configuration",
+                    &json!({}),
+                    Some(0),
+                ))
                 .await
                 .unwrap();
             let reconfiguration_ack = read_packet(&mut stream, &mut decoder).await;
@@ -298,10 +290,7 @@ mod tests {
         assert_eq!(runtime.outbound_state(), ProtocolState::Configuration);
 
         let ready = runtime.next_update().await.unwrap().unwrap();
-        assert_eq!(
-            ready.packet.name.as_deref(),
-            Some("finish_configuration")
-        );
+        assert_eq!(ready.packet.name.as_deref(), Some("finish_configuration"));
         assert_eq!(
             ready.acknowledged_transition,
             Some(SessionAction::AcknowledgeConfigurationReady)
