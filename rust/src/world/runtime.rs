@@ -1,16 +1,11 @@
 use serde_json::Value;
 use thiserror::Error;
 
-use super::state::{BlockPosition, WorldError, WorldState};
-use crate::protocol::chunk::ChunkDecodeError;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DimensionInfo {
-    pub id: i32,
-    pub name: String,
-    pub min_y: i32,
-    pub height: i32,
-}
+use super::{
+    chunk::ChunkDecodeError,
+    registry::{DimensionInfo, RegistryError, RegistryStore},
+    state::{BlockPosition, WorldError, WorldState},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldUpdate {
@@ -28,12 +23,10 @@ pub enum ClientWorldError {
     MissingField(&'static str),
     #[error("packet field {field} has invalid value {value}")]
     InvalidField { field: &'static str, value: String },
-    #[error("dimension registry has no entry with ID {0}")]
-    UnknownDimension(i32),
-    #[error("dimension registry entry {0} has no min_y or height")]
-    MissingDimensionGeometry(String),
     #[error("arithmetic overflow while applying coordinates")]
     CoordinateOverflow,
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
     #[error(transparent)]
     World(#[from] WorldError),
     #[error(transparent)]
@@ -42,7 +35,7 @@ pub enum ClientWorldError {
 
 #[derive(Debug, Default)]
 pub struct ClientWorld {
-    dimensions: Vec<Option<DimensionInfo>>,
+    registries: RegistryStore,
     dimension: Option<DimensionInfo>,
     world: Option<WorldState>,
 }
@@ -53,53 +46,30 @@ impl ClientWorld {
     }
 
     pub fn apply_registry_packet(&mut self, data: &Value) -> Result<bool, ClientWorldError> {
-        if field_str(data, "id")? != "minecraft:dimension_type" {
-            return Ok(false);
-        }
-        let entries = data
-            .get("entries")
-            .and_then(Value::as_array)
-            .ok_or(ClientWorldError::MissingField("entries"))?;
-        let mut dimensions = Vec::with_capacity(entries.len());
+        let is_dimension_registry = data.get("id").and_then(Value::as_str)
+            == Some("minecraft:dimension_type");
+        self.registries.apply_registry_data(data)?;
 
-        for (index, entry) in entries.iter().enumerate() {
-            let name = field_str(entry, "key")?.to_owned();
-            let id = i32::try_from(index).map_err(|_| ClientWorldError::InvalidField {
-                field: "entries",
-                value: index.to_string(),
-            })?;
-            let info = match entry.get("value") {
-                None | Some(Value::Null) => None,
-                Some(value) => {
-                    let min_y = nbt_i32(value.get("min_y"))
-                        .ok_or_else(|| ClientWorldError::MissingDimensionGeometry(name.clone()))?;
-                    let height = nbt_i32(value.get("height"))
-                        .ok_or_else(|| ClientWorldError::MissingDimensionGeometry(name.clone()))?;
-                    if height <= 0 || height % 16 != 0 || min_y.rem_euclid(16) != 0 {
-                        return Err(ClientWorldError::InvalidField {
-                            field: "dimension geometry",
-                            value: format!("{name}: min_y={min_y}, height={height}"),
-                        });
-                    }
-                    Some(DimensionInfo { id, name, min_y, height })
+        if is_dimension_registry {
+            if let Some(active) = self.dimension.as_ref() {
+                let refreshed = self.registries.dimension(active.registry_id)?;
+                if refreshed != *active {
+                    self.world = Some(WorldState::new(refreshed.min_y, refreshed.height)?);
+                    self.dimension = Some(refreshed);
                 }
-            };
-            dimensions.push(info);
-        }
-
-        self.dimensions = dimensions;
-        if let Some(active) = self.dimension.as_ref() {
-            let refreshed = self.dimensions
-                .get(active.id as usize)
-                .and_then(Option::as_ref)
-                .cloned()
-                .ok_or(ClientWorldError::UnknownDimension(active.id))?;
-            if refreshed != *active {
-                self.world = Some(WorldState::new(refreshed.min_y, refreshed.height)?);
-                self.dimension = Some(refreshed);
             }
         }
-        Ok(true)
+        Ok(is_dimension_registry)
+    }
+
+    pub fn apply_tags(&mut self, data: &Value) -> Result<(), ClientWorldError> {
+        self.registries.apply_tags(data)?;
+        Ok(())
+    }
+
+    pub fn apply_feature_flags(&mut self, data: &Value) -> Result<(), ClientWorldError> {
+        self.registries.apply_feature_flags(data)?;
+        Ok(())
     }
 
     pub fn apply_play_packet(
@@ -112,11 +82,7 @@ impl ClientWorld {
                 let spawn = data.get("worldState")
                     .ok_or(ClientWorldError::MissingField("worldState"))?;
                 let dimension_id = field_i32(spawn, "dimension")?;
-                let dimension = self.dimensions
-                    .get(dimension_id as usize)
-                    .and_then(Option::as_ref)
-                    .cloned()
-                    .ok_or(ClientWorldError::UnknownDimension(dimension_id))?;
+                let dimension = self.registries.dimension(dimension_id)?;
                 self.world = Some(WorldState::new(dimension.min_y, dimension.height)?);
                 self.dimension = Some(dimension);
                 Ok(WorldUpdate::DimensionChanged { dimension_id })
@@ -156,6 +122,10 @@ impl ClientWorld {
         self.dimension.as_ref()
     }
 
+    pub fn registries(&self) -> &RegistryStore {
+        &self.registries
+    }
+
     pub fn world(&self) -> Option<&WorldState> {
         self.world.as_ref()
     }
@@ -165,7 +135,8 @@ impl ClientWorld {
     }
 
     pub fn dimension_count(&self) -> usize {
-        self.dimensions.iter().filter(|entry| entry.is_some()).count()
+        self.registries.registry("minecraft:dimension_type")
+            .map_or(0, |registry| registry.len())
     }
 
     pub fn block_state(&self, position: BlockPosition) -> Result<Option<i32>, ClientWorldError> {
@@ -227,11 +198,6 @@ impl ClientWorld {
     }
 }
 
-fn field_str<'a>(value: &'a Value, field: &'static str) -> Result<&'a str, ClientWorldError> {
-    value.get(field).and_then(Value::as_str)
-        .ok_or(ClientWorldError::MissingField(field))
-}
-
 fn field_i32(value: &Value, field: &'static str) -> Result<i32, ClientWorldError> {
     value.get(field).and_then(Value::as_i64)
         .and_then(|number| i32::try_from(number).ok())
@@ -239,20 +205,6 @@ fn field_i32(value: &Value, field: &'static str) -> Result<i32, ClientWorldError
             field,
             value: value.get(field).map_or_else(|| "missing".into(), Value::to_string),
         })
-}
-
-fn nbt_i32(value: Option<&Value>) -> Option<i32> {
-    let value = value?;
-    if let Some(number) = value.as_i64() {
-        return i32::try_from(number).ok();
-    }
-    let tagged = value.get("$mcai_nbt")?;
-    let kind = tagged.get("type")?.as_str()?;
-    if !matches!(kind, "byte" | "short" | "int" | "long") {
-        return None;
-    }
-    let number = tagged.get("value")?.as_i64()?;
-    i32::try_from(number).ok()
 }
 
 fn field_bytes(value: &Value, field: &'static str) -> Result<Vec<u8>, ClientWorldError> {
@@ -286,6 +238,30 @@ mod tests {
         json!({ "$mcai_nbt": { "type": "int", "value": value } })
     }
 
+    fn registry_packet() -> serde_json::Value {
+        json!({
+            "id": "minecraft:dimension_type",
+            "entries": [
+                {
+                    "key": "minecraft:overworld",
+                    "value": {
+                        "min_y": nbt_int(-64),
+                        "height": nbt_int(384),
+                        "logical_height": nbt_int(384)
+                    }
+                },
+                {
+                    "key": "minecraft:test_dimension",
+                    "value": {
+                        "min_y": nbt_int(0),
+                        "height": nbt_int(16),
+                        "logical_height": nbt_int(16)
+                    }
+                }
+            ]
+        })
+    }
+
     fn one_section_bytes() -> Vec<u8> {
         let mut writer = Writer::new();
         writer.i16(4096);
@@ -298,34 +274,18 @@ mod tests {
         writer.into_inner()
     }
 
-    fn registry_packet() -> serde_json::Value {
-        json!({
-            "id": "minecraft:dimension_type",
-            "entries": [
-                {
-                    "key": "minecraft:overworld",
-                    "value": { "min_y": nbt_int(-64), "height": nbt_int(384) }
-                },
-                {
-                    "key": "minecraft:test_dimension",
-                    "value": { "min_y": nbt_int(0), "height": nbt_int(16) }
-                }
-            ]
-        })
-    }
-
     #[test]
-    fn dimension_geometry_comes_from_registry_order() {
+    fn dimension_geometry_is_resolved_from_the_shared_registry_store() {
         let mut client = ClientWorld::new();
         assert!(client.apply_registry_packet(&registry_packet()).unwrap());
         assert_eq!(client.dimension_count(), 2);
         let update = client.apply_play_packet(
             "login",
-            &json!({ "worldState": { "dimension": 1, "name": "minecraft:test_dimension" } }),
+            &json!({ "worldState": { "dimension": 1 } }),
         ).unwrap();
         assert_eq!(update, WorldUpdate::DimensionChanged { dimension_id: 1 });
         let dimension = client.dimension().unwrap();
-        assert_eq!(dimension.name, "minecraft:test_dimension");
+        assert_eq!(dimension.key, "minecraft:test_dimension");
         assert_eq!(dimension.min_y, 0);
         assert_eq!(dimension.height, 16);
         assert_eq!(client.world().unwrap().min_y, 0);
