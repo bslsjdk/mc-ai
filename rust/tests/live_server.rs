@@ -65,15 +65,16 @@ async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
     (request_id, packet_type, payload)
 }
 
-async fn rcon_item_slot_contains(
+async fn rcon_item_slot_matches(
     host: &str,
     port: u16,
     password: &str,
     holder: &str,
     slot: &str,
+    item_predicate: &str,
 ) -> bool {
     let store = format!(
-        "execute store success score {holder} mcai_probe if items entity mcai_click {slot} minecraft:stone"
+        "execute store success score {holder} mcai_probe if items entity mcai_click {slot} {item_predicate}"
     );
     rcon_command(host, port, password, &store).await;
 
@@ -86,9 +87,27 @@ async fn rcon_item_slot_contains(
     .await;
     assert!(
         output.contains(" has 0 ") || output.contains(" has 1 "),
-        "RCON scoreboard probe returned an unexpected value for {slot}: {output:?}"
+        "RCON scoreboard probe returned an unexpected value for {slot} {item_predicate}: {output:?}"
     );
     output.contains(" has 1 ")
+}
+
+async fn rcon_item_slot_contains(
+    host: &str,
+    port: u16,
+    password: &str,
+    holder: &str,
+    slot: &str,
+) -> bool {
+    rcon_item_slot_matches(
+        host,
+        port,
+        password,
+        holder,
+        slot,
+        "minecraft:stone",
+    )
+    .await
 }
 
 async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
@@ -704,6 +723,160 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             1
         );
         assert!(client.state().inventory().cursor().is_empty());
+        // Exercise real right-click semantics with an odd-sized stack:
+        // picking up 5 must leave 2 in the slot and put 3 on the cursor.
+        let response = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:stone 5",
+        )
+        .await;
+        assert!(
+            !response.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed right-click test stack: {response}"
+        );
+
+        let seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while client
+            .state()
+            .inventory()
+            .hotbar_slot(0)
+            .is_none_or(|stack| stack.count != 5)
+        {
+            assert!(
+                tokio::time::Instant::now() < seed_deadline,
+                "timed out waiting for five-item right-click test stack"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode right-click seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected: {data}");
+            }
+        }
+
+        let right_pickup = client
+            .click_inventory(36, 1, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("send right-click pickup");
+        assert_eq!(right_pickup.sync_id, 0);
+        assert_eq!(client.state().inventory().hotbar_slot(0).unwrap().count, 2);
+        assert_eq!(client.state().inventory().cursor().count, 3);
+
+        let right_pickup_deadline =
+            tokio::time::Instant::now() + Duration::from_millis(500);
+        loop {
+            let update = match tokio::time::timeout_at(
+                right_pickup_deadline,
+                client.next_update(),
+            )
+            .await
+            {
+                Ok(Ok(Some(update))) => update,
+                Ok(Ok(None)) => panic!("server closed connection after right-click pickup"),
+                Ok(Err(error)) => panic!("failed to decode right-click pickup update: {error:?}"),
+                Err(_) => break,
+            };
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after right-click: {data}");
+            }
+        }
+
+        let right_source_two = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_right_source_two",
+            "hotbar.0",
+            "minecraft:stone[count=2]",
+        )
+        .await;
+        let right_cursor_three = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_right_cursor_three",
+            "player.cursor",
+            "minecraft:stone[count=3]",
+        )
+        .await;
+        assert!(
+            right_source_two && right_cursor_three,
+            "server rejected right-click half pickup: source_count_2={right_source_two}, cursor_count_3={right_cursor_three}"
+        );
+
+        // A right click on an empty slot places exactly one item.
+        let right_place = client
+            .click_inventory(35, 1, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("send right-click place-one");
+        assert_eq!(right_place.sync_id, 0);
+        assert_eq!(client.state().inventory().player().slots[35].count, 1);
+        assert_eq!(client.state().inventory().cursor().count, 2);
+
+        let right_place_deadline =
+            tokio::time::Instant::now() + Duration::from_millis(500);
+        loop {
+            let update = match tokio::time::timeout_at(
+                right_place_deadline,
+                client.next_update(),
+            )
+            .await
+            {
+                Ok(Ok(Some(update))) => update,
+                Ok(Ok(None)) => panic!("server closed connection after right-click place-one"),
+                Ok(Err(error)) => panic!("failed to decode right-click place update: {error:?}"),
+                Err(_) => break,
+            };
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after right-click place: {data}");
+            }
+        }
+
+        let right_source_two_after = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_right_source_two_after",
+            "hotbar.0",
+            "minecraft:stone[count=2]",
+        )
+        .await;
+        let right_target_one = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_right_target_one",
+            "inventory.26",
+            "minecraft:stone[count=1]",
+        )
+        .await;
+        let right_cursor_two = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_right_cursor_two",
+            "player.cursor",
+            "minecraft:stone[count=2]",
+        )
+        .await;
+        assert!(
+            right_source_two_after && right_target_one && right_cursor_two,
+            "server right-click place-one mismatch: source_count_2={right_source_two_after}, target_count_1={right_target_one}, cursor_count_2={right_cursor_two}"
+        );
+
     })
     .await
     .expect("live inventory click test timed out");
