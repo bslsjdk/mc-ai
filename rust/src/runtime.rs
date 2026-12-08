@@ -12,7 +12,9 @@ use crate::{
     client::{ClientState, ClientStateError, ClientUpdate},
     net::{ConnectionError, InboundPacket, MinecraftConnection},
     player::{
-        correction::{CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags},
+        correction::{
+            CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags,
+        },
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{InventoryRuntime, InventoryRuntimeError},
     },
