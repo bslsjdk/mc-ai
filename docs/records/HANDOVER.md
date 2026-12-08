@@ -1,12 +1,36 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最后核对：2026-12-08 17:36 UTC**
+> **最后核对：2026-12-08 17:48 UTC**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust HEAD：`6c009618fb9a7963cebdd9e9635bdecc7ed4e156`**
+> **当前 Rust HEAD：`a0dc978eaddbf9df542865a3a5a5df877b8bc77e`**
 
-## 0. 最新恢复检查点（2026-12-08 17:36 UTC）
+## 0. 最新恢复检查点（2026-12-08 17:48 UTC）
+
+本节为当前唯一恢复入口，优先于下方旧记录。恢复时必须重新核对 HEAD 和 Actions；这里的进行中状态不得推断为最终成功。
+
+- Rust 功能主线：`rust/core-bootstrap`
+- 当前 Rust HEAD：`a0dc978eaddbf9df542865a3a5a5df877b8bc77e`。
+- 近期库存栈上限修复：`c7873302d060b7a4727746ee05c94148f01e1d14`；rustfmt：`6c009618fb9a7963cebdd9e9635bdecc7ed4e156`；栈上限行为测试：`c3dd04a269bcef7ebe6082b3f280874eef1edd08`。
+- Quick Craft live probe：`31b9afde50c9531c7950f3b8d7bc256a62feacee` 初次真实服失败（Live run [48121062492](https://github.com/bslsjdk/mc-ai/actions/runs/48121062492)）。RCON 最终状态为两个目标槽均无 Stone、hotbar 已空、cursor 仍有 Stone，说明客户端预测并没有被服务器执行。
+- 根因已确认：`ContainerState::quick_craft` 把协议 767 的 quick-craft button 两个位域拆反。旧代码把 bits 2..3 当 stage、bits 0..1 当 mode；服务器实际约定是低两位 stage、高两位 mode。旧测试的 `0,4,4,8` 只是在错误解释下自洽，服务器把后续包解释为重新开始拖拽。
+- 修复提交：`1d70515c49b5c75f2615a5574b4d14d07aad0a38`（stage/mode 位域解码修正并更新左键单测），`a0dc978eaddbf9df542865a3a5a5df877b8bc77e`（更新真实服序列）。现在左键拖拽按钮为 start/add/end = `0,1,2`；右键为 `4,5,6`。新增右键拖拽单测，防止位域再次反转。
+- Rust Core run [48122221362](https://github.com/bslsjdk/mc-ai/actions/runs/48122221362)：**success**。Format、Test、Clippy 全部通过；Rust 单测 **113 passed, 0 failed**，左键拖拽和右键拖拽测试均成功。
+- Live Server run [48122221424](https://github.com/bslsjdk/mc-ai/actions/runs/48122221424)：截至本检查点总 workflow 为 **in_progress**；服务器启动、RCON、Rust 工具链准备成功；**`Run Rust live protocol integration` 已 success**，其中 Quick Craft 三阶段拖拽通过真实 1.21.1 服务器步骤。`Run live reference-client probes`（Python Oracle）仍在运行，不能把整条 workflow 写成 success。
+- 物品 max stack 修复仍然有效：从 `mcagent/data/pc/1.21.1/items.json` 只解析一次，`OnceLock<HashMap<i32,i32>>` 平均 O(1) 查表；覆盖 vanilla 1、16、64 堆叠限制，并支持 `minecraft:max_stack_size` 组件 1..=99。未知 modded item id 当前仍回退 64，后续应由协商注册表提供动态 max stack 信息。
+- 真实服点击已有证据：左键取整堆、依赖点击放入玩家槽、右键取半、右键放置一个、Quick Craft 左键拖拽。所有真实服断言均以 RCON 槽位/cursor 为准；服务器与预测一致时可能不回显槽位包。
+
+### 下一步执行顺序
+
+1. 先核对 Live run `48122221424` 最终状态；它在本检查点只有 Rust integration 通过，Python reference probes 仍进行中。
+2. 增加真实服 Swap（数字键交换）用例：验证容器槽与 hotbar 槽双向互换，并通过 RCON 验证两边 item id/count；然后做 Throw 单件/整堆的服务端验证。
+3. 继续补 Pickup All；Quick Move 必须在真实打开的容器中按具体 vanilla ScreenHandler slot route 验证。Window 0 的 shift-click 已知 no-op。
+4. 检查 quick-craft 的 slot rule：现有 `rules` 默认值是通用 allow/64，具体菜单的 canInsert/canTake/maxCount 仍需要由 ScreenHandler adapter 提供；不能把所有 GUI 槽位都假定相同。
+5. 后续实现动态 item registry max stack，替换未知 modded item id 回退 64；再推进 revision/reconciliation、迟到包和关闭窗口竞态。
+6. Core Format/Test/Clippy、Rust live integration、Python reference probes 必须分别记录；每个独立功能提交 Rust 主线后立即同步本文件。
+
+## 0. 历史恢复检查点（2026-12-08 17:36 UTC）
 
 本节是当前恢复入口，优先级高于下方历史检查点。恢复时仍需重新核对分支 HEAD 与 Actions，不可把本节时间之后的状态当成已验证。
 
