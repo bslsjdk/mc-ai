@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::entity::{AttributeState, AttributeUpdate};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -86,6 +87,7 @@ pub enum PlayerUpdate {
     GameModeChanged(GameMode),
     HotbarSlotChanged(u8),
     MetadataChanged { entries: usize },
+    AttributesChanged { attributes: usize },
 }
 
 #[derive(Debug, Error)]
@@ -113,6 +115,7 @@ pub struct PlayerState {
     abilities: Option<PlayerAbilities>,
     selected_hotbar_slot: Option<u8>,
     entity_metadata: BTreeMap<u8, Value>,
+    attributes: BTreeMap<i32, AttributeState>,
 }
 
 impl PlayerState {
@@ -120,6 +123,7 @@ impl PlayerState {
     pub fn apply_join(&mut self, entity_id: i32, spawn_info: &Value) {
         self.entity_id = Some(entity_id);
         self.entity_metadata.clear();
+        self.attributes.clear();
         self.apply_spawn_info(spawn_info);
     }
 
@@ -130,6 +134,7 @@ impl PlayerState {
         self.food = None;
         self.food_saturation = None;
         self.entity_metadata.clear();
+        self.attributes.clear();
         self.apply_spawn_info(spawn_info);
     }
 
@@ -173,6 +178,18 @@ impl PlayerState {
             self.entity_metadata.insert(key, value);
         }
         Ok(PlayerUpdate::MetadataChanged { entries: count })
+    }
+
+    /// Apply decoded entity attribute entries belonging to the local player.
+    pub fn apply_attribute_updates(
+        &mut self,
+        updates: Vec<AttributeUpdate>,
+    ) -> PlayerUpdate {
+        let count = updates.len();
+        for update in updates {
+            self.attributes.insert(update.attribute_id, update.state);
+        }
+        PlayerUpdate::AttributesChanged { attributes: count }
     }
 
     /// Apply player-owned Play packets. Unknown packet names are ignored.
@@ -234,6 +251,11 @@ impl PlayerState {
     #[inline]
     pub fn entity_metadata(&self) -> &BTreeMap<u8, Value> {
         &self.entity_metadata
+    }
+
+    #[inline]
+    pub fn attributes(&self) -> &BTreeMap<i32, AttributeState> {
+        &self.attributes
     }
 
     #[inline]
