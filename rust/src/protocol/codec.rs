@@ -600,7 +600,7 @@ fn decode_bitfield(fields: &[BitFieldPlan], reader: &mut Reader<'_>) -> Result<V
 }
 
 fn encode_bitfield(
-    fields: &[super::BitFieldPlan],
+    fields: &[BitFieldPlan],
     value: &Value,
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
