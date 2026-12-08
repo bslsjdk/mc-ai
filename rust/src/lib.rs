@@ -5,8 +5,8 @@
 
 #![forbid(unsafe_code)]
 
-pub mod entity;
 pub mod client;
+pub mod entity;
 pub mod entity_runtime;
 pub mod net;
 pub mod player;
