@@ -351,7 +351,7 @@ impl ContainerState {
         if target.is_empty() {
             if !self.cursor.is_empty() && rule.can_insert {
                 let amount = if left { self.cursor.count } else { 1 };
-                let amount = amount.min(self.cursor.room(rule.max_count));
+                let amount = amount.min(rule.max_count.min(self.cursor.max_count));
                 if amount > 0 {
                     let placed = self.cursor.split_off(amount);
                     *target = placed;
@@ -410,12 +410,13 @@ impl ContainerState {
                 if destination == source {
                     continue;
                 }
+                let slots_len = self.slots.len();
                 let target = self
                     .slots
                     .get_mut(destination)
                     .ok_or(InventoryError::SlotOutOfRange {
                         slot: destination,
-                        length: self.slots.len(),
+                        length: slots_len,
                     })?;
                 let rule = self.rules[destination];
                 if !rule.can_insert {
@@ -487,12 +488,34 @@ impl ContainerState {
                 let amount = player_stack.count.min(rule.max_count);
                 *target = player_stack.split_off(amount);
             }
-        } else if !player_stack.is_empty() && !target.is_empty() && rule.can_take && rule.can_insert {
+        } else if !player_stack.is_empty() && !target.is_empty() && rule.can_take && rule.can_insert
+        {
             if player_stack.count > rule.max_count {
                 let moved = player_stack.split_off(rule.max_count);
                 let old_target = std::mem::replace(target, moved);
                 if player_stack.is_empty() {
                     *player_stack = old_target;
+                } else {
+                    // Vanilla inserts the displaced stack back into the player's
+                    // inventory; the caller handles any remainder as a drop.
+                    let mut displaced = old_target;
+                    for inventory_slot in player_inventory.iter_mut() {
+                        if displaced.is_empty() {
+                            break;
+                        }
+                        if inventory_slot.same_item_and_components(&displaced) {
+                            let room = inventory_slot.room(inventory_slot.max_count);
+                            let moved_count = room.min(displaced.count);
+                            if moved_count > 0 {
+                                inventory_slot.count += displaced.split_off(moved_count).count;
+                            }
+                        }
+                    }
+                    if !displaced.is_empty() {
+                        if let Some(empty_slot) = player_inventory.iter_mut().find(|stack| stack.is_empty()) {
+                            *empty_slot = displaced;
+                        }
+                    }
                 }
             } else {
                 std::mem::swap(player_stack, target);
@@ -521,7 +544,11 @@ impl ContainerState {
         if !self.rules[index].can_take {
             return Ok(());
         }
-        let amount = if button == 0 { 1 } else { self.slots[index].count };
+        let amount = if button == 0 {
+            1
+        } else {
+            self.slots[index].count
+        };
         self.slots[index].split_off(amount);
         Ok(())
     }
@@ -555,9 +582,7 @@ impl ContainerState {
                 if partial_only && source.count >= source.max_count {
                     continue;
                 }
-                let amount = source
-                    .count
-                    .min(self.cursor.max_count - self.cursor.count);
+                let amount = source.count.min(self.cursor.max_count - self.cursor.count);
                 let removed = source.split_off(amount);
                 self.cursor.count += removed.count;
             }
@@ -583,7 +608,9 @@ impl ContainerState {
                 let index = self.checked_slot(slot)?;
                 let rule = self.rules[index];
                 let target = &self.slots[index];
-                if !rule.can_insert || (!target.is_empty() && !target.same_item_and_components(&self.cursor)) {
+                if !rule.can_insert
+                    || (!target.is_empty() && !target.same_item_and_components(&self.cursor))
+                {
                     return Ok(());
                 }
                 if active_mode != 2 && self.cursor.count <= self.quick_craft.slots.len() as i32 {
@@ -734,7 +761,14 @@ mod tests {
         player_inventory[2] = stack(10, 5);
 
         let packet = container
-            .click(1, 2, SlotClickAction::Swap, false, &mut player_inventory, &[])
+            .click(
+                1,
+                2,
+                SlotClickAction::Swap,
+                false,
+                &mut player_inventory,
+                &[],
+            )
             .unwrap();
         assert_eq!(container.slots[1].item_id, 10);
         assert_eq!(player_inventory[2].item_id, 9);
