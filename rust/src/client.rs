@@ -121,6 +121,22 @@ impl ClientState {
                     return Ok(ClientUpdate::World(world_update));
                 }
 
+                // Join Game establishes the local player directly; unlike
+                // remote players and mobs, it has no Spawn Entity record.
+                // Route its metadata to PlayerState instead of looking up a
+                // deliberately absent entry in the remote-entity store.
+                if name == "entity_metadata"
+                    && self.player.entity_id().is_some_and(|entity_id| {
+                        data.get("entityId")
+                            .and_then(Value::as_i64)
+                            .and_then(|value| i32::try_from(value).ok())
+                            == Some(entity_id)
+                    })
+                {
+                    let player_update = self.player.apply_entity_metadata(data)?;
+                    return Ok(ClientUpdate::Player(player_update));
+                }
+
                 let entity_update = self.entities.apply_packet(name, data)?;
                 if entity_update != EntityUpdate::Ignored {
                     return Ok(ClientUpdate::Entity(entity_update));
@@ -387,4 +403,103 @@ mod tests {
             ClientUpdate::Ignored
         );
     }
+
+    #[test]
+    fn local_player_metadata_is_separate_from_remote_entities() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Configuration,
+                "registry_data",
+                dimension_registry(),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "login",
+                json!({
+                    "entityId": 2,
+                    "worldState": { "dimension": 0, "gamemode": "survival" }
+                }),
+            ))
+            .unwrap();
+
+        let local_metadata = packet(
+            ProtocolState::Play,
+            "entity_metadata",
+            json!({
+                "entityId": 2,
+                "metadata": [
+                    { "key": 0, "value": { "type": "byte", "value": 0 } },
+                    { "key": 17, "value": { "type": "byte", "value": 127 } }
+                ]
+            }),
+        );
+        assert_eq!(
+            state.apply_inbound(&local_metadata).unwrap(),
+            ClientUpdate::Player(PlayerUpdate::MetadataChanged { entries: 2 })
+        );
+        assert_eq!(
+            state.player().entity_metadata().get(&17),
+            Some(&json!({ "type": "byte", "value": 127 }))
+        );
+        assert!(
+            state.entities().store().get(2).is_none(),
+            "local player must not be fabricated as a remote Spawn Entity"
+        );
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "spawn_entity",
+                spawn_entity(),
+            ))
+            .unwrap();
+        let remote_metadata = packet(
+            ProtocolState::Play,
+            "entity_metadata",
+            json!({
+                "entityId": 99,
+                "metadata": [{ "key": 0, "value": { "type": "byte", "value": 1 } }]
+            }),
+        );
+        assert_eq!(
+            state.apply_inbound(&remote_metadata).unwrap(),
+            ClientUpdate::Entity(EntityUpdate::MetadataChanged {
+                entity_id: 99,
+                entries: 1
+            })
+        );
+        assert!(
+            state
+                .entities()
+                .store()
+                .get(99)
+                .unwrap()
+                .metadata
+                .contains_key(&0)
+        );
+
+        let unknown_metadata = packet(
+            ProtocolState::Play,
+            "entity_metadata",
+            json!({ "entityId": 404, "metadata": [] }),
+        );
+        assert!(
+            state.apply_inbound(&unknown_metadata).is_err(),
+            "unknown non-local entity metadata must remain a strict state error"
+        );
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "respawn",
+                json!({ "worldState": { "dimension": 0, "gamemode": "adventure" } }),
+            ))
+            .unwrap();
+        assert_eq!(state.player_entity_id(), Some(2));
+        assert!(state.player().entity_metadata().is_empty());
+    }
+
 }
