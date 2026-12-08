@@ -1,5 +1,48 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 01:08 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`34b1378d7a2a0407e52ad7212e00df1a5599a20a`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 01:08 UTC+5）
+
+### 本轮完成：将 MovementTracker 接入 ClientRuntime
+
+- `019fd5b`：新增 `MovementTracker::reset(sample)`，用于服务器位置校正后重建 movement comparison baseline；测试证明校正后相同 sample 不会重复发包，后续真实位移会基于新位置触发。
+- `d83aba2`：ClientRuntime 增加 `movement_tracker` 和 `update_movement(sample)`：
+  - 必须先收到 Join Game、拥有 player entity ID；没有 ID 时返回 `MissingPlayerEntityId`，不构造虚假的实体身份。
+  - 先在克隆 tracker 上计算本 tick 输出。
+  - 按 Vanilla 顺序依次发 `entity_action` 的 sprint/sneak edge commands，再发 MovementTracker 选择的最小移动包（position/look/position_look/flying）。
+  - 所有选定 packet socket write 成功后才提交 tracker 与 kinematics；这证明 socket write，不代表服务器接受。
+- `d83aba2` 还在收到服务器 `position` correction 并完成 Teleport Confirm + Position Look ack 后调用 `movement_tracker.reset(corrected_sample)`，防止下一次本地 sample 与服务器已拒绝的旧位置比较。
+- `34b1378`：扩展 loopback integration test。假服务器发送绝对位置校正；客户端先按序回传 Teleport Confirm + 完整 Position Look；随后传入 x 增加 0.5 且 sprint/sneak 开启的 sample；服务端测试端检查两个 entity_action 的顺序和内容（Start Sprinting、Start Sneaking），最后检查 Position 包使用校正后的新坐标基线。
+
+### 当前验证（HEAD `34b1378`）
+
+- Rust Core [48147709864](https://github.com/bslsjdk/mc-ai/actions/runs/48147709864)：**success**。Format、Test、Clippy 全部通过；Rust 单元测试 **138 passed, 0 failed**；集成测试二进制 3 passed（没有 live 环境变量的 skip 路径，不单独作为真实服证据）。
+- Live Server [48147710023](https://github.com/bslsjdk/mc-ai/actions/runs/48147710023)：截至本记录写入时，**Rust live protocol integration step success**；临时 1.21.1 server 与 RCON 启动/端口等待通过；Python reference probes step 仍为 **in_progress**，因此完整 workflow 不能记为 success。
+- 先前 `4750918` 完整验证基线仍有效：Core [48146745736](https://github.com/bslsjdk/mc-ai/actions/runs/48146745736) success；Live [48146745695](https://github.com/bslsjdk/mc-ai/actions/runs/48146745695) success，Rust live integration 3 passed、Python probes 10/10。
+
+### 仍需注意的边界
+
+- `update_movement` 接收的是上层物理/输入系统给出的 post-physics `MovementSample`；本轮只负责 Vanilla 包选择、命令顺序和 tracker baseline，不是完整物理模拟器。
+- 当前 `PlayerKinematics` 的 velocity_y 由 correction 模型维护；MovementSample 只带 velocity_x/z（对 vehicle sentinel 以及相关包选择）。未来整合完整 physics state 时要统一速度字段所有权。
+- 位置 correction 和 MovementTracker 已通过 loopback 进行顺序验证，但 movement API 尚没有单独的真实服务器移动距离/RCON 对照测试。Python live probes 仍在跑，也不等价于 Rust movement runtime 的真实服证明。
+
+### 下一步
+
+1. 查询 `48147710023` 最终 workflow 状态；若 Python 10/10 通过，将其加入完整 Live 证据；若失败，先看失败的具体 probe。
+2. 增加 Rust movement 真实服测试：通过 RCON 固定初始玩家坐标，发送可控样本（walk/sprint/sneak），通过服务器坐标或权威状态验证位移和 ground 状态；区分客户端 packet write 与服务端位置结果。
+3. 将移动输入 API 与未来物理模型/Agent intent API 衔接，继续覆盖跳跃、游泳、攀爬、飞行/滑翔、载具控制；每类必须遵循 Vanilla 包和服务端允许状态。
+4. specialized ScreenHandler 适配继续按依赖推进：hopper / furnace / crafting 的 slot rules 与 quick-move routes，逐类源码核对+真实服务器验证。
+5. 库存 reconciliation：服务端拒绝/修正、迟到 Set Slot、revision mismatch、窗口关闭竞态。
+6. 功能代码只进入 Rust 主线；本文件只进入 records 分支。
+
+---
+
+
 > **恢复/开发检查点：2026-12-09 00:59 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`475091846716066e626dcc2b7491f404b6594c5d`**
