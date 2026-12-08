@@ -806,13 +806,15 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "server rejected right-click half pickup: source_count_2={right_source_two}, cursor_count_3={right_cursor_three}"
         );
 
-        // A right click on an empty slot places exactly one item.
+        // Slot 35 already contains the Stone from the left-click scenario.
+        // Use slot 34 (player inventory.25), which is still empty, to verify
+        // that right click places exactly one item and leaves two on the cursor.
         let right_place = client
-            .click_inventory(35, 1, SlotClickAction::Pickup, false, &[])
+            .click_inventory(34, 1, SlotClickAction::Pickup, false, &[])
             .await
             .expect("send right-click place-one");
         assert_eq!(right_place.sync_id, 0);
-        assert_eq!(client.state().inventory().player().slots[35].count, 1);
+        assert_eq!(client.state().inventory().player().slots[34].count, 1);
         assert_eq!(client.state().inventory().cursor().count, 2);
 
         let right_place_deadline =
@@ -851,7 +853,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             rcon_port,
             &rcon_password,
             "mcai_right_target_one",
-            "inventory.26",
+            "inventory.25",
             "minecraft:stone[count=1]",
         )
         .await;
