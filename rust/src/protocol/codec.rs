@@ -259,8 +259,8 @@ fn decode_type(
             Value::Object(object)
         }
         TypePlan::BitField(fields) => decode_bitfield(fields, reader)?,
-        TypePlan::AnonymousNbt => super::nbt::decode_anonymous(reader)?,
-        TypePlan::OptionalNbt => super::nbt::decode_optional(reader)?,
+        TypePlan::AnonymousNbt => super::nbt::decode_anonymous(reader)?.to_json_value(),
+        TypePlan::OptionalNbt => super::nbt::decode_optional(reader)?.to_json_value(),
         TypePlan::Reference(name) => {
             let referenced = state
                 .named_type(name)
@@ -480,11 +480,13 @@ fn encode_type(
         }
         TypePlan::BitField(fields) => encode_bitfield(fields, value, writer),
         TypePlan::AnonymousNbt => {
-            super::nbt::encode_anonymous(writer, value)?;
+            let nbt = super::nbt::NbtValue::from_json_value(value)?;
+            super::nbt::encode_anonymous(writer, &nbt)?;
             Ok(())
         }
         TypePlan::OptionalNbt => {
-            super::nbt::encode_optional(writer, value)?;
+            let nbt = super::nbt::NbtValue::from_json_value(value)?;
+            super::nbt::encode_optional(writer, &nbt)?;
             Ok(())
         }
         TypePlan::Reference(name) => {
