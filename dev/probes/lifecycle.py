@@ -2,6 +2,7 @@ import os, sys
 
 # dev/probes/<this file> -> the repository root
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from server_config import HOST, GAME_PORT, RCON_PORT, RCON_PASSWORD
 import asyncio, sys
 from mcagent.tools.rcon import Rcon
 from mcagent.bot import Bot
@@ -12,10 +13,10 @@ def log(*a):
 
 
 async def m():
-    r = Rcon('127.0.0.1', 25580, 'mcagent').connect()
+    r = Rcon(HOST, RCON_PORT, RCON_PASSWORD).connect()
     log(repr(r.command('gamerule doImmediateRespawn false')))
     log(repr(r.command('spawnpoint ActBot 8 -60 8')))
-    bot = Bot('127.0.0.1', 25570, 'ActBot')
+    bot = Bot(HOST, GAME_PORT, 'ActBot')
     await bot.connect()
     await bot.start()
     await asyncio.sleep(2.0)
