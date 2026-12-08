@@ -147,6 +147,7 @@ pub enum TypePlan {
         flags: Vec<String>,
     },
     BitField(Vec<BitFieldPlan>),
+    Tags,
     AnonymousNbt,
     OptionalNbt,
     RegistryEntryHolder,
@@ -634,6 +635,7 @@ fn is_structural(kind: &str) -> bool {
             | "option"
             | "bitflags"
             | "bitfield"
+            | "tags"
             | "entityMetadataLoop"
             | "topBitSetTerminatedArray"
             | "anonymousNbt"
@@ -799,6 +801,7 @@ fn compile_structural(
                 flags,
             }
         }
+        "tags" => TypePlan::Tags,
         "bitfield" => {
             let mut compiled = Vec::new();
             if let Some(fields) = args.as_array() {
