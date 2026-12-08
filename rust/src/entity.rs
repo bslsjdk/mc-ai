@@ -70,13 +70,21 @@ pub struct AttributeState {
 
 impl AttributeState {
     pub fn value(&self) -> f64 {
-        let additive: f64 = self.modifiers.iter()
+        let additive: f64 = self
+            .modifiers
+            .iter()
             .filter(|modifier| modifier.operation == AttributeOperation::AddValue)
-            .map(|modifier| modifier.amount).sum();
-        let multiplied_base: f64 = self.modifiers.iter()
+            .map(|modifier| modifier.amount)
+            .sum();
+        let multiplied_base: f64 = self
+            .modifiers
+            .iter()
             .filter(|modifier| modifier.operation == AttributeOperation::AddMultipliedBase)
-            .map(|modifier| modifier.amount).sum();
-        let multiplied_total = self.modifiers.iter()
+            .map(|modifier| modifier.amount)
+            .sum();
+        let multiplied_total = self
+            .modifiers
+            .iter()
             .filter(|modifier| modifier.operation == AttributeOperation::AddMultipliedTotal)
             .fold(1.0, |scale, modifier| scale * (1.0 + modifier.amount));
         (self.base + additive) * (1.0 + multiplied_base) * multiplied_total
@@ -168,7 +176,8 @@ impl EntityStore {
     }
 
     pub fn spawn(&mut self, spawn: EntitySpawn) -> Option<EntityState> {
-        self.entities.insert(spawn.entity_id, EntityState::from(spawn))
+        self.entities
+            .insert(spawn.entity_id, EntityState::from(spawn))
     }
 
     pub fn get(&self, entity_id: i32) -> Option<&EntityState> {
@@ -206,7 +215,10 @@ impl EntityStore {
         entity_id: i32,
         movement: RelativeEntityMove,
     ) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         let transform = &mut entity.transform;
         transform.position[0] += f64::from(movement.delta_x) * RelativeEntityMove::POSITION_SCALE;
         transform.position[1] += f64::from(movement.delta_y) * RelativeEntityMove::POSITION_SCALE;
@@ -323,7 +335,12 @@ impl EntityStore {
                 return Err(EntityError::PassengerCycle);
             }
         }
-        let previous = self.entities.get(&vehicle_id).expect("checked vehicle").passengers.clone();
+        let previous = self
+            .entities
+            .get(&vehicle_id)
+            .expect("checked vehicle")
+            .passengers
+            .clone();
         for passenger_id in previous {
             if let Some(passenger) = self.entities.get_mut(&passenger_id)
                 && passenger.vehicle == Some(vehicle_id)
@@ -331,15 +348,24 @@ impl EntityStore {
                 passenger.vehicle = None;
             }
         }
-        self.entities.get_mut(&vehicle_id).expect("checked vehicle").passengers = passenger_ids.clone();
+        self.entities
+            .get_mut(&vehicle_id)
+            .expect("checked vehicle")
+            .passengers = passenger_ids.clone();
         for passenger_id in passenger_ids {
-            if let Some(old_vehicle) = self.entities.get(&passenger_id).and_then(|entry| entry.vehicle)
+            if let Some(old_vehicle) = self
+                .entities
+                .get(&passenger_id)
+                .and_then(|entry| entry.vehicle)
                 && old_vehicle != vehicle_id
                 && let Some(old) = self.entities.get_mut(&old_vehicle)
             {
                 old.passengers.retain(|id| *id != passenger_id);
             }
-            self.entities.get_mut(&passenger_id).expect("checked passenger").vehicle = Some(vehicle_id);
+            self.entities
+                .get_mut(&passenger_id)
+                .expect("checked passenger")
+                .vehicle = Some(vehicle_id);
         }
         Ok(())
     }
@@ -383,10 +409,19 @@ mod tests {
     fn relative_move_uses_vanilla_position_and_angle_scales() {
         let mut entities = EntityStore::new();
         entities.spawn(spawn(1, [10.0, 64.0, -5.0]));
-        entities.move_relative(1, RelativeEntityMove {
-            delta_x: 2048, delta_y: -4096, delta_z: 1024,
-            yaw: Some(64), pitch: Some(32), on_ground: true,
-        }).unwrap();
+        entities
+            .move_relative(
+                1,
+                RelativeEntityMove {
+                    delta_x: 2048,
+                    delta_y: -4096,
+                    delta_z: 1024,
+                    yaw: Some(64),
+                    pitch: Some(32),
+                    on_ground: true,
+                },
+            )
+            .unwrap();
         let entity = entities.get(1).unwrap();
         assert_eq!(entity.transform.position, [10.5, 63.0, -4.75]);
         assert_eq!(entity.transform.rotation, [90.0, 45.0]);
@@ -397,7 +432,9 @@ mod tests {
     fn teleport_and_velocity_use_different_vanilla_scales() {
         let mut entities = EntityStore::new();
         entities.spawn(spawn(1, [0.0; 3]));
-        entities.teleport(1, [12.5, 70.0, -3.0], 64, 128, false).unwrap();
+        entities
+            .teleport(1, [12.5, 70.0, -3.0], 64, 128, false)
+            .unwrap();
         entities.set_velocity(1, [8000, -4000, 2000]).unwrap();
         let entity = entities.get(1).unwrap();
         assert_eq!(entity.transform.position, [12.5, 70.0, -3.0]);
@@ -409,22 +446,48 @@ mod tests {
     fn metadata_equipment_attributes_and_effects_are_incremental() {
         let mut entities = EntityStore::new();
         entities.spawn(spawn(1, [0.0; 3]));
-        entities.apply_metadata(1, [(0, json!(true)), (6, json!(20))]).unwrap();
-        entities.set_equipment(1, 0, ItemStack::new(5, 1, 64)).unwrap();
-        entities.apply_attributes(1, [AttributeUpdate {
-            attribute_id: 2,
-            state: AttributeState {
-                base: 10.0,
-                modifiers: vec![
-                    AttributeModifier { id: "flat".into(), amount: 2.0, operation: AttributeOperation::AddValue },
-                    AttributeModifier { id: "scale".into(), amount: 0.5, operation: AttributeOperation::AddMultipliedTotal },
-                ],
-            },
-        }]).unwrap();
-        entities.set_effect(1, EntityEffect {
-            effect_id: 3, amplifier: 1, duration_ticks: 100,
-            ambient: false, show_particles: true, show_icon: true,
-        }).unwrap();
+        entities
+            .apply_metadata(1, [(0, json!(true)), (6, json!(20))])
+            .unwrap();
+        entities
+            .set_equipment(1, 0, ItemStack::new(5, 1, 64))
+            .unwrap();
+        entities
+            .apply_attributes(
+                1,
+                [AttributeUpdate {
+                    attribute_id: 2,
+                    state: AttributeState {
+                        base: 10.0,
+                        modifiers: vec![
+                            AttributeModifier {
+                                id: "flat".into(),
+                                amount: 2.0,
+                                operation: AttributeOperation::AddValue,
+                            },
+                            AttributeModifier {
+                                id: "scale".into(),
+                                amount: 0.5,
+                                operation: AttributeOperation::AddMultipliedTotal,
+                            },
+                        ],
+                    },
+                }],
+            )
+            .unwrap();
+        entities
+            .set_effect(
+                1,
+                EntityEffect {
+                    effect_id: 3,
+                    amplifier: 1,
+                    duration_ticks: 100,
+                    ambient: false,
+                    show_particles: true,
+                    show_icon: true,
+                },
+            )
+            .unwrap();
         let entity = entities.get(1).unwrap();
         assert_eq!(entity.metadata.get(&6), Some(&json!(20)));
         assert_eq!(entity.equipment.get(&0).unwrap().item_id, 5);
