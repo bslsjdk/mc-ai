@@ -6,7 +6,7 @@
 
 use std::io::{Read, Write};
 
-use bytes::{Bytes, BytesMut};
+use bytes::{Buf, Bytes, BytesMut};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 
 use super::{ProtocolError, Reader, Writer};
@@ -99,6 +99,21 @@ impl FrameDecoder {
     /// rejects larger chunks rather than allowing an unbounded temporary
     /// allocation. Incomplete frame bytes remain buffered for the next call.
     pub fn feed(&mut self, input: &[u8]) -> Result<Vec<Bytes>, ProtocolError> {
+        let mut packets = Vec::new();
+        self.feed_into(input, &mut packets)?;
+        Ok(packets)
+    }
+
+    /// Like `feed`, but appends into a caller-owned vector.
+    ///
+    /// A socket task can retain the vector between reads and call `clear()`
+    /// after dispatch, reusing its capacity instead of allocating a new packet
+    /// list on every read.
+    pub fn feed_into(
+        &mut self,
+        input: &[u8],
+        packets: &mut Vec<Bytes>,
+    ) -> Result<usize, ProtocolError> {
         if input.len() > MAX_FEED_CHUNK {
             return Err(ProtocolError::FrameTooLarge {
                 actual: input.len(),
@@ -117,7 +132,7 @@ impl FrameDecoder {
         }
         self.buffer.extend_from_slice(input);
 
-        let mut packets = Vec::new();
+        let initial_count = packets.len();
         loop {
             let Some((frame_len, prefix_len)) = peek_varint(&self.buffer)? else {
                 break;
@@ -145,7 +160,7 @@ impl FrameDecoder {
             let payload = self.unwrap_frame(framed_body)?;
             packets.push(payload);
         }
-        Ok(packets)
+        Ok(packets.len() - initial_count)
     }
 
     fn unwrap_frame(&self, framed_body: Bytes) -> Result<Bytes, ProtocolError> {
