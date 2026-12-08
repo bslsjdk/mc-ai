@@ -2,45 +2,49 @@
 
 > **恢复/开发检查点：2026-12-08**
 > **Rust 主线：`rust/core-bootstrap`**
-> **Rust HEAD：`068d7461eadb1b91a306fa98ce67d2c89488979a`**
+> **Rust HEAD：`0691b1905fc4c0bfdbad9e2c783091060527a397`**
 > **记录分支：`qoder/records`**
 > **Python Oracle：`qoder/general-session-oqp6b7`**
 
 ## 0. 最新检查点（2026-12-08）
 
-本节优先于历史记录。下次恢复先核对 Rust HEAD、Actions 和本文件，不要照抄旧 run 状态。
+本节优先于历史记录。下次恢复必须重新核对 Rust HEAD、Actions 和本文件；不要照抄旧 workflow 状态。
 
 ### 当前目标与接口设计
 
-- Agent 使用语义级意图，不要求模型拼接低层 slot/button/mode，也不模拟鼠标拖动。
-- 底层继续执行 vanilla 1.21.1 原版动作；服务器权威状态是最终结果。
-- 区分本地预测/写出成功与服务端确认。多步操作必须等待权威 slot、cursor 和 revision 更新后再执行下一步。
+- Agent 发出语义级意图，不要求模型拼接低层 slot/button/mode，也不模拟鼠标拖动。
+- 底层仍执行 vanilla 1.21.1 原生动作；服务端权威状态才是最终结果。
+- 必须区分本地预测/Socket 写出成功与服务端确认。
 - 只实现普通玩家可用的原版能力并遵守服务器规则；不做真人伪装、自动化隐匿或反作弊/服务器策略规避。
 
-### 本轮 Rust 主线提交
+### 当前 Rust 主线已完成的库存意图
 
-- `678baa4`：新增 `ClientRuntime::drop_one_inventory_item(source_slot)` 和 `drop_inventory_stack(source_slot)`。分别映射 vanilla Throw button 0（丢一件）与 button 1（丢整组），让破坏性范围显式化。
-- `4117a63`：真实服务器集成测试改为调用 `swap_inventory_with_hotbar`、`drop_one_inventory_item`、`drop_inventory_stack`，不再直接拼这些动作的低层点击参数。
-- `068d746`：修复迟到/重复 `close_window` 的 cursor 清理竞态；只有关闭当前活动窗口才清空全局 cursor。对已被替换且不存在的旧窗口关闭包返回 `Ignored`，新增 `stale_close_for_replaced_window_preserves_active_cursor` 回归测试。
-- 前一基线 `d4bb1a4`：修正真实服 Throw 测试尾部重复闭合；该 HEAD 的 Core 和 Live 两条 workflow 均通过。
+- `8bb4309`：`swap_inventory_with_hotbar(source_slot, hotbar_slot)`，以一次 vanilla number-key Swap 执行明确的交换。
+- `678baa4`：`drop_one_inventory_item(source_slot)` 与 `drop_inventory_stack(source_slot)`，分别将 Throw button 0/1 暴露为不同语义，避免“丢一件/丢整组”含混。
+- `4117a63`：真实服测试改用语义 API 调用交换和丢弃行为。
+- `068d746`：修复迟到/重复 `close_window` 清空新活动窗口 cursor 的竞态；只有关闭当前活动窗口才清空全局 cursor。新增 `stale_close_for_replaced_window_preserves_active_cursor`。
+- `155093f` + `dc65de6`：实现 `collect_matching_items(empty_anchor_slot)` 语义 API；cursor 必须非空、anchor 必须属于当前 ScreenHandler 且为空。底层是 vanilla PICKUP_ALL 左键扫描。库存模型先扫描 partial stacks，再扫描 full stacks，保持 O(n) 时间、O(1) 辅助空间，移除原先临时 `Vec<usize>` 分配；新增遍历顺序/游标容量单测，并增加真实服 RCON 验证。
+- `1106eee`：新增 `move_inventory_to_hotbar(source_slot, hotbar_slot)`。这是与 Swap 不同的非破坏性语义：来源必须非空且可取出，目标快捷栏必须为空，来源不能就是目标格；只在本地前置条件成立时才发送一次 vanilla number-key Swap。
+- `873382d`：增加 move-to-hotbar 前置条件单测，覆盖合法移动、目标已占用、来源无效/为空、来源就是目标格、活动容器最后九格映射、快捷栏索引越界。
+- `33721df`：真实 1.21.1 集成用例，检查 inventory.23 -> hotbar.2 的预测变化和 RCON 权威状态。
+- `b61951c`、`166943d`、`fb7874b`、`0691b19`：格式与接口错误修正；当前主线已包含这些修复。不要以此前中间失败提交作为最终代码状态。
 
 ### 验证状态
 
-- 基线 `d4bb1a4` Core run [48124029926](https://github.com/bslsjdk/mc-ai/actions/runs/48124029926)：**success**。
-- 基线 `d4bb1a4` Live run [48124029553](https://github.com/bslsjdk/mc-ai/actions/runs/48124029553)：**success**；Rust live integration 与 Python reference-client probes 均完成。该版本的真实服测试已验证 number-key Swap、丢一件和丢整组的服务端库存与 item entity 结果。
-- 当前 HEAD `068d746` Core run [48124881832](https://github.com/bslsjdk/mc-ai/actions/runs/48124881832)：**success**；Format、Test、Clippy 全部通过。单元测试 **115 passed, 0 failed**，其中包含 `stale_close_for_replaced_window_preserves_active_cursor`；集成测试二进制报告 3 passed。
-- 当前 HEAD `068d746` Live run [48124881498](https://github.com/bslsjdk/mc-ai/actions/runs/48124881498)：整体仍为 **in_progress**；临时 1.21.1 服务容器和端口/RCON 检查均成功，`Run Rust live protocol integration` 已 **success**，当前 `Run live reference-client probes` 正在运行。
-- 语义包装 API 已通过 Rust live integration，stale-close 修复已通过 Core CI；但**整条 Live workflow 尚未结束**，Python reference probes 仍不能标记完成。
-- 本轮只更新 Rust 主线和记录分支，未改动 Python Oracle / 默认分支。
+- Pickup All 基线 HEAD `dc65de6`：Core run [48125751724](https://github.com/bslsjdk/mc-ai/actions/runs/48125751724) **success**；Live run [48125751486](https://github.com/bslsjdk/mc-ai/actions/runs/48125751486) **success**，包含 Rust live protocol integration 与 Python reference-client probes。
+- 当前 HEAD `0691b19` Core run [48128845775](https://github.com/bslsjdk/mc-ai/actions/runs/48128845775)：**success**；Format、Test、Clippy 全部通过，单元测试 **123 passed, 0 failed**，其中 move-to-hotbar 的 6 项前置条件测试全部通过；集成测试二进制报告 3 passed。
+- 当前 HEAD `0691b19` Live run [48128845762](https://github.com/bslsjdk/mc-ai/actions/runs/48128845762)：当前查询时仍为 **in_progress**；容器初始化完成，Checkout 正在运行。当前 HEAD 的 Rust live integration 和 Python reference probes 尚未运行，不得提前标记 move-to-hotbar 真实服通过。
+- 前一已通过 HEAD `068d746` 的 Core run [48124881832](https://github.com/bslsjdk/mc-ai/actions/runs/48124881832) 与 Live run [48124881498](https://github.com/bslsjdk/mc-ai/actions/runs/48124881498) 均 success；Live 包含交换、丢一件、丢整组的真实服检查和 Python probes。
+- 不把中间提交的 Format/Test 失败算作最新 HEAD 失败；它们已经在后续提交修复。验证以当前 `0691b19` 两条 workflow 为准。
+- 未修改 Python Oracle 或默认分支。
 
 ### 下一步可执行任务
 
-1. 首先检查当前 HEAD 的 Core run `48124881832` 和 Live run `48124881498`。分别确认 Format/Test/Clippy、Rust live integration、Python reference probes 的最终状态；若失败，按失败步骤定位，不要把环境取消误判成代码失败。
-2. 若通过，下一批继续提升一个真实单步原版能力为语义 API（优先考虑 pickup-all），并用单测与 1.21.1 真实服务器验证它对 cursor、源槽及组件/堆叠上限的影响。
-3. 开始设计任意槽位 `move_to_slot` 状态机：明确目标状态、前置条件、每一步 vanilla 操作、权威确认条件、拒绝/超时/窗口关闭失败分支；严禁多个操作共用过期 revision。
-4. Quick Move 必须按具体 vanilla ScreenHandler 的源码路由和真实服结果定义目标槽顺序；未验证的容器类型不得启用猜测路由。
-5. 后续审计 revision 更新、迟到 Set Slot/Window Items、窗口替换/关闭竞态和游标镜像一致性；对 revision 回绕使用有证据的协议语义，不能简单用普通整数比较代替。
-6. 每个独立功能先提交 Rust 主线，再同步本文件。测试证据分别标记为单测、Core CI、Rust live integration、Python reference probes。
+1. 首先检查当前 HEAD 的 Live run `48128845762`；确认临时 1.21.1 server、Rust live protocol integration 和 Python reference probes 最终全部 success。若失败，按具体步骤/日志定位。
+2. Live 通过后，研究并设计 server-confirmed multi-step transfer state machine：逐动作发送、等待 slot/cursor/revision 的权威变化、区分确认/拒绝/修正/超时/窗口替换；不可连续使用过期 revision。
+3. 确定协议 767 的状态 ID 更新边界、包顺序与窗口级 revision 语义，特别是 window 0 与活动容器窗口的独立 revision；不能用未验证的普通整数比较推断新旧。
+4. 按具体 vanilla ScreenHandler 源码建立 Quick Move 路由与 slot rules；不可猜测容器槽位顺序或对输出/燃料/装备槽套用通用规则。
+5. 每个新功能先提交 Rust 主线，再同步本文件；测试证据分别记录单测、Core CI、Rust live integration、Python reference probes。
 
 
 ---
