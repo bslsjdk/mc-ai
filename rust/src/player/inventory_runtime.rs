@@ -631,21 +631,23 @@ impl InventoryRuntime {
             .windows
             .get(&window_id)
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
-        let inventory_type = window.inventory_type;
+        let Some(inventory_type) = window.inventory_type else {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(None));
+        };
         let own_slots = match inventory_type {
-            Some(0..=5) => (inventory_type.unwrap() as usize + 1) * 9,
-            Some(6) => 9,
+            0..=5 => (inventory_type as usize + 1) * 9,
+            6 => 9,
             _ => {
-                return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(Some(
                     inventory_type,
-                ));
+                )));
             }
         };
         let expected_slots = own_slots + PLAYER_TAIL_SLOTS;
         let actual_slots = window.container.slots.len();
         if actual_slots != expected_slots {
             return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
-                inventory_type: inventory_type.expect("supported type was matched"),
+                inventory_type,
                 expected_slots,
                 actual_slots,
             });
