@@ -723,7 +723,10 @@ fn encode_type(
                     .and_then(|raw| u8::try_from(raw).ok())
                     .ok_or_else(|| invalid("entity metadata key", entry))?;
                 if key == *end_value {
-                    return Err(invalid("entity metadata key conflicts with terminator", entry));
+                    return Err(invalid(
+                        "entity metadata key conflicts with terminator",
+                        entry,
+                    ));
                 }
                 writer.u8(key);
                 encode_seeded_container(element, entry, writer, scope, state, depth + 1, "key")?;
