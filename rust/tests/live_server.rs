@@ -92,6 +92,56 @@ async fn rcon_item_slot_matches(
     output.contains(" has 1 ")
 }
 
+fn parse_rcon_vec3(output: &str) -> [f64; 3] {
+    let start = output.find('[').expect("RCON position contains an opening bracket");
+    let end = output[start..]
+        .find(']')
+        .map(|offset| start + offset)
+        .expect("RCON position contains a closing bracket");
+    let values = output[start + 1..end]
+        .split(',')
+        .map(|component| {
+            component
+                .trim()
+                .trim_end_matches('d')
+                .parse::<f64>()
+                .expect("RCON position component is a number")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(values.len(), 3, "RCON position contains three coordinates: {output}");
+    [values[0], values[1], values[2]]
+}
+
+async fn rcon_block_item_slot_matches(
+    host: &str,
+    port: u16,
+    password: &str,
+    holder: &str,
+    position: [i32; 3],
+    slot: &str,
+    item_predicate: &str,
+) -> bool {
+    let store = format!(
+        "execute store success score {holder} mcai_probe if items block {} {} {} {slot} {item_predicate}",
+        position[0], position[1], position[2]
+    );
+    rcon_command(host, port, password, &store).await;
+
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard players get {holder} mcai_probe"),
+    )
+    .await;
+    assert!(
+        output.contains(" has 0 ") || output.contains(" has 1 "),
+        "RCON block-slot probe returned an unexpected value at {:?} {slot} {item_predicate}: {output:?}",
+        position
+    );
+    output.contains(" has 1 ")
+}
+
 async fn rcon_item_slot_contains(
     host: &str,
     port: u16,
@@ -1551,6 +1601,298 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+
+        // Exercise the type-aware generic-container adapter against an
+        // actual vanilla chest. The server decides the layout; open_window
+        // must report generic_9x3 (registry ID 2) and window_items must contain
+        // 27 chest slots followed by the 36 player slots.
+        let clear_inventory = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_inventory.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear the player inventory before chest quick-move: {clear_inventory}"
+        );
+
+        let empty_inventory_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .hotbar_slot(0)
+            .is_some_and(|stack| stack.is_empty())
+            || !client
+                .state()
+                .inventory()
+                .hotbar_slot(8)
+                .is_some_and(|stack| stack.is_empty())
+        {
+            assert!(
+                tokio::time::Instant::now() < empty_inventory_deadline,
+                "timed out waiting for cleared hotbar slots"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode cleared-inventory update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while clearing inventory: {data}");
+            }
+        }
+
+        let position_output = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "data get entity mcai_click Pos",
+        )
+        .await;
+        let player_position = parse_rcon_vec3(&position_output);
+        let chest_position = [
+            player_position[0].floor() as i32 + 1,
+            player_position[1].floor() as i32,
+            player_position[2].floor() as i32,
+        ];
+        let set_chest = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:chest[facing=north]",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_chest.to_ascii_lowercase().contains("error"),
+            "RCON failed to place quick-move chest: {set_chest}"
+        );
+        let seed_chest = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "item replace block {} {} {} container.0 with minecraft:stone 5",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !seed_chest.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed chest quick-move slot: {seed_chest}"
+        );
+
+        // The player stands west of the chest. Face ID 4 is West, with the
+        // hit point placed on the center of that face.
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 1
+                }),
+            )
+            .await
+            .expect("interact with the live chest block");
+
+        let mut chest_window_id = None;
+        let mut chest_content_synced = false;
+        let chest_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while chest_window_id.is_none() || !chest_content_synced {
+            assert!(
+                tokio::time::Instant::now() < chest_open_deadline,
+                "timed out waiting for server-opened chest: window={chest_window_id:?}, synced={chest_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode chest-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening chest: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(2),
+                        "vanilla chest must use generic_9x3 registry type ID 2"
+                    );
+                    chest_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && chest_window_id
+                        == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    chest_content_synced = true;
+                }
+            }
+        }
+
+        let chest_window_id = chest_window_id.expect("open_window supplied a sync ID");
+        let chest_window = client
+            .state()
+            .inventory()
+            .window(chest_window_id)
+            .expect("opened chest is present in InventoryRuntime");
+        assert_eq!(chest_window.inventory_type, Some(2));
+        assert_eq!(chest_window.container.slots.len(), 63);
+        assert_eq!(chest_window.container.slots[0].item_id, 1);
+        assert_eq!(chest_window.container.slots[0].count, 5);
+
+        let chest_to_player = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move Stone from chest to player inventory");
+        assert_eq!(chest_to_player.sync_id, chest_window_id);
+        assert!(chest_to_player
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 0 && entry.stack.is_empty()));
+        assert!(chest_to_player
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 62 && entry.stack.item_id == 1 && entry.stack.count == 5));
+
+        let chest_to_player_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let chest_source_empty = !rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_chest_stone_source",
+                chest_position,
+                "container.0",
+                "minecraft:stone",
+            )
+            .await;
+            let hotbar_eight_has_stone = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_chest_stone_destination",
+                "hotbar.8",
+                "minecraft:stone[count=5]",
+            )
+            .await;
+            if chest_source_empty && hotbar_eight_has_stone {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < chest_to_player_deadline,
+                "server chest-to-player quick-move mismatch: source_empty={chest_source_empty}, hotbar8_has_stone={hotbar_eight_has_stone}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let seed_player_hotbar = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:dirt 3",
+        )
+        .await;
+        assert!(
+            !seed_player_hotbar.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed player-to-chest quick-move: {seed_player_hotbar}"
+        );
+        let hotbar_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .hotbar_slot(0)
+            .is_some_and(|stack| stack.item_id == 28 && stack.count == 3)
+        {
+            assert!(
+                tokio::time::Instant::now() < hotbar_seed_deadline,
+                "timed out waiting for server-seeded Dirt in hotbar slot 0"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode player-to-chest seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during hotbar seed: {data}");
+            }
+        }
+        assert_eq!(
+            client
+                .state()
+                .inventory()
+                .window(chest_window_id)
+                .unwrap()
+                .container
+                .slots[54]
+                .item_id,
+            28,
+            "window tail must mirror the authoritative hotbar.0 update"
+        );
+
+        let player_to_chest = client
+            .quick_move_inventory_slot(54)
+            .await
+            .expect("quick-move Dirt from player hotbar into chest");
+        assert_eq!(player_to_chest.sync_id, chest_window_id);
+        assert!(player_to_chest
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 54 && entry.stack.is_empty()));
+        assert!(player_to_chest
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 0 && entry.stack.item_id == 28 && entry.stack.count == 3));
+
+        let player_to_chest_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let chest_has_dirt = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_chest_dirt_destination",
+                chest_position,
+                "container.0",
+                "minecraft:dirt[count=3]",
+            )
+            .await;
+            let player_hotbar_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_chest_dirt_source",
+                "hotbar.0",
+                "minecraft:dirt",
+            )
+            .await;
+            if chest_has_dirt && player_hotbar_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < player_to_chest_deadline,
+                "server player-to-chest quick-move mismatch: chest_has_dirt={chest_has_dirt}, hotbar0_empty={player_hotbar_empty}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
 
     })
     .await
