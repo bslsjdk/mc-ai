@@ -2,12 +2,13 @@ import os, sys
 
 # dev/probes/<this file> -> the repository root
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from server_config import HOST, GAME_PORT, RCON_PORT, RCON_PASSWORD
 import asyncio, sys, time, json
 from mcagent.protocol.schema import load_schema
 from mcagent.net.connection import Connection
 from mcagent.net import login
 async def join(i):
-    sc=load_schema('1.21.1'); c=Connection(sc,'127.0.0.1',25570)
+    sc=load_schema('1.21.1'); c=Connection(sc,HOST,GAME_PORT)
     try:
         await c.connect()
         await login.authenticate(c,f'Race{i%5}')
