@@ -405,9 +405,39 @@ mod tests {
             encode_frame,
             schema::{Direction, ProtocolSchema, ProtocolState},
         },
-        runtime::ClientRuntime,
+        player::inventory_runtime::InventoryRuntime,
+        runtime::{ClientRuntime, ClientRuntimeError, validate_move_inventory_to_hotbar},
         session::SessionAction,
     };
+
+    fn inventory_for_move(
+        source_slot: usize,
+        source_count: i32,
+        hotbar_slot: usize,
+        hotbar_count: i32,
+    ) -> InventoryRuntime {
+        let mut inventory = InventoryRuntime::default();
+        let mut items = vec![json!({ "itemCount": 0 }); 46];
+        if source_count > 0 {
+            items[source_slot] = json!({ "itemCount": source_count, "itemId": 1 });
+        }
+        if hotbar_count > 0 {
+            items[36 + hotbar_slot] =
+                json!({ "itemCount": hotbar_count, "itemId": 2 });
+        }
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 1,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        inventory
+    }
 
     fn server_frame(
         schema: &ProtocolSchema,
@@ -437,6 +467,86 @@ mod tests {
             assert_ne!(count, 0, "client closed before expected packet");
             decoder.push(&buffer[..count]).unwrap();
         }
+    }
+
+    #[test]
+    fn move_to_hotbar_accepts_non_empty_source_and_empty_destination() {
+        let inventory = inventory_for_move(9, 3, 2, 0);
+        assert!(validate_move_inventory_to_hotbar(&inventory, 9, 2).is_ok());
+    }
+
+    #[test]
+    fn move_to_hotbar_refuses_to_overwrite_occupied_destination() {
+        let inventory = inventory_for_move(9, 3, 2, 1);
+        assert!(matches!(
+            validate_move_inventory_to_hotbar(&inventory, 9, 2),
+            Err(ClientRuntimeError::HotbarSlotOccupied(2))
+        ));
+    }
+
+    #[test]
+    fn move_to_hotbar_rejects_missing_or_empty_sources() {
+        let inventory = inventory_for_move(9, 0, 2, 0);
+        assert!(matches!(
+            validate_move_inventory_to_hotbar(&inventory, 9, 2),
+            Err(ClientRuntimeError::EmptyMoveSourceSlot(9))
+        ));
+        assert!(matches!(
+            validate_move_inventory_to_hotbar(&inventory, -1, 2),
+            Err(ClientRuntimeError::InvalidMoveSourceSlot(-1))
+        ));
+        assert!(matches!(
+            validate_move_inventory_to_hotbar(&inventory, 46, 2),
+            Err(ClientRuntimeError::InvalidMoveSourceSlot(46))
+        ));
+    }
+
+    #[test]
+    fn move_to_hotbar_rejects_targeting_the_same_hotbar_slot() {
+        let inventory = inventory_for_move(38, 1, 2, 0);
+        assert!(matches!(
+            validate_move_inventory_to_hotbar(&inventory, 38, 2),
+            Err(ClientRuntimeError::SourceAlreadyInHotbar(2))
+        ));
+    }
+
+    #[test]
+    fn move_to_hotbar_uses_the_final_nine_slots_of_open_screen_handler() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Container" }
+                }),
+            )
+            .unwrap();
+        let mut items = vec![json!({ "itemCount": 0 }); 63];
+        items[0] = json!({ "itemCount": 4, "itemId": 1 });
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 3,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        assert!(validate_move_inventory_to_hotbar(&inventory, 0, 0).is_ok());
+    }
+
+    #[test]
+    fn move_to_hotbar_rejects_hotbar_indices_outside_vanilla_range() {
+        let inventory = inventory_for_move(9, 1, 2, 0);
+        assert!(matches!(
+            validate_move_inventory_to_hotbar(&inventory, 9, 9),
+            Err(ClientRuntimeError::InvalidHotbarSlot(9))
+        ));
     }
 
     #[tokio::test]
