@@ -1,0 +1,326 @@
+//! High-level vanilla client facade joining protocol, world and entity state.
+//!
+//! A single mutable owner drives inbound reads so packet order, decoded state
+//! application and protocol-transition acknowledgements cannot race each other.
+//! Agent/action tasks may call the bounded outbound sender through `send_packet`.
+
+use serde_json::Value;
+use thiserror::Error;
+
+use crate::{
+    client::{ClientState, ClientStateError, ClientUpdate},
+    net::{ConnectionError, InboundPacket, MinecraftConnection},
+    protocol::schema::ProtocolState,
+    session::SessionAction,
+};
+
+/// Result of receiving one packet and applying it to the unified client state.
+#[derive(Debug)]
+pub struct ClientPacketUpdate {
+    /// Original decoded packet (or raw packet when its ID is unknown).
+    pub packet: InboundPacket,
+    /// State change produced by the world/entity dispatcher.
+    pub update: ClientUpdate,
+    /// Protocol transition automatically acknowledged after state application.
+    pub acknowledged_transition: Option<SessionAction>,
+}
+
+#[derive(Debug, Error)]
+pub enum ClientRuntimeError {
+    #[error(transparent)]
+    Connection(#[from] ConnectionError),
+    #[error(transparent)]
+    State(#[from] ClientStateError),
+}
+
+/// A usable client-side runtime for the pinned vanilla 1.21.1 protocol.
+///
+/// This is deliberately a single-reader facade: `next_update` requires
+/// exclusive access, reads one packet, applies it to `ClientState`, and
+/// acknowledges any Login/Configuration/Play phase transition before another
+/// packet can be read. Outbound sends use the connection's bounded writer queue.
+pub struct ClientRuntime {
+    connection: MinecraftConnection,
+    state: ClientState,
+}
+
+impl ClientRuntime {
+    /// Open a TCP connection and compile the built-in 1.21.1 protocol schema.
+    pub async fn connect(host: &str, port: u16) -> Result<Self, ClientRuntimeError> {
+        Ok(Self {
+            connection: MinecraftConnection::connect(host, port).await?,
+            state: ClientState::new(),
+        })
+    }
+
+    /// Begin the vanilla handshake and Login Start exchange.
+    ///
+    /// The caller supplies the UUID; authentication and UUID acquisition are
+    /// intentionally outside this transport/runtime layer.
+    pub async fn begin_login(
+        &mut self,
+        server_host: &str,
+        server_port: u16,
+        username: &str,
+        player_uuid: &str,
+    ) -> Result<(), ClientRuntimeError> {
+        self.connection
+            .begin_login(server_host, server_port, username, player_uuid)
+            .await?;
+        Ok(())
+    }
+
+    /// Receive and apply exactly one packet.
+    ///
+    /// The returned packet remains available to the caller for application
+    /// policy (cookies, keep-alives, resource packs, extension payloads, etc.).
+    /// Protocol phase transitions are acknowledged automatically and in order.
+    pub async fn next_update(
+        &mut self,
+    ) -> Result<Option<ClientPacketUpdate>, ClientRuntimeError> {
+        let Some(packet) = self.connection.recv_packet().await? else {
+            return Ok(None);
+        };
+
+        let update = self.state.apply_inbound(&packet)?;
+        let acknowledged_transition = if self.connection.pending_transition().is_some() {
+            Some(self.connection.acknowledge_transition().await?)
+        } else {
+            None
+        };
+
+        Ok(Some(ClientPacketUpdate {
+            packet,
+            update,
+            acknowledged_transition,
+        }))
+    }
+
+    /// Send a named packet in the current outbound protocol phase.
+    pub async fn send_packet(
+        &self,
+        name: &str,
+        data: &Value,
+    ) -> Result<(), ClientRuntimeError> {
+        self.connection.send_packet(name, data).await?;
+        Ok(())
+    }
+
+    /// Send an unknown or modded packet body in the current outbound phase.
+    pub async fn send_raw_packet(
+        &self,
+        packet_id: i32,
+        body: &[u8],
+    ) -> Result<(), ClientRuntimeError> {
+        self.connection.send_raw_packet(packet_id, body).await?;
+        Ok(())
+    }
+
+    #[inline]
+    pub fn state(&self) -> &ClientState {
+        &self.state
+    }
+
+    #[inline]
+    pub fn state_mut(&mut self) -> &mut ClientState {
+        &mut self.state
+    }
+
+    #[inline]
+    pub fn inbound_state(&self) -> ProtocolState {
+        self.connection.inbound_state()
+    }
+
+    #[inline]
+    pub fn outbound_state(&self) -> ProtocolState {
+        self.connection.outbound_state()
+    }
+
+    #[inline]
+    pub fn protocol_version(&self) -> i32 {
+        self.connection.protocol_version()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use serde_json::{Value, json};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+    };
+
+    use crate::{
+        protocol::{
+            FrameDecoder, Reader, Writer, encode_frame,
+            codec::encode_packet,
+            schema::{Direction, ProtocolSchema, ProtocolState},
+        },
+        runtime::ClientRuntime,
+        session::SessionAction,
+    };
+
+    fn server_frame(
+        schema: &ProtocolSchema,
+        state: ProtocolState,
+        name: &str,
+        data: &Value,
+        compression: Option<usize>,
+    ) -> Vec<u8> {
+        let state_schema = schema.state(state, Direction::Clientbound).unwrap();
+        let packet = state_schema.packet_by_name(name).unwrap();
+        let body = encode_packet(state_schema, packet, data).unwrap();
+        let mut writer = Writer::with_capacity(body.len() + 5);
+        writer.varint(packet.id);
+        writer.write(&body);
+        encode_frame(&writer.into_inner(), compression)
+            .unwrap()
+            .to_vec()
+    }
+
+    async fn read_packet(stream: &mut TcpStream, decoder: &mut FrameDecoder) -> Bytes {
+        let mut buffer = [0_u8; 4096];
+        loop {
+            if let Some(packet) = decoder.next_packet().unwrap() {
+                return packet;
+            }
+            let count = stream.read(&mut buffer).await.unwrap();
+            assert_ne!(count, 0, "client closed before expected packet");
+            decoder.push(&buffer[..count]).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn runtime_applies_and_acknowledges_all_protocol_phase_transitions() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut decoder = FrameDecoder::default();
+
+            let handshake = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&handshake);
+            assert_eq!(reader.varint().unwrap(), 0);
+
+            let login_start = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&login_start);
+            assert_eq!(reader.varint().unwrap(), 0);
+
+            // Compression and Login Success share one TCP write. The runtime
+            // must switch framing on decode and acknowledge before reading on.
+            let mut burst = server_frame(
+                &schema,
+                ProtocolState::Login,
+                "compress",
+                &json!({ "threshold": 0 }),
+                None,
+            );
+            burst.extend(server_frame(
+                &schema,
+                ProtocolState::Login,
+                "success",
+                &json!({
+                    "uuid": "00000000-0000-0000-0000-000000000001",
+                    "username": "runtime_test",
+                    "properties": [],
+                    "strictErrorHandling": false
+                }),
+                Some(0),
+            ));
+            stream.write_all(&burst).await.unwrap();
+
+            decoder.set_compression(Some(0));
+            let login_ack = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&login_ack);
+            assert_eq!(reader.varint().unwrap(), 3, "Login Acknowledged");
+
+            stream
+                .write_all(
+                    &server_frame(
+                        &schema,
+                        ProtocolState::Configuration,
+                        "finish_configuration",
+                        &json!({}),
+                        Some(0),
+                    ),
+                )
+                .await
+                .unwrap();
+            let configuration_ack = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&configuration_ack);
+            assert_eq!(reader.varint().unwrap(), 3, "Finish Configuration");
+
+            stream
+                .write_all(
+                    &server_frame(
+                        &schema,
+                        ProtocolState::Play,
+                        "start_configuration",
+                        &json!({}),
+                        Some(0),
+                    ),
+                )
+                .await
+                .unwrap();
+            let reconfiguration_ack = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&reconfiguration_ack);
+            assert_eq!(reader.varint().unwrap(), 12, "Configuration Acknowledged");
+        });
+
+        let mut runtime = ClientRuntime::connect("127.0.0.1", address.port())
+            .await
+            .unwrap();
+        assert_eq!(runtime.protocol_version(), 767);
+        runtime
+            .begin_login(
+                "127.0.0.1",
+                address.port(),
+                "runtime_test",
+                "00000000-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap();
+
+        let compression = runtime.next_update().await.unwrap().unwrap();
+        assert_eq!(compression.packet.name.as_deref(), Some("compress"));
+        assert_eq!(compression.acknowledged_transition, None);
+
+        let login = runtime.next_update().await.unwrap().unwrap();
+        assert_eq!(login.packet.name.as_deref(), Some("success"));
+        assert_eq!(
+            login.acknowledged_transition,
+            Some(SessionAction::EnterConfiguration)
+        );
+        assert_eq!(runtime.inbound_state(), ProtocolState::Configuration);
+        assert_eq!(runtime.outbound_state(), ProtocolState::Configuration);
+
+        let ready = runtime.next_update().await.unwrap().unwrap();
+        assert_eq!(
+            ready.packet.name.as_deref(),
+            Some("finish_configuration")
+        );
+        assert_eq!(
+            ready.acknowledged_transition,
+            Some(SessionAction::AcknowledgeConfigurationReady)
+        );
+        assert_eq!(runtime.inbound_state(), ProtocolState::Play);
+        assert_eq!(runtime.outbound_state(), ProtocolState::Play);
+
+        let reconfigure = runtime.next_update().await.unwrap().unwrap();
+        assert_eq!(
+            reconfigure.packet.name.as_deref(),
+            Some("start_configuration")
+        );
+        assert_eq!(
+            reconfigure.acknowledged_transition,
+            Some(SessionAction::AcknowledgeReconfiguration)
+        );
+        assert_eq!(runtime.inbound_state(), ProtocolState::Configuration);
+        assert_eq!(runtime.outbound_state(), ProtocolState::Configuration);
+
+        server.await.unwrap();
+    }
+}
