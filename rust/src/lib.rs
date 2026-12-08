@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod entity;
 pub mod net;
 pub mod player;
 pub mod protocol;
