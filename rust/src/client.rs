@@ -6,7 +6,10 @@ use thiserror::Error;
 use crate::{
     entity_runtime::{EntityRuntime, EntityRuntimeError, EntityUpdate},
     net::InboundPacket,
-    player::state::{PlayerState, PlayerStateError, PlayerUpdate},
+    player::{
+        inventory_runtime::{InventoryRuntime, InventoryRuntimeError, InventoryUpdate},
+        state::{PlayerState, PlayerStateError, PlayerUpdate},
+    },
     protocol::schema::ProtocolState,
     world::runtime::{ClientWorld, ClientWorldError, WorldUpdate},
 };
@@ -21,6 +24,7 @@ pub enum ClientUpdate {
     World(WorldUpdate),
     Entity(EntityUpdate),
     Player(PlayerUpdate),
+    Inventory(InventoryUpdate),
 }
 
 #[derive(Debug, Error)]
@@ -33,6 +37,8 @@ pub enum ClientStateError {
     Entity(#[from] EntityRuntimeError),
     #[error(transparent)]
     Player(#[from] PlayerStateError),
+    #[error(transparent)]
+    Inventory(#[from] InventoryRuntimeError),
 }
 
 /// Long-lived state snapshot for one connected Minecraft client.
@@ -44,6 +50,7 @@ pub struct ClientState {
     world: ClientWorld,
     entities: EntityRuntime,
     player: PlayerState,
+    inventory: InventoryRuntime,
 }
 
 impl ClientState {
@@ -109,6 +116,7 @@ impl ClientState {
                         self.entities = EntityRuntime::default();
                         self.player
                             .apply_respawn(data.get("worldState").unwrap_or(&Value::Null));
+                        self.inventory = InventoryRuntime::default();
                     }
                     return Ok(ClientUpdate::World(world_update));
                 }
@@ -121,6 +129,11 @@ impl ClientState {
                 let player_update = self.player.apply_packet(name, data)?;
                 if player_update != PlayerUpdate::Ignored {
                     return Ok(ClientUpdate::Player(player_update));
+                }
+
+                let inventory_update = self.inventory.apply_packet(name, data)?;
+                if inventory_update != InventoryUpdate::Ignored {
+                    return Ok(ClientUpdate::Inventory(inventory_update));
                 }
             }
             _ => {}
@@ -153,6 +166,14 @@ impl ClientState {
         &mut self.player
     }
 
+    pub fn inventory(&self) -> &InventoryRuntime {
+        &self.inventory
+    }
+
+    pub fn inventory_mut(&mut self) -> &mut InventoryRuntime {
+        &mut self.inventory
+    }
+
     pub fn player_entity_id(&self) -> Option<i32> {
         self.player.entity_id()
     }
@@ -167,7 +188,10 @@ mod tests {
     use crate::{
         entity_runtime::EntityUpdate,
         net::InboundPacket,
-        player::state::{GameMode, PlayerUpdate},
+        player::{
+            inventory_runtime::InventoryUpdate,
+            state::{GameMode, PlayerUpdate},
+        },
         protocol::schema::ProtocolState,
     };
 
@@ -244,6 +268,30 @@ mod tests {
             ClientUpdate::Player(PlayerUpdate::GameModeChanged(GameMode::Adventure))
         );
         assert_eq!(state.player().game_mode(), Some(GameMode::Adventure));
+    }
+
+    #[test]
+    fn inventory_packets_update_the_unified_client_state() {
+        let mut state = ClientState::new();
+        let mut items = vec![json!({ "itemCount": 0 }); 46];
+        items[36] = json!({ "itemCount": 3, "itemId": 5 });
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "window_items",
+                    json!({
+                        "windowId": 0,
+                        "stateId": 7,
+                        "items": items,
+                        "carriedItem": { "itemCount": 0 }
+                    }),
+                ))
+                .unwrap(),
+            ClientUpdate::Inventory(InventoryUpdate::PlayerInventorySynced { slots: 46 })
+        );
+        assert_eq!(state.inventory().hotbar_slot(0).unwrap().item_id, 5);
     }
 
     #[test]

@@ -1,0 +1,489 @@
+//! Server-authoritative inventory and open-window synchronization.
+//!
+//! Window 0 is the player's 46-slot inventory screen. Other windows include the
+//! final 36 player slots (27 main-inventory slots, then 9 hotbar slots); updates
+//! in that tail are mirrored into window 0 so observations stay consistent.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use thiserror::Error;
+
+use super::inventory::{ContainerState, InventoryError, ItemStack};
+
+const PLAYER_INVENTORY_SLOTS: usize = 46;
+const PLAYER_TAIL_SLOTS: usize = 36;
+const PLAYER_MAIN_SLOTS: usize = 27;
+const PLAYER_MAIN_BASE: usize = 9;
+const PLAYER_HOTBAR_BASE: usize = 36;
+
+/// One open server-side container view.
+#[derive(Debug, Clone)]
+pub struct InventoryWindow {
+    pub inventory_type: Option<i32>,
+    pub title: Option<Value>,
+    pub container: ContainerState,
+}
+
+/// State changes produced by server inventory packets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventoryUpdate {
+    Ignored,
+    PlayerInventorySynced { slots: usize },
+    WindowSynced { window_id: u8, slots: usize },
+    SlotChanged { window_id: i32, slot: i16 },
+    CursorChanged,
+    WindowOpened { window_id: u8 },
+    WindowClosed { window_id: u8 },
+}
+
+/// Inventory packet decoding or synchronization failure.
+#[derive(Debug, Error)]
+pub enum InventoryRuntimeError {
+    #[error("inventory packet is missing or has an invalid field: {0}")]
+    InvalidField(&'static str),
+    #[error("unsupported negative inventory window ID {0}")]
+    InvalidWindowId(i32),
+    #[error(transparent)]
+    Stack(#[from] InventoryError),
+}
+
+/// The latest server-authoritative view of the player's inventory and windows.
+#[derive(Debug)]
+pub struct InventoryRuntime {
+    player: ContainerState,
+    windows: BTreeMap<u8, InventoryWindow>,
+    opened_window: Option<u8>,
+    cursor: ItemStack,
+}
+
+impl Default for InventoryRuntime {
+    fn default() -> Self {
+        Self {
+            player: ContainerState::new(0, 0, PLAYER_INVENTORY_SLOTS),
+            windows: BTreeMap::new(),
+            opened_window: None,
+            cursor: ItemStack::empty(),
+        }
+    }
+}
+
+impl InventoryRuntime {
+    /// Apply the inventory-related clientbound Play packet subset.
+    pub fn apply_packet(
+        &mut self,
+        name: &str,
+        data: &Value,
+    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+        match name {
+            "window_items" => self.apply_window_items(data),
+            "set_slot" => self.apply_set_slot(data),
+            "open_window" => self.apply_open_window(data),
+            "open_horse_window" => self.apply_open_horse_window(data),
+            "close_window" => self.apply_close_window(data),
+            _ => Ok(InventoryUpdate::Ignored),
+        }
+    }
+
+    fn apply_window_items(
+        &mut self,
+        data: &Value,
+    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+        let window_id = read_u8(data, "windowId")?;
+        let revision = read_i32(data, "stateId")?;
+        let values = data
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or(InventoryRuntimeError::InvalidField("items"))?;
+        let stacks = values
+            .iter()
+            .map(ItemStack::from_wire)
+            .collect::<Result<Vec<_>, _>>()?;
+        let cursor = ItemStack::from_wire(
+            data.get("carriedItem")
+                .ok_or(InventoryRuntimeError::InvalidField("carriedItem"))?,
+        )?;
+        let count = stacks.len();
+
+        if window_id == 0 {
+            self.player.apply_full_sync(revision, stacks, cursor.clone());
+            self.cursor = cursor;
+            Ok(InventoryUpdate::PlayerInventorySynced { slots: count })
+        } else {
+            let window = self.windows.entry(window_id).or_insert_with(|| InventoryWindow {
+                inventory_type: None,
+                title: None,
+                container: ContainerState::new(window_id, revision, count),
+            });
+            window
+                .container
+                .apply_full_sync(revision, stacks, cursor.clone());
+            self.cursor = cursor;
+            self.sync_player_tail(window_id);
+            Ok(InventoryUpdate::WindowSynced {
+                window_id,
+                slots: count,
+            })
+        }
+    }
+
+    fn apply_set_slot(
+        &mut self,
+        data: &Value,
+    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+        let raw_window_id = read_i32(data, "windowId")?;
+        let revision = read_i32(data, "stateId")?;
+        let slot = read_i16(data, "slot")?;
+        let stack = ItemStack::from_wire(
+            data.get("item")
+                .ok_or(InventoryRuntimeError::InvalidField("item"))?,
+        )?;
+
+        if raw_window_id == -1 {
+            self.cursor = stack;
+            return Ok(InventoryUpdate::CursorChanged);
+        }
+        let window_id = u8::try_from(raw_window_id)
+            .map_err(|_| InventoryRuntimeError::InvalidWindowId(raw_window_id))?;
+
+        if window_id == 0 {
+            self.player.apply_server_slot(revision, slot, stack);
+        } else {
+            let window = self.windows.entry(window_id).or_insert_with(|| InventoryWindow {
+                inventory_type: None,
+                title: None,
+                container: ContainerState::new(window_id, revision, 0),
+            });
+            window
+                .container
+                .apply_server_slot(revision, slot, stack);
+            if let Ok(index) = usize::try_from(slot) {
+                self.sync_player_slot_from_window(window_id, index);
+            }
+        }
+
+        Ok(InventoryUpdate::SlotChanged {
+            window_id: raw_window_id,
+            slot,
+        })
+    }
+
+    fn apply_open_window(
+        &mut self,
+        data: &Value,
+    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+        let window_id = read_u8(data, "windowId")?;
+        let inventory_type = read_i32(data, "inventoryType")?;
+        let title = data.get("windowTitle").cloned();
+        self.windows.insert(
+            window_id,
+            InventoryWindow {
+                inventory_type: Some(inventory_type),
+                title,
+                container: ContainerState::new(window_id, 0, 0),
+            },
+        );
+        self.opened_window = Some(window_id);
+        Ok(InventoryUpdate::WindowOpened { window_id })
+    }
+
+    fn apply_open_horse_window(
+        &mut self,
+        data: &Value,
+    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+        let window_id = read_u8(data, "windowId")?;
+        let horse_slots = read_usize(data, "nbSlots")?;
+        let total_slots = horse_slots.saturating_add(PLAYER_TAIL_SLOTS);
+        self.windows.insert(
+            window_id,
+            InventoryWindow {
+                inventory_type: None,
+                title: None,
+                container: ContainerState::new(window_id, 0, total_slots),
+            },
+        );
+        self.opened_window = Some(window_id);
+        Ok(InventoryUpdate::WindowOpened { window_id })
+    }
+
+    fn apply_close_window(
+        &mut self,
+        data: &Value,
+    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+        let window_id = read_u8(data, "windowId")?;
+        if let Some(mut window) = self.windows.remove(&window_id) {
+            window.container.close();
+        }
+        if self.opened_window == Some(window_id) {
+            self.opened_window = None;
+        }
+        self.cursor = ItemStack::empty();
+        self.player.cursor = ItemStack::empty();
+        Ok(InventoryUpdate::WindowClosed { window_id })
+    }
+
+    /// Mirror the final 36 slots of an open window into the canonical player
+    /// inventory slots 9..35 and 36..44. Armor/offhand remain window-0-only.
+    fn sync_player_tail(&mut self, window_id: u8) {
+        let Some(window) = self.windows.get(&window_id) else {
+            return;
+        };
+        let total = window.container.slots.len();
+        if total < PLAYER_TAIL_SLOTS {
+            return;
+        }
+        let base = total - PLAYER_TAIL_SLOTS;
+        let revision = window.container.revision;
+        for offset in 0..PLAYER_TAIL_SLOTS {
+            let Some(stack) = window.container.slots.get(base + offset).cloned() else {
+                continue;
+            };
+            let player_slot = if offset < PLAYER_MAIN_SLOTS {
+                PLAYER_MAIN_BASE + offset
+            } else {
+                PLAYER_HOTBAR_BASE + (offset - PLAYER_MAIN_SLOTS)
+            };
+            self.player
+                .apply_server_slot(revision, player_slot as i16, stack);
+        }
+    }
+
+    fn sync_player_slot_from_window(&mut self, window_id: u8, window_slot: usize) {
+        let Some(window) = self.windows.get(&window_id) else {
+            return;
+        };
+        let total = window.container.slots.len();
+        if total < PLAYER_TAIL_SLOTS {
+            return;
+        }
+        let base = total - PLAYER_TAIL_SLOTS;
+        let Some(offset) = window_slot.checked_sub(base) else {
+            return;
+        };
+        if offset >= PLAYER_TAIL_SLOTS {
+            return;
+        }
+        let player_slot = if offset < PLAYER_MAIN_SLOTS {
+            PLAYER_MAIN_BASE + offset
+        } else {
+            PLAYER_HOTBAR_BASE + (offset - PLAYER_MAIN_SLOTS)
+        };
+        if let Some(stack) = window.container.slots.get(window_slot).cloned() {
+            let revision = window.container.revision;
+            self.player
+                .apply_server_slot(revision, player_slot as i16, stack);
+        }
+    }
+
+    #[inline]
+    pub fn player(&self) -> &ContainerState {
+        &self.player
+    }
+
+    #[inline]
+    pub fn window(&self, window_id: u8) -> Option<&InventoryWindow> {
+        self.windows.get(&window_id)
+    }
+
+    #[inline]
+    pub fn opened_window(&self) -> Option<u8> {
+        self.opened_window
+    }
+
+    #[inline]
+    pub fn cursor(&self) -> &ItemStack {
+        &self.cursor
+    }
+
+    #[inline]
+    pub fn hotbar_slot(&self, slot: u8) -> Option<&ItemStack> {
+        if slot > 8 {
+            return None;
+        }
+        self.player.slots.get((PLAYER_HOTBAR_BASE + slot as usize))
+    }
+
+    #[inline]
+    pub fn offhand(&self) -> Option<&ItemStack> {
+        self.player.slots.get(45)
+    }
+}
+
+fn read_i32(data: &Value, field: &'static str) -> Result<i32, InventoryRuntimeError> {
+    data.get(field)
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or(InventoryRuntimeError::InvalidField(field))
+}
+
+fn read_i16(data: &Value, field: &'static str) -> Result<i16, InventoryRuntimeError> {
+    data.get(field)
+        .and_then(Value::as_i64)
+        .and_then(|value| i16::try_from(value).ok())
+        .ok_or(InventoryRuntimeError::InvalidField(field))
+}
+
+fn read_u8(data: &Value, field: &'static str) -> Result<u8, InventoryRuntimeError> {
+    data.get(field)
+        .and_then(Value::as_i64)
+        .and_then(|value| u8::try_from(value).ok())
+        .ok_or(InventoryRuntimeError::InvalidField(field))
+}
+
+fn read_usize(data: &Value, field: &'static str) -> Result<usize, InventoryRuntimeError> {
+    data.get(field)
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or(InventoryRuntimeError::InvalidField(field))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{InventoryRuntime, InventoryUpdate};
+
+    fn stack(count: i32, item_id: i32) -> serde_json::Value {
+        json!({
+            "itemCount": count,
+            "itemId": item_id,
+            "components": [{ "type": "damage", "data": 7 }],
+            "removeComponents": [{ "type": "unbreakable" }]
+        })
+    }
+
+    #[test]
+    fn full_player_sync_and_slot_updates_decode_item_components() {
+        let mut inventory = InventoryRuntime::default();
+        let mut items = vec![json!({ "itemCount": 0 }); 46];
+        items[36] = stack(3, 5);
+
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "window_items",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 7,
+                        "items": items,
+                        "carriedItem": { "itemCount": 0 }
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::PlayerInventorySynced { slots: 46 }
+        );
+        let hotbar = &inventory.player().slots[36];
+        assert_eq!(hotbar.item_id, 5);
+        assert_eq!(hotbar.count, 3);
+        assert_eq!(hotbar.added_components["damage"], json!(7));
+        assert!(hotbar.removed_components.contains("unbreakable"));
+        assert_eq!(inventory.player().revision, 7);
+
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 8,
+                        "slot": 45,
+                        "item": stack(1, 9)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::SlotChanged {
+                window_id: 0,
+                slot: 45
+            }
+        );
+        assert_eq!(inventory.offhand().unwrap().item_id, 9);
+        assert_eq!(inventory.player().revision, 8);
+    }
+
+    #[test]
+    fn open_container_tail_is_mirrored_into_player_inventory() {
+        let mut inventory = InventoryRuntime::default();
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "open_window",
+                    &json!({
+                        "windowId": 2,
+                        "inventoryType": 5,
+                        "windowTitle": { "text": "Container" }
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::WindowOpened { window_id: 2 }
+        );
+        assert_eq!(inventory.opened_window(), Some(2));
+
+        let mut items = vec![json!({ "itemCount": 0 }); 63];
+        // 63 total slots => the player's 36 slots start at slot 27. Hotbar 0
+        // is the 27th entry in that tail, at window slot 54.
+        items[54] = stack(4, 12);
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "window_items",
+                    &json!({
+                        "windowId": 2,
+                        "stateId": 11,
+                        "items": items,
+                        "carriedItem": { "itemCount": 0 }
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::WindowSynced {
+                window_id: 2,
+                slots: 63
+            }
+        );
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 12);
+        assert_eq!(inventory.hotbar_slot(0).unwrap().count, 4);
+
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": 2,
+                    "stateId": 12,
+                    "slot": 54,
+                    "item": stack(2, 13)
+                }),
+            )
+            .unwrap();
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 13);
+        assert_eq!(inventory.hotbar_slot(0).unwrap().count, 2);
+
+        assert_eq!(
+            inventory
+                .apply_packet("close_window", &json!({ "windowId": 2 }))
+                .unwrap(),
+            InventoryUpdate::WindowClosed { window_id: 2 }
+        );
+        assert_eq!(inventory.opened_window(), None);
+        assert!(inventory.window(2).is_none());
+    }
+
+    #[test]
+    fn cursor_updates_are_independent_of_container_slot_updates() {
+        let mut inventory = InventoryRuntime::default();
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": -1,
+                        "stateId": 3,
+                        "slot": -1,
+                        "item": stack(2, 6)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::CursorChanged
+        );
+        assert_eq!(inventory.cursor().item_id, 6);
+        assert_eq!(inventory.cursor().count, 2);
+    }
+}

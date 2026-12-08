@@ -37,6 +37,50 @@ impl ItemStack {
         }
     }
 
+    /// Decode the `Slot` value produced by the compiled 1.21.1 protocol schema.
+    ///
+    /// Unknown data components are preserved as JSON so newer or modded item
+    /// components do not make the inventory model lossy.
+    pub fn from_wire(value: &Value) -> Result<Self, InventoryError> {
+        let count = value
+            .get("itemCount")
+            .and_then(Value::as_i64)
+            .and_then(|value| i32::try_from(value).ok())
+            .ok_or(InventoryError::InvalidStackField("itemCount"))?;
+        if count <= 0 {
+            return Ok(Self::empty());
+        }
+
+        let item_id = value
+            .get("itemId")
+            .and_then(Value::as_i64)
+            .and_then(|value| i32::try_from(value).ok())
+            .ok_or(InventoryError::InvalidStackField("itemId"))?;
+
+        let mut stack = Self::new(item_id, count, 64);
+        if let Some(components) = value.get("components").and_then(Value::as_array) {
+            for component in components {
+                let name = component
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .ok_or(InventoryError::InvalidStackField("components.type"))?;
+                let data = component.get("data").cloned().unwrap_or(Value::Null);
+                stack.added_components.insert(name.to_owned(), data);
+            }
+        }
+        if let Some(components) = value.get("removeComponents").and_then(Value::as_array) {
+            for component in components {
+                let name = component
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .ok_or(InventoryError::InvalidStackField("removeComponents.type"))?;
+                stack.removed_components.insert(name.to_owned());
+            }
+        }
+
+        Ok(stack)
+    }
+
     pub fn new(item_id: i32, count: i32, max_count: i32) -> Self {
         if count <= 0 {
             return Self::empty();
@@ -222,6 +266,8 @@ pub enum InventoryError {
     TooManyChangedSlots { actual: usize, limit: usize },
     #[error("container player inventory does not contain hotbar/offhand slot {slot}")]
     PlayerSlotOutOfRange { slot: usize },
+    #[error("decoded item stack is missing or has an invalid field: {0}")]
+    InvalidStackField(&'static str),
 }
 
 impl ContainerState {

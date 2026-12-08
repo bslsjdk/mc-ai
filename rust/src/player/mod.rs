@@ -4,3 +4,4 @@ pub mod interaction;
 pub mod inventory;
 pub mod movement;
 pub mod state;
+pub mod inventory_runtime;
