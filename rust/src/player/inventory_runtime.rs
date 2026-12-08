@@ -1119,6 +1119,152 @@ mod tests {
     }
 
     #[test]
+    fn player_inventory_sync_id_updates_inventory_indices_without_revision_changes() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 7,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        // PLAYER_INVENTORY (-2) addresses PlayerInventory indices:
+        // 0 = hotbar 0, 9 = main inventory 0, 40 = offhand.
+        for (slot, count, item_id) in [(0, 2, 6), (9, 3, 7), (40, 1, 8)] {
+            assert_eq!(
+                inventory
+                    .apply_packet(
+                        "set_slot",
+                        &json!({
+                            "windowId": -2,
+                            "stateId": 999,
+                            "slot": slot,
+                            "item": stack(count, item_id)
+                        }),
+                    )
+                    .unwrap(),
+                InventoryUpdate::SlotChanged { window_id: -2, slot }
+            );
+        }
+
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 6);
+        assert_eq!(inventory.hotbar_slot(0).unwrap().count, 2);
+        assert_eq!(inventory.player().slots[9].item_id, 7);
+        assert_eq!(inventory.player().slots[9].count, 3);
+        assert_eq!(inventory.offhand().unwrap().item_id, 8);
+        // The -2 path explicitly ignores stateId and cannot move the window-0
+        // state counter forward from the last real content/slot update.
+        assert_eq!(inventory.player().revision, 7);
+    }
+
+    #[test]
+    fn player_inventory_sync_id_mirrors_main_and_hotbar_into_open_container_tail() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 14,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 7,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 7,
+                    "stateId": 21,
+                    "items": vec![json!({ "itemCount": 0 }); 63],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -2,
+                    "stateId": 0,
+                    "slot": 0,
+                    "item": stack(2, 11)
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -2,
+                    "stateId": 0,
+                    "slot": 9,
+                    "item": stack(3, 12)
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -2,
+                    "stateId": 0,
+                    "slot": 40,
+                    "item": stack(1, 13)
+                }),
+            )
+            .unwrap();
+
+        let chest = &inventory.window(7).unwrap().container;
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 11);
+        assert_eq!(inventory.hotbar_slot(0).unwrap().count, 2);
+        assert_eq!(chest.slots[54].item_id, 11);
+        assert_eq!(chest.slots[54].count, 2);
+        assert_eq!(inventory.player().slots[9].item_id, 12);
+        assert_eq!(chest.slots[27].item_id, 12);
+        // Offhand is present in window 0 but absent from the active 36-slot tail.
+        assert_eq!(inventory.offhand().unwrap().item_id, 13);
+        assert_eq!(chest.revision, 21);
+        assert_eq!(inventory.player().revision, 14);
+    }
+
+    #[test]
+    fn player_inventory_sync_id_rejects_slot_indices_outside_player_inventory() {
+        let mut inventory = InventoryRuntime::default();
+        for slot in [-1, 41] {
+            assert_eq!(
+                inventory.apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": -2,
+                        "stateId": 0,
+                        "slot": slot,
+                        "item": stack(1, 5)
+                    }),
+                ),
+                Err(super::InventoryRuntimeError::InvalidPlayerInventorySlot(slot))
+            );
+        }
+    }
+
+    #[test]
     fn cursor_updates_are_independent_of_container_slot_updates() {
         let mut inventory = InventoryRuntime::default();
         assert_eq!(
