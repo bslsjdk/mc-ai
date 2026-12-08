@@ -93,27 +93,13 @@ impl FrameDecoder {
         self.buffer.len()
     }
 
-    /// Add one network read and return all complete packets.
+    /// Append one network read. The normal socket read size is at most 64 KiB.
     ///
-    /// The normal transport contract is a read of at most 64 KiB. The parser
-    /// rejects larger chunks rather than allowing an unbounded temporary
-    /// allocation. Incomplete frame bytes remain buffered for the next call.
-    pub fn feed(&mut self, input: &[u8]) -> Result<Vec<Bytes>, ProtocolError> {
-        let mut packets = Vec::new();
-        self.feed_into(input, &mut packets)?;
-        Ok(packets)
-    }
-
-    /// Like `feed`, but appends into a caller-owned vector.
-    ///
-    /// A socket task can retain the vector between reads and call `clear()`
-    /// after dispatch, reusing its capacity instead of allocating a new packet
-    /// list on every read.
-    pub fn feed_into(
-        &mut self,
-        input: &[u8],
-        packets: &mut Vec<Bytes>,
-    ) -> Result<usize, ProtocolError> {
+    /// Use `next_packet()` to decode one frame at a time. This is important
+    /// during login: after the Set Compression packet is handled, the caller
+    /// must update the threshold before decoding a following frame that may
+    /// already be present in this same TCP read.
+    pub fn push(&mut self, input: &[u8]) -> Result<(), ProtocolError> {
         if input.len() > MAX_FEED_CHUNK {
             return Err(ProtocolError::FrameTooLarge {
                 actual: input.len(),
@@ -131,31 +117,59 @@ impl FrameDecoder {
             });
         }
         self.buffer.extend_from_slice(input);
+        Ok(())
+    }
 
+    /// Return the next complete packet, leaving incomplete data buffered.
+    ///
+    /// This method intentionally emits only one packet. A connection can
+    /// inspect it and change compression/encryption state before the next call.
+    pub fn next_packet(&mut self) -> Result<Option<Bytes>, ProtocolError> {
+        let Some((frame_len, prefix_len)) = peek_varint(&self.buffer)? else {
+            return Ok(None);
+        };
+        if frame_len <= 0 {
+            return Err(ProtocolError::InvalidLength(frame_len));
+        }
+        let frame_len = frame_len as usize;
+        if frame_len > self.max_frame_len {
+            return Err(ProtocolError::FrameTooLarge {
+                actual: frame_len,
+                limit: self.max_frame_len,
+            });
+        }
+
+        let total_len = prefix_len.saturating_add(frame_len);
+        if self.buffer.len() < total_len {
+            return Ok(None);
+        }
+
+        // split_to/freeze shares the allocation; no payload copy here.
+        let mut complete = self.buffer.split_to(total_len);
+        complete.advance(prefix_len);
+        let framed_body = complete.freeze();
+        self.unwrap_frame(framed_body).map(Some)
+    }
+
+    /// Convenience method for streams whose compression state cannot change
+    /// between frames in this batch. Stateful login code should use push/next.
+    pub fn feed(&mut self, input: &[u8]) -> Result<Vec<Bytes>, ProtocolError> {
+        let mut packets = Vec::new();
+        self.feed_into(input, &mut packets)?;
+        Ok(packets)
+    }
+
+    /// Reuses a caller-owned output vector to avoid allocating one per read.
+    /// Like `feed`, this drains the entire batch under the current settings.
+    pub fn feed_into(
+        &mut self,
+        input: &[u8],
+        packets: &mut Vec<Bytes>,
+    ) -> Result<usize, ProtocolError> {
+        self.push(input)?;
         let initial_count = packets.len();
-        while let Some((frame_len, prefix_len)) = peek_varint(&self.buffer)? {
-            if frame_len <= 0 {
-                return Err(ProtocolError::InvalidLength(frame_len));
-            }
-            let frame_len = frame_len as usize;
-            if frame_len > self.max_frame_len {
-                return Err(ProtocolError::FrameTooLarge {
-                    actual: frame_len,
-                    limit: self.max_frame_len,
-                });
-            }
-
-            let total_len = prefix_len.saturating_add(frame_len);
-            if self.buffer.len() < total_len {
-                break;
-            }
-
-            // split_to/freeze shares the allocation; no payload copy here.
-            let mut complete = self.buffer.split_to(total_len);
-            complete.advance(prefix_len);
-            let framed_body = complete.freeze();
-            let payload = self.unwrap_frame(framed_body)?;
-            packets.push(payload);
+        while let Some(packet) = self.next_packet()? {
+            packets.push(packet);
         }
         Ok(packets.len() - initial_count)
     }
@@ -264,6 +278,32 @@ mod tests {
         assert_eq!(packets.len(), 2);
         assert_eq!(&packets[0][..], &[1, 2]);
         assert_eq!(&packets[1][..], &[3, 4, 5]);
+    }
+
+    #[test]
+    fn compression_can_change_between_frames_in_one_tcp_read() {
+        // The first packet is the server's Set Compression control packet and
+        // is uncompressed; the next frame already uses the new threshold.
+        let set_compression = encode_frame(&[0x03, 0x22], None).unwrap();
+        let login_success = encode_frame(&[0x02, 0x33, 0x44], Some(1)).unwrap();
+        let mut read = Vec::with_capacity(set_compression.len() + login_success.len());
+        read.extend_from_slice(&set_compression);
+        read.extend_from_slice(&login_success);
+
+        let mut decoder = FrameDecoder::default();
+        decoder.push(&read).unwrap();
+        assert_eq!(
+            decoder.next_packet().unwrap(),
+            Some(Bytes::from_static(&[0x03, 0x22]))
+        );
+
+        // The dispatch layer handles Set Compression before pulling again.
+        decoder.set_compression(Some(1));
+        assert_eq!(
+            decoder.next_packet().unwrap(),
+            Some(Bytes::from_static(&[0x02, 0x33, 0x44]))
+        );
+        assert_eq!(decoder.next_packet().unwrap(), None);
     }
 
     #[test]
