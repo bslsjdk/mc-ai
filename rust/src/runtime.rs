@@ -248,25 +248,21 @@ impl ClientRuntime {
         // Teleport Confirm, then sends the full position acknowledgement
         // before processing another inbound packet. The server gates block
         // interaction while this teleport confirmation is outstanding.
-        let position_correction = if packet.state == ProtocolState::Play
-            && packet.name.as_deref() == Some("position")
-        {
-            let data = packet
-                .data
-                .as_ref()
-                .ok_or(ClientRuntimeError::InvalidPositionCorrectionField(
-                    "packet body",
-                ))?;
-            let correction = decode_position_correction(data)?;
-            let response = correction.apply(self.kinematics);
-            for (name, payload) in response.ordered_payloads() {
-                self.connection.send_packet(name, &payload).await?;
-            }
-            self.kinematics = response.state;
-            Some(response)
-        } else {
-            None
-        };
+        let position_correction =
+            if packet.state == ProtocolState::Play && packet.name.as_deref() == Some("position") {
+                let data = packet.data.as_ref().ok_or(
+                    ClientRuntimeError::InvalidPositionCorrectionField("packet body"),
+                )?;
+                let correction = decode_position_correction(data)?;
+                let response = correction.apply(self.kinematics);
+                for (name, payload) in response.ordered_payloads() {
+                    self.connection.send_packet(name, &payload).await?;
+                }
+                self.kinematics = response.state;
+                Some(response)
+            } else {
+                None
+            };
 
         let acknowledged_transition = if self.connection.pending_transition().is_some() {
             Some(self.connection.acknowledge_transition().await?)
