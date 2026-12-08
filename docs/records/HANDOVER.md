@@ -5,7 +5,7 @@
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
 > **当前 Rust HEAD：`fa398f7242f2aadbc690d91d672991f568dc1c92`**
-> **记录分支 HEAD：`9fa4bbf8457964aea2de4fe2a759f9a9c241a31b`（本文件尚未记录 fa398f7 的诊断提交）**
+> **记录分支 HEAD：`24375c092d48091dbfb5baed1450c6e5d92212d0`**
 
 ## 0. 最新恢复检查点（2026-12-08 16:40 UTC）
 
@@ -14,7 +14,7 @@
 - Rust 功能主线：`rust/core-bootstrap`
 - 当前 Rust HEAD：`fa398f7242f2aadbc690d91d672991f568dc1c92`
 - 上一功能检查点：`21132f3285e3a19ea55fcd8404e06899cf5d0be4`
-- 长期记录分支：`qoder/records`，HEAD 为 `9fa4bbf8457964aea2de4fe2a759f9a9c241a31b`
+- 长期记录分支：`qoder/records`，HEAD 为 `24375c092d48091dbfb5baed1450c6e5d92212d0`
 - Python Oracle：`qoder/general-session-oqp6b7`
 - Rust Core #177 / run `48106130475`：success，Format、单测、Clippy 通过。
 - Live Server #138 / run `48106130188`：failure。库存点击测试在处理服务端 `entity_metadata` 时失败：`Entity(MissingEntity(2))`。
