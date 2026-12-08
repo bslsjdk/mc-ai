@@ -1,0 +1,121 @@
+name: Live Minecraft server probes
+
+on:
+  push:
+    branches:
+      - "rust/**"
+    paths:
+      - "mcagent/**"
+      - "dev/probes/**"
+      - "tests/**"
+      - "rust/**"
+      - ".github/workflows/live-server.yml"
+  pull_request:
+    paths:
+      - "mcagent/**"
+      - "dev/probes/**"
+      - "tests/**"
+      - "rust/**"
+      - ".github/workflows/live-server.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-server:
+    name: 1.21.1 disposable server integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      minecraft:
+        image: itzg/minecraft-server:java21
+        ports:
+          - 25570:25565
+          - 25580:25575
+        env:
+          EULA: "TRUE"
+          VERSION: "1.21.1"
+          TYPE: "VANILLA"
+          ONLINE_MODE: "FALSE"
+          ENFORCE_SECURE_PROFILE: "FALSE"
+          ENABLE_RCON: "TRUE"
+          RCON_PASSWORD: "mcagent"
+          RCON_PORT: "25575"
+          LEVEL_TYPE: "FLAT"
+          MODE: "creative"
+          DIFFICULTY: "normal"
+          VIEW_DISTANCE: "8"
+          SIMULATION_DISTANCE: "6"
+          SPAWN_PROTECTION: "0"
+          NETWORK_COMPRESSION_THRESHOLD: "256"
+          ALLOW_FLIGHT: "TRUE"
+          MAX_PLAYERS: "16"
+          MOTD: "mc-ai disposable integration server"
+        options: >-
+          --health-start-period=120s
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path rust/Cargo.toml --all-targets
+
+      - name: Run Rust lint
+        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+
+      - name: Wait for game port and RCON
+        env:
+          MCAI_SERVER_HOST: 127.0.0.1
+          MCAI_GAME_PORT: "25570"
+          MCAI_RCON_PORT: "25580"
+        run: |
+          python - <<'PY'
+          import os
+          import socket
+          import time
+
+          endpoints = [
+              (os.environ["MCAI_SERVER_HOST"], int(os.environ["MCAI_GAME_PORT"])),
+              (os.environ["MCAI_SERVER_HOST"], int(os.environ["MCAI_RCON_PORT"])),
+          ]
+          deadline = time.monotonic() + 180
+          pending = set(endpoints)
+          while pending and time.monotonic() < deadline:
+              for host, port in tuple(pending):
+                  try:
+                      with socket.create_connection((host, port), timeout=2):
+                          pending.remove((host, port))
+                  except OSError:
+                      pass
+              if pending:
+                  time.sleep(2)
+          if pending:
+              raise SystemExit(f"server ports did not become ready: {sorted(pending)}")
+          print("Minecraft and RCON TCP endpoints are accepting connections")
+          PY
+
+      - name: Run live reference-client probes
+        env:
+          MCAI_SERVER_HOST: 127.0.0.1
+          MCAI_GAME_PORT: "25570"
+          MCAI_RCON_PORT: "25580"
+          MCAI_RCON_PASSWORD: "mcagent"
+        run: python dev/probes/run_suite.py
