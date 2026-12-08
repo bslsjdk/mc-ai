@@ -33,10 +33,7 @@ pub enum ConnectionError {
     #[error(transparent)]
     Session(#[from] SessionError),
     #[error("outbound packet {name} is not defined in {state:?}")]
-    UnknownOutboundPacket {
-        state: ProtocolState,
-        name: String,
-    },
+    UnknownOutboundPacket { state: ProtocolState, name: String },
     #[error("outbound state mismatch: requested {requested:?}, current is {current:?}")]
     StateMismatch {
         requested: ProtocolState,
@@ -153,11 +150,7 @@ impl MinecraftConnection {
     }
 
     /// Encode and send a named packet using the current outbound protocol phase.
-    pub async fn send_packet(
-        &self,
-        name: &str,
-        data: &Value,
-    ) -> Result<(), ConnectionError> {
+    pub async fn send_packet(&self, name: &str, data: &Value) -> Result<(), ConnectionError> {
         if self.pending_transition.is_some() {
             return Err(ConnectionError::PendingTransition);
         }
@@ -300,12 +293,12 @@ impl MinecraftConnection {
     ) -> Result<(), ConnectionError> {
         self.ensure_outbound_state(state)?;
         let state_schema = self.schema.state(state, Direction::Serverbound)?;
-        let packet = state_schema
-            .packet_by_name(name)
-            .ok_or_else(|| ConnectionError::UnknownOutboundPacket {
+        let packet = state_schema.packet_by_name(name).ok_or_else(|| {
+            ConnectionError::UnknownOutboundPacket {
                 state,
                 name: name.to_owned(),
-            })?;
+            }
+        })?;
         let body = encode_packet(state_schema, packet, data)?;
         self.send_payload(packet.id, &body).await
     }
@@ -352,8 +345,9 @@ mod tests {
 
     use super::MinecraftConnection;
     use crate::protocol::{
-        FrameDecoder, Reader, Writer, encode_frame,
+        FrameDecoder, Reader, Writer,
         codec::encode_packet,
+        encode_frame,
         schema::{Direction, ProtocolSchema, ProtocolState},
     };
 
@@ -373,10 +367,7 @@ mod tests {
         encode_frame(&writer.into_inner(), compression).unwrap()
     }
 
-    async fn read_serverbound(
-        stream: &mut TcpStream,
-        decoder: &mut FrameDecoder,
-    ) -> Bytes {
+    async fn read_serverbound(stream: &mut TcpStream, decoder: &mut FrameDecoder) -> Bytes {
         let mut buffer = [0_u8; 4096];
         loop {
             if let Some(packet) = decoder.next_packet().unwrap() {
@@ -445,7 +436,11 @@ mod tests {
             stream.write_all(&finish).await.unwrap();
             let config_ack = read_serverbound(&mut stream, &mut decoder).await;
             let mut reader = Reader::new(&config_ack);
-            assert_eq!(reader.varint().unwrap(), 3, "Finish Configuration packet ID");
+            assert_eq!(
+                reader.varint().unwrap(),
+                3,
+                "Finish Configuration packet ID"
+            );
 
             let reconfigure = server_frame(
                 &server_schema,
@@ -464,10 +459,9 @@ mod tests {
             );
         });
 
-        let mut connection =
-            MinecraftConnection::connect("127.0.0.1", address.port())
-                .await
-                .unwrap();
+        let mut connection = MinecraftConnection::connect("127.0.0.1", address.port())
+            .await
+            .unwrap();
         assert_eq!(connection.protocol_version(), 767);
         connection
             .begin_login(
