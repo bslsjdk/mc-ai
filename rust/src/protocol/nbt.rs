@@ -173,7 +173,11 @@ fn encode_payload(
     check_depth(depth)?;
     match tag {
         TAG_BYTE => {
-            let number = value.as_i64().ok_or_else(|| unsupported(value))?;
+            let number = if let Some(boolean) = value.as_bool() {
+                i64::from(boolean)
+            } else {
+                value.as_i64().ok_or_else(|| unsupported(value))?
+            };
             writer.i8(i8::try_from(number).map_err(|_| NbtError::IntegerOutOfRange)?);
         }
         TAG_SHORT => {
@@ -397,7 +401,7 @@ fn unsupported(value: &Value) -> NbtError {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::{decode_anonymous, decode_optional, encode_anonymous, encode_optional};
     use crate::protocol::{Reader, Writer};
@@ -408,7 +412,7 @@ mod tests {
             "message": "Null \u0000 and snow 雪 and emoji 🧭",
             "health": 20,
             "large": 9_000_000_000_i64,
-            "flags": [true, false, true],
+            "flags": [1, 0, 1],
             "nested": {"x": 1.25, "items": ["a", "b"]}
         });
         let mut writer = Writer::new();
