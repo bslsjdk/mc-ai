@@ -420,7 +420,7 @@ impl PlayerAction {
     pub const fn status_id(self) -> i32 {
         match self {
             Self::DropItem => 4,
-            Self::DropAllItems => 5,
+            Self::DropAllItems => 3,
             Self::ReleaseUseItem => 5,
             Self::SwapItemWithOffhand => 6,
         }
@@ -700,7 +700,7 @@ mod tests {
     #[test]
     fn player_drop_actions_use_dig_packet_status_namespace() {
         assert_eq!(PlayerAction::DropItem.payload()["status"], 4);
-        assert_eq!(PlayerAction::DropAllItems.payload()["status"], 5);
+        assert_eq!(PlayerAction::DropAllItems.payload()["status"], 3);
     }
 
     #[test]
