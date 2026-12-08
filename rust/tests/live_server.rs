@@ -8,6 +8,7 @@ use mcagent_core::{
         codec::{decode_packet, encode_packet},
         schema::{Direction, ProtocolSchema, ProtocolState},
     },
+    world::runtime::ClientWorld,
 };
 
 fn build_packet(
@@ -151,6 +152,7 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
             .await
             .expect("send handshake and Login Start");
 
+        let mut world = ClientWorld::new();
         let mut config_packets = 0_usize;
         let mut saw_join = false;
         let mut saw_chunk = false;
@@ -274,12 +276,20 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                                 .expect("acknowledge Configuration Ready");
                             assert_eq!(connection.outbound_state(), ProtocolState::Play);
                         }
-                        // Registries, tags, feature flags, cookies and custom
-                        // payloads are handled as state updates or opaque data.
-                        "registry_data"
-                        | "feature_flags"
-                        | "tags"
-                        | "store_cookie"
+                        "registry_data" => {
+                            world.apply_registry_packet(&data)
+                                .expect("apply synchronized registry data");
+                        }
+                        "tags" => {
+                            world.apply_tags(&data).expect("apply synchronized tags");
+                        }
+                        "feature_flags" => {
+                            world.apply_feature_flags(&data)
+                                .expect("apply synchronized feature flags");
+                        }
+                        // Other configuration extension payloads do not alter
+                        // the world geometry or registry lookup tables.
+                        "store_cookie"
                         | "custom_payload"
                         | "reset_chat"
                         | "server_links"
@@ -292,6 +302,8 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                 ProtocolState::Play => {
                     match name {
                         "login" => {
+                            world.apply_play_packet(name, &data)
+                                .expect("apply Join Game and resolve dimension geometry");
                             assert!(data["entityId"].is_i64(), "Join Game has entityId: {data}");
                             assert!(
                                 data["worldNames"].as_array().is_some(),
@@ -300,11 +312,17 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                             saw_join = true;
                         }
                         "map_chunk" => {
+                            world.apply_play_packet(name, &data)
+                                .expect("decode and store authoritative chunk sections");
                             assert!(
-                                data["chunkData"].is_array(),
-                                "chunk data is decoded: {data}"
+                                world.world().is_some_and(|state| state.loaded_chunk_count() > 0),
+                                "received chunk must be present in the local world model"
                             );
                             saw_chunk = true;
+                        }
+                        "respawn" | "unload_chunk" | "block_change" | "multi_block_change" => {
+                            world.apply_play_packet(name, &data)
+                                .expect("apply authoritative world update");
                         }
                         "keep_alive" => {
                             connection
@@ -350,6 +368,11 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
         assert!(
             config_packets > 0,
             "Configuration phase must process packets"
+        );
+        assert!(world.dimension().is_some(), "Join Game must resolve a dimension");
+        assert!(
+            world.world().is_some_and(|state| state.loaded_chunk_count() > 0),
+            "at least one received chunk must be queryable locally"
         );
     })
     .await
