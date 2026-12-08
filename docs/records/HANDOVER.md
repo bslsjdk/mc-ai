@@ -1,39 +1,42 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最后核对：2026-12-08 16:49 UTC**
+> **最后核对：2026-12-08 16:55 UTC**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust HEAD：`98d5f81d5230a422c8bef54c9c7602af5c90a589`**
+> **当前 Rust HEAD：`7a25092557bb7815d89b3adb71e517e028f960b2`**
 
-## 0. 最新恢复检查点（2026-12-08 16:49 UTC）
+## 0. 最新恢复检查点（2026-12-08 16:55 UTC）
 
-本节为当前状态，优先级高于下方历史记录；CI 状态必须以对应 run 的最终结果为准。
+本节是最新状态，优先级高于下方历史记录；CI 状态严格以对应 run 的最终结论为准。
 
 - Rust 功能主线：`rust/core-bootstrap`
-- 当前 Rust HEAD：`98d5f81d5230a422c8bef54c9c7602af5c90a589`
+- 当前 Rust HEAD：`7a25092557bb7815d89b3adb71e517e028f960b2`
 - 长期记录分支：`qoder/records`
-- Python Oracle：`qoder/general-session-oqp6b7`；仓库默认分支仍指向它，不代表 Rust 主线。
-- 格式修复提交 `78c8d43133d17bf53db1a13a8e7a44489d9b13ee)：Rust Core #179 / run `48109296668` success。
-- 本地玩家 metadata 修复：`fe95a887a20fdc7f2a6ee09eae0f84609bc2db1d`、`6674769bd6704c6470dd394861e2e3d5ac9c3ae1`。真实服务器 #142 / run `48109561108` 已越过 `entity_metadata`，后续在 `entity_update_attributes` 上失败；这证明 metadata 路由修复至少通过了该真实包，不代表整个登录或库存点击闭环通过。
-- 本地玩家属性支持：`c5b49ffb40d99ce89fe15d38177e315b81147b00` 新增本地属性状态；`a214b1bf73c4e90920a92e02eae893498500d1aa` 提取共享属性包解析器；`98d5f81d5230a422c8bef54c9c7602af5c90a589` 将本地玩家属性包按精确 entity ID 路由至 PlayerState。
-- 属性解析现在由 `EntityRuntime::decode_attribute_updates` 统一完成；普通远端实体仍通过同一解析结果更新 EntityStore，避免维护两份属性字段解码逻辑。PlayerState 用属性 registry ID 保存 typed AttributeState，Join/Respawn 清除上一生命周期数据。
-- 新增测试覆盖本地玩家的 movement_speed 与 max_health、远端实体 metadata、未知非本地实体拒绝，以及 Respawn 清理旧 metadata。新一轮 Core CI 尚未执行这些测试。
-- Rust Core #181 / run `48109561092` failure：只因 `client.rs` 的 rustfmt 差异退出，测试和 Clippy 未执行；该格式修复尚待合并到下一次提交。
-- Rust Core #184 / run `48110332303`：当前 pending。此前在中间提交触发的 #182/#183 因快速连续推送而取消，不能作为测试证据。
-- Live Server #145 / run `48110332500`：当前 pending。上次 #142 / run `48109561108` 在 metadata 之后失败于 `entity_update_attributes`，实体 ID 仍为 `2`，说明本地玩家初始化包不仅有 metadata，还包括属性。
-- 服务器上一轮日志明确记录 `mcai_click` 登录时分配的 entity ID 为 `2`；状态错误包 entity ID 也是 `2`。Join Game 保存本地 ID，且本地玩家并不会经由普通 Spawn Entity 创建，这些证据支持将 self components 作为 PlayerState 的独立分支处理，而不是构造虚假的远端实体。
+- Python Oracle：`qoder/general-session-oqp6b7`；默认分支仍指向旧 Python Oracle，不代表 Rust 主线。
+- 核心格式修复 `78c8d43133d17bf53db1a13a8e7a44489d9b13ee)：Rust Core #179 / run `48109296668` success。
+- 本地玩家 metadata 修复：`fe95a887a20fdc7f2a6ee09eae0f84609bc2db1d`、`6674769bd6704c6470dd394861e2e3d5ac9c3ae1`。真实服务器 #142 / run `48109561108` 越过 `entity_metadata` 后在 `entity_update_attributes` 失败。
+- 本地玩家属性支持：`c5b49ffb40d99ce89fe15d38177e315b81147b00`、`a214b1bf73c4e90920a92e02eae893498500d1aa`、`98d5f81d5230a422c8bef54c9c7602af5c90a589`。共享解析器 `EntityRuntime::decode_attribute_updates` 同时服务 local PlayerState 与远端 EntityStore；Join/Respawn 清理本地旧属性。
+- Core #185 / run `48111149347`：failure 仅发生于 Format。CI 给出的差异是 `client.rs` 测试模块末尾 `}}` 被拆成两个作用域闭合，以及 `PlayerState::apply_attribute_updates` 函数签名应折成一行。测试、Clippy 均 skipped，不能称为逻辑测试失败。
+- 诊断提交 `7198738db10c921d1943ec96f9b79ba2ab6c3efd`：新增 live test 的 outbound Click Container payload、相关 inbound inventory packet 和服务端状态诊断。真实服务器 #146 / run `48111149427` 失败于无库存确认，输出的点击 payload 为 `windowId=0,stateId=2,slot=36,button=0,mode=0`，`changedSlots=[(36, empty)]`，`cursorItem=stone x1`。点击后接收到了 advancements、experience、update_time、player_info、keep_alive，但没有 `set_slot` 或 `window_items`。客户端在超时前没有被服务器断开。
+- #146 的 RCON `data get entity mcai_click Inventory` 返回空列表，不能据此推断在线玩家库存为空或点击已生效；该查询对当前问题无效，已经替换为 `clear mcai_click minecraft:stone 0` 的只读匹配计数。
+- 最新提交 `7a25092557bb7815d89b3adb71e517e028f960b2`：
+  - 修复 Core #185 暴露的两处 rustfmt 差异。
+  - Live fixture 在点击前通过 RCON 将测试玩家切换到 Survival，排除 Creative 模式界面/点击处理差异。
+  - 失败诊断现在记录库存相关回包，并用不清除物品的 `clear ... 0` 查询判断服务端是否仍持有 Stone。
+- 对 1.21.1 的协议 schema 核对：仓库 `mcagent/data/pc/1.21.1/protocol.json` 中 serverbound `packet_window_click` 字段顺序为 `windowId,stateId,slot,mouseButton,mode,changedSlots(location,item),cursorItem`。目前日志中的 payload 字段名和结构与 schema 一致；但尚未拿到服务端处理后的库存验证，也未证明 wire 编码对真实服务器完全正确。
+- Core #186 / run `48111857141` 与 Live Server #147 / run `48111857171`（commit `7a250925...`）刚刚排队，尚无最终结果。
 
 ### 当前下一步
 
-1. 先检查 Rust Core #184 是否仅有格式问题，按 CI rustfmt 输出一次性修正所有格式差异，避免多次无意义推送。
-2. 等待 Live Server #145 的结果，确认属性包是否已通过；根据下一个真实失败包决定是否还要将本地装备、效果等组件纳入 PlayerState，不提前吞掉未知包。
-3. Core 必须 Format、全部单测、Clippy 全过；Live Server 必须走过 Join/配置/玩家初始化并进入库存 seed 与 click 阶段。
-4. 只有看到服务端权威 slot/cursor 更新，才算库存点击闭环通过；否则根据真实服务器返回继续修复。
-5. 点击闭环通过后再做库存拒绝/修正、延迟回包、revision 不匹配、窗口关闭竞态 reconciliation。
-6. 每个独立功能和修复都立即提交 Rust 主线，并同步更新本文件；pending、cancelled、skipped 均不能写成通过。
+1. 先确认 Core #186 的 Format、全部单测、Clippy 是否全过。任何新格式差异一次修正完再推送。
+2. 等待 Live #147；重点看 RCON `clear ... 0` 是找到 0 还是 1 个 Stone，以及是否有库存权威回包。Survival 切换仅改变测试模式，不代表点击已修复。
+3. 若服务端仍找到 1 个 Stone：对照 Click Container 的真实编码、当前 Menu syncId/stateId 与服务端日志，继续追踪服务端为何未处理该包；不要只改预测状态。
+4. 若服务端找到 0 个 Stone：说明槽位操作很可能已在服务端执行，接着调查光标状态与服务端回包同步语义，必要时增加第二次点击/完整窗口重同步验证。
+5. 只有观察到服务端权威状态（槽位与 cursor）后，才算库存点击闭环通过。然后再做拒绝/修正、revision 不一致、延迟回包与窗口关闭竞态。
+6. 每个独立修复立即提交 Rust 主线并同步本文件；pending、cancelled、skipped 绝不记录成通过。
 
-这是项目长期交接的唯一入口。每次恢复必须从本文当前检查点开始，再核对 GitHub 分支与 CI；不得依靠聊天记忆或默认分支推断进度。
+这是项目长期交接的唯一入口。恢复开发时从本检查点开始，并重新读取真实分支与 CI；不要根据聊天记忆或默认分支推断当前状态。
 
 ## 0. 最新恢复检查点（2026-12-08）
 
