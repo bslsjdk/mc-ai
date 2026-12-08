@@ -871,6 +871,134 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "server right-click place-one mismatch: source_count_2={right_source_two_after}, target_count_1={right_target_one}, cursor_count_2={right_cursor_two}"
         );
 
+        // Put the remaining cursor stack into an empty player slot, then
+        // exercise vanilla's three-phase equal-distribution drag protocol.
+        let deposit = client
+            .click_inventory(33, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("deposit remaining cursor stack");
+        assert!(deposit.cursor.is_empty());
+        assert_eq!(client.state().inventory().player().slots[33].count, 2);
+
+        let deposit_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let deposited = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_drag_deposited",
+                "inventory.24",
+                "minecraft:stone[count=2]",
+            )
+            .await;
+            let cursor_has_item = rcon_item_slot_contains(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_drag_cursor_empty",
+                "player.cursor",
+            )
+            .await;
+            if deposited && !cursor_has_item {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deposit_deadline,
+                "server did not confirm cursor deposit before quick-craft test"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let drag_pickup = client
+            .click_inventory(36, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("pick up remaining hotbar stack for quick craft");
+        assert_eq!(drag_pickup.cursor.count, 2);
+        assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());
+
+        // Quick craft button encodes stage in bits 2..3 and mode in bits 0..1:
+        // start (0), add slots (4), finish (8). Two slots receive one item each.
+        client
+            .click_inventory(-999, 0, SlotClickAction::QuickCraft, false, &[])
+            .await
+            .expect("start quick-craft drag");
+        client
+            .click_inventory(32, 4, SlotClickAction::QuickCraft, false, &[])
+            .await
+            .expect("add first quick-craft slot");
+        client
+            .click_inventory(31, 4, SlotClickAction::QuickCraft, false, &[])
+            .await
+            .expect("add second quick-craft slot");
+        let drag_finish = client
+            .click_inventory(-999, 8, SlotClickAction::QuickCraft, false, &[])
+            .await
+            .expect("finish quick-craft drag");
+
+        assert!(drag_finish.cursor.is_empty());
+        assert!(
+            drag_finish
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 31 && entry.stack.count == 1)
+        );
+        assert!(
+            drag_finish
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 32 && entry.stack.count == 1)
+        );
+        assert_eq!(client.state().inventory().player().slots[31].count, 1);
+        assert_eq!(client.state().inventory().player().slots[32].count, 1);
+
+        // The server may remain silent when prediction matches, so poll the
+        // authoritative inventory rather than requiring a Set Slot echo.
+        let drag_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let first = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_drag_first",
+                "inventory.22",
+                "minecraft:stone[count=1]",
+            )
+            .await;
+            let second = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_drag_second",
+                "inventory.23",
+                "minecraft:stone[count=1]",
+            )
+            .await;
+            let hotbar_has_item = rcon_item_slot_contains(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_drag_hotbar",
+                "hotbar.0",
+            )
+            .await;
+            let cursor_has_item = rcon_item_slot_contains(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_drag_cursor",
+                "player.cursor",
+            )
+            .await;
+            if first && second && !hotbar_has_item && !cursor_has_item {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < drag_deadline,
+                "server rejected quick-craft distribution: first={first}, second={second}, hotbar={hotbar_has_item}, cursor={cursor_has_item}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
     })
     .await
     .expect("live inventory click test timed out");
