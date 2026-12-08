@@ -1130,6 +1130,100 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Move into an empty hotbar slot is intentionally distinct from
+        // swap: the semantic API must leave occupied destinations untouched.
+        for command in [
+            "item replace entity mcai_click inventory.23 with minecraft:stone 2",
+            "item replace entity mcai_click hotbar.2 with air",
+        ] {
+            let output = rcon_command(&rcon_host, rcon_port, &rcon_password, command).await;
+            assert!(
+                !output.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed move-to-hotbar test ({command}): {output}"
+            );
+        }
+
+        let move_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while client
+            .state()
+            .inventory()
+            .player()
+            .slots
+            .get(32)
+            .is_none_or(|stack| stack.item_id != 1 || stack.count != 2)
+            || client
+                .state()
+                .inventory()
+                .hotbar_slot(2)
+                .is_none_or(|stack| !stack.is_empty())
+        {
+            assert!(
+                tokio::time::Instant::now() < move_seed_deadline,
+                "timed out waiting for move-to-hotbar seed"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode move-to-hotbar seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during move seed: {data}");
+            }
+        }
+
+        let move_to_hotbar = client
+            .move_inventory_to_hotbar(32, 2)
+            .await
+            .expect("move stack into empty hotbar slot");
+        assert!(
+            move_to_hotbar
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 32 && entry.stack.is_empty()),
+            "move-to-hotbar must empty source slot 32: {}",
+            move_to_hotbar.payload()
+        );
+        assert!(
+            move_to_hotbar.changed_slots.iter().any(|entry| {
+                entry.slot == 38 && entry.stack.item_id == 1 && entry.stack.count == 2
+            }),
+            "move-to-hotbar must fill hotbar slot 2: {}",
+            move_to_hotbar.payload()
+        );
+
+        let move_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_cleared = !rcon_item_slot_contains(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_move_source",
+                "inventory.23",
+                "minecraft:stone",
+            )
+            .await;
+            let hotbar_filled = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_move_hotbar",
+                "hotbar.2",
+                "minecraft:stone[count=2]",
+            )
+            .await;
+            if source_cleared && hotbar_filled {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < move_deadline,
+                "server rejected move-to-hotbar: source_cleared={source_cleared}, hotbar_filled={hotbar_filled}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
         // Throw one item, then the entire remaining stack. Verify both the
         // source inventory slot and the spawned item-entity stack count.
         let clear_drops = rcon_command(
