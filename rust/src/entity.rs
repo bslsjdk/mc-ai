@@ -242,7 +242,10 @@ impl EntityStore {
         pitch: u8,
         on_ground: bool,
     ) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         entity.transform.position = position;
         entity.transform.rotation = [
             f32::from(yaw) * RelativeEntityMove::ANGLE_SCALE,
@@ -254,13 +257,19 @@ impl EntityStore {
 
     /// Entity velocity shorts use units of 1/8000 blocks per tick.
     pub fn set_velocity(&mut self, entity_id: i32, velocity: [i16; 3]) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         entity.transform.velocity = velocity.map(|value| f64::from(value) / 8000.0);
         Ok(())
     }
 
     pub fn set_head_yaw(&mut self, entity_id: i32, yaw: u8) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         entity.transform.head_yaw = f32::from(yaw) * RelativeEntityMove::ANGLE_SCALE;
         Ok(())
     }
@@ -270,7 +279,10 @@ impl EntityStore {
         entity_id: i32,
         updates: impl IntoIterator<Item = (u8, Value)>,
     ) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         for (key, value) in updates {
             entity.metadata.insert(key, value);
         }
@@ -283,7 +295,10 @@ impl EntityStore {
         slot: i8,
         stack: ItemStack,
     ) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         if stack.is_empty() {
             entity.equipment.remove(&slot);
         } else {
@@ -297,7 +312,10 @@ impl EntityStore {
         entity_id: i32,
         updates: impl IntoIterator<Item = AttributeUpdate>,
     ) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         for update in updates {
             entity.attributes.insert(update.attribute_id, update.state);
         }
@@ -305,13 +323,19 @@ impl EntityStore {
     }
 
     pub fn set_effect(&mut self, entity_id: i32, effect: EntityEffect) -> Result<(), EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         entity.effects.insert(effect.effect_id, effect);
         Ok(())
     }
 
     pub fn remove_effect(&mut self, entity_id: i32, effect_id: i32) -> Result<bool, EntityError> {
-        let entity = self.entities.get_mut(&entity_id).ok_or(EntityError::MissingEntity(entity_id))?;
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
         Ok(entity.effects.remove(&effect_id).is_some())
     }
 
