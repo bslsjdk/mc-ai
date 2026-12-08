@@ -530,7 +530,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         )
         .await;
         assert!(
-            objective.contains("Added new objective"),
+            objective.contains("Created new objective"),
             "could not create inventory probe objective: {objective:?}"
         );
 
