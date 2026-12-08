@@ -7,11 +7,7 @@
 use std::io::{Read, Write};
 
 use bytes::{Bytes, BytesMut};
-use flate2::{
-    Compression,
-    read::ZlibDecoder,
-    write::ZlibEncoder,
-};
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 
 use super::{ProtocolError, Reader, Writer};
 
@@ -51,12 +47,12 @@ pub fn encode_frame(
 
     let body = body.into_inner();
     let mut frame = Writer::with_capacity(body.len().saturating_add(5));
-    frame.varint(i32::try_from(body.len()).map_err(|_| {
-        ProtocolError::FrameTooLarge {
+    frame.varint(
+        i32::try_from(body.len()).map_err(|_| ProtocolError::FrameTooLarge {
             actual: body.len(),
             limit: i32::MAX as usize,
-        }
-    })?);
+        })?,
+    );
     frame.write(&body);
     Ok(Bytes::from(frame.into_inner()))
 }
@@ -73,10 +69,7 @@ pub struct FrameDecoder {
 
 impl Default for FrameDecoder {
     fn default() -> Self {
-        Self::new(
-            DEFAULT_MAX_FRAME_LEN,
-            DEFAULT_MAX_UNCOMPRESSED_LEN,
-        )
+        Self::new(DEFAULT_MAX_FRAME_LEN, DEFAULT_MAX_UNCOMPRESSED_LEN)
     }
 }
 
@@ -230,9 +223,7 @@ fn peek_varint(input: &[u8]) -> Result<Option<(i32, usize)>, ProtocolError> {
 mod tests {
     use bytes::Bytes;
 
-    use super::{
-        encode_frame, FrameDecoder, DEFAULT_MAX_FRAME_LEN, DEFAULT_MAX_UNCOMPRESSED_LEN,
-    };
+    use super::{DEFAULT_MAX_FRAME_LEN, DEFAULT_MAX_UNCOMPRESSED_LEN, FrameDecoder, encode_frame};
     use crate::protocol::ProtocolError;
 
     #[test]
