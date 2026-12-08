@@ -237,12 +237,7 @@ impl ContainerState {
         }
     }
 
-    pub fn apply_full_sync(
-        &mut self,
-        revision: i32,
-        stacks: Vec<ItemStack>,
-        cursor: ItemStack,
-    ) {
+    pub fn apply_full_sync(&mut self, revision: i32, stacks: Vec<ItemStack>, cursor: ItemStack) {
         self.revision = revision;
         self.slots = stacks;
         self.rules.resize(self.slots.len(), SlotRule::default());
@@ -282,7 +277,14 @@ impl ContainerState {
         quick_move_targets: &[usize],
     ) -> Result<ClickPacket, InventoryError> {
         let before = self.slots.clone();
-        self.apply_click(slot, button, action, creative, player_inventory, quick_move_targets)?;
+        self.apply_click(
+            slot,
+            button,
+            action,
+            creative,
+            player_inventory,
+            quick_move_targets,
+        )?;
 
         let mut changed_slots = Vec::new();
         for (index, (old, new)) in before.iter().zip(&self.slots).enumerate() {
@@ -396,11 +398,7 @@ impl ContainerState {
         Ok(())
     }
 
-    fn quick_move(
-        &mut self,
-        slot: i16,
-        targets: &[usize],
-    ) -> Result<(), InventoryError> {
+    fn quick_move(&mut self, slot: i16, targets: &[usize]) -> Result<(), InventoryError> {
         let source = self.checked_slot(slot)?;
         if !self.rules[source].can_take || self.slots[source].is_empty() {
             return Ok(());
@@ -415,13 +413,13 @@ impl ContainerState {
                     continue;
                 }
                 let slots_len = self.slots.len();
-                let target = self
-                    .slots
-                    .get_mut(destination)
-                    .ok_or(InventoryError::SlotOutOfRange {
-                        slot: destination,
-                        length: slots_len,
-                    })?;
+                let target =
+                    self.slots
+                        .get_mut(destination)
+                        .ok_or(InventoryError::SlotOutOfRange {
+                            slot: destination,
+                            length: slots_len,
+                        })?;
                 let rule = self.rules[destination];
                 if !rule.can_insert {
                     continue;
