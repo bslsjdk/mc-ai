@@ -1,5 +1,50 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-08 17:56 UTC**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`463d99c49706067f6b06e4b026f144ded119fc07`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-08 17:56 UTC）
+
+本节优先于历史记录。下次恢复先核对 Rust HEAD、Actions 和本文件。
+
+### 本轮目标调整
+
+- Agent 使用语义级操作，不模拟鼠标拖动。例如“将当前容器槽位交换到快捷栏第 N 格”。
+- Quick Craft/拖动保留为原版客户端能力/协议兼容功能，不作为 Agent 默认路径。
+- 只实现普通玩家可用的原版能力并遵守服务器规则；不做真人伪装、反作弊规避或绕过服务器策略。
+- 观察数据结构化；动作结果区分本地写出成功和服务端权威确认。
+
+### 当前提交
+
+- `8bb4309`：`ClientRuntime::swap_inventory_with_hotbar(source_slot, hotbar_slot)`。校验 hotbar 0..=8，映射成原版一次 `SlotClickAction::Swap`，不模拟拖动。
+- `463d99c`：更新 `rust/README.md`，定义 Agent intent API 与低层点击/Quick Craft 边界；多步移动必须逐步等待权威状态与 revision。
+- 前序 `8e1fa5e`：清理真实服库存测试；Core 和 Live Server attempt 2 均通过。
+- 前序 `fe1789e`：真实服 number-key Swap 测试，验证客户端预测与 RCON 权威槽位。
+- 前序 `12df02d`：Quick Craft 堆叠限制回归测试，覆盖 bucket 16 与 `minecraft:max_stack_size=8`。
+
+### 验证
+
+- 当前 HEAD `463d99c` Core run `48123770634`：**success**；Format、Test、Clippy 全部通过。
+- 当前 HEAD `463d99c` Live Server run `48123770239`：首次 attempt 在临时容器初始化阶段被取消，Rust live integration 尚未运行；已重跑该 job，等待 attempt 2。不能把 Live 标记通过。
+- 最近完整 Live 成功基线仍为 `8e1fa5e` / run `48123001141` attempt 2 success。
+- 本轮未修改 Python Oracle 或默认分支。
+
+### 下一步
+
+1. 检查 Live run `48123770239` attempt 2；确认临时 1.21.1 容器、Rust live integration 和 Python reference probes 均成功。
+2. 若通过，继续将更多操作提升为 Agent 语义 API，而不是让模型拼接 slot/button/mode：
+   - 明确 `move_to_hotbar` 与 `swap_with_hotbar` 的语义区别。
+   - 对具体 ScreenHandler 提供经源码/真实服验证的 quick-move 路由，禁止猜测槽位顺序。
+   - 任意槽位移动采用逐步状态机：发送一个原版操作，等待权威 slot/cursor/revision 更新，再继续。
+3. 扩展容器、装备、合成、交互等高层意图；每个意图提供前置条件、结果和失败原因。
+4. 继续处理服务端 reconciliation：拒绝/修正、迟到回包、revision 不匹配、窗口关闭竞态。
+5. 每个独立功能先提交 Rust 主线，再同步本文件；分别记录单测、Clippy/格式、真实服证据。
+
+---
+
 > **恢复/开发检查点：2026-12-08 17:55 UTC**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`463d99c49706067f6b06e4b026f144ded119fc07`**
