@@ -90,6 +90,11 @@ impl InventoryRuntime {
         data: &Value,
     ) -> Result<InventoryUpdate, InventoryRuntimeError> {
         let window_id = read_u8(data, "windowId")?;
+        // A Set Container Content packet for window 0 may arrive at any time.
+        // Nonzero windows are accepted only for the currently open screen.
+        if window_id != 0 && self.opened_window != Some(window_id) {
+            return Ok(InventoryUpdate::Ignored);
+        }
         let revision = read_i32(data, "stateId")?;
         let values = data
             .get("items")
@@ -148,8 +153,16 @@ impl InventoryRuntime {
             .map_err(|_| InventoryRuntimeError::InvalidWindowId(raw_window_id))?;
 
         if window_id == 0 {
+            // While another screen is open, only the hotbar and offhand
+            // exceptions may update the player inventory directly.
+            if self.opened_window.is_some() && !(36..=45).contains(&slot) {
+                return Ok(InventoryUpdate::Ignored);
+            }
             self.player.apply_server_slot(revision, slot, stack);
         } else {
+            if self.opened_window != Some(window_id) {
+                return Ok(InventoryUpdate::Ignored);
+            }
             let window = self
                 .windows
                 .entry(window_id)
@@ -177,6 +190,9 @@ impl InventoryRuntime {
         let window_id = read_u8(data, "windowId")?;
         let inventory_type = read_i32(data, "inventoryType")?;
         let title = data.get("windowTitle").cloned();
+        // Vanilla has a single active screen handler. Do not retain old
+        // containers after a replacement screen is opened.
+        self.windows.clear();
         self.windows.insert(
             window_id,
             InventoryWindow {
@@ -196,6 +212,7 @@ impl InventoryRuntime {
         let window_id = read_u8(data, "windowId")?;
         let horse_slots = read_usize(data, "nbSlots")?;
         let total_slots = horse_slots.saturating_add(PLAYER_TAIL_SLOTS);
+        self.windows.clear();
         self.windows.insert(
             window_id,
             InventoryWindow {
@@ -466,6 +483,123 @@ mod tests {
         );
         assert_eq!(inventory.opened_window(), None);
         assert!(inventory.window(2).is_none());
+    }
+
+    #[test]
+    fn stale_window_updates_are_ignored_after_replacement_or_close() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 2,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "First" }
+                }),
+            )
+            .unwrap();
+        let mut content = vec![json!({ "itemCount": 0 }); 63];
+        content[54] = stack(1, 12);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 2,
+                    "stateId": 1,
+                    "items": content,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 3,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Second" }
+                }),
+            )
+            .unwrap();
+        assert!(inventory.window(2).is_none());
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": 2,
+                        "stateId": 2,
+                        "slot": 54,
+                        "item": stack(1, 99)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::Ignored
+        );
+        assert!(inventory.window(2).is_none());
+        assert!(inventory.window(3).is_some());
+    }
+
+    #[test]
+    fn window_zero_only_allows_hotbar_and_offhand_updates_while_open() {
+        let mut inventory = InventoryRuntime::default();
+        let mut items = vec![json!({ "itemCount": 0 }); 46];
+        items[9] = stack(2, 10);
+        items[36] = stack(1, 11);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 1,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 2,
+                        "slot": 9,
+                        "item": stack(7, 99)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::Ignored
+        );
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 3,
+                        "slot": 36,
+                        "item": stack(2, 12)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::SlotChanged { window_id: 0, slot: 36 }
+        );
+        assert_eq!(inventory.player().slots[9].item_id, 10);
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 12);
     }
 
     #[test]
