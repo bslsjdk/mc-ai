@@ -1061,7 +1061,7 @@ fn type_name(plan: &TypePlan) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use super::{decode_packet, encode_packet};
     use crate::protocol::schema::{Direction, ProtocolSchema, ProtocolState};
