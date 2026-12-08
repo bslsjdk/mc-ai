@@ -39,6 +39,14 @@ server-confirmed state machine: send one vanilla action, wait for authoritative
 slot/cursor updates and the next revision, then continue. Never assume that a
 successful TCP write means the server accepted an action.
 
+Inventory synchronization follows the pinned Protocol 767 rules for
+special Set Slot sync IDs: `-1` updates the carried cursor item, while `-2`
+updates a PlayerInventory index (0..=40) independently of the active container.
+The `-2` form ignores its state ID; main-inventory and hotbar changes are also
+mirrored into the active screen handler's trailing 36 player slots. This is
+distinct from the separate Set Player Inventory packet introduced by later
+protocol versions and is not substituted into the 1.21.1 schema.
+
 The implementation targets normal vanilla client capabilities and server
 rules. It does not attempt to hide automation, spoof human input, or bypass
 server-side policy/anti-cheat systems.
