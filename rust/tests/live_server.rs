@@ -99,15 +99,7 @@ async fn rcon_item_slot_contains(
     holder: &str,
     slot: &str,
 ) -> bool {
-    rcon_item_slot_matches(
-        host,
-        port,
-        password,
-        holder,
-        slot,
-        "minecraft:stone",
-    )
-    .await
+    rcon_item_slot_matches(host, port, password, holder, slot, "minecraft:stone").await
 }
 
 async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
