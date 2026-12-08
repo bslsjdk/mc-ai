@@ -165,10 +165,10 @@ impl InventoryRuntime {
                 return Ok(InventoryUpdate::Ignored);
             }
             self.player.apply_server_slot(revision, slot, stack);
-            if (36..=44).contains(&slot) {
-                if let Some(active_window) = self.opened_window {
-                    self.sync_window_slot_from_player_slot(active_window, slot as usize);
-                }
+            if (36..=44).contains(&slot)
+                && let Some(active_window) = self.opened_window
+            {
+                self.sync_window_slot_from_player_slot(active_window, slot as usize);
             }
         } else {
             if self.opened_window != Some(window_id) {
@@ -282,10 +282,10 @@ impl InventoryRuntime {
     /// currently relevant ContainerState used for click prediction.
     fn sync_cursor_to_windows(&mut self) {
         self.player.cursor = self.cursor.clone();
-        if let Some(window_id) = self.opened_window {
-            if let Some(window) = self.windows.get_mut(&window_id) {
-                window.container.cursor = self.cursor.clone();
-            }
+        if let Some(window_id) = self.opened_window
+            && let Some(window) = self.windows.get_mut(&window_id)
+        {
+            window.container.cursor = self.cursor.clone();
         }
     }
 
