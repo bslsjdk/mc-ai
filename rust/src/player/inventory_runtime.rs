@@ -53,7 +53,7 @@ pub enum InventoryRuntimeError {
 }
 
 /// The latest server-authoritative view of the player's inventory and windows.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct InventoryRuntime {
     player: ContainerState,
     windows: BTreeMap<u8, InventoryWindow>,
@@ -87,6 +87,28 @@ impl InventoryRuntime {
             "close_window" => self.apply_close_window(data),
             _ => Ok(InventoryUpdate::Ignored),
         }
+    }
+
+    /// Produce a speculative copy and Click Container payload without
+    /// mutating this authoritative snapshot. The caller can commit the copy
+    /// only after its outbound write succeeds.
+    pub fn predict_click(
+        &self,
+        slot: i16,
+        button: i8,
+        action: SlotClickAction,
+        creative: bool,
+        quick_move_targets: &[usize],
+    ) -> Result<(Self, ClickPacket), InventoryRuntimeError> {
+        let mut predicted = self.clone();
+        let packet = predicted.click(
+            slot,
+            button,
+            action,
+            creative,
+            quick_move_targets,
+        )?;
+        Ok((predicted, packet))
     }
 
     /// Predict a click against the currently visible container and build
@@ -864,6 +886,36 @@ mod tests {
             .unwrap();
         assert_eq!(inventory.window(4).unwrap().container.slots[27].item_id, 20);
         assert_eq!(inventory.window(4).unwrap().container.slots[54].item_id, 21);
+    }
+
+    #[test]
+    fn predict_click_does_not_mutate_authoritative_inventory() {
+        let mut inventory = InventoryRuntime::default();
+        let mut items = vec![json!({ "itemCount": 0 }); 46];
+        items[36] = stack(1, 5);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 3,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let (predicted, packet) = inventory
+            .predict_click(36, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+
+        // Original snapshot is untouched until the caller chooses to commit.
+        assert_eq!(inventory.hotbar_slot(0).unwrap().count, 1);
+        assert!(inventory.cursor().is_empty());
+        assert!(predicted.hotbar_slot(0).unwrap().is_empty());
+        assert_eq!(predicted.cursor().item_id, 5);
+        assert_eq!(packet.cursor.item_id, 5);
+        assert!(packet.changed_slots[0].stack.is_empty());
     }
 
     #[test]

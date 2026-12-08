@@ -38,15 +38,25 @@ pub enum TransportError {
     Io(#[from] io::Error),
     #[error("outbound writer has stopped")]
     OutboundClosed,
+    #[error("outbound writer failed: {0}")]
+    OutboundWriteFailed(String),
     #[error("outbound queue capacity must be greater than zero")]
     InvalidQueueCapacity,
 }
 
 /// Cloneable packet sender. A bounded channel provides backpressure for
 /// multiple agent/action tasks without a mutex on the write path.
+#[derive(Debug)]
+struct OutboundPacket {
+    payload: Bytes,
+    completion: tokio::sync::oneshot::Sender<Result<(), TransportError>>,
+}
+
+/// Cloneable packet sender. A bounded channel provides backpressure for
+/// multiple agent/action tasks without a mutex on the write path.
 #[derive(Clone, Debug)]
 pub struct PacketSender {
-    outbound: mpsc::Sender<Bytes>,
+    outbound: mpsc::Sender<OutboundPacket>,
     compression_threshold: Arc<AtomicUsize>,
 }
 
@@ -66,7 +76,12 @@ impl PacketSender {
 
     /// Queue an owned packet body without copying it. Compression and framing
     /// happen in the single writer task immediately before the socket write,
-    /// so queued packets always use the current protocol compression state.
+    /// so every packet uses the latest negotiated compression state.
+    ///
+    /// This method resolves only after the writer's `write_all` succeeds.
+    /// That is stronger than queue acceptance, but it is not a server-side
+    /// acknowledgement; authoritative game-state confirmation still arrives
+    /// through clientbound packets.
     pub async fn send_bytes(&self, payload: Bytes) -> Result<(), TransportError> {
         if payload.len() > MAX_OUTBOUND_PACKET_LEN {
             return Err(ProtocolError::FrameTooLarge {
@@ -75,10 +90,16 @@ impl PacketSender {
             }
             .into());
         }
+
+        let (completion, result) = tokio::sync::oneshot::channel();
         self.outbound
-            .send(payload)
+            .send(OutboundPacket {
+                payload,
+                completion,
+            })
             .await
-            .map_err(|_| TransportError::OutboundClosed)
+            .map_err(|_| TransportError::OutboundClosed)?;
+        result.await.map_err(|_| TransportError::OutboundClosed)?
     }
 }
 
@@ -168,19 +189,24 @@ impl TcpTransport {
 
 async fn writer_loop(
     mut writer: OwnedWriteHalf,
-    mut receiver: mpsc::Receiver<Bytes>,
+    mut receiver: mpsc::Receiver<OutboundPacket>,
     compression_threshold: Arc<AtomicUsize>,
 ) {
-    while let Some(payload) = receiver.recv().await {
+    while let Some(packet) = receiver.recv().await {
         let raw = compression_threshold.load(Ordering::Acquire);
         let threshold = (raw != NO_COMPRESSION).then_some(raw);
-        let frame = match encode_frame(&payload, threshold) {
+        let frame = match encode_frame(&packet.payload, threshold) {
             Ok(frame) => frame,
-            Err(_) => return,
+            Err(error) => {
+                let _ = packet.completion.send(Err(error.into()));
+                return;
+            }
         };
-        if writer.write_all(&frame).await.is_err() {
+        if let Err(error) = writer.write_all(&frame).await {
+            let _ = packet.completion.send(Err(TransportError::Io(error)));
             return;
         }
+        let _ = packet.completion.send(Ok(()));
     }
     let _ = writer.shutdown().await;
 }

@@ -11,6 +11,10 @@ use thiserror::Error;
 use crate::{
     client::{ClientState, ClientStateError, ClientUpdate},
     net::{ConnectionError, InboundPacket, MinecraftConnection},
+    player::{
+        inventory::{ClickPacket, SlotClickAction},
+        inventory_runtime::InventoryRuntimeError,
+    },
     protocol::schema::ProtocolState,
     session::SessionAction,
 };
@@ -32,6 +36,8 @@ pub enum ClientRuntimeError {
     Connection(#[from] ConnectionError),
     #[error(transparent)]
     State(#[from] ClientStateError),
+    #[error(transparent)]
+    Inventory(#[from] InventoryRuntimeError),
 }
 
 /// A usable client-side runtime for the pinned vanilla 1.21.1 protocol.
@@ -99,6 +105,39 @@ impl ClientRuntime {
     pub async fn send_packet(&self, name: &str, data: &Value) -> Result<(), ClientRuntimeError> {
         self.connection.send_packet(name, data).await?;
         Ok(())
+    }
+
+    /// Predict and send one inventory click.
+    ///
+    /// The inventory snapshot is cloned first. The predicted copy is committed
+    /// only after the bounded writer confirms that the complete frame was
+    /// written to the TCP socket. This prevents local prediction from changing
+    /// when packet encoding, queueing, or socket writing fails.
+    ///
+    /// A successful return is **not** server acceptance. The next authoritative
+    /// `window_items` / `set_slot` packets remain responsible for reconciliation.
+    pub async fn click_inventory(
+        &mut self,
+        slot: i16,
+        button: i8,
+        action: SlotClickAction,
+        creative: bool,
+        quick_move_targets: &[usize],
+    ) -> Result<ClickPacket, ClientRuntimeError> {
+        let (predicted, packet) = self.state.inventory().predict_click(
+            slot,
+            button,
+            action,
+            creative,
+            quick_move_targets,
+        )?;
+
+        self.connection
+            .send_packet(packet.packet_name(), &packet.payload())
+            .await?;
+
+        *self.state.inventory_mut() = predicted;
+        Ok(packet)
     }
 
     /// Send an unknown or modded packet body in the current outbound phase.
