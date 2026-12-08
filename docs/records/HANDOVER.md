@@ -4,8 +4,8 @@
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust 检查点：`bd53e47d2c4630c554de15914f79a0c07e68ff4e`**
-> **最近验证：Rust Core #171 成功（104 单测 + 2 个集成二进制测试）；Live Server #132 成功。当前提交 #173 / #134 正在验证。**
+> **当前 Rust 检查点：`dc33c0e77abd99b2d4bb761a81922d47d692c567`**
+> **最近已验证：Rust Core #173 成功（105 单测 + 2 个 live-test binary 测试）；Live Server #134 成功。当前提交 #174 / #135（包含真实库存点击 live probe）正在运行。**
 
 这是项目长期交接的唯一入口。每次开始会话必须先读本文件，再检查 Rust 分支实际 HEAD 和 CI；不能依靠聊天历史或默认分支推断进度。
 
@@ -79,6 +79,7 @@ rust/src/
 11. **点击预测入口**：`InventoryRuntime::click` 使用已有 `ContainerState::click` 生成协议 767 的 Click Container payload。处理玩家背包与当前容器视图，补齐 Swap 涉及的玩家库存 changed slots，并同步预测后的窗口尾部与 cursor。
 12. **事务式点击发送**：`InventoryRuntime::predict_click` 在克隆状态中执行预测；`ClientRuntime::click_inventory` 先生成预测包并发送，只有网络 writer 的 `write_all` 成功后才将预测副本提交为当前库存状态。
 13. **发送完成确认**：`PacketSender::send_bytes` 通过 oneshot 等待单一 writer task 的写入完成；不再将“进入 mpsc 队列”误报成“写入 socket 成功”。写入成功仍不代表服务器接受，游戏状态仍需 clientbound 包权威确认。
+14. **真实服务器点击验证（新增）**：`rust/tests/live_server.rs` 新增 `runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates`。它用 RCON 向独立测试玩家快捷栏放入石头，再调用 ClientRuntime 的点击接口，最后等待服务器权威更新确认槽位清空和 cursor 收到物品。该测试随当前提交运行，尚未有最终 CI 结果。
 
 ### 最近完成的关键修复
 
@@ -111,6 +112,15 @@ rust/src/
 
 功能提交：`1f8e50b4570acd5c9cdc1c00f11675673cc2d84d`；rustfmt 修正：`bd53e47d2c4630c554de15914f79a0c07e68ff4e`。
 
+**F. 真实服务器库存点击 probe**
+
+提交：`dc33c0e77abd99b2d4bb761a81922d47d692c567`。
+- 新 live probe 使用独立用户名 `mcai_click`，避免和普通连接测试冲突。
+- 通过临时服务的 RCON 将石头放入 hotbar.0，等待 clientbound 库存更新。
+- 通过 `ClientRuntime::click_inventory(36, 0, Pickup, ...)` 执行拾取。
+- 必须观察到服务端回包窗口 0 / slot 36 变空，以及 cursor（windowId=-1, slot=-1）变成 1 个物品，才认为服务端接受。
+- 测试工作流把 RCON 端点和密码通过 step env 传入，不写入代码或仓库配置文件。CI 结果目前 pending。
+
 - `PacketSender` 的 bounded queue 元素携带 oneshot completion；`send_bytes` 等到 writer task 的 `write_all` 成功才返回。
 - `InventoryRuntime::predict_click` 克隆当前库存并返回 `(predicted_state, ClickPacket)`，不会预先污染权威快照。
 - `ClientRuntime::click_inventory` 先预测，再调用 `send_packet("window_click", payload)`；只有 `write_all` 成功后才替换本地 InventoryRuntime。
@@ -122,7 +132,7 @@ rust/src/
 - 打开箱子时，Swap 到快捷栏必须同步玩家快捷栏副本和当前容器尾部。
 - 从容器尾部玩家快捷栏槽取物，必须更新 canonical player inventory 和 cursor。
 
-**重要限制：当前检查点已经将预测包发送到 socket，并在 `write_all` 成功后提交本地预测；但这仍然没有证明真实服务器接受了点击。服务器拒绝/修正后的 reconciliation 和真实服务器库存点击 live probe 尚未完成。**
+**重要限制：事务式发送已经完成；真实服务器库存点击 probe 已加入，但当前提交 #135 尚无结果。服务器拒绝/修正后的完整 reconciliation 仍未完成。**
 
 ## 4. 当前测试状态
 
@@ -139,7 +149,7 @@ rust/src/
 | 当前 Rust Core #173（检查点 `bd53e47`） | **运行中，尚无结果** | [Actions #173](https://github.com/bslsjdk/mc-ai/actions/runs/48104428459) |
 | 当前 Live Minecraft server #134（检查点 `bd53e47`） | **运行中，尚无结果** | [Live Server #134](https://github.com/bslsjdk/mc-ai/actions/runs/48104428650) |
 
-区分：#171 日志中 `tests/live_server.rs` 的 2 个测试通过，不等于独立的 disposable server workflow；#132 已单独成功。当前 #134 是更新后的事务式点击发送提交对应的新一轮 live workflow，仍需查看最终状态。
+区分：Rust Core #173 中的 2 个 `tests/live_server.rs` 测试只是该测试二进制在本地/默认环境中的结果；真实 disposable server workflow #134 已单独成功。当前 #135 新增真实点击行为验证，必须等待最终结果。
 
 更早的验证证据：
 - Rust Core #154 / Live Server #115：重生清理修复阶段。
@@ -152,7 +162,7 @@ rust/src/
 
 ## 5. 当前尚未完成的关键任务（按依赖排序）
 
-1. **真实服务器库存点击验证**：添加 Rust live probe，实际打开可交互容器或利用玩家背包槽位发起点击，观察服务器是否接受、回包 changed slots / cursor / revision 是否一致。注意当前 socket `write_all` 成功仍不代表服务器接受。发送失败不能留下虚假的本地预测。
+1. **检查当前真实库存点击 live probe #135**：读取 Rust Core #174 / Live Server #135 的最终状态；若失败，读取具体步骤日志，区分 RCON 初始化、登录、槽位 seed、点击写入、服务器回包和状态断言。不能把 send 成功当作服务器接受。若通过，再扩展容器窗口（箱子）点击。发送失败不能留下虚假的本地预测。
 2. **点击确认与 reconciliation**：收到服务器 `set_slot` / `window_items` / revision 后，以服务器权威状态覆盖或修正预测；处理拒绝、延迟回包、revision 不匹配和窗口关闭竞态。明确预测成功 ≠ 服务器接受。
 3. **ScreenHandler 适配器**：为箱子、熔炉、工作台、铁砧、附魔台、村民、马/驴等实现准确 slot rules 和 quick-move target 顺序。当前 `quick_move_targets` 由调用方提供，不能随便用通用猜测。
 4. **物品 Registry 元数据**：ItemStack 当前默认 max_count=64；后续必须由 1.21.1 registry/item data 得到真实 max stack size，避免不可堆叠或特殊物品错误预测。
