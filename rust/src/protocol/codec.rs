@@ -1329,6 +1329,35 @@ mod tests {
     }
 
     #[test]
+    fn configuration_tags_packet_round_trips_nested_registry_tags() {
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Configuration, Direction::Clientbound)
+            .unwrap();
+        let packet = state.packet_by_name("tags").unwrap();
+        let input = json!({
+            "tags": [
+                {
+                    "tagType": "minecraft:block",
+                    "tags": [
+                        {"tagName": "minecraft:mineable/pickaxe", "entries": [1, 2, 300]},
+                        {"tagName": "minecraft:needs_stone_tool", "entries": []}
+                    ]
+                },
+                {
+                    "tagType": "minecraft:item",
+                    "tags": [
+                        {"tagName": "minecraft:planks", "entries": [4, 5]}
+                    ]
+                }
+            ]
+        });
+        let encoded = encode_packet(state, packet, &input).unwrap();
+        let decoded = decode_packet(state, packet, &encoded).unwrap();
+        assert_eq!(decoded, input);
+    }
+
+    #[test]
     fn play_position_round_trips_fixed_width_numbers() {
         let schema = ProtocolSchema::builtin_1_21_1().unwrap();
         let state = schema
