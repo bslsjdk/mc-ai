@@ -32,12 +32,7 @@ fn build_packet(
     Bytes::from(writer.into_inner())
 }
 
-async fn rcon_send(
-    stream: &mut TcpStream,
-    request_id: i32,
-    packet_type: i32,
-    payload: &str,
-) {
+async fn rcon_send(stream: &mut TcpStream, request_id: i32, packet_type: i32, payload: &str) {
     let mut packet = Vec::with_capacity(payload.len() + 14);
     packet.extend_from_slice(&((8 + payload.len() + 2) as i32).to_le_bytes());
     packet.extend_from_slice(&request_id.to_le_bytes());
@@ -49,12 +44,21 @@ async fn rcon_send(
 
 async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
     let mut length = [0_u8; 4];
-    stream.read_exact(&mut length).await.expect("read RCON length");
+    stream
+        .read_exact(&mut length)
+        .await
+        .expect("read RCON length");
     let length = i32::from_le_bytes(length);
-    assert!((10..=65_536).contains(&length), "invalid RCON packet length {length}");
+    assert!(
+        (10..=65_536).contains(&length),
+        "invalid RCON packet length {length}"
+    );
 
     let mut packet = vec![0_u8; length as usize];
-    stream.read_exact(&mut packet).await.expect("read RCON payload");
+    stream
+        .read_exact(&mut packet)
+        .await
+        .expect("read RCON payload");
     let request_id = i32::from_le_bytes(packet[0..4].try_into().unwrap());
     let packet_type = i32::from_le_bytes(packet[4..8].try_into().unwrap());
     let payload = String::from_utf8_lossy(&packet[8..packet.len() - 2]).into_owned();
@@ -62,13 +66,10 @@ async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
 }
 
 async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
-    let mut stream = tokio::time::timeout(
-        Duration::from_secs(5),
-        TcpStream::connect((host, port)),
-    )
-    .await
-    .expect("RCON connect timed out")
-    .expect("connect RCON");
+    let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect((host, port)))
+        .await
+        .expect("RCON connect timed out")
+        .expect("connect RCON");
 
     rcon_send(&mut stream, 1, 3, password).await;
     let auth = tokio::time::timeout(Duration::from_secs(5), rcon_read(&mut stream))
