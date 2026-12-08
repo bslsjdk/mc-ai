@@ -54,8 +54,8 @@ pub enum ClientRuntimeError {
     SourceSlotCannotBeTaken(i16),
     #[error("hotbar slot {0} is occupied; move does not overwrite items")]
     HotbarSlotOccupied(u8),
-    #[error("hotbar slot {0} cannot accept the item")]
-    HotbarSlotCannotAccept(u8),
+    #[error("hotbar slot {0} is unavailable in the active screen")]
+    HotbarSlotUnavailable(u8),
     #[error("source slot is already hotbar slot {0}")]
     SourceAlreadyInHotbar(u8),
     #[error("collecting matching items requires a non-empty cursor stack")]
@@ -126,13 +126,6 @@ fn validate_move_inventory_to_hotbar(
     {
         return Err(ClientRuntimeError::HotbarSlotOccupied(hotbar_slot));
     }
-    if !rules
-        .get(visible_hotbar_slot)
-        .is_some_and(|rule| rule.can_insert)
-    {
-        return Err(ClientRuntimeError::HotbarSlotCannotAccept(hotbar_slot));
-    }
-
     Ok(())
 }
 
