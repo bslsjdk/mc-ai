@@ -285,7 +285,20 @@ fn nbt_integer(compound: &Value, key: &str) -> Option<i32> {
 }
 
 fn nbt_number(compound: &Value, key: &str) -> Option<f64> {
-    nbt_scalar(compound, key)?.as_f64()
+    let field = compound.as_object()?.get(key)?;
+    let Some(tag) = field.get("$mcai_nbt") else {
+        return field.as_f64();
+    };
+    let value = tag.get("value")?;
+    match tag.get("type")?.as_str()? {
+        "float_bits" => value
+            .as_u64()
+            .and_then(|bits| u32::try_from(bits).ok())
+            .map(f32::from_bits)
+            .map(f64::from),
+        "double_bits" => value.as_u64().map(f64::from_bits),
+        _ => value.as_f64(),
+    }
 }
 
 fn nbt_boolean(compound: &Value, key: &str) -> Option<bool> {
