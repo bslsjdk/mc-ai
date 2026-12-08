@@ -596,7 +596,10 @@ mod tests {
                     }),
                 )
                 .unwrap(),
-            InventoryUpdate::SlotChanged { window_id: 0, slot: 36 }
+            InventoryUpdate::SlotChanged {
+                window_id: 0,
+                slot: 36,
+            }
         );
         assert_eq!(inventory.player().slots[9].item_id, 10);
         assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 12);
