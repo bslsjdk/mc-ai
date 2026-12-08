@@ -30,9 +30,7 @@ pub enum SessionAction {
 /// Invalid or out-of-order protocol transition.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SessionError {
-    #[error(
-        "invalid protocol transition {operation}: inbound={inbound:?}, outbound={outbound:?}"
-    )]
+    #[error("invalid protocol transition {operation}: inbound={inbound:?}, outbound={outbound:?}")]
     InvalidTransition {
         operation: &'static str,
         inbound: ProtocolState,
@@ -87,7 +85,11 @@ impl ProtocolSession {
     /// Apply the state selected by the Handshake intent.
     pub fn begin_handshake(&mut self, intent: HandshakeIntent) -> Result<(), SessionError> {
         self.ensure_open()?;
-        self.expect("handshake intent", ProtocolState::Handshaking, ProtocolState::Handshaking)?;
+        self.expect(
+            "handshake intent",
+            ProtocolState::Handshaking,
+            ProtocolState::Handshaking,
+        )?;
         let target = match intent {
             HandshakeIntent::Status => ProtocolState::Status,
             HandshakeIntent::Login => ProtocolState::Login,
@@ -272,6 +274,9 @@ mod tests {
     fn closed_session_rejects_transitions() {
         let mut session = ProtocolSession::new();
         session.close();
-        assert_eq!(session.begin_handshake(HandshakeIntent::Login), Err(SessionError::Closed));
+        assert_eq!(
+            session.begin_handshake(HandshakeIntent::Login),
+            Err(SessionError::Closed)
+        );
     }
 }
