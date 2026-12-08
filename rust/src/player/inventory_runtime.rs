@@ -114,6 +114,10 @@ impl InventoryRuntime {
             self.player
                 .apply_full_sync(revision, stacks, cursor.clone());
             self.cursor = cursor;
+            self.sync_cursor_to_windows();
+            if let Some(active_window) = self.opened_window {
+                self.sync_window_tail_from_player(active_window);
+            }
             Ok(InventoryUpdate::PlayerInventorySynced { slots: count })
         } else {
             let window = self
@@ -128,6 +132,7 @@ impl InventoryRuntime {
                 .container
                 .apply_full_sync(revision, stacks, cursor.clone());
             self.cursor = cursor;
+            self.sync_cursor_to_windows();
             self.sync_player_tail(window_id);
             Ok(InventoryUpdate::WindowSynced {
                 window_id,
@@ -147,6 +152,7 @@ impl InventoryRuntime {
 
         if raw_window_id == -1 {
             self.cursor = stack;
+            self.sync_cursor_to_windows();
             return Ok(InventoryUpdate::CursorChanged);
         }
         let window_id = u8::try_from(raw_window_id)
@@ -159,6 +165,14 @@ impl InventoryRuntime {
                 return Ok(InventoryUpdate::Ignored);
             }
             self.player.apply_server_slot(revision, slot, stack);
+            if (36..=44).contains(&slot) {
+                if let Some(active_window) = self.opened_window {
+                    self.sync_window_slot_from_player_slot(
+                        active_window,
+                        slot as usize,
+                    );
+                }
+            }
         } else {
             if self.opened_window != Some(window_id) {
                 return Ok(InventoryUpdate::Ignored);
@@ -264,6 +278,67 @@ impl InventoryRuntime {
             };
             self.player
                 .apply_server_slot(revision, player_slot as i16, stack);
+        }
+    }
+
+    /// Keep the cursor stack identical across the top-level view and every
+    /// currently relevant ContainerState used for click prediction.
+    fn sync_cursor_to_windows(&mut self) {
+        self.player.cursor = self.cursor.clone();
+        if let Some(window_id) = self.opened_window {
+            if let Some(window) = self.windows.get_mut(&window_id) {
+                window.container.cursor = self.cursor.clone();
+            }
+        }
+    }
+
+    /// Mirror player main-inventory and hotbar stacks into the active window's
+    /// trailing 36 slots. Do not copy state IDs: those belong to each handler.
+    fn sync_window_tail_from_player(&mut self, window_id: u8) {
+        let player_slots = &self.player.slots;
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        let total = window.container.slots.len();
+        if total < PLAYER_TAIL_SLOTS {
+            return;
+        }
+        let base = total - PLAYER_TAIL_SLOTS;
+        for offset in 0..PLAYER_TAIL_SLOTS {
+            let player_slot = if offset < PLAYER_MAIN_SLOTS {
+                PLAYER_MAIN_BASE + offset
+            } else {
+                PLAYER_HOTBAR_BASE + (offset - PLAYER_MAIN_SLOTS)
+            };
+            if let (Some(source), Some(target)) = (
+                player_slots.get(player_slot),
+                window.container.slots.get_mut(base + offset),
+            ) {
+                *target = source.clone();
+            }
+        }
+    }
+
+    /// Mirror a player-window hotbar slot into the active screen's tail.
+    /// Offhand (slot 45) is not present in the 36-slot tail.
+    fn sync_window_slot_from_player_slot(&mut self, window_id: u8, player_slot: usize) {
+        if !(PLAYER_HOTBAR_BASE..PLAYER_HOTBAR_BASE + 9).contains(&player_slot) {
+            return;
+        }
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        let total = window.container.slots.len();
+        if total < PLAYER_TAIL_SLOTS {
+            return;
+        }
+        let base = total - PLAYER_TAIL_SLOTS;
+        let offset = PLAYER_MAIN_SLOTS + player_slot - PLAYER_HOTBAR_BASE;
+        if let (Some(source), Some(target)) = (
+            self.player.slots.get(player_slot),
+            window.container.slots.get_mut(base + offset),
+        ) {
+            *target = source.clone();
         }
     }
 
@@ -603,6 +678,26 @@ mod tests {
         );
         assert_eq!(inventory.player().slots[9].item_id, 10);
         assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 12);
+        // The active container carries a duplicate of player hotbar slot 0
+        // at its trailing-tail offset; both copies must stay authoritative.
+        assert_eq!(inventory.window(4).unwrap().container.slots[54].item_id, 12);
+
+        let mut player_items = vec![json!({ "itemCount": 0 }); 46];
+        player_items[9] = stack(5, 20);
+        player_items[36] = stack(4, 21);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 4,
+                    "items": player_items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        assert_eq!(inventory.window(4).unwrap().container.slots[27].item_id, 20);
+        assert_eq!(inventory.window(4).unwrap().container.slots[54].item_id, 21);
     }
 
     #[test]
@@ -624,5 +719,43 @@ mod tests {
         );
         assert_eq!(inventory.cursor().item_id, 6);
         assert_eq!(inventory.cursor().count, 2);
+        assert_eq!(inventory.player().cursor.item_id, 6);
+        assert_eq!(inventory.player().cursor.count, 2);
+
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 7,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 7,
+                    "stateId": 4,
+                    "items": vec![json!({ "itemCount": 0 }); 63],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 5,
+                    "slot": -1,
+                    "item": stack(3, 14)
+                }),
+            )
+            .unwrap();
+        assert_eq!(inventory.cursor().item_id, 14);
+        assert_eq!(inventory.player().cursor.item_id, 14);
+        assert_eq!(inventory.window(7).unwrap().container.cursor.item_id, 14);
     }
 }
