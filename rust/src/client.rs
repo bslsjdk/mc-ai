@@ -136,11 +136,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{ClientState, ClientUpdate};
-    use crate::{
-        entity_runtime::EntityUpdate,
-        net::InboundPacket,
-        protocol::ProtocolState,
-    };
+    use crate::{entity_runtime::EntityUpdate, net::InboundPacket, protocol::ProtocolState};
 
     fn packet(state: ProtocolState, name: &str, data: Value) -> InboundPacket {
         InboundPacket {
@@ -213,7 +209,10 @@ mod tests {
             }
         );
         assert_eq!(state.player_entity_id(), Some(7));
-        assert_eq!(state.world().dimension().unwrap().key, "minecraft:overworld");
+        assert_eq!(
+            state.world().dimension().unwrap().key,
+            "minecraft:overworld"
+        );
 
         let spawn = packet(ProtocolState::Play, "spawn_entity", spawn_entity());
         assert_eq!(
