@@ -1164,6 +1164,117 @@ mod tests {
     }
 
     #[test]
+    fn player_inventory_sync_id_maps_all_41_vanilla_inventory_slots() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 31,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        for inventory_index in 0..41 {
+            let item_id = 1000 + inventory_index as i32;
+            let player_screen_slot = super::player_inventory_window_zero_slot(inventory_index);
+            assert_eq!(
+                inventory
+                    .apply_packet(
+                        "set_slot",
+                        &json!({
+                            "windowId": -2,
+                            "stateId": 0,
+                            "slot": inventory_index,
+                            "item": stack(1, item_id)
+                        }),
+                    )
+                    .unwrap(),
+                InventoryUpdate::SlotChanged {
+                    window_id: -2,
+                    slot: inventory_index as i16
+                }
+            );
+            assert_eq!(
+                inventory.player().slots[player_screen_slot].item_id,
+                item_id,
+                "PlayerInventory index {inventory_index} -> player-screen slot {player_screen_slot}"
+            );
+        }
+
+        // The 41 PlayerInventory entries map to main, hotbar, armor and
+        // offhand slots. The five crafting/output slots are not overwritten.
+        assert!((0..=4).all(|slot| inventory.player().slots[slot].is_empty()));
+        assert_eq!(inventory.player().revision, 31);
+    }
+
+    #[test]
+    fn player_inventory_sync_id_mirrors_all_36_main_and_hotbar_slots_into_open_window() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 5,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 5,
+                    "stateId": 22,
+                    "items": vec![json!({ "itemCount": 0 }); 63],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let total_slots = inventory.window(5).unwrap().container.slots.len();
+        let tail_base = total_slots - super::PLAYER_TAIL_SLOTS;
+        for inventory_index in 0..36 {
+            let item_id = 2000 + inventory_index as i32;
+            let player_screen_slot = super::player_inventory_window_zero_slot(inventory_index);
+            let tail_offset = if inventory_index < 9 {
+                super::PLAYER_MAIN_SLOTS + inventory_index
+            } else {
+                inventory_index - 9
+            };
+            inventory
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": -2,
+                        "stateId": 0,
+                        "slot": inventory_index,
+                        "item": stack(1, item_id)
+                    }),
+                )
+                .unwrap();
+
+            assert_eq!(
+                inventory.player().slots[player_screen_slot].item_id,
+                item_id,
+                "canonical player slot for inventory index {inventory_index}"
+            );
+            assert_eq!(
+                inventory.window(5).unwrap().container.slots[tail_base + tail_offset].item_id,
+                item_id,
+                "active window tail for inventory index {inventory_index}"
+            );
+        }
+
+        assert_eq!(inventory.window(5).unwrap().container.revision, 22);
+        assert_eq!(inventory.player().revision, 22);
+    }
+
+    #[test]
     fn player_inventory_sync_id_mirrors_main_and_hotbar_into_open_container_tail() {
         let mut inventory = InventoryRuntime::default();
         inventory
