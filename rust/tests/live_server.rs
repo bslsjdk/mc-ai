@@ -124,5 +124,4 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
             .is_some_and(|object| object.values().any(|value| value.as_i64() == Some(nonce))),
         "server must echo the ping nonce"
     );
-
 }
