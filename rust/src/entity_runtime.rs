@@ -416,10 +416,10 @@ fn parse_item_stack(value: &Value) -> Result<ItemStack, EntityRuntimeError> {
             .get("data")
             .cloned()
             .ok_or(EntityRuntimeError::InvalidField("item.components[].data"))?;
-        if name == "max_stack_size" {
-            if let Some(value) = data.as_i64().and_then(|raw| i32::try_from(raw).ok()) {
-                max_count = value.max(1);
-            }
+        if name == "max_stack_size"
+            && let Some(value) = data.as_i64().and_then(|raw| i32::try_from(raw).ok())
+        {
+            max_count = value.max(1);
         }
         added_components.insert(name, data);
     }
