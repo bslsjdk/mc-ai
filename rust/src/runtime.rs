@@ -228,7 +228,9 @@ impl ClientRuntime {
             return Err(ClientRuntimeError::EmptyCursorForPickupAll);
         }
         if empty_anchor_slot < 0 {
-            return Err(ClientRuntimeError::InvalidPickupAllAnchor(empty_anchor_slot));
+            return Err(ClientRuntimeError::InvalidPickupAllAnchor(
+                empty_anchor_slot,
+            ));
         }
         let anchor = if let Some(window_id) = inventory.opened_window() {
             inventory
@@ -238,17 +240,13 @@ impl ClientRuntime {
             inventory.player().slots.get(empty_anchor_slot as usize)
         };
         if !anchor.is_some_and(|stack| stack.is_empty()) {
-            return Err(ClientRuntimeError::InvalidPickupAllAnchor(empty_anchor_slot));
+            return Err(ClientRuntimeError::InvalidPickupAllAnchor(
+                empty_anchor_slot,
+            ));
         }
 
-        self.click_inventory(
-            empty_anchor_slot,
-            0,
-            SlotClickAction::PickupAll,
-            false,
-            &[],
-        )
-        .await
+        self.click_inventory(empty_anchor_slot, 0, SlotClickAction::PickupAll, false, &[])
+            .await
     }
 
     /// Send an unknown or modded packet body in the current outbound phase.
