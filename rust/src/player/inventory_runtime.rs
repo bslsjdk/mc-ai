@@ -1135,7 +1135,7 @@ mod tests {
 
         // PLAYER_INVENTORY (-2) addresses PlayerInventory indices:
         // 0 = hotbar 0, 9 = main inventory 0, 40 = offhand.
-        for (slot, count, item_id) in [(0, 2, 6), (9, 3, 7), (40, 1, 8)] {
+        for (slot, count, item_id) in [(0_i16, 2, 6), (9, 3, 7), (40, 1, 8)] {
             assert_eq!(
                 inventory
                     .apply_packet(
@@ -1248,8 +1248,8 @@ mod tests {
     #[test]
     fn player_inventory_sync_id_rejects_slot_indices_outside_player_inventory() {
         let mut inventory = InventoryRuntime::default();
-        for slot in [-1, 41] {
-            assert_eq!(
+        for slot in [-1_i16, 41_i16] {
+            assert!(matches!(
                 inventory.apply_packet(
                     "set_slot",
                     &json!({
@@ -1259,8 +1259,9 @@ mod tests {
                         "item": stack(1, 5)
                     }),
                 ),
-                Err(super::InventoryRuntimeError::InvalidPlayerInventorySlot(slot))
-            );
+                Err(super::InventoryRuntimeError::InvalidPlayerInventorySlot(actual))
+                    if actual == slot
+            ));
         }
     }
 
