@@ -385,16 +385,7 @@ fn build_state_schema(types: &Map<String, Value>) -> Result<StateSchema, SchemaE
     let cases = switch_cases(params_type)
         .ok_or_else(|| SchemaError::Invalid("packet params field is not a switch".into()))?;
 
-    let mut named_types = HashMap::with_capacity(types.len());
-    for name in types.keys() {
-        let plan = compile_type(&Value::String(name.clone()), types, 0)?;
-        named_types.insert(name.clone(), plan);
-    }
-
-    let mut state = StateSchema {
-        named_types,
-        ..StateSchema::default()
-    };
+    let mut state = StateSchema::default();
     for (raw_id, packet_name_value) in mappings {
         let Some(packet_name) = packet_name_value.as_str() else {
             continue;
@@ -412,7 +403,64 @@ fn build_state_schema(types: &Map<String, Value>) -> Result<StateSchema, SchemaE
             plan,
         });
     }
+
+    // Only materialize named types actually referenced recursively by packet
+    // plans. This keeps startup and memory costs proportional to used types
+    // instead of compiling every definition independently for every state.
+    let mut pending = Vec::new();
+    for packet in state.packets() {
+        collect_type_references(&packet.plan, &mut pending);
+    }
+    while let Some(name) = pending.pop() {
+        if state.named_types.contains_key(&name) {
+            continue;
+        }
+        if !types.contains_key(&name) {
+            continue;
+        }
+        let plan = compile_type(&Value::String(name.clone()), types, 0)?;
+        collect_type_references(&plan, &mut pending);
+        state.named_types.insert(name, plan);
+    }
     Ok(state)
+}
+
+fn collect_type_references(plan: &TypePlan, out: &mut Vec<String>) {
+    match plan {
+        TypePlan::Reference(name) => out.push(name.clone()),
+        TypePlan::Array { count, element } => {
+            collect_count_references(count, out);
+            collect_type_references(element, out);
+        }
+        TypePlan::Container(fields) => {
+            for field in fields {
+                collect_type_references(&field.ty, out);
+            }
+        }
+        TypePlan::Switch { cases, default, .. } => {
+            for case in cases.values() {
+                collect_type_references(case, out);
+            }
+            collect_type_references(default, out);
+        }
+        TypePlan::Mapper { base, .. }
+        | TypePlan::Option(base)
+        | TypePlan::BitFlags { base, .. } => collect_type_references(base, out),
+        TypePlan::String(count)
+        | TypePlan::Buffer(count)
+        | TypePlan::ByteArray(count) => collect_count_references(count, out),
+        TypePlan::EntityMetadataLoop { element, .. }
+        | TypePlan::TopBitSetTerminatedArray { element } => {
+            collect_type_references(element, out);
+        }
+        _ => {}
+    }
+}
+
+fn collect_count_references(count: &CountPlan, out: &mut Vec<String>) {
+    if let CountPlan::Type(plan) = count {
+        collect_type_references(plan, out);
+    }
 }
 
 fn container_descriptor(definition: &Value) -> Option<&Vec<Value>> {
@@ -624,7 +672,7 @@ fn compile_structural(
             TypePlan::String(compile_count(args, definitions, depth + 1, true, alias_stack)?)
         }
         "buffer" => TypePlan::Buffer(compile_count(args, definitions, depth + 1, false, alias_stack)?),
-        "ByteArray" => TypePlan::ByteArray(compile_count(args, definitions, depth + 1, true)?),
+        "ByteArray" => TypePlan::ByteArray(compile_count(args, definitions, depth + 1, true, alias_stack)?),
         "restBuffer" => TypePlan::RestBuffer,
         "UUID" => TypePlan::Uuid,
         "array" => {
@@ -633,7 +681,7 @@ fn compile_structural(
                 .cloned()
                 .unwrap_or_else(|| Value::String("u8".into()));
             TypePlan::Array {
-                count: compile_count(args, definitions, depth + 1, true)?,
+                count: compile_count(args, definitions, depth + 1, true, alias_stack)?,
                 element: Box::new(compile_type_inner(&element, definitions, depth + 1, alias_stack)?),
             }
         }
@@ -717,7 +765,7 @@ fn compile_structural(
                 })
                 .unwrap_or_default();
             TypePlan::BitFlags {
-                base: Box::new(compile_type(&base, definitions, depth + 1)?),
+                base: Box::new(compile_type_inner(&base, definitions, depth + 1, alias_stack)?),
                 flags,
             }
         }
@@ -769,7 +817,7 @@ fn compile_structural(
                 .cloned()
                 .unwrap_or(Value::String("void".into()));
             TypePlan::TopBitSetTerminatedArray {
-                element: Box::new(compile_type(&inner, definitions, depth + 1)?),
+                element: Box::new(compile_type_inner(&inner, definitions, depth + 1, alias_stack)?),
             }
         }
         "native" => dynamic(),
