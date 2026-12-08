@@ -701,8 +701,10 @@ impl ContainerState {
     }
 
     fn quick_craft(&mut self, slot: i16, button: i8, creative: bool) -> Result<(), InventoryError> {
-        let stage = ((button as u8) >> 2) & 3;
-        let mode = (button as u8) & 3;
+        // Protocol 767 packs the stage in the low two bits and the
+        // mouse mode in the high two bits (stage | mode << 2).
+        let stage = (button as u8) & 3;
+        let mode = ((button as u8) >> 2) & 3;
         match stage {
             0 => {
                 self.quick_craft = QuickCraftState::default();
@@ -1016,17 +1018,42 @@ mod tests {
             .click(-999, 0, SlotClickAction::QuickCraft, false, &mut [], &[])
             .unwrap(); // stage 0
         container
-            .click(0, 4, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .click(0, 1, SlotClickAction::QuickCraft, false, &mut [], &[])
             .unwrap(); // stage 1, slot 0
         container
-            .click(1, 4, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .click(1, 1, SlotClickAction::QuickCraft, false, &mut [], &[])
             .unwrap(); // stage 1, slot 1
         let packet = container
-            .click(-999, 8, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .click(-999, 2, SlotClickAction::QuickCraft, false, &mut [], &[])
             .unwrap(); // stage 2
         assert_eq!(container.slots[0].count, 6);
         assert_eq!(container.slots[1].count, 6);
         assert!(container.cursor.is_empty());
+        assert_eq!(packet.changed_slots.len(), 2);
+    }
+
+    #[test]
+    fn quick_craft_right_drag_unpacks_stage_and_mode_from_protocol_bits() {
+        let mut container = ContainerState::new(0, 0, 2);
+        container.cursor = stack(2, 5);
+
+        // Right-drag encoding: start=4, add-slot=5, finish=6.
+        container
+            .click(-999, 4, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+        container
+            .click(0, 5, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+        container
+            .click(1, 5, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+        let packet = container
+            .click(-999, 6, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(container.slots[0].count, 1);
+        assert_eq!(container.slots[1].count, 1);
+        assert_eq!(container.cursor.count, 3);
         assert_eq!(packet.changed_slots.len(), 2);
     }
 
