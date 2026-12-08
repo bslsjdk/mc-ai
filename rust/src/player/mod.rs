@@ -2,6 +2,6 @@
 pub mod correction;
 pub mod interaction;
 pub mod inventory;
+pub mod inventory_runtime;
 pub mod movement;
 pub mod state;
-pub mod inventory_runtime;

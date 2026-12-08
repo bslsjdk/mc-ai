@@ -106,15 +106,19 @@ impl InventoryRuntime {
         let count = stacks.len();
 
         if window_id == 0 {
-            self.player.apply_full_sync(revision, stacks, cursor.clone());
+            self.player
+                .apply_full_sync(revision, stacks, cursor.clone());
             self.cursor = cursor;
             Ok(InventoryUpdate::PlayerInventorySynced { slots: count })
         } else {
-            let window = self.windows.entry(window_id).or_insert_with(|| InventoryWindow {
-                inventory_type: None,
-                title: None,
-                container: ContainerState::new(window_id, revision, count),
-            });
+            let window = self
+                .windows
+                .entry(window_id)
+                .or_insert_with(|| InventoryWindow {
+                    inventory_type: None,
+                    title: None,
+                    container: ContainerState::new(window_id, revision, count),
+                });
             window
                 .container
                 .apply_full_sync(revision, stacks, cursor.clone());
@@ -127,10 +131,7 @@ impl InventoryRuntime {
         }
     }
 
-    fn apply_set_slot(
-        &mut self,
-        data: &Value,
-    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+    fn apply_set_slot(&mut self, data: &Value) -> Result<InventoryUpdate, InventoryRuntimeError> {
         let raw_window_id = read_i32(data, "windowId")?;
         let revision = read_i32(data, "stateId")?;
         let slot = read_i16(data, "slot")?;
@@ -149,14 +150,15 @@ impl InventoryRuntime {
         if window_id == 0 {
             self.player.apply_server_slot(revision, slot, stack);
         } else {
-            let window = self.windows.entry(window_id).or_insert_with(|| InventoryWindow {
-                inventory_type: None,
-                title: None,
-                container: ContainerState::new(window_id, revision, 0),
-            });
-            window
-                .container
-                .apply_server_slot(revision, slot, stack);
+            let window = self
+                .windows
+                .entry(window_id)
+                .or_insert_with(|| InventoryWindow {
+                    inventory_type: None,
+                    title: None,
+                    container: ContainerState::new(window_id, revision, 0),
+                });
+            window.container.apply_server_slot(revision, slot, stack);
             if let Ok(index) = usize::try_from(slot) {
                 self.sync_player_slot_from_window(window_id, index);
             }
