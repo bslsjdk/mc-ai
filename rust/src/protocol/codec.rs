@@ -464,7 +464,9 @@ fn encode_type(
         }
         TypePlan::BitFlags { base, flags } => {
             if flags.len() > 64 {
-                return Err(CodecError::UnsupportedType("bitflags wider than 64 bits".into()));
+                return Err(CodecError::UnsupportedType(
+                    "bitflags wider than 64 bits".into(),
+                ));
             }
             let object = value
                 .as_object()
@@ -611,7 +613,9 @@ fn encode_bitfield(
         .ok_or_else(|| invalid("bitfield object", value))?;
     let total_bits: usize = fields.iter().map(|field| usize::from(field.size)).sum();
     if total_bits > 64 {
-        return Err(CodecError::UnsupportedType("bitfield wider than 64 bits".into()));
+        return Err(CodecError::UnsupportedType(
+            "bitfield wider than 64 bits".into(),
+        ));
     }
     let mut bits = 0_u64;
     let mut consumed = 0_usize;
@@ -621,7 +625,11 @@ fn encode_bitfield(
             .ok_or_else(|| CodecError::MissingField(field.name.clone()))?;
         let size = usize::from(field.size);
         let raw = value_to_i64(field_value, "bitfield member")? as u64;
-        let mask = if size == 64 { u64::MAX } else { (1_u64 << size) - 1 };
+        let mask = if size == 64 {
+            u64::MAX
+        } else {
+            (1_u64 << size) - 1
+        };
         let shift = total_bits - consumed - size;
         bits |= (raw & mask) << shift;
         consumed += size;
