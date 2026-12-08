@@ -167,10 +167,7 @@ impl InventoryRuntime {
             self.player.apply_server_slot(revision, slot, stack);
             if (36..=44).contains(&slot) {
                 if let Some(active_window) = self.opened_window {
-                    self.sync_window_slot_from_player_slot(
-                        active_window,
-                        slot as usize,
-                    );
+                    self.sync_window_slot_from_player_slot(active_window, slot as usize);
                 }
             }
         } else {
