@@ -137,9 +137,7 @@ mod tests {
 
     use super::{ClientState, ClientUpdate};
     use crate::{
-        entity_runtime::EntityUpdate,
-        net::InboundPacket,
-        protocol::schema::ProtocolState,
+        entity_runtime::EntityUpdate, net::InboundPacket, protocol::schema::ProtocolState,
     };
 
     fn packet(state: ProtocolState, name: &str, data: Value) -> InboundPacket {
