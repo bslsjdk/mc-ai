@@ -1,5 +1,37 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复核对：2026-12-08 17:50 UTC**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`12df02da95bba89c4882a4b3955dfb7eb7c35b0d`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新恢复检查点（2026-12-08 17:50 UTC）
+
+本节优先于下方历史检查点。每次恢复仍需重新检查分支 HEAD 和 Actions。
+
+- 仓库默认分支仍是旧 Python Oracle：`qoder/general-session-oqp6b7`；不能用默认分支判断 Rust 进度。
+- Rust 功能主线：`rust/core-bootstrap`；长期记录分支：`qoder/records`；Python 行为参考：`qoder/general-session-oqp6b7`。
+- 当前 Rust HEAD：`12df02da95bba89c4882a4b3955dfb7eb7c35b0d`。
+- 新提交 `12df02d`：为 `ContainerState::quick_craft` 增加物品堆叠上限回归测试，覆盖 vanilla bucket 的 max_count=16，以及 `minecraft:max_stack_size=8` 组件覆盖。按真实协议序列发送 stage 0 / stage 1 / stage 2，断言槽位和 cursor 的最终数量。
+- 上一提交 `a0dc978` 修复 Protocol 767 quick-craft button 位域解析，并把 live quick-craft 测试编码改成 stage 0/1/2 的真实按钮值。
+- 上一基线 Core run `48122221362`：success（Format、Test、Lint 全通过）。
+- 上一基线 Live Server run `48122221424`：success（Rust live protocol integration 与 Python reference-client probes 两个步骤均通过）。
+- 新提交的 Core run `48122877162`：截至本检查点 **in_progress**；新回归测试尚未得到 CI 结果。
+- 新提交的 Live Server run `48122877120`：截至本检查点 **in_progress**；不得把它记为通过。
+- 该回归测试只证明本地预测模型在单元测试中的堆叠限制；尚未证明 Quick Craft 的 Rust 客户端操作已通过真实服务器验收。
+- 没有修改 Python Oracle 或默认分支。
+
+### 下一步执行顺序
+
+1. 检查 Core run `48122877162` 和 Live Server run `48122877120` 的最终结果。若 Core 失败，读取日志修复；若 live 失败，分清 Rust live integration 与 Python reference probes 的失败阶段。
+2. 若新单测通过，下一项是把 Quick Craft stage 0/1/2 操作加入 Rust live-server integration，以服务器权威槽位数量验证最终结果；不能只依赖本地预测。
+3. 随后依次扩展 Swap、Throw、Pickup All 的真实服务器验证；Quick Move 必须先打开具体容器并使用对应 ScreenHandler 的真实 slot 路由，禁止通用猜测。
+4. 继续做服务端权威状态 reconciliation：拒绝/修正、迟到回包、revision 不匹配、窗口关闭竞态。socket write 成功不代表服务端接受。
+5. 每个独立功能先提交 Rust 主线，再同步本文件；单测、Clippy/格式、真实服结果分开记录。
+
+---
+
 > **最后核对：2026-12-08 17:48 UTC**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
