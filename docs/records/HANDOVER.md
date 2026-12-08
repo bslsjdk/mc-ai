@@ -66,13 +66,35 @@
 
 ---
 
-> **最后核对：2026-12-08 17:48 UTC**
+> **最后核对：2026-12-08 17:51 UTC**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust HEAD：`a0dc978eaddbf9df542865a3a5a5df877b8bc77e`**
+> **当前 Rust HEAD：`8e1fa5e27c0daa0b33220f524fb0f228de51eaaa`**
 
-## 0. 最新恢复检查点（2026-12-08 17:48 UTC）
+## 0. 最新恢复检查点（2026-12-08 17:51 UTC）
+
+本节为当前唯一恢复入口；下方均为历史记录。恢复时先重查当前 branch HEAD 和 Actions。
+
+- Rust 功能主线：`rust/core-bootstrap`
+- 当前 Rust HEAD：`8e1fa5e27c0daa0b33220f524fb0f228de51eaaa`。
+- 已完成验证的基线 `a0dc978eaddbf9df542865a3a5a5df877b8bc77e`：Core run [48122221362](https://github.com/bslsjdk/mc-ai/actions/runs/48122221362) **success**（Format、Test、Clippy，全 **113 passed / 0 failed**）；Live run [48122221424](https://github.com/bslsjdk/mc-ai/actions/runs/48122221424) **success**，Rust 1.21.1 integration success，Python reference probes **10/10**。
+- `31b9afde` 的首次 Quick Craft live 测试失败；失败根因是 quick-craft button 的 stage/mode 位域反转。已修复在 `1d70515c49b5c75f2615a5574b4d14d07aad0a38`，真实服序列更新在 `a0dc978eaddbf9df542865a3a5a5df877b8bc77e`。服务器真实流程使用左键 start/add/finish = `0,1,2`；左/右键按阶段与模式的协议位域拆包；RCON 权威状态验证成功。
+- 并行新增的提交 `12df02da95bba89c4882a4b3955dfb7eb7c35b0d` 补了 `quick_craft_respects_vanilla_and_component_stack_limits`：验证 bucket 15+cursor4 最终 16/3，组件 max_stack_size=8 时 7+3 最终 8/2。该提交已包含在当前 HEAD。
+- Swap 真实服务器测试新增于 `fe1789ecd44fee50b9e867a76179723d21a78531`，随后 `8e1fa5e27c0daa0b33220f524fb0f228de51eaaa` 清理了插入时重复的 loop 尾部。测试将玩家背包槽 `inventory.24` (window slot 33) 的 Stone×3 与 `hotbar.1` 的 Dirt×4 交换，要求 Click Container 预测同时更改槽33和槽37，再由 RCON 核对两边。**当前还未通过 CI/真实服验证。**
+- 当前 HEAD CI：Core run [48123001113](https://github.com/bslsjdk/mc-ai/actions/runs/48123001113) 与 Live run [48123001141](https://github.com/bslsjdk/mc-ai/actions/runs/48123001141) 在本检查点均为 **in_progress**；Format 步骤已通过，Test 和服务器集成尚未完成。前序 SHA 的取消状态不代表当前 HEAD 的验证结果。
+- 物品栈上限实现：`OnceLock<HashMap<i32,i32>>` 从固定 1.21.1 `items.json` 一次加载 1,333 个 vanilla item 上限，运行时平均 O(1)；支持 `minecraft:max_stack_size` 组件 1..=99。未知 modded ID 当前回退64，需要后续接动态 item registry。
+
+### 下一步执行顺序
+
+1. 先拿到 HEAD `8e1fa5e2` 的 Core 和 Live 两条 workflow 最终结果；若失败，按具体 CI 日志修复，不能引用旧 SHA 的成功。
+2. Swap 若通过，继续为 Throw（丢弃单件/整堆）补真实服 RCON 检查；随后补 Pickup All。
+3. Quick Move 必须在真实打开的容器中按具体 vanilla ScreenHandler 的 slot route 测试；窗口0 shift-click 已知 no-op。
+4. 具体 ScreenHandler adapter 需要提供每个 slot 的 canTake/canInsert/maxCount，而不是沿用所有 slot 默认 allow/64。
+5. 将未知 modded item ID 的 max stack fallback 64 替换为协商注册表查表；继续推进 revision reconciliation、迟到包和关闭窗口竞态。
+6. 每个里程碑分别记录 Core Format/Test/Clippy、Rust live server、Python Oracle；只有全链路实际通过后才能标 success。
+
+## 0. 历史恢复检查点（2026-12-08 17:48 UTC）
 
 本节为当前唯一恢复入口，优先于下方旧记录。恢复时必须重新核对 HEAD 和 Actions；这里的进行中状态不得推断为最终成功。
 
@@ -98,7 +120,7 @@
 
 ## 0. 历史恢复检查点（2026-12-08 17:36 UTC）
 
-本节是当前恢复入口，优先级高于下方历史检查点。恢复时仍需重新核对分支 HEAD 与 Actions，不可把本节时间之后的状态当成已验证。
+本节为 17:36 UTC 的历史检查点，仅供追溯；当前状态以上方 17:51 UTC 检查点为准。
 
 - Rust 功能主线：`rust/core-bootstrap`
 - 当前 Rust HEAD：`6c009618fb9a7963cebdd9e9635bdecc7ed4e156`
@@ -121,7 +143,7 @@
 
 ## 0. 历史恢复检查点（2026-12-08 17:27 UTC）
 
-本节为最新状态，优先级高于下方历史记录。Rust Core、Rust live integration、Python reference probes 分开记录；Core 中无真实服务器环境时的 live-test skip 不算服务器验收。
+本节为 17:27 UTC 的历史检查点，仅供追溯；当前状态以上方最新检查点为准。
 
 - Rust 功能主线：`rust/core-bootstrap`
 - 当前 Rust HEAD：`9ea4fa96137d0e2ee3047732f5785ce686566c7b`
