@@ -1,5 +1,38 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-08 18:55 UTC**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`37d43b4b0a73881f74f3ebbc309572f19119a70f`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-08 18:55 UTC）
+
+### Throw 真实服测试与 revision 夹具修正
+
+- `02351f8`：新增单件/整堆 Throw 真实服务器验证，使用不同物品类型并通过 RCON 检查源槽与地面 item entity。
+- `02351f8` Core 首次失败：127 passed / 1 failed。失败断言把活动容器 revision 22 错误地期待到 window-0 player revision。
+- 根因确认是测试夹具遗漏 window-0 初始全量同步；Protocol 767 的特殊 `windowId=-2` 更新忽略 stateId，不能把活动容器 revision 复制给玩家 inventory。
+- `37d43b4` 修正夹具：先给 window 0 建立 revision 14，再打开 revision 22 的容器，验证 36 个主背包/快捷栏槽位镜像正确，同时 player revision 保持 14。没有修改运行时实现或放宽映射断言。
+
+### 当前 HEAD `37d43b4` 验证
+
+- Core run [48135491186](https://github.com/bslsjdk/mc-ai/actions/runs/48135491186)：**success**。Format、Test、Clippy 全部通过；Rust 单元测试 **128 passed, 0 failed**。集成测试二进制 3 passed（无 live 环境变量时是 skip 路径，不算真实服验证）。
+- Live run [48135491211](https://github.com/bslsjdk/mc-ai/actions/runs/48135491211)：**in_progress**；临时 1.21.1 容器正在初始化，尚未运行 Rust live integration。
+- 旧提交 `02351f8` 的 Live run [48135231889](https://github.com/bslsjdk/mc-ai/actions/runs/48135231889) 在 Rust live integration 中途被新 push 取消；没有 Throw 真实服结果。
+- 旧提交 `02351f8` 的 Core run [48135231969](https://github.com/bslsjdk/mc-ai/actions/runs/48135231969) 为 failure，已由 `37d43b4` 的测试夹具修正解决；不要覆盖失败历史。
+
+### 下一步
+
+1. 等待并检查 `48135491211` 的 Rust live integration 与 Python reference probes。
+2. 如果 Throw 的 RCON 检查失败，读取 workflow logs，定位实际实体生成/查询或库存更新时序；不降低断言。
+3. Live 通过后更新本文件，记录完整证据。
+4. 然后推进库存 server-authoritative reconciliation：拒绝/修正、迟到 Set Slot、revision mismatch、窗口关闭竞态。
+5. 功能代码只进入 Rust 主线；长期记录只进入 records 分支。
+
+---
+
+
 > **恢复/开发检查点：2026-12-08 18:54 UTC**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`37d43b4b0a73881f74f3ebbc309572f19119a70f`**
