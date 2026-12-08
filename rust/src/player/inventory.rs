@@ -899,6 +899,55 @@ mod tests {
     }
 
     #[test]
+    fn vanilla_item_stack_limit_caps_inventory_merge() {
+        let mut container = ContainerState::new(0, 4, 1);
+        container.slots[0] = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 15,
+            "itemId": 908
+        }))
+        .unwrap();
+        container.cursor = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 4,
+            "itemId": 908
+        }))
+        .unwrap();
+
+        container
+            .click(0, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(container.slots[0].count, 16);
+        assert_eq!(container.cursor.count, 3);
+        assert_eq!(container.slots[0].max_count, 16);
+    }
+
+    #[test]
+    fn max_stack_size_component_caps_inventory_merge() {
+        let stack_with_limit = |count| {
+            ItemStack::from_wire(&serde_json::json!({
+                "itemCount": count,
+                "itemId": 1,
+                "components": [{
+                    "type": "minecraft:max_stack_size",
+                    "data": 8
+                }]
+            }))
+            .unwrap()
+        };
+        let mut container = ContainerState::new(0, 5, 1);
+        container.slots[0] = stack_with_limit(7);
+        container.cursor = stack_with_limit(3);
+
+        container
+            .click(0, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(container.slots[0].count, 8);
+        assert_eq!(container.cursor.count, 2);
+        assert_eq!(container.slots[0].max_count, 8);
+    }
+
+    #[test]
     fn shift_click_uses_supplied_screen_handler_destination_order() {
         let mut container = ContainerState::new(1, 9, 5);
         container.slots[0] = stack(3, 20);
