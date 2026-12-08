@@ -273,9 +273,11 @@ impl NbtValue {
                     .try_into()
                     .map_err(|_| NbtError::InvalidTaggedValue(value.to_string()))?;
                 validate_tag_id(element_type)?;
-                let values = value_array(fields.get("values").ok_or_else(|| {
-                    NbtError::InvalidTaggedValue(value.to_string())
-                })?)?;
+                let values = value_array(
+                    fields
+                        .get("values")
+                        .ok_or_else(|| NbtError::InvalidTaggedValue(value.to_string()))?,
+                )?;
                 check_collection(values.len())?;
                 if element_type == TAG_END && !values.is_empty() {
                     return Err(NbtError::EndElementList);
@@ -357,7 +359,13 @@ fn decode_payload(
         TAG_BYTE_ARRAY => {
             let length = read_length(reader)?;
             check_array_budget(reader, budget_start, length, 1)?;
-            NbtValue::ByteArray(reader.read(length)?.iter().map(|value| *value as i8).collect())
+            NbtValue::ByteArray(
+                reader
+                    .read(length)?
+                    .iter()
+                    .map(|value| *value as i8)
+                    .collect(),
+            )
         }
         TAG_STRING => NbtValue::String(read_string(reader, budget_start)?),
         TAG_LIST => {
