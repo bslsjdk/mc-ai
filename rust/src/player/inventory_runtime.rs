@@ -1457,6 +1457,125 @@ mod tests {
     }
 
     #[test]
+    fn out_of_range_player_slot_update_is_rejected_without_mutation() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 7,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let result = inventory.apply_packet(
+            "set_slot",
+            &json!({
+                "windowId": 0,
+                "stateId": 8,
+                "slot": 46,
+                "item": stack(1, 5)
+            }),
+        );
+        assert!(matches!(
+            result,
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                window_id: 0,
+                slot: 46,
+                slot_count: 46
+            })
+        ));
+        assert_eq!(inventory.player().revision, 7);
+        assert!(inventory.player().slots[45].is_empty());
+    }
+
+    #[test]
+    fn out_of_range_active_window_slot_update_is_rejected_without_mutation() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 7,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 7,
+                    "stateId": 11,
+                    "items": vec![json!({ "itemCount": 0 }); 63],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let result = inventory.apply_packet(
+            "set_slot",
+            &json!({
+                "windowId": 7,
+                "stateId": 12,
+                "slot": 63,
+                "item": stack(1, 5)
+            }),
+        );
+        assert!(matches!(
+            result,
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                window_id: 7,
+                slot: 63,
+                slot_count: 63
+            })
+        ));
+        let window = inventory.window(7).unwrap();
+        assert_eq!(window.container.revision, 11);
+        assert!(window.container.slots[62].is_empty());
+    }
+
+    #[test]
+    fn malformed_full_sync_slot_counts_are_rejected_without_mutation() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 7,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let result = inventory.apply_packet(
+            "window_items",
+            &json!({
+                "windowId": 0,
+                "stateId": 8,
+                "items": vec![json!({ "itemCount": 0 }); 45],
+                "carriedItem": { "itemCount": 0 }
+            }),
+        );
+        assert!(matches!(
+            result,
+            Err(super::InventoryRuntimeError::InvalidSlotCount {
+                window_id: 0,
+                expected: 46,
+                actual: 45
+            })
+        ));
+        assert_eq!(inventory.player().revision, 7);
+        assert_eq!(inventory.player().slots.len(), 46);
+    }
+
+    #[test]
     fn cursor_updates_are_independent_of_container_slot_updates() {
         let mut inventory = InventoryRuntime::default();
         assert_eq!(
