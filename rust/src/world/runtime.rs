@@ -65,9 +65,7 @@ impl ClientWorld {
             data.get("id").and_then(Value::as_str) == Some("minecraft:dimension_type");
         self.registries.apply_registry_data(data)?;
 
-        if is_dimension_registry
-            && let Some(active) = self.dimension.as_ref()
-        {
+        if is_dimension_registry && let Some(active) = self.dimension.as_ref() {
             let refreshed = self.registries.dimension(active.registry_id)?;
             if refreshed != *active {
                 self.world = Some(WorldState::new(refreshed.min_y, refreshed.height)?);
