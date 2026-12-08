@@ -8,22 +8,16 @@
 //! as Dynamic nodes. The execution layer can add support without changing the
 //! version loader or packet registry.
 
-use std::{
-    collections::HashMap,
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use serde_json::{Map, Value};
 use thiserror::Error;
 
 use super::ProtocolError;
 
-const BUILTIN_PROTOCOL: &str =
-    include_str!("../../../mcagent/data/pc/1.21.1/protocol.json");
-const BUILTIN_VERSION: &str =
-    include_str!("../../../mcagent/data/pc/1.21.1/version.json");
-const BUILTIN_OVERRIDES: &str =
-    include_str!("../../../mcagent/data/overrides/1.21.1.json");
+const BUILTIN_PROTOCOL: &str = include_str!("../../../mcagent/data/pc/1.21.1/protocol.json");
+const BUILTIN_VERSION: &str = include_str!("../../../mcagent/data/pc/1.21.1/version.json");
+const BUILTIN_OVERRIDES: &str = include_str!("../../../mcagent/data/overrides/1.21.1.json");
 
 const STATES: [ProtocolState; 5] = [
     ProtocolState::Handshaking,
@@ -225,7 +219,10 @@ impl StateSchema {
         if let Some(previous) = self.by_id.insert(packet.id, Arc::clone(&packet)) {
             self.by_name.remove(&previous.name);
         }
-        if let Some(previous) = self.by_name.insert(packet.name.clone(), Arc::clone(&packet)) {
+        if let Some(previous) = self
+            .by_name
+            .insert(packet.name.clone(), Arc::clone(&packet))
+        {
             self.by_id.remove(&previous.id);
         }
     }
@@ -295,8 +292,7 @@ impl ProtocolSchema {
 
         let mut states = HashMap::new();
         for state in STATES {
-            let Some(state_block) = protocol.get(state.as_str()).and_then(Value::as_object)
-            else {
+            let Some(state_block) = protocol.get(state.as_str()).and_then(Value::as_object) else {
                 continue;
             };
 
@@ -309,8 +305,7 @@ impl ProtocolSchema {
                 };
 
                 let mut types = global_types.clone();
-                if let Some(local_types) = direction_block.get("types").and_then(Value::as_object)
-                {
+                if let Some(local_types) = direction_block.get("types").and_then(Value::as_object) {
                     for (name, definition) in local_types {
                         types.insert(name.clone(), definition.clone());
                     }
@@ -355,12 +350,7 @@ impl ProtocolSchema {
             .ok_or(SchemaError::MissingState { state, direction })
     }
 
-    pub fn packet_name(
-        &self,
-        state: ProtocolState,
-        direction: Direction,
-        id: i32,
-    ) -> Option<&str> {
+    pub fn packet_name(&self, state: ProtocolState, direction: Direction, id: i32) -> Option<&str> {
         self.states
             .get(&(state, direction))?
             .packet_by_id(id)
@@ -395,11 +385,7 @@ fn build_state_schema(types: &Map<String, Value>) -> Result<StateSchema, SchemaE
             .get(packet_name)
             .and_then(Value::as_str)
             .unwrap_or("void");
-        let plan = compile_type(
-            &Value::String(packet_type.to_owned()),
-            types,
-            0,
-        )?;
+        let plan = compile_type(&Value::String(packet_type.to_owned()), types, 0)?;
 
         state.insert(PacketDef {
             id,
@@ -458,7 +444,9 @@ fn compile_type(
     depth: usize,
 ) -> Result<TypePlan, SchemaError> {
     if depth > 64 {
-        return Err(SchemaError::Invalid("type alias recursion exceeds 64".into()));
+        return Err(SchemaError::Invalid(
+            "type alias recursion exceeds 64".into(),
+        ));
     }
 
     if let Some(name) = descriptor.as_str() {
@@ -588,9 +576,7 @@ fn compile_structural(
             TypePlan::String(compile_count(args, definitions, depth + 1, true)?)
         }
         "buffer" => TypePlan::Buffer(compile_count(args, definitions, depth + 1, false)?),
-        "ByteArray" => {
-            TypePlan::ByteArray(compile_count(args, definitions, depth + 1, true)?)
-        }
+        "ByteArray" => TypePlan::ByteArray(compile_count(args, definitions, depth + 1, true)?),
         "restBuffer" => TypePlan::RestBuffer,
         "UUID" => TypePlan::Uuid,
         "array" => {
@@ -662,11 +648,7 @@ fn compile_structural(
                 mappings,
             }
         }
-        "option" => TypePlan::Option(Box::new(compile_type(
-            args,
-            definitions,
-            depth + 1,
-        )?)),
+        "option" => TypePlan::Option(Box::new(compile_type(args, definitions, depth + 1)?)),
         "bitflags" => {
             let base = args
                 .get("type")
@@ -760,7 +742,9 @@ fn compile_count(
         if let Some(path) = count.as_str() {
             return Ok(CountPlan::Path(path.to_owned()));
         }
-        return Err(SchemaError::Invalid(format!("invalid count descriptor: {count}")));
+        return Err(SchemaError::Invalid(format!(
+            "invalid count descriptor: {count}"
+        )));
     }
     if let Some(count_type) = args.get("countType") {
         return Ok(CountPlan::Type(Box::new(compile_type(
@@ -786,7 +770,10 @@ fn apply_override(
         }
     }
 
-    if let Some(specs) = override_value.get("replace_types").and_then(Value::as_array) {
+    if let Some(specs) = override_value
+        .get("replace_types")
+        .and_then(Value::as_array)
+    {
         for spec in specs {
             let find = spec
                 .get("find")
@@ -805,7 +792,10 @@ fn apply_override(
         }
     }
 
-    if let Some(specs) = override_value.get("patch_mappers").and_then(Value::as_array) {
+    if let Some(specs) = override_value
+        .get("patch_mappers")
+        .and_then(Value::as_array)
+    {
         for spec in specs {
             let dropped: Vec<String> = spec
                 .get("drop")
@@ -832,10 +822,10 @@ fn apply_override(
 
     if let Some(fields) = override_value.get("fields").and_then(Value::as_object) {
         for (name, definition) in fields {
-            types.insert(name.clone(), Value::Array(vec![
-                Value::String("container".into()),
-                definition.clone(),
-            ]));
+            types.insert(
+                name.clone(),
+                Value::Array(vec![Value::String("container".into()), definition.clone()]),
+            );
         }
     }
 
@@ -939,16 +929,12 @@ fn apply_packet_overrides(
     if let Some(packets) = override_value.get("packets").and_then(Value::as_object) {
         for (raw_id, packet) in packets {
             let id = parse_mapping_id(raw_id)?;
-            let name = packet
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| SchemaError::Invalid(format!("injected packet lacks name: {packet}")))?;
+            let name = packet.get("name").and_then(Value::as_str).ok_or_else(|| {
+                SchemaError::Invalid(format!("injected packet lacks name: {packet}"))
+            })?;
             let plan = if let Some(fields) = packet.get("fields") {
                 compile_type(
-                    &Value::Array(vec![
-                        Value::String("container".into()),
-                        fields.clone(),
-                    ]),
+                    &Value::Array(vec![Value::String("container".into()), fields.clone()]),
                     types,
                     0,
                 )?
@@ -985,7 +971,10 @@ mod tests {
             ProtocolState::Play,
         ] {
             for direction in [Direction::Clientbound, Direction::Serverbound] {
-                assert!(schema.state(state, direction).is_ok(), "{state:?}/{direction:?}");
+                assert!(
+                    schema.state(state, direction).is_ok(),
+                    "{state:?}/{direction:?}"
+                );
             }
         }
     }
