@@ -9,6 +9,7 @@ pub mod net;
 pub mod player;
 pub mod protocol;
 pub mod session;
+pub mod world;
 
 /// Protocol used by the checked-in reference implementation.
 pub const REFERENCE_PROTOCOL_VERSION: i32 = 767;
