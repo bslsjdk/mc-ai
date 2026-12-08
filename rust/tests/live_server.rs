@@ -506,21 +506,20 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             click.payload()
         );
 
-        // Local state is speculative. Require both authoritative server
-        // updates before declaring the click accepted.
-        let mut server_cleared_hotbar = false;
-        let mut server_filled_cursor = false;
+        // A matching prediction is deliberately silent on the wire: the
+        // server only sends slot corrections when its result differs. Verify
+        // the click with a second dependent action and exact server-side slots.
         let mut observed_packets = Vec::new();
-        let confirmation_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        while !(server_cleared_hotbar && server_filled_cursor) {
+        let first_click_deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        loop {
             let update = match tokio::time::timeout_at(
-                confirmation_deadline,
+                first_click_deadline,
                 client.next_update(),
             )
             .await
             {
                 Ok(Ok(Some(update))) => update,
-                Ok(Ok(None)) => panic!("server closed the connection after inventory click"),
+                Ok(Ok(None)) => panic!("server closed the connection after first inventory click"),
                 Ok(Err(error)) => panic!("failed to decode post-click packet: {error:?}"),
                 Err(_) => break,
             };
@@ -536,52 +535,100 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
                     observed_packets.remove(0);
                 }
             }
-
             if packet.state == ProtocolState::Play {
-                if name == "set_slot" {
-                    let window_id = packet_field_i64(packet, "windowId");
-                    let slot = packet_field_i64(packet, "slot");
-                    if window_id == Some(0) && slot == Some(36) && packet_item_count(packet) == Some(0) {
-                        server_cleared_hotbar = true;
-                    }
-                    if window_id == Some(-1) && slot == Some(-1) && packet_item_count(packet) == Some(1) {
-                        server_filled_cursor = true;
-                    }
-                } else if name == "window_items"
-                    && packet_field_i64(packet, "windowId") == Some(0)
-                {
-                    if let Some(values) = data["items"].as_array()
-                        && values.get(36).and_then(|value| value["itemCount"].as_i64()) == Some(0)
-                    {
-                        server_cleared_hotbar = true;
-                    }
-                    if data["carriedItem"]["itemCount"].as_i64() == Some(1) {
-                        server_filled_cursor = true;
-                    }
-                }
                 answer_play_control(&client, name, &data).await;
-                assert_ne!(name, "kick_disconnect", "server disconnected after click: {data}");
+                assert_ne!(name, "kick_disconnect", "server disconnected after first click: {data}");
             }
         }
 
-        if !(server_cleared_hotbar && server_filled_cursor) {
-            // A zero maximum makes /clear a read-only count query: it
-            // tells us whether the server still has the seeded stone stack.
-            let server_item_count = rcon_command(
-                &rcon_host,
-                rcon_port,
-                &rcon_password,
-                "clear mcai_click minecraft:stone 0",
+        // If click #1 succeeded, the cursor now holds the Stone and this
+        // second click deposits it into player-inventory slot 35 (inventory.26
+        // in server commands). If click #1 was ignored, the server sees an
+        // empty cursor and must reject/correct this claimed slot change.
+        let transfer = client
+            .click_inventory(35, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("send dependent cursor-to-slot click");
+        assert_eq!(transfer.sync_id, 0);
+        assert!(
+            transfer
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 35 && entry.stack.item_id == 1 && entry.stack.count == 1),
+            "second prediction must place Stone in player slot 35: {}",
+            transfer.payload()
+        );
+        assert!(
+            transfer.cursor.is_empty(),
+            "second prediction must leave the cursor empty"
+        );
+        eprintln!(
+            "MCAI dependent Click Container request: revision={} payload={}",
+            transfer.revision,
+            transfer.payload()
+        );
+
+        let transfer_deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+        loop {
+            let update = match tokio::time::timeout_at(
+                transfer_deadline,
+                client.next_update(),
             )
-            .await;
-            panic!(
-                "server did not confirm inventory click: hotbar={server_cleared_hotbar}, cursor={server_filled_cursor}; request={}; observed_inventory_packets={observed_packets:?}; server_stone_count={server_item_count}",
-                click.payload()
-            );
+            .await
+            {
+                Ok(Ok(Some(update))) => update,
+                Ok(Ok(None)) => panic!("server closed the connection after dependent click"),
+                Ok(Err(error)) => panic!("failed to decode dependent-click packet: {error:?}"),
+                Err(_) => break,
+            };
+            let packet = &update.packet;
+            let name = packet.name.as_deref().unwrap_or("<unknown>");
+            let data = packet.data.as_ref().cloned().unwrap_or_default();
+            if matches!(
+                name,
+                "set_slot" | "window_items" | "open_window" | "close_window" | "kick_disconnect"
+            ) {
+                observed_packets.push(format!("{name}: {data}"));
+                if observed_packets.len() > 32 {
+                    observed_packets.remove(0);
+                }
+            }
+            if packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after dependent click: {data}");
+            }
         }
 
+        // RCON checks the exact source and destination slots. This avoids
+        // treating a silent, matching server prediction as a failed click.
+        let source_slot = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "execute if items entity mcai_click hotbar.0 minecraft:stone run say MCAI_SOURCE_SLOT_HAS_STONE",
+        )
+        .await;
+        let destination_slot = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "execute if items entity mcai_click inventory.26 minecraft:stone run say MCAI_TARGET_SLOT_HAS_STONE",
+        )
+        .await;
+        eprintln!(
+            "MCAI authoritative slot probes: source={source_slot:?}, destination={destination_slot:?}, packets={observed_packets:?}"
+        );
+        assert!(
+            destination_slot.contains("MCAI_TARGET_SLOT_HAS_STONE"),
+            "server did not place Stone in target inventory slot 26; source={source_slot:?}, destination={destination_slot:?}, packets={observed_packets:?}"
+        );
+        assert!(
+            !source_slot.contains("MCAI_SOURCE_SLOT_HAS_STONE"),
+            "server still has Stone in hotbar slot 0 after the dependent transfer; source={source_slot:?}, destination={destination_slot:?}, packets={observed_packets:?}"
+        );
         assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());
-        assert_eq!(client.state().inventory().cursor().count, 1);
+        assert_eq!(client.state().inventory().slot(35).unwrap().count, 1);
+        assert!(client.state().inventory().cursor().is_empty());
     })
     .await
     .expect("live inventory click test timed out");
