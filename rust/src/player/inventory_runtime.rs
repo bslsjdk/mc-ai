@@ -13,6 +13,9 @@ use super::inventory::{
     ChangedSlot, ClickPacket, ContainerState, InventoryError, ItemStack, SlotClickAction,
 };
 
+const CARRIED_ITEM_SYNC_ID: i32 = -1;
+const PLAYER_INVENTORY_SYNC_ID: i32 = -2;
+const PLAYER_INVENTORY_SIZE: usize = 41;
 const PLAYER_INVENTORY_SLOTS: usize = 46;
 const PLAYER_TAIL_SLOTS: usize = 36;
 const PLAYER_MAIN_SLOTS: usize = 27;
@@ -46,6 +49,8 @@ pub enum InventoryRuntimeError {
     InvalidField(&'static str),
     #[error("unsupported negative inventory window ID {0}")]
     InvalidWindowId(i32),
+    #[error("player inventory slot {0} is outside 0..=40")]
+    InvalidPlayerInventorySlot(i16),
     #[error("active inventory window {0} is missing from runtime state")]
     MissingActiveWindow(u8),
     #[error(transparent)]
@@ -297,10 +302,29 @@ impl InventoryRuntime {
                 .ok_or(InventoryRuntimeError::InvalidField("item"))?,
         )?;
 
-        if raw_window_id == -1 {
+        if raw_window_id == CARRIED_ITEM_SYNC_ID {
+            // Vanilla ignores stateId and slot for this special sync ID.
             self.cursor = stack;
             self.sync_cursor_to_windows();
             return Ok(InventoryUpdate::CursorChanged);
+        }
+        if raw_window_id == PLAYER_INVENTORY_SYNC_ID {
+            // This path addresses PlayerInventory indices (0..=40), not the
+            // visible player-screen slot indices. Its stateId is intentionally
+            // ignored: it is not part of any ScreenHandler revision stream.
+            let inventory_index = usize::try_from(slot)
+                .ok()
+                .filter(|index| *index < PLAYER_INVENTORY_SIZE)
+                .ok_or(InventoryRuntimeError::InvalidPlayerInventorySlot(slot))?;
+            let player_screen_slot = player_inventory_window_zero_slot(inventory_index);
+            self.player.slots[player_screen_slot] = stack;
+            if let Some(active_window) = self.opened_window {
+                self.sync_window_slot_from_player_slot(active_window, player_screen_slot);
+            }
+            return Ok(InventoryUpdate::SlotChanged {
+                window_id: PLAYER_INVENTORY_SYNC_ID,
+                slot,
+            });
         }
         let window_id = u8::try_from(raw_window_id)
             .map_err(|_| InventoryRuntimeError::InvalidWindowId(raw_window_id))?;
@@ -473,12 +497,17 @@ impl InventoryRuntime {
         }
     }
 
-    /// Mirror a player-window hotbar slot into the active screen's tail.
-    /// Offhand (slot 45) is not present in the 36-slot tail.
+    /// Mirror a player-window main-inventory or hotbar slot into the active
+    /// screen's trailing 36-slot player-inventory section. Armor/offhand are
+    /// not present in that section.
     fn sync_window_slot_from_player_slot(&mut self, window_id: u8, player_slot: usize) {
-        if !(PLAYER_HOTBAR_BASE..PLAYER_HOTBAR_BASE + 9).contains(&player_slot) {
-            return;
-        }
+        let offset = match player_slot {
+            PLAYER_MAIN_BASE..=35 => player_slot - PLAYER_MAIN_BASE,
+            PLAYER_HOTBAR_BASE..=44 => {
+                PLAYER_MAIN_SLOTS + player_slot - PLAYER_HOTBAR_BASE
+            }
+            _ => return,
+        };
         let Some(window) = self.windows.get_mut(&window_id) else {
             return;
         };
@@ -487,7 +516,6 @@ impl InventoryRuntime {
             return;
         }
         let base = total - PLAYER_TAIL_SLOTS;
-        let offset = PLAYER_MAIN_SLOTS + player_slot - PLAYER_HOTBAR_BASE;
         if let (Some(source), Some(target)) = (
             self.player.slots.get(player_slot),
             window.container.slots.get_mut(base + offset),
