@@ -14,20 +14,20 @@
 本节覆盖下方旧测试表中尚未更新的状态；每次恢复优先读本节，再查 GitHub Actions。
 
 - Rust 功能主线：`rust/core-bootstrap`
-- 当前 Rust HEAD：`c893a55dc679dd7894157db10de586591bc82680`
+- 当前 Rust HEAD：`21132f3285e3a19ea55fcd8404e06899cf5d0be4`
 - 长期记录分支：`qoder/records`
 - Python Oracle：`qoder/general-session-oqp6b7`
-- Rust Core run：[#176 / 48105722023](https://github.com/bslsjdk/mc-ai/actions/runs/48105722023)，状态：success（Format、105 单测、Clippy 全部通过；3 个 live-test binary 测试目标在未配置服务器环境时报告 ok/skip，不计为真实服务器验收）
-- Live Server run：[#137 / 48105722094](https://github.com/bslsjdk/mc-ai/actions/runs/48105722094)，状态：in_progress（独立 disposable 1.21.1 服务器库存点击验收）
+- Rust Core run：[#176 / 48105722023](https://github.com/bslsjdk/mc-ai/actions/runs/48105722023)，状态：success（Format、105 单测、Clippy 全部通过；live-test binary 在 Core job 中未配置服务器环境，属于 skip）
+- Live Server run：[#137 / 48105722094](https://github.com/bslsjdk/mc-ai/actions/runs/48105722094)，状态：failure。失败发生在测试 harness 的 Configuration 分支：`feature_flags` 已由 ClientRuntime 应用到 ClientState，但 probe 把它当作 unexpected packet panic；尚未执行到库存点击断言。
 - 前一提交 `7c955e5` 的 Rust Core #175：Format 成功、105 个单测成功；3 个 live-test binary 测试目标因未配置 live server env 而 skip（不能算服务器验收）；Clippy 在 `rust/tests/live_server.rs:480` 报 `collapsible_if`，已由 `c893a55` 合并条件修复。新 CI 尚未验证。
-- 前一提交 `7c955e5` 的 Live Server run `48105488886`：最后检查仍为 in_progress；需要重新查询最终结果。
-- 当前库存点击 live probe 已要求服务器权威回包确认 hotbar slot 清空与 cursor 收到物品；测试通过前不能把真实服务器接受标记为完成。
+- 前一提交 `7c955e5` 的 Live Server run `48105488886`：已被新 push 的 concurrency 规则取消，不作为功能验收证据。
+- 已在 `21132f3` 修复 probe：明确允许 `registry_data`、`tags`、`feature_flags` 通过（这些包已由 ClientRuntime 写入 ClientState）。Rust Core run [#177 / 48106130475](https://github.com/bslsjdk/mc-ai/actions/runs/48106130475) 与 Live Server run [#138 / 48106130188](https://github.com/bslsjdk/mc-ai/actions/runs/48106130188) 已排队。库存点击仍未获得真实服务器验收证据。
 
 ### 下一步唯一执行顺序
 
-1. 等待并检查 Rust Core `48105722023` 和 Live Server `48105722094` 的最终状态。
-2. 若 Clippy 仍失败，读取 job log，按具体诊断修复并立即提交；若 Rust Core 通过，记录 105+ 单测及 Clippy/Format 结果。
-3. 检查 live-server probe 是否真的在 disposable 1.21.1 服务器完成库存点击；若失败，按 RCON seed、客户端登录、点击发送、服务端 slot/cursor 回包逐段定位。
+1. 等待并检查 Rust Core `48106130475` 和 Live Server `48106130188` 的最终状态。
+2. 若 Core 检查失败，读取 job log 并按诊断修复；若通过，记录 Format、单测和 Clippy 结果。
+3. 检查 live-server probe 是否真的在 disposable 1.21.1 服务器完成库存点击；若失败，按 RCON seed、客户端登录、配置阶段、点击发送、服务端 slot/cursor 回包逐段定位。
 4. 点击闭环通过后，下一项开发为服务端权威状态 reconciliation：处理拒绝/修正、延迟回包、revision 不匹配、窗口关闭竞态。随后再扩展箱子等容器点击。
 5. 每个独立功能提交到 Rust 主线后，立即更新本文件并提交到 `qoder/records`。
 
