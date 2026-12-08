@@ -16,15 +16,40 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityUpdate {
     Ignored,
-    Spawned { entity_id: i32 },
-    Moved { entity_id: i32 },
-    Removed { count: usize },
-    MetadataChanged { entity_id: i32, entries: usize },
-    EquipmentChanged { entity_id: i32, slots: usize },
-    AttributesChanged { entity_id: i32, attributes: usize },
-    EffectChanged { entity_id: i32, effect_id: i32 },
-    EffectRemoved { entity_id: i32, effect_id: i32, existed: bool },
-    PassengersChanged { vehicle_id: i32, passengers: usize },
+    Spawned {
+        entity_id: i32,
+    },
+    Moved {
+        entity_id: i32,
+    },
+    Removed {
+        count: usize,
+    },
+    MetadataChanged {
+        entity_id: i32,
+        entries: usize,
+    },
+    EquipmentChanged {
+        entity_id: i32,
+        slots: usize,
+    },
+    AttributesChanged {
+        entity_id: i32,
+        attributes: usize,
+    },
+    EffectChanged {
+        entity_id: i32,
+        effect_id: i32,
+    },
+    EffectRemoved {
+        entity_id: i32,
+        effect_id: i32,
+        existed: bool,
+    },
+    PassengersChanged {
+        vehicle_id: i32,
+        passengers: usize,
+    },
 }
 
 #[derive(Debug, Error)]
@@ -32,7 +57,10 @@ pub enum EntityRuntimeError {
     #[error("entity packet is missing or has invalid field {0}")]
     InvalidField(&'static str),
     #[error("entity packet value for {field} is invalid: {value}")]
-    InvalidValue { field: &'static str, value: String },
+    InvalidValue {
+        field: &'static str,
+        value: String,
+    },
     #[error(transparent)]
     Entity(#[from] EntityError),
 }
@@ -63,9 +91,11 @@ impl EntityRuntime {
         match name {
             "spawn_entity" => self.spawn(data),
             "rel_entity_move" => self.move_relative(data, None, None),
-            "entity_move_look" => {
-                self.move_relative(data, Some(field_angle(data, "yaw")?), Some(field_angle(data, "pitch")?))
-            }
+            "entity_move_look" => self.move_relative(
+                data,
+                Some(field_angle(data, "yaw")?),
+                Some(field_angle(data, "pitch")?),
+            ),
             "entity_look" => {
                 let id = field_i32(data, "entityId")?;
                 self.store.move_relative(
@@ -184,7 +214,8 @@ impl EntityRuntime {
 
     fn head_rotation(&mut self, data: &Value) -> Result<EntityUpdate, EntityRuntimeError> {
         let entity_id = field_i32(data, "entityId")?;
-        self.store.set_head_yaw(entity_id, field_angle(data, "headYaw")?)?;
+        self.store
+            .set_head_yaw(entity_id, field_angle(data, "headYaw")?)?;
         Ok(EntityUpdate::Moved { entity_id })
     }
 
@@ -195,7 +226,8 @@ impl EntityRuntime {
             .ok_or(EntityRuntimeError::InvalidField("entityIds"))?;
         let mut removed = 0;
         for value in ids {
-            let id = value.as_i64()
+            let id = value
+                .as_i64()
                 .and_then(|number| i32::try_from(number).ok())
                 .ok_or_else(|| EntityRuntimeError::InvalidValue {
                     field: "entityIds[]",
@@ -212,16 +244,21 @@ impl EntityRuntime {
             .get("metadata")
             .and_then(Value::as_array)
             .ok_or(EntityRuntimeError::InvalidField("metadata"))?;
-        let updates = metadata.iter().map(|entry| {
-            let key = entry.get("key")
-                .and_then(Value::as_u64)
-                .and_then(|value| u8::try_from(value).ok())
-                .ok_or(EntityRuntimeError::InvalidField("metadata[].key"))?;
-            let value = entry.get("value")
-                .cloned()
-                .ok_or(EntityRuntimeError::InvalidField("metadata[].value"))?;
-            Ok((key, value))
-        }).collect::<Result<Vec<_>, EntityRuntimeError>>()?;
+        let updates = metadata
+            .iter()
+            .map(|entry| {
+                let key = entry
+                    .get("key")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u8::try_from(value).ok())
+                    .ok_or(EntityRuntimeError::InvalidField("metadata[].key"))?;
+                let value = entry
+                    .get("value")
+                    .cloned()
+                    .ok_or(EntityRuntimeError::InvalidField("metadata[].value"))?;
+                Ok((key, value))
+            })
+            .collect::<Result<Vec<_>, EntityRuntimeError>>()?;
         let entries = updates.len();
         self.store.apply_metadata(entity_id, updates)?;
         Ok(EntityUpdate::MetadataChanged { entity_id, entries })
@@ -237,7 +274,9 @@ impl EntityRuntime {
         for entry in entries {
             let slot = field_i8(entry, "slot")?;
             let stack = parse_item_stack(
-                entry.get("item").ok_or(EntityRuntimeError::InvalidField("equipments[].item"))?,
+                entry
+                    .get("item")
+                    .ok_or(EntityRuntimeError::InvalidField("equipments[].item"))?,
             )?;
             updates.push((slot, stack));
         }
@@ -314,7 +353,10 @@ impl EntityRuntime {
                 show_icon: flags & 0x04 != 0,
             },
         )?;
-        Ok(EntityUpdate::EffectChanged { entity_id, effect_id })
+        Ok(EntityUpdate::EffectChanged {
+            entity_id,
+            effect_id,
+        })
     }
 
     fn remove_effect(&mut self, data: &Value) -> Result<EntityUpdate, EntityRuntimeError> {
@@ -336,7 +378,8 @@ impl EntityRuntime {
             .ok_or(EntityRuntimeError::InvalidField("passengers"))?
             .iter()
             .map(|value| {
-                value.as_i64()
+                value
+                    .as_i64()
                     .and_then(|number| i32::try_from(number).ok())
                     .ok_or_else(|| EntityRuntimeError::InvalidValue {
                         field: "passengers[]",
@@ -432,7 +475,10 @@ fn attribute_id(key: &str) -> Option<i32> {
     })
 }
 
-fn field_object<'a>(value: &'a Value, field: &'static str) -> Result<&'a Value, EntityRuntimeError> {
+fn field_object<'a>(
+    value: &'a Value,
+    field: &'static str,
+) -> Result<&'a Value, EntityRuntimeError> {
     value
         .get(field)
         .filter(|entry| entry.is_object())
@@ -524,7 +570,9 @@ mod tests {
     fn spawn_move_and_teleport_update_entity_transform() {
         let mut runtime = EntityRuntime::new();
         assert_eq!(
-            runtime.apply_packet("spawn_entity", &spawn_packet()).unwrap(),
+            runtime
+                .apply_packet("spawn_entity", &spawn_packet())
+                .unwrap(),
             EntityUpdate::Spawned { entity_id: 42 }
         );
         let spawned = runtime.store().get(42).unwrap();
@@ -534,99 +582,151 @@ mod tests {
         assert_eq!(spawned.transform.rotation[0], 90.0);
         assert_eq!(spawned.transform.head_yaw, 45.0);
 
-        runtime.apply_packet("rel_entity_move", &json!({
-            "entityId": 42,
-            "dX": 4096,
-            "dY": -2048,
-            "dZ": 0,
-            "onGround": true
-        })).unwrap();
-        assert_eq!(runtime.store().get(42).unwrap().transform.position, [11.0, 63.5, -3.0]);
+        runtime
+            .apply_packet(
+                "rel_entity_move",
+                &json!({
+                    "entityId": 42,
+                    "dX": 4096,
+                    "dY": -2048,
+                    "dZ": 0,
+                    "onGround": true
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.store().get(42).unwrap().transform.position,
+            [11.0, 63.5, -3.0]
+        );
 
-        runtime.apply_packet("entity_teleport", &json!({
-            "entityId": 42,
-            "x": 1.25,
-            "y": 70.0,
-            "z": 9.5,
-            "yaw": -64,
-            "pitch": 32,
-            "onGround": false
-        })).unwrap();
-        assert_eq!(runtime.store().get(42).unwrap().transform.position, [1.25, 70.0, 9.5]);
+        runtime
+            .apply_packet(
+                "entity_teleport",
+                &json!({
+                    "entityId": 42,
+                    "x": 1.25,
+                    "y": 70.0,
+                    "z": 9.5,
+                    "yaw": -64,
+                    "pitch": 32,
+                    "onGround": false
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.store().get(42).unwrap().transform.position,
+            [1.25, 70.0, 9.5]
+        );
         assert_eq!(runtime.store().get(42).unwrap().transform.rotation[0], 270.0);
     }
 
     #[test]
     fn metadata_equipment_attributes_effects_and_passengers_are_applied() {
         let mut runtime = EntityRuntime::new();
-        runtime.apply_packet("spawn_entity", &spawn_packet()).unwrap();
-        runtime.apply_packet("entity_metadata", &json!({
-            "entityId": 42,
-            "metadata": [
-                { "key": 0, "type": "byte", "value": 3 },
-                { "key": 2, "type": "optional_component", "value": null }
-            ]
-        })).unwrap();
-        assert_eq!(runtime.store().get(42).unwrap().metadata.get(&0), Some(&json!(3)));
+        runtime
+            .apply_packet("spawn_entity", &spawn_packet())
+            .unwrap();
+        runtime
+            .apply_packet(
+                "entity_metadata",
+                &json!({
+                    "entityId": 42,
+                    "metadata": [
+                        { "key": 0, "type": "byte", "value": 3 },
+                        { "key": 2, "type": "optional_component", "value": null }
+                    ]
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.store().get(42).unwrap().metadata.get(&0),
+            Some(&json!(3))
+        );
 
-        runtime.apply_packet("entity_equipment", &json!({
-            "entityId": 42,
-            "equipments": [{
-                "slot": 0,
-                "item": {
-                    "itemCount": 1,
-                    "itemId": 5,
-                    "components": [{ "type": "max_stack_size", "data": 16 }],
-                    "removeComponents": []
-                }
-            }]
-        })).unwrap();
+        runtime
+            .apply_packet(
+                "entity_equipment",
+                &json!({
+                    "entityId": 42,
+                    "equipments": [{
+                        "slot": 0,
+                        "item": {
+                            "itemCount": 1,
+                            "itemId": 5,
+                            "components": [{ "type": "max_stack_size", "data": 16 }],
+                            "removeComponents": []
+                        }
+                    }]
+                }),
+            )
+            .unwrap();
         let item = runtime.store().get(42).unwrap().equipment.get(&0).unwrap();
         assert_eq!(item.item_id, 5);
         assert_eq!(item.max_count, 16);
 
-        runtime.apply_packet("entity_update_attributes", &json!({
-            "entityId": 42,
-            "properties": [{
-                "key": "generic.max_health",
-                "value": 20.0,
-                "modifiers": [{
-                    "uuid": "sample",
-                    "amount": 0.5,
-                    "operation": "multiply_total"
-                }]
-            }]
-        })).unwrap();
+        runtime
+            .apply_packet(
+                "entity_update_attributes",
+                &json!({
+                    "entityId": 42,
+                    "properties": [{
+                        "key": "generic.max_health",
+                        "value": 20.0,
+                        "modifiers": [{
+                            "uuid": "sample",
+                            "amount": 0.5,
+                            "operation": "multiply_total"
+                        }]
+                    }]
+                }),
+            )
+            .unwrap();
         let health = runtime.store().get(42).unwrap().attributes.get(&18).unwrap();
         assert_eq!(health.value(), 30.0);
 
-        runtime.apply_packet("entity_effect", &json!({
-            "entityId": 42,
-            "effectId": 1,
-            "amplifier": 2,
-            "duration": 100,
-            "flags": 7
-        })).unwrap();
+        runtime
+            .apply_packet(
+                "entity_effect",
+                &json!({
+                    "entityId": 42,
+                    "effectId": 1,
+                    "amplifier": 2,
+                    "duration": 100,
+                    "flags": 7
+                }),
+            )
+            .unwrap();
         let effect = runtime.store().get(42).unwrap().effects.get(&1).unwrap();
         assert!(effect.ambient && effect.show_particles && effect.show_icon);
 
-        runtime.apply_packet("set_passengers", &json!({
-            "entityId": 42,
-            "passengers": [43]
-        })).unwrap_err(); // Unknown passenger IDs must not create phantom entities.
+        runtime
+            .apply_packet(
+                "set_passengers",
+                &json!({
+                    "entityId": 42,
+                    "passengers": [43]
+                }),
+            )
+            .unwrap_err(); // Unknown passenger IDs must not create phantom entities.
     }
 
     #[test]
     fn entity_destroy_removes_entities_and_unknown_packets_are_ignored() {
         let mut runtime = EntityRuntime::new();
-        runtime.apply_packet("spawn_entity", &spawn_packet()).unwrap();
+        runtime
+            .apply_packet("spawn_entity", &spawn_packet())
+            .unwrap();
         assert_eq!(
-            runtime.apply_packet("entity_destroy", &json!({"entityIds": [42, 99]})).unwrap(),
+            runtime
+                .apply_packet("entity_destroy", &json!({"entityIds": [42, 99]}))
+                .unwrap(),
             EntityUpdate::Removed { count: 1 }
         );
         assert!(runtime.store().is_empty());
         assert_eq!(
-            runtime.apply_packet("future_entity_packet", &json!({})).unwrap(),
+            runtime
+                .apply_packet("future_entity_packet", &json!({}))
+                .unwrap(),
             EntityUpdate::Ignored
         );
     }
