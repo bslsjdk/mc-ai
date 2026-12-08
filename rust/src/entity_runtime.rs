@@ -306,12 +306,12 @@ impl EntityRuntime {
                 .ok_or(EntityRuntimeError::InvalidField("properties[].modifiers"))?
                 .iter()
                 .map(|modifier| {
-                    let operation = match field_str(modifier, "operation")? {
-                        "add" => AttributeOperation::AddValue,
-                        "multiply_base" => AttributeOperation::AddMultipliedBase,
-                        "multiply_total" => AttributeOperation::AddMultipliedTotal,
-                        _ => return Err(EntityRuntimeError::InvalidField("modifiers[].operation")),
-                    };
+                    let operation_id = i32::from(field_i8(modifier, "operation")?);
+                    let operation = AttributeOperation::from_protocol_id(operation_id)
+                        .ok_or(EntityRuntimeError::InvalidValue {
+                            field: "modifiers[].operation",
+                            value: operation_id.to_string(),
+                        })?;
                     Ok(AttributeModifier {
                         id: field_str(modifier, "uuid")?.to_owned(),
                         amount: field_f64(modifier, "amount")?,
@@ -675,7 +675,7 @@ mod tests {
                         "modifiers": [{
                             "uuid": "sample",
                             "amount": 0.5,
-                            "operation": "multiply_total"
+                            "operation": 2
                         }]
                     }]
                 }),
