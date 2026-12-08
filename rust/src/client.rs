@@ -90,10 +90,8 @@ impl ClientState {
                         WorldUpdate::DimensionChanged { dimension_id } => dimension_id,
                         _ => return Ok(ClientUpdate::World(update)),
                     };
-                    self.player.apply_join(
-                        entity_id,
-                        data.get("worldState").unwrap_or(&Value::Null),
-                    );
+                    self.player
+                        .apply_join(entity_id, data.get("worldState").unwrap_or(&Value::Null));
                     return Ok(ClientUpdate::PlayerJoined {
                         entity_id,
                         dimension_id,
