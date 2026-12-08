@@ -1,5 +1,57 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 00:59 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`475091846716066e626dcc2b7491f404b6594c5d`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 00:59 UTC+5）
+
+### Position Correction 根因修复现已完整验证
+
+- 先前 Live run `48145377452` 的实际失败是等待箱子的 `open_window` 超时。对照 1.21.1 服务端源码，发现 `ServerPlayNetworkHandler.onPlayerInteractBlock` 在 `requestedTeleportPos != null` 时不会调用容器交互。
+- 根因：Rust `ClientRuntime::next_update` 没有处理 Play 的 `position`（Player Position And Look）包。已有的 `player/correction.rs` 只是未接入的数学模型；缺少 Teleport Confirm 时，服务端一直保持待确认的传送状态，后续 block use 会被忽略。
+- `29313a5` 将修正接到唯一网络读取路径。收到 Play `position` 时：
+  1. 验证并解析坐标、yaw/pitch、teleportId 和 x/y/z/yaw/pitch 五个 relative flags；
+  2. 使用 `PositionCorrection::apply` 计算绝对/相对位置、角度与速度；
+  3. 严格按顺序发送 `teleport_confirm`，再发送完整 `position_look`；
+  4. 两次 socket write 成功后才提交新的本地 `PlayerKinematics`。
+- `ClientPacketUpdate.position_correction` 返回本次校正信息，`ClientRuntime::kinematics()` 提供当前校正后的状态。
+- `5f53ea6` 扩展 loopback 测试：模拟 Play→Configuration→Play 后发送位置修正；服务端测试端严格验证先收到正确 teleport ID 的 Teleport Confirm，再收到准确坐标/角度且 onGround=false 的完整位置确认。
+- `3542af7` / `4750918` 为格式修正。
+
+### 最新验证：HEAD `4750918`
+
+- Rust Core [48146745736](https://github.com/bslsjdk/mc-ai/actions/runs/48146745736)：**success**。Format、Test、Clippy 全通过；**137 passed, 0 failed**。无环境变量的 live test binary 3 passed 属于 skip 路径，不单独算真实服验证。
+- Live Server [48146745695](https://github.com/bslsjdk/mc-ai/actions/runs/48146745695)：**success**。
+  - 临时 vanilla 1.21.1 服务器和 RCON 正常启动；
+  - Rust live protocol integration：**3 passed, 0 failed**；
+  - Python reference-client probes：**10/10 passed**；
+  - 临时服务器容器和网络已清理。
+- Rust live test `runtime_inventory_clicks_match_live_server_slot_and_cursor_state` 包含实际 chest 测试：客户端打开服务端箱子，验证 `open_window.inventoryType=2`（generic_9x3）和 63 个槽位；分别执行 chest→player 与 player→chest Quick Move，并通过 RCON 验证两边最终权威物品/数量。该测试随 Live integration step 成功，因此本轮 generic chest 快速转移已有真实 1.21.1 服务端证据。
+- 先前 `09bb884` Live failure 的 chest `open_window` timeout 由 Position Correction 集成修复；失败记录保留，不覆盖历史。
+
+### 当前已实现能力与边界
+
+- Rust protocol/session、world/chunk、entity/player/inventory 模型和运行时。
+- Agent 背包语义 API：`quick_move_inventory_slot(source_slot)`。
+- Quick Move 仅对 1.21.1 generic_9x1..generic_9x6 与 generic_3x3 路由；其他 specialized ScreenHandler 明确拒绝，不猜 slot rules。
+- Generic container 方向：容器槽→玩家尾部 36 格逆序；玩家尾部→容器槽正序。
+- 库存特殊 Set Slot ID、玩家/容器 revision 独立性、越界 packet 拒绝和库存全量同步维度校验已有回归覆盖。
+- Position correction 现在能 ACK 并更新 `ClientRuntime` 的 kinematics。但下一阶段必须把实际移动输入/预测也接到同一 kinematics 与 movement tracker，避免相对 correction 基于陈旧本地位置。
+
+### 下一步（依赖顺序）
+
+1. **Movement runtime integration**：让 ClientRuntime 的本地移动、Sprint/Sneak 状态和 MovementTracker 共享/更新 PlayerKinematics；确保 correction 之后重置 tracker 基线，服务端位置变化不会被旧采样覆盖。
+2. **Specialized ScreenHandler adapters**：按原版源码和协议逐类实现 hopper / furnace / crafting 等 quick-move 规则，包括槽位布局、canInsert/canTake、物品栈上限和遍历顺序；每类加单测与真实服务器验证。
+3. **Block/entity use API**：把 block interaction、ray/hit 数据、sequence 管理和实体交互提升为语义接口；必须保留服务端规则与权威状态确认。
+4. **Inventory reconciliation**：覆盖服务端拒绝/修正、迟到 Set Slot、revision mismatch、窗口关闭竞态。
+5. 维持代码分支 / 记录分支分离；每项独立功能先 Core，再 live，再更新本文件。
+
+---
+
+
 > **恢复/开发检查点：2026-12-09 00:56 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`475091846716066e626dcc2b7491f404b6594c5d`**
