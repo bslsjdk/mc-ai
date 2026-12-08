@@ -287,6 +287,22 @@ impl EntityRuntime {
     }
 
     fn attributes(&mut self, data: &Value) -> Result<EntityUpdate, EntityRuntimeError> {
+        let (entity_id, updates) = Self::decode_attribute_updates(data)?;
+        let count = updates.len();
+        self.store.apply_attributes(entity_id, updates)?;
+        Ok(EntityUpdate::AttributesChanged {
+            entity_id,
+            attributes: count,
+        })
+    }
+
+    /// Decode an Update Attributes packet without deciding which entity owns it.
+    ///
+    /// ClientState uses this parser for the locally controlled player too,
+    /// keeping protocol decoding identical for local and remote entities.
+    pub fn decode_attribute_updates(
+        data: &Value,
+    ) -> Result<(i32, Vec<AttributeUpdate>), EntityRuntimeError> {
         let entity_id = field_i32(data, "entityId")?;
         let properties = data
             .get("properties")
@@ -328,12 +344,7 @@ impl EntityRuntime {
                 },
             });
         }
-        let count = updates.len();
-        self.store.apply_attributes(entity_id, updates)?;
-        Ok(EntityUpdate::AttributesChanged {
-            entity_id,
-            attributes: count,
-        })
+        Ok((entity_id, updates))
     }
 
     fn effect(&mut self, data: &Value) -> Result<EntityUpdate, EntityRuntimeError> {
