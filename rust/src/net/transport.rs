@@ -17,12 +17,12 @@ use bytes::Bytes;
 use thiserror::Error;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::tcp::{OwnedReadHalf, OwnedWriteHalf},
     net::TcpStream,
+    net::tcp::{OwnedReadHalf, OwnedWriteHalf},
     sync::mpsc,
 };
 
-use crate::protocol::{encode_frame, FrameDecoder, ProtocolError};
+use crate::protocol::{FrameDecoder, ProtocolError, encode_frame};
 
 const READ_BUFFER_SIZE: usize = 64 * 1024;
 const DEFAULT_OUTBOUND_CAPACITY: usize = 64;
