@@ -15,7 +15,6 @@ use crate::{
         correction::{CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags},
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{InventoryRuntime, InventoryRuntimeError},
-        movement::MovementSample,
     },
     protocol::schema::ProtocolState,
     session::SessionAction,
@@ -501,7 +500,7 @@ mod tests {
         player::inventory_runtime::InventoryRuntime,
         protocol::{
             FrameDecoder, Reader, Writer,
-            codec::encode_packet,
+            codec::{decode_packet, encode_packet},
             encode_frame,
             schema::{Direction, ProtocolSchema, ProtocolState},
         },
@@ -720,6 +719,74 @@ mod tests {
             let reconfiguration_ack = read_packet(&mut stream, &mut decoder).await;
             let mut reader = Reader::new(&reconfiguration_ack);
             assert_eq!(reader.varint().unwrap(), 12, "Configuration Acknowledged");
+
+            // Complete reconfiguration, then send a vanilla absolute position
+            // correction. The runtime must reply with Teleport Confirm followed
+            // by a full movement acknowledgement before returning to its caller.
+            stream
+                .write_all(&server_frame(
+                    &schema,
+                    ProtocolState::Configuration,
+                    "finish_configuration",
+                    &json!({}),
+                    Some(0),
+                ))
+                .await
+                .unwrap();
+            let ready_ack = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&ready_ack);
+            assert_eq!(reader.varint().unwrap(), 3, "Finish Configuration");
+
+            stream
+                .write_all(&server_frame(
+                    &schema,
+                    ProtocolState::Play,
+                    "position",
+                    &json!({
+                        "x": 12.5,
+                        "y": 71.0,
+                        "z": -8.25,
+                        "yaw": 90.0,
+                        "pitch": 15.0,
+                        "flags": {
+                            "x": false,
+                            "y": false,
+                            "z": false,
+                            "yaw": false,
+                            "pitch": false
+                        },
+                        "teleportId": 42
+                    }),
+                    Some(0),
+                ))
+                .await
+                .unwrap();
+
+            let teleport_confirm = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&teleport_confirm);
+            let teleport_id = reader.varint().unwrap();
+            let serverbound = schema
+                .state(ProtocolState::Play, Direction::Serverbound)
+                .unwrap();
+            let teleport_packet = serverbound.packet_by_id(teleport_id).unwrap();
+            assert_eq!(teleport_packet.name, "teleport_confirm");
+            let teleport_payload =
+                decode_packet(serverbound, teleport_packet, reader.rest()).unwrap();
+            assert_eq!(teleport_payload["teleportId"], 42);
+
+            let movement_ack = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&movement_ack);
+            let movement_id = reader.varint().unwrap();
+            let movement_packet = serverbound.packet_by_id(movement_id).unwrap();
+            assert_eq!(movement_packet.name, "position_look");
+            let movement_payload =
+                decode_packet(serverbound, movement_packet, reader.rest()).unwrap();
+            assert_eq!(movement_payload["x"], 12.5);
+            assert_eq!(movement_payload["y"], 71.0);
+            assert_eq!(movement_payload["z"], -8.25);
+            assert_eq!(movement_payload["yaw"], 90.0);
+            assert_eq!(movement_payload["pitch"], 15.0);
+            assert_eq!(movement_payload["onGround"], false);
         });
 
         let mut runtime = ClientRuntime::connect("127.0.0.1", address.port())
@@ -769,6 +836,26 @@ mod tests {
         );
         assert_eq!(runtime.inbound_state(), ProtocolState::Configuration);
         assert_eq!(runtime.outbound_state(), ProtocolState::Configuration);
+
+        let finish_reconfiguration = runtime.next_update().await.unwrap().unwrap();
+        assert_eq!(
+            finish_reconfiguration.packet.name.as_deref(),
+            Some("finish_configuration")
+        );
+        assert_eq!(
+            finish_reconfiguration.acknowledged_transition,
+            Some(SessionAction::AcknowledgeConfigurationReady)
+        );
+
+        let corrected = runtime.next_update().await.unwrap().unwrap();
+        assert_eq!(corrected.packet.name.as_deref(), Some("position"));
+        assert!(corrected.position_correction.is_some());
+        let kinematics = runtime.kinematics();
+        assert_eq!(kinematics.movement.x, 12.5);
+        assert_eq!(kinematics.movement.y, 71.0);
+        assert_eq!(kinematics.movement.z, -8.25);
+        assert_eq!(kinematics.movement.yaw, 90.0);
+        assert_eq!(kinematics.movement.pitch, 15.0);
 
         server.await.unwrap();
     }
