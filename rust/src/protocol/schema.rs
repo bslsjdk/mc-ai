@@ -446,9 +446,9 @@ fn collect_type_references(plan: &TypePlan, out: &mut Vec<String>) {
         TypePlan::Mapper { base, .. }
         | TypePlan::Option(base)
         | TypePlan::BitFlags { base, .. } => collect_type_references(base, out),
-        TypePlan::String(count)
-        | TypePlan::Buffer(count)
-        | TypePlan::ByteArray(count) => collect_count_references(count, out),
+        TypePlan::String(count) | TypePlan::Buffer(count) | TypePlan::ByteArray(count) => {
+            collect_count_references(count, out)
+        }
         TypePlan::EntityMetadataLoop { element, .. }
         | TypePlan::TopBitSetTerminatedArray { element } => {
             collect_type_references(element, out);
@@ -531,13 +531,7 @@ fn compile_type_inner(
             return Ok(primitive);
         }
         if is_structural(name) {
-            return compile_structural(
-                name,
-                &Value::Null,
-                definitions,
-                depth + 1,
-                alias_stack,
-            );
+            return compile_structural(name, &Value::Null, definitions, depth + 1, alias_stack);
         }
         if let Some(definition) = definitions.get(name) {
             if definition.as_str() == Some("native") {
@@ -668,11 +662,27 @@ fn compile_structural(
         "varlong" => TypePlan::VarLong,
         "optvarint" => TypePlan::OptVarInt,
         "bool" => TypePlan::Bool,
-        "string" | "pstring" => {
-            TypePlan::String(compile_count(args, definitions, depth + 1, true, alias_stack)?)
-        }
-        "buffer" => TypePlan::Buffer(compile_count(args, definitions, depth + 1, false, alias_stack)?),
-        "ByteArray" => TypePlan::ByteArray(compile_count(args, definitions, depth + 1, true, alias_stack)?),
+        "string" | "pstring" => TypePlan::String(compile_count(
+            args,
+            definitions,
+            depth + 1,
+            true,
+            alias_stack,
+        )?),
+        "buffer" => TypePlan::Buffer(compile_count(
+            args,
+            definitions,
+            depth + 1,
+            false,
+            alias_stack,
+        )?),
+        "ByteArray" => TypePlan::ByteArray(compile_count(
+            args,
+            definitions,
+            depth + 1,
+            true,
+            alias_stack,
+        )?),
         "restBuffer" => TypePlan::RestBuffer,
         "UUID" => TypePlan::Uuid,
         "array" => {
@@ -682,7 +692,12 @@ fn compile_structural(
                 .unwrap_or_else(|| Value::String("u8".into()));
             TypePlan::Array {
                 count: compile_count(args, definitions, depth + 1, true, alias_stack)?,
-                element: Box::new(compile_type_inner(&element, definitions, depth + 1, alias_stack)?),
+                element: Box::new(compile_type_inner(
+                    &element,
+                    definitions,
+                    depth + 1,
+                    alias_stack,
+                )?),
             }
         }
         "container" => {
@@ -740,11 +755,21 @@ fn compile_structural(
                 }
             }
             TypePlan::Mapper {
-                base: Box::new(compile_type_inner(&base, definitions, depth + 1, alias_stack)?),
+                base: Box::new(compile_type_inner(
+                    &base,
+                    definitions,
+                    depth + 1,
+                    alias_stack,
+                )?),
                 mappings,
             }
         }
-        "option" => TypePlan::Option(Box::new(compile_type_inner(args, definitions, depth + 1, alias_stack)?)),
+        "option" => TypePlan::Option(Box::new(compile_type_inner(
+            args,
+            definitions,
+            depth + 1,
+            alias_stack,
+        )?)),
         "bitflags" => {
             let base = args
                 .get("type")
