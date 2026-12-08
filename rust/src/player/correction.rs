@@ -84,11 +84,7 @@ impl PositionCorrection {
         };
 
         let velocity_x = if flags.x { old.velocity_x } else { 0.0 };
-        let velocity_y = if flags.y {
-            current.velocity_y
-        } else {
-            0.0
-        };
+        let velocity_y = if flags.y { current.velocity_y } else { 0.0 };
         let velocity_z = if flags.z { old.velocity_z } else { 0.0 };
 
         let mut movement = old;
