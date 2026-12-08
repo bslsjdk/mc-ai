@@ -84,7 +84,7 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
     let response_packet = status_clientbound
         .packet_by_id(response_id)
         .expect("known status response packet");
-    let decoded = decode_packet(&status_clientbound, response_packet, reader.rest())
+    let decoded = decode_packet(status_clientbound, response_packet, reader.rest())
         .expect("decode status response using compiled schema");
     let response_text = decoded
         .as_object()
@@ -117,7 +117,7 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
         .packet_by_id(pong_id)
         .expect("known status pong packet");
     let pong_value =
-        decode_packet(&status_clientbound, pong_packet, reader.rest()).expect("decode status pong");
+        decode_packet(status_clientbound, pong_packet, reader.rest()).expect("decode status pong");
     assert!(
         pong_value
             .as_object()
