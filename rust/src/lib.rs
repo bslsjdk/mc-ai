@@ -7,6 +7,7 @@
 
 pub mod net;
 pub mod protocol;
+pub mod player;
 pub mod session;
 
 /// Protocol used by the checked-in reference implementation.
