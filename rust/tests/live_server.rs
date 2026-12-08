@@ -477,10 +477,10 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
                 } else if name == "window_items"
                     && packet_field_i64(packet, "windowId") == Some(0)
                 {
-                    if let Some(values) = data["items"].as_array() {
-                        if values.get(36).and_then(|value| value["itemCount"].as_i64()) == Some(0) {
-                            server_cleared_hotbar = true;
-                        }
+                    if let Some(values) = data["items"].as_array()
+                        && values.get(36).and_then(|value| value["itemCount"].as_i64()) == Some(0)
+                    {
+                        server_cleared_hotbar = true;
                     }
                     if data["carriedItem"]["itemCount"].as_i64() == Some(1) {
                         server_filled_cursor = true;
