@@ -28,9 +28,9 @@
 
 - 基线 `d4bb1a4` Core run [48124029926](https://github.com/bslsjdk/mc-ai/actions/runs/48124029926)：**success**。
 - 基线 `d4bb1a4` Live run [48124029553](https://github.com/bslsjdk/mc-ai/actions/runs/48124029553)：**success**；Rust live integration 与 Python reference-client probes 均完成。该版本的真实服测试已验证 number-key Swap、丢一件和丢整组的服务端库存与 item entity 结果。
-- 当前 HEAD `068d746` Core run [48124881832](https://github.com/bslsjdk/mc-ai/actions/runs/48124881832)：**in_progress**；Format 已通过，Test 正在运行，Clippy 尚未运行。
-- 当前 HEAD `068d746` Live run [48124881498](https://github.com/bslsjdk/mc-ai/actions/runs/48124881498)：**in_progress**；临时 1.21.1 容器仍在初始化，Rust live integration 与 Python probes 尚未运行。
-- 因此，语义包装 API 与 stale-close 修复已经提交，但**当前 HEAD 尚未完成验证**。不得将它们写成测试通过。
+- 当前 HEAD `068d746` Core run [48124881832](https://github.com/bslsjdk/mc-ai/actions/runs/48124881832)：**success**；Format、Test、Clippy 全部通过。单元测试 **115 passed, 0 failed**，其中包含 `stale_close_for_replaced_window_preserves_active_cursor`；集成测试二进制报告 3 passed。
+- 当前 HEAD `068d746` Live run [48124881498](https://github.com/bslsjdk/mc-ai/actions/runs/48124881498)：整体仍为 **in_progress**；临时 1.21.1 服务容器和端口/RCON 检查均成功，`Run Rust live protocol integration` 已 **success**，当前 `Run live reference-client probes` 正在运行。
+- 语义包装 API 已通过 Rust live integration，stale-close 修复已通过 Core CI；但**整条 Live workflow 尚未结束**，Python reference probes 仍不能标记完成。
 - 本轮只更新 Rust 主线和记录分支，未改动 Python Oracle / 默认分支。
 
 ### 下一步可执行任务
