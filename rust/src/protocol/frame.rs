@@ -133,10 +133,7 @@ impl FrameDecoder {
         self.buffer.extend_from_slice(input);
 
         let initial_count = packets.len();
-        loop {
-            let Some((frame_len, prefix_len)) = peek_varint(&self.buffer)? else {
-                break;
-            };
+        while let Some((frame_len, prefix_len)) = peek_varint(&self.buffer)? {
             if frame_len <= 0 {
                 return Err(ProtocolError::InvalidLength(frame_len));
             }
@@ -307,7 +304,9 @@ mod tests {
 
     #[test]
     fn enforces_default_resource_limits() {
-        assert!(DEFAULT_MAX_FRAME_LEN < DEFAULT_MAX_UNCOMPRESSED_LEN);
-        assert_eq!(DEFAULT_MAX_FRAME_LEN, 16 * 1024 * 1024);
+        let decoder = FrameDecoder::default();
+        assert_eq!(decoder.max_frame_len, 16 * 1024 * 1024);
+        assert_eq!(decoder.max_uncompressed_len, 64 * 1024 * 1024);
+        assert!(decoder.max_frame_len < decoder.max_uncompressed_len);
     }
 }
