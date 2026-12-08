@@ -77,7 +77,10 @@ pub enum NbtValue {
     Double(f64),
     ByteArray(Vec<i8>),
     String(String),
-    List { element_type: u8, values: Vec<NbtValue> },
+    List {
+        element_type: u8,
+        values: Vec<NbtValue>,
+    },
     Compound(BTreeMap<String, NbtValue>),
     IntArray(Vec<i32>),
     LongArray(Vec<i64>),
@@ -229,12 +232,26 @@ impl NbtValue {
                 }
                 Ok(Self::Compound(compound))
             }
-            "byte" => Ok(Self::Byte(value_i64(value)?.try_into().map_err(|_| NbtError::IntegerOutOfRange)?)),
-            "short" => Ok(Self::Short(value_i64(value)?.try_into().map_err(|_| NbtError::IntegerOutOfRange)?)),
-            "int" => Ok(Self::Int(value_i64(value)?.try_into().map_err(|_| NbtError::IntegerOutOfRange)?)),
+            "byte" => Ok(Self::Byte(
+                value_i64(value)?
+                    .try_into()
+                    .map_err(|_| NbtError::IntegerOutOfRange)?,
+            )),
+            "short" => Ok(Self::Short(
+                value_i64(value)?
+                    .try_into()
+                    .map_err(|_| NbtError::IntegerOutOfRange)?,
+            )),
+            "int" => Ok(Self::Int(
+                value_i64(value)?
+                    .try_into()
+                    .map_err(|_| NbtError::IntegerOutOfRange)?,
+            )),
             "long" => Ok(Self::Long(value_i64(value)?)),
             "float_bits" => {
-                let bits: u32 = value_u64(value)?.try_into().map_err(|_| NbtError::IntegerOutOfRange)?;
+                let bits: u32 = value_u64(value)?
+                    .try_into()
+                    .map_err(|_| NbtError::IntegerOutOfRange)?;
                 Ok(Self::Float(f32::from_bits(bits)))
             }
             "double_bits" => Ok(Self::Double(f64::from_bits(value_u64(value)?))),
@@ -243,7 +260,11 @@ impl NbtValue {
                 check_collection(values.len())?;
                 let values = values
                     .iter()
-                    .map(|value| value_i64(value)?.try_into().map_err(|_| NbtError::IntegerOutOfRange))
+                    .map(|value| {
+                        value_i64(value)?
+                            .try_into()
+                            .map_err(|_| NbtError::IntegerOutOfRange)
+                    })
                     .collect::<Result<_, _>>()?;
                 Ok(Self::ByteArray(values))
             }
