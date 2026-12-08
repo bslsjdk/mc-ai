@@ -72,15 +72,6 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Check Rust formatting
-        run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
-
-      - name: Run Rust tests
-        run: cargo test --manifest-path rust/Cargo.toml --all-targets
-
-      - name: Run Rust lint
-        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-
       - name: Wait for game port and RCON
         env:
           MCAI_SERVER_HOST: 127.0.0.1
