@@ -235,7 +235,7 @@ fn peek_varint(input: &[u8]) -> Result<Option<(i32, usize)>, ProtocolError> {
 mod tests {
     use bytes::Bytes;
 
-    use super::{DEFAULT_MAX_FRAME_LEN, DEFAULT_MAX_UNCOMPRESSED_LEN, FrameDecoder, encode_frame};
+    use super::{FrameDecoder, encode_frame};
     use crate::protocol::ProtocolError;
 
     #[test]
