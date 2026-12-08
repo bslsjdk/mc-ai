@@ -1,47 +1,47 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **恢复/开发检查点：2026-12-08 17:56 UTC**
+> **恢复/开发检查点：2026-12-08**
 > **Rust 主线：`rust/core-bootstrap`**
-> **Rust HEAD：`463d99c49706067f6b06e4b026f144ded119fc07`**
+> **Rust HEAD：`068d7461eadb1b91a306fa98ce67d2c89488979a`**
 > **记录分支：`qoder/records`**
 > **Python Oracle：`qoder/general-session-oqp6b7`**
 
-## 0. 最新检查点（2026-12-08 17:56 UTC）
+## 0. 最新检查点（2026-12-08）
 
-本节优先于历史记录。下次恢复先核对 Rust HEAD、Actions 和本文件。
+本节优先于历史记录。下次恢复先核对 Rust HEAD、Actions 和本文件，不要照抄旧 run 状态。
 
-### 本轮目标调整
+### 当前目标与接口设计
 
-- Agent 使用语义级操作，不模拟鼠标拖动。例如“将当前容器槽位交换到快捷栏第 N 格”。
-- Quick Craft/拖动保留为原版客户端能力/协议兼容功能，不作为 Agent 默认路径。
-- 只实现普通玩家可用的原版能力并遵守服务器规则；不做真人伪装、反作弊规避或绕过服务器策略。
-- 观察数据结构化；动作结果区分本地写出成功和服务端权威确认。
+- Agent 使用语义级意图，不要求模型拼接低层 slot/button/mode，也不模拟鼠标拖动。
+- 底层继续执行 vanilla 1.21.1 原版动作；服务器权威状态是最终结果。
+- 区分本地预测/写出成功与服务端确认。多步操作必须等待权威 slot、cursor 和 revision 更新后再执行下一步。
+- 只实现普通玩家可用的原版能力并遵守服务器规则；不做真人伪装、自动化隐匿或反作弊/服务器策略规避。
 
-### 当前提交
+### 本轮 Rust 主线提交
 
-- `8bb4309`：`ClientRuntime::swap_inventory_with_hotbar(source_slot, hotbar_slot)`。校验 hotbar 0..=8，映射成原版一次 `SlotClickAction::Swap`，不模拟拖动。
-- `463d99c`：更新 `rust/README.md`，定义 Agent intent API 与低层点击/Quick Craft 边界；多步移动必须逐步等待权威状态与 revision。
-- 前序 `8e1fa5e`：清理真实服库存测试；Core 和 Live Server attempt 2 均通过。
-- 前序 `fe1789e`：真实服 number-key Swap 测试，验证客户端预测与 RCON 权威槽位。
-- 前序 `12df02d`：Quick Craft 堆叠限制回归测试，覆盖 bucket 16 与 `minecraft:max_stack_size=8`。
+- `678baa4`：新增 `ClientRuntime::drop_one_inventory_item(source_slot)` 和 `drop_inventory_stack(source_slot)`。分别映射 vanilla Throw button 0（丢一件）与 button 1（丢整组），让破坏性范围显式化。
+- `4117a63`：真实服务器集成测试改为调用 `swap_inventory_with_hotbar`、`drop_one_inventory_item`、`drop_inventory_stack`，不再直接拼这些动作的低层点击参数。
+- `068d746`：修复迟到/重复 `close_window` 的 cursor 清理竞态；只有关闭当前活动窗口才清空全局 cursor。对已被替换且不存在的旧窗口关闭包返回 `Ignored`，新增 `stale_close_for_replaced_window_preserves_active_cursor` 回归测试。
+- 前一基线 `d4bb1a4`：修正真实服 Throw 测试尾部重复闭合；该 HEAD 的 Core 和 Live 两条 workflow 均通过。
 
-### 验证
+### 验证状态
 
-- 当前 HEAD `463d99c` Core run `48123770634`：**success**；Format、Test、Clippy 全部通过。
-- 当前 HEAD `463d99c` Live Server run `48123770239`：首次 attempt 在临时容器初始化阶段被取消，Rust live integration 尚未运行；已重跑该 job，等待 attempt 2。不能把 Live 标记通过。
-- 最近完整 Live 成功基线仍为 `8e1fa5e` / run `48123001141` attempt 2 success。
-- 本轮未修改 Python Oracle 或默认分支。
+- 基线 `d4bb1a4` Core run [48124029926](https://github.com/bslsjdk/mc-ai/actions/runs/48124029926)：**success**。
+- 基线 `d4bb1a4` Live run [48124029553](https://github.com/bslsjdk/mc-ai/actions/runs/48124029553)：**success**；Rust live integration 与 Python reference-client probes 均完成。该版本的真实服测试已验证 number-key Swap、丢一件和丢整组的服务端库存与 item entity 结果。
+- 当前 HEAD `068d746` Core run [48124881832](https://github.com/bslsjdk/mc-ai/actions/runs/48124881832)：**in_progress**；Format 已通过，Test 正在运行，Clippy 尚未运行。
+- 当前 HEAD `068d746` Live run [48124881498](https://github.com/bslsjdk/mc-ai/actions/runs/48124881498)：**in_progress**；临时 1.21.1 容器仍在初始化，Rust live integration 与 Python probes 尚未运行。
+- 因此，语义包装 API 与 stale-close 修复已经提交，但**当前 HEAD 尚未完成验证**。不得将它们写成测试通过。
+- 本轮只更新 Rust 主线和记录分支，未改动 Python Oracle / 默认分支。
 
-### 下一步
+### 下一步可执行任务
 
-1. 检查 Live run `48123770239` attempt 2；确认临时 1.21.1 容器、Rust live integration 和 Python reference probes 均成功。
-2. 若通过，继续将更多操作提升为 Agent 语义 API，而不是让模型拼接 slot/button/mode：
-   - 明确 `move_to_hotbar` 与 `swap_with_hotbar` 的语义区别。
-   - 对具体 ScreenHandler 提供经源码/真实服验证的 quick-move 路由，禁止猜测槽位顺序。
-   - 任意槽位移动采用逐步状态机：发送一个原版操作，等待权威 slot/cursor/revision 更新，再继续。
-3. 扩展容器、装备、合成、交互等高层意图；每个意图提供前置条件、结果和失败原因。
-4. 继续处理服务端 reconciliation：拒绝/修正、迟到回包、revision 不匹配、窗口关闭竞态。
-5. 每个独立功能先提交 Rust 主线，再同步本文件；分别记录单测、Clippy/格式、真实服证据。
+1. 首先检查当前 HEAD 的 Core run `48124881832` 和 Live run `48124881498`。分别确认 Format/Test/Clippy、Rust live integration、Python reference probes 的最终状态；若失败，按失败步骤定位，不要把环境取消误判成代码失败。
+2. 若通过，下一批继续提升一个真实单步原版能力为语义 API（优先考虑 pickup-all），并用单测与 1.21.1 真实服务器验证它对 cursor、源槽及组件/堆叠上限的影响。
+3. 开始设计任意槽位 `move_to_slot` 状态机：明确目标状态、前置条件、每一步 vanilla 操作、权威确认条件、拒绝/超时/窗口关闭失败分支；严禁多个操作共用过期 revision。
+4. Quick Move 必须按具体 vanilla ScreenHandler 的源码路由和真实服结果定义目标槽顺序；未验证的容器类型不得启用猜测路由。
+5. 后续审计 revision 更新、迟到 Set Slot/Window Items、窗口替换/关闭竞态和游标镜像一致性；对 revision 回绕使用有证据的协议语义，不能简单用普通整数比较代替。
+6. 每个独立功能先提交 Rust 主线，再同步本文件。测试证据分别标记为单测、Core CI、Rust live integration、Python reference probes。
+
 
 ---
 
