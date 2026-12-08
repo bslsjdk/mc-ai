@@ -13,7 +13,7 @@ use crate::{
     net::{ConnectionError, InboundPacket, MinecraftConnection},
     player::{
         inventory::{ClickPacket, SlotClickAction},
-        inventory_runtime::InventoryRuntimeError,
+        inventory_runtime::{InventoryRuntime, InventoryRuntimeError},
     },
     protocol::schema::ProtocolState,
     session::SessionAction,
@@ -46,10 +46,94 @@ pub enum ClientRuntimeError {
     Inventory(#[from] InventoryRuntimeError),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(u8),
+    #[error("source inventory slot {0} does not exist in the active screen")]
+    InvalidMoveSourceSlot(i16),
+    #[error("source inventory slot {0} is empty")]
+    EmptyMoveSourceSlot(i16),
+    #[error("source inventory slot {0} cannot be taken")]
+    SourceSlotCannotBeTaken(i16),
+    #[error("hotbar slot {0} is occupied; move does not overwrite items")]
+    HotbarSlotOccupied(u8),
+    #[error("hotbar slot {0} cannot accept the item")]
+    HotbarSlotCannotAccept(u8),
+    #[error("source slot is already hotbar slot {0}")]
+    SourceAlreadyInHotbar(u8),
     #[error("collecting matching items requires a non-empty cursor stack")]
     EmptyCursorForPickupAll,
     #[error("collecting matching items requires an empty slot in the active screen, got {0}")]
     InvalidPickupAllAnchor(i16),
+}
+
+/// Validate a non-destructive move into an empty hotbar slot.
+///
+/// ScreenHandler containers append the player's 36 inventory slots at the end;
+/// the hotbar is therefore the final nine slots, independent of container size.
+/// Window 0 uses the fixed player-inventory screen layout.
+fn validate_move_inventory_to_hotbar(
+    inventory: &InventoryRuntime,
+    source_slot: i16,
+    hotbar_slot: u8,
+) -> Result<(), ClientRuntimeError> {
+    if hotbar_slot > 8 {
+        return Err(ClientRuntimeError::InvalidHotbarSlot(hotbar_slot));
+    }
+
+    let source_index = usize::try_from(source_slot)
+        .map_err(|_| ClientRuntimeError::InvalidMoveSourceSlot(source_slot))?;
+    let (slots, rules, visible_hotbar_slot) = if let Some(window_id) = inventory.opened_window() {
+        let window = inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        let hotbar_base = window
+            .container
+            .slots
+            .len()
+            .checked_sub(9)
+            .ok_or(ClientRuntimeError::InvalidMoveSourceSlot(source_slot))?;
+        (
+            &window.container.slots,
+            &window.container.rules,
+            hotbar_base + hotbar_slot as usize,
+        )
+    } else {
+        (
+            &inventory.player().slots,
+            &inventory.player().rules,
+            36 + hotbar_slot as usize,
+        )
+    };
+
+    if source_index == visible_hotbar_slot {
+        return Err(ClientRuntimeError::SourceAlreadyInHotbar(hotbar_slot));
+    }
+    let source = slots
+        .get(source_index)
+        .ok_or(ClientRuntimeError::InvalidMoveSourceSlot(source_slot))?;
+    if source.is_empty() {
+        return Err(ClientRuntimeError::EmptyMoveSourceSlot(source_slot));
+    }
+    if !rules.get(source_index).is_some_and(|rule| rule.can_take) {
+        return Err(ClientRuntimeError::SourceSlotCannotBeTaken(source_slot));
+    }
+
+    let target = slots
+        .get(visible_hotbar_slot)
+        .ok_or(ClientRuntimeError::HotbarSlotCannotAccept(hotbar_slot))?;
+    if !target.is_empty()
+        || !inventory
+            .hotbar_slot(hotbar_slot)
+            .is_some_and(|stack| stack.is_empty())
+    {
+        return Err(ClientRuntimeError::HotbarSlotOccupied(hotbar_slot));
+    }
+    if !rules
+        .get(visible_hotbar_slot)
+        .is_some_and(|rule| rule.can_insert)
+    {
+        return Err(ClientRuntimeError::HotbarSlotCannotAccept(hotbar_slot));
+    }
+
+    Ok(())
 }
 
 /// A usable client-side runtime for the pinned vanilla 1.21.1 protocol.
@@ -185,6 +269,26 @@ impl ClientRuntime {
             &[],
         )
         .await
+    }
+
+    /// Move a stack into an empty hotbar slot without replacing existing items.
+    ///
+    /// This is a guarded vanilla number-key Swap: the source must be non-empty,
+    /// takeable, and distinct from the target; the destination must be empty
+    /// and insertable. Unlike `swap_inventory_with_hotbar`, this API refuses
+    /// to exchange or overwrite an occupied hotbar slot.
+    pub async fn move_inventory_to_hotbar(
+        &mut self,
+        source_slot: i16,
+        hotbar_slot: u8,
+    ) -> Result<ClickPacket, ClientRuntimeError> {
+        validate_move_inventory_to_hotbar(
+            self.state.inventory(),
+            source_slot,
+            hotbar_slot,
+        )?;
+        self.swap_inventory_with_hotbar(source_slot, hotbar_slot)
+            .await
     }
 
     /// Drop exactly one item from a visible slot in the active ScreenHandler.
