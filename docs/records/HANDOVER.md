@@ -1,5 +1,42 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-08 18:52 UTC**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`02351f850bda719225565276b9283e3c2c936e10`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-08 18:52 UTC）
+
+### 本轮开发：Throw 单件/整堆真实服务器验证
+
+- 从旧记录恢复时先核对了仓库：默认分支仍是 Python Oracle；Rust 功能主线是 `rust/core-bootstrap`；长期记录分支是 `qoder/records`。
+- Rust 前一 HEAD `b821f745` 已包含 Protocol 767 玩家库存特殊同步 ID `-2` 的修复，以及 revision 隔离回归测试；当前 Rust 主线 HEAD 更新为 `02351f8`。
+- 新提交 `02351f8` 在 `rust/tests/live_server.rs` 的现有临时 1.21.1 真实服库存集成流程中增加 Throw 验证：
+  - `drop_one_inventory_item(37)`：从 hotbar.1 的 Stone×3 丢弃单件，断言预测源槽为 2，并通过 RCON 验证服务端源槽 Stone×2、世界 item entity Stone×1。
+  - `drop_inventory_stack(38)`：从 hotbar.2 的 Dirt×4 丢弃整堆，断言预测源槽清空，并通过 RCON 验证服务端源槽为空、世界 item entity Dirt×4。
+  - 两种物品使用不同 ID，避免 RCON 查询把两个掉落实体混淆。
+- 这是测试代码提交，不代表 Throw 已通过真实服验证。
+
+### 当前验证状态（提交 `02351f8`）
+
+- Rust Core workflow：run `48135231969`，Format **success**；Test **in_progress**；Clippy 尚未开始。
+- Live Server workflow：run `48135231889`，临时 1.21.1 服务容器仍在初始化；Rust live integration 和 Python reference probes 尚未开始。
+- 两条 workflow 均未完成；不能把此提交记为测试通过。
+- 之前 `b821f745` 的 Core/Live runs `48132081735` / `48132081973` 均因后续 push 被取消，不作为成功或失败证据。
+
+### 下一步
+
+1. 先检查 `48135231969` 和 `48135231889` 的最终状态。
+2. 如果 Core Test/Clippy 失败，读取具体 job logs，修复后再推送。
+3. 如果 Live Rust integration 失败，重点核对 RCON `data get entity ... Item.count` 的输出格式、丢弃实体的生成与拾取延迟；不要降低断言来掩盖失败。
+4. Live 通过后，将最终 run 状态和具体证据补写到本文件。
+5. 再继续完善库存 reconciliation：服务端拒绝/修正、迟到 Set Slot、revision mismatch、窗口关闭竞态。
+6. 功能代码只进入 Rust 主线；本文件只进入 records 分支。
+
+---
+
+
 > **恢复/开发检查点：2026-12-08**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`4f3870ea7fc90cb705dfb34139d132d06a7807ab`**
