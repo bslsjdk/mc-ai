@@ -3,12 +3,18 @@ use std::{env, time::Duration};
 use bytes::Bytes;
 use mcagent_core::{
     net::{MinecraftConnection, TcpTransport},
+    player::{inventory::SlotClickAction, inventory_runtime::InventoryUpdate},
     protocol::{
         Reader, Writer,
         codec::{decode_packet, encode_packet},
         schema::{Direction, ProtocolSchema, ProtocolState},
     },
+    runtime::ClientRuntime,
     world::runtime::ClientWorld,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
 };
 
 fn build_packet(
@@ -24,6 +30,105 @@ fn build_packet(
     writer.varint(packet.id);
     writer.write(&body);
     Bytes::from(writer.into_inner())
+}
+
+async fn rcon_send(
+    stream: &mut TcpStream,
+    request_id: i32,
+    packet_type: i32,
+    payload: &str,
+) {
+    let mut packet = Vec::with_capacity(payload.len() + 14);
+    packet.extend_from_slice(&((8 + payload.len() + 2) as i32).to_le_bytes());
+    packet.extend_from_slice(&request_id.to_le_bytes());
+    packet.extend_from_slice(&packet_type.to_le_bytes());
+    packet.extend_from_slice(payload.as_bytes());
+    packet.extend_from_slice(&[0, 0]);
+    stream.write_all(&packet).await.expect("write RCON packet");
+}
+
+async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
+    let mut length = [0_u8; 4];
+    stream.read_exact(&mut length).await.expect("read RCON length");
+    let length = i32::from_le_bytes(length);
+    assert!((10..=65_536).contains(&length), "invalid RCON packet length {length}");
+
+    let mut packet = vec![0_u8; length as usize];
+    stream.read_exact(&mut packet).await.expect("read RCON payload");
+    let request_id = i32::from_le_bytes(packet[0..4].try_into().unwrap());
+    let packet_type = i32::from_le_bytes(packet[4..8].try_into().unwrap());
+    let payload = String::from_utf8_lossy(&packet[8..packet.len() - 2]).into_owned();
+    (request_id, packet_type, payload)
+}
+
+async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(5),
+        TcpStream::connect((host, port)),
+    )
+    .await
+    .expect("RCON connect timed out")
+    .expect("connect RCON");
+
+    rcon_send(&mut stream, 1, 3, password).await;
+    let auth = tokio::time::timeout(Duration::from_secs(5), rcon_read(&mut stream))
+        .await
+        .expect("RCON authentication timed out");
+    assert_eq!(auth.0, 1, "RCON authentication response ID");
+    assert_eq!(auth.1, 2, "RCON authentication response type");
+    assert_ne!(auth.0, -1, "RCON authentication succeeded");
+
+    rcon_send(&mut stream, 2, 2, command).await;
+    let response = tokio::time::timeout(Duration::from_secs(5), rcon_read(&mut stream))
+        .await
+        .expect("RCON command timed out");
+    assert_eq!(response.0, 2, "RCON command response ID");
+    assert_eq!(response.1, 0, "RCON command response type");
+    response.2
+}
+
+fn packet_field_i64(packet: &mcagent_core::net::InboundPacket, field: &str) -> Option<i64> {
+    packet.data.as_ref()?.get(field)?.as_i64()
+}
+
+fn packet_item_count(packet: &mcagent_core::net::InboundPacket) -> Option<i64> {
+    packet
+        .data
+        .as_ref()?
+        .get("item")?
+        .get("itemCount")?
+        .as_i64()
+}
+
+async fn answer_play_control(runtime: &ClientRuntime, name: &str, data: &serde_json::Value) {
+    match name {
+        "keep_alive" => {
+            runtime
+                .send_packet(
+                    "keep_alive",
+                    &serde_json::json!({ "keepAliveId": data["keepAliveId"] }),
+                )
+                .await
+                .expect("reply to Play keep-alive");
+        }
+        "ping" => {
+            runtime
+                .send_packet("pong", &serde_json::json!({ "id": data["id"] }))
+                .await
+                .expect("reply to Play ping");
+        }
+        "cookie_request" => {
+            let key = data["cookie"].as_str().expect("cookie key");
+            runtime
+                .send_packet(
+                    "cookie_response",
+                    &serde_json::json!({ "key": key, "value": null }),
+                )
+                .await
+                .expect("reply to Play cookie request");
+        }
+        _ => {}
+    }
 }
 
 #[tokio::test]
@@ -125,6 +230,271 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
             .is_some_and(|object| object.values().any(|value| value.as_i64() == Some(nonce))),
         "server must echo the ping nonce"
     );
+}
+
+#[tokio::test]
+async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
+    let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
+        eprintln!("skipping live inventory click test: MCAI_LIVE_SERVER_HOST is not set");
+        return;
+    };
+    let port = env::var("MCAI_LIVE_SERVER_PORT")
+        .unwrap_or_else(|_| "25570".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_LIVE_SERVER_PORT must be a u16");
+    let rcon_host = env::var("MCAI_RCON_HOST").unwrap_or_else(|_| host.clone());
+    let rcon_port = env::var("MCAI_RCON_PORT")
+        .unwrap_or_else(|_| "25580".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_RCON_PORT must be a u16");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD")
+        .expect("MCAI_RCON_PASSWORD is required for live inventory click test");
+
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let username = "mcai_click";
+        let player_uuid = "00000000-0000-0000-0000-000000000002";
+        let mut client = ClientRuntime::connect(&host, port)
+            .await
+            .expect("connect ClientRuntime");
+        client
+            .begin_login(&host, port, username, player_uuid)
+            .await
+            .expect("send handshake and Login Start");
+
+        let mut joined = false;
+        let mut inventory_synced = false;
+        let login_deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        while !(joined && inventory_synced) {
+            assert!(
+                tokio::time::Instant::now() < login_deadline,
+                "timed out waiting for Join Game and player inventory sync"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode and apply server packet")
+                .expect("server keeps the player connection open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+
+            match update.packet.state {
+                ProtocolState::Login => match name {
+                    "compress" => {}
+                    "success" => {
+                        client
+                            .send_packet(
+                                "settings",
+                                &serde_json::json!({
+                                    "locale": "en_us",
+                                    "viewDistance": 8,
+                                    "chatFlags": 0,
+                                    "chatColors": true,
+                                    "skinParts": 127,
+                                    "mainHand": 1,
+                                    "enableTextFiltering": false,
+                                    "enableServerListing": true
+                                }),
+                            )
+                            .await
+                            .expect("send client settings");
+                    }
+                    "cookie_request" => {
+                        let key = data["cookie"].as_str().expect("cookie key");
+                        client
+                            .send_packet(
+                                "cookie_response",
+                                &serde_json::json!({ "key": key, "value": null }),
+                            )
+                            .await
+                            .expect("reply to login cookie request");
+                    }
+                    "login_plugin_request" => {
+                        let message_id = data["messageId"].as_i64().expect("plugin message ID");
+                        client
+                            .send_packet(
+                                "login_plugin_response",
+                                &serde_json::json!({ "messageId": message_id, "data": null }),
+                            )
+                            .await
+                            .expect("decline unsupported login plugin request");
+                    }
+                    "disconnect" => panic!("server rejected login: {data}"),
+                    other => panic!("unexpected Login packet: {other} {data}"),
+                },
+                ProtocolState::Configuration => match name {
+                    "select_known_packs" => {
+                        client
+                            .send_packet("select_known_packs", &serde_json::json!({ "packs": [] }))
+                            .await
+                            .expect("reply with empty known-pack intersection");
+                    }
+                    "keep_alive" => {
+                        client
+                            .send_packet(
+                                "keep_alive",
+                                &serde_json::json!({ "keepAliveId": data["keepAliveId"] }),
+                            )
+                            .await
+                            .expect("reply to Configuration keep-alive");
+                    }
+                    "ping" => {
+                        client
+                            .send_packet("pong", &serde_json::json!({ "id": data["id"] }))
+                            .await
+                            .expect("reply to Configuration ping");
+                    }
+                    "cookie_request" => {
+                        let key = data["cookie"].as_str().expect("cookie key");
+                        client
+                            .send_packet(
+                                "cookie_response",
+                                &serde_json::json!({ "key": key, "value": null }),
+                            )
+                            .await
+                            .expect("reply to Configuration cookie request");
+                    }
+                    "add_resource_pack" => {
+                        client
+                            .send_packet(
+                                "resource_pack_receive",
+                                &serde_json::json!({
+                                    "uuid": data["uuid"],
+                                    "result": 1
+                                }),
+                            )
+                            .await
+                            .expect("decline server resource pack");
+                    }
+                    "disconnect" => panic!("server rejected configuration: {data}"),
+                    "store_cookie"
+                    | "custom_payload"
+                    | "reset_chat"
+                    | "server_links"
+                    | "custom_report_details"
+                    | "remove_resource_pack"
+                    | "transfer" => {}
+                    "finish_configuration" => {
+                        // ClientRuntime automatically acknowledges this transition.
+                    }
+                    other => panic!("unexpected Configuration packet: {other} {data}"),
+                },
+                ProtocolState::Play => {
+                    if name == "login" {
+                        joined = true;
+                    }
+                    if matches!(
+                        update.update,
+                        mcagent_core::client::ClientUpdate::Inventory(
+                            InventoryUpdate::PlayerInventorySynced { .. }
+                        )
+                    ) {
+                        inventory_synced = true;
+                    }
+                    answer_play_control(&client, name, &data).await;
+                    if name == "kick_disconnect" {
+                        panic!("server disconnected inventory click client: {data}");
+                    }
+                }
+                state => panic!("unexpected packet state {state:?}: {name} {data}"),
+            }
+        }
+
+        // Seed a deterministic hotbar stack through the test server's isolated
+        // RCON channel, then wait for the authoritative Set Slot update.
+        let response = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:stone 1",
+        )
+        .await;
+        assert!(
+            !response.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed test item: {response}"
+        );
+
+        let seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while client
+            .state()
+            .inventory()
+            .hotbar_slot(0)
+            .is_none_or(|stack| stack.count != 1)
+        {
+            assert!(
+                tokio::time::Instant::now() < seed_deadline,
+                "timed out waiting for RCON-seeded hotbar item"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode inventory update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected: {data}");
+            }
+        }
+
+        let click = client
+            .click_inventory(36, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("send inventory click through ClientRuntime");
+        assert_eq!(click.sync_id, 0);
+        assert!(click.changed_slots.iter().any(|entry| entry.slot == 36 && entry.stack.is_empty()));
+
+        // Local state is speculative. Require both authoritative server
+        // updates before declaring the click accepted.
+        let mut server_cleared_hotbar = false;
+        let mut server_filled_cursor = false;
+        let confirmation_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while !(server_cleared_hotbar && server_filled_cursor) {
+            assert!(
+                tokio::time::Instant::now() < confirmation_deadline,
+                "server did not confirm inventory click: hotbar={server_cleared_hotbar}, cursor={server_filled_cursor}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode post-click authoritative update")
+                .expect("server connection remains open after click");
+            let packet = &update.packet;
+            let name = packet.name.as_deref().unwrap_or("<unknown>");
+            let data = packet.data.as_ref().cloned().unwrap_or_default();
+
+            if packet.state == ProtocolState::Play {
+                if name == "set_slot" {
+                    let window_id = packet_field_i64(packet, "windowId");
+                    let slot = packet_field_i64(packet, "slot");
+                    if window_id == Some(0) && slot == Some(36) && packet_item_count(packet) == Some(0) {
+                        server_cleared_hotbar = true;
+                    }
+                    if window_id == Some(-1) && slot == Some(-1) && packet_item_count(packet) == Some(1) {
+                        server_filled_cursor = true;
+                    }
+                } else if name == "window_items"
+                    && packet_field_i64(packet, "windowId") == Some(0)
+                {
+                    if let Some(values) = data["items"].as_array() {
+                        if values.get(36).and_then(|value| value["itemCount"].as_i64()) == Some(0) {
+                            server_cleared_hotbar = true;
+                        }
+                    }
+                    if data["carriedItem"]["itemCount"].as_i64() == Some(1) {
+                        server_filled_cursor = true;
+                    }
+                }
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after click: {data}");
+            }
+        }
+
+        assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());
+        assert_eq!(client.state().inventory().cursor().count, 1);
+    })
+    .await
+    .expect("live inventory click test timed out");
 }
 
 #[tokio::test]
