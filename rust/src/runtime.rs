@@ -17,6 +17,7 @@ use crate::{
         },
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{InventoryRuntime, InventoryRuntimeError},
+        movement::{MovementSample, MovementTracker, MovementUpdate},
     },
     protocol::schema::ProtocolState,
     session::SessionAction,
@@ -51,6 +52,8 @@ pub enum ClientRuntimeError {
     Inventory(#[from] InventoryRuntimeError),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(u8),
+    #[error("movement cannot be sent before the local player has joined")]
+    MissingPlayerEntityId,
     #[error("source inventory slot {0} does not exist in the active screen")]
     InvalidMoveSourceSlot(i16),
     #[error("source inventory slot {0} is empty")]
@@ -195,6 +198,7 @@ pub struct ClientRuntime {
     connection: MinecraftConnection,
     state: ClientState,
     kinematics: PlayerKinematics,
+    movement_tracker: MovementTracker,
 }
 
 impl ClientRuntime {
@@ -204,6 +208,7 @@ impl ClientRuntime {
             connection: MinecraftConnection::connect(host, port).await?,
             state: ClientState::new(),
             kinematics: PlayerKinematics::default(),
+            movement_tracker: MovementTracker::default(),
         })
     }
 
@@ -261,6 +266,7 @@ impl ClientRuntime {
                     self.connection.send_packet(name, &payload).await?;
                 }
                 self.kinematics = response.state;
+                self.movement_tracker.reset(response.state.movement);
                 Some(response)
             } else {
                 None
@@ -451,6 +457,41 @@ impl ClientRuntime {
     ) -> Result<(), ClientRuntimeError> {
         self.connection.send_raw_packet(packet_id, body).await?;
         Ok(())
+    }
+
+    /// Apply one post-physics player sample and emit Vanilla 1.21.1 movement
+    /// packets in order. Sprint/sneak edge commands precede the minimal movement
+    /// packet selected by MovementTracker.
+    ///
+    /// Position corrections rebase the tracker, so the next sample is compared
+    /// against the server-corrected position rather than stale pre-correction
+    /// coordinates. A successful return means all selected frames were written
+    /// to the socket, not that the server accepted the movement.
+    pub async fn update_movement(
+        &mut self,
+        sample: MovementSample,
+    ) -> Result<MovementUpdate, ClientRuntimeError> {
+        let entity_id = self
+            .state
+            .player_entity_id()
+            .ok_or(ClientRuntimeError::MissingPlayerEntityId)?;
+        let mut next_tracker = self.movement_tracker.clone();
+        let update = next_tracker.update(sample);
+
+        for command in &update.commands {
+            self.connection
+                .send_packet("entity_action", &command.packet_payload(entity_id))
+                .await?;
+        }
+        if let Some(movement) = update.movement {
+            self.connection
+                .send_packet(movement.packet_name(), &movement.payload())
+                .await?;
+        }
+
+        self.movement_tracker = next_tracker;
+        self.kinematics.movement = sample;
+        Ok(update)
     }
 
     /// Latest local kinematics after server position corrections.
