@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod net;
 pub mod protocol;
 
 /// Protocol used by the checked-in reference implementation.
