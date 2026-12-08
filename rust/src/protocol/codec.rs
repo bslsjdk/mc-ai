@@ -1101,6 +1101,151 @@ mod tests {
     }
 
     #[test]
+    fn registry_entry_holder_and_holder_set_round_trip_vanilla_forms() {
+        use super::{decode_type, encode_type};
+        use crate::protocol::schema::TypePlan;
+
+        let state = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state_schema = state
+            .state(ProtocolState::Play, Direction::Clientbound)
+            .unwrap();
+        let mut scope = super::Scope::default();
+
+        for (wire, expected) in [
+            (vec![0], Value::Null),
+            (vec![0x07], json!({"tag": 3})),
+            (vec![0x06], json!(2)),
+        ] {
+            let mut reader = crate::protocol::Reader::new(&wire);
+            let decoded = decode_type(
+                &TypePlan::RegistryEntryHolder,
+                &mut reader,
+                &mut scope,
+                state_schema,
+                0,
+            )
+            .unwrap();
+            assert_eq!(decoded, expected);
+            assert!(reader.is_empty());
+
+            let mut writer = crate::protocol::Writer::new();
+            encode_type(
+                &TypePlan::RegistryEntryHolder,
+                &expected,
+                &mut writer,
+                &mut scope,
+                state_schema,
+                0,
+            )
+            .unwrap();
+            assert_eq!(writer.as_slice(), wire);
+        }
+
+        for (wire, expected) in [
+            (vec![5], json!({"single": 3})),
+            (vec![0, 1, 9], json!({"single": 9})),
+            (vec![0, 2, 1, 2, 0], json!({"values": [1, 2], "empty": 0})),
+        ] {
+            let mut reader = crate::protocol::Reader::new(&wire);
+            let decoded = decode_type(
+                &TypePlan::RegistryEntryHolderSet,
+                &mut reader,
+                &mut scope,
+                state_schema,
+                0,
+            )
+            .unwrap();
+            assert_eq!(decoded, expected);
+            assert!(reader.is_empty());
+
+            let mut writer = crate::protocol::Writer::new();
+            encode_type(
+                &TypePlan::RegistryEntryHolderSet,
+                &expected,
+                &mut writer,
+                &mut scope,
+                state_schema,
+                0,
+            )
+            .unwrap();
+            assert_eq!(writer.as_slice(), wire);
+        }
+    }
+
+    #[test]
+    fn entity_metadata_loop_injects_key_and_skips_its_wire_field() {
+        use super::{decode_type, encode_type};
+        use crate::protocol::schema::{FieldPlan, TypePlan};
+
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Clientbound)
+            .unwrap();
+        let plan = TypePlan::EntityMetadataLoop {
+            end_value: 255,
+            element: Box::new(TypePlan::Container(vec![
+                FieldPlan {
+                    name: Some("key".into()),
+                    ty: TypePlan::U8,
+                },
+                FieldPlan {
+                    name: Some("type".into()),
+                    ty: TypePlan::VarInt,
+                },
+                FieldPlan {
+                    name: Some("value".into()),
+                    ty: TypePlan::VarInt,
+                },
+            ])),
+        };
+        let wire = [7, 2, 99, 255];
+        let expected = json!([{"key": 7, "type": 2, "value": 99}]);
+        let mut reader = crate::protocol::Reader::new(&wire);
+        let mut scope = super::Scope::default();
+        let decoded = decode_type(&plan, &mut reader, &mut scope, state, 0).unwrap();
+        assert_eq!(decoded, expected);
+        assert!(reader.is_empty());
+
+        let mut writer = crate::protocol::Writer::new();
+        encode_type(&plan, &expected, &mut writer, &mut scope, state, 0).unwrap();
+        assert_eq!(writer.as_slice(), wire);
+    }
+
+    #[test]
+    fn top_bit_terminated_equipment_array_injects_slot_and_honours_last_bit() {
+        use super::{decode_type, encode_type};
+        use crate::protocol::schema::{FieldPlan, TypePlan};
+
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Clientbound)
+            .unwrap();
+        let plan = TypePlan::TopBitSetTerminatedArray {
+            element: Box::new(TypePlan::Container(vec![
+                FieldPlan {
+                    name: Some("slot".into()),
+                    ty: TypePlan::I8,
+                },
+                FieldPlan {
+                    name: Some("item".into()),
+                    ty: TypePlan::VarInt,
+                },
+            ])),
+        };
+        let wire = [0x81, 42];
+        let expected = json!([{"slot": 0, "item": 42}]);
+        let mut reader = crate::protocol::Reader::new(&wire);
+        let mut scope = super::Scope::default();
+        let decoded = decode_type(&plan, &mut reader, &mut scope, state, 0).unwrap();
+        assert_eq!(decoded, expected);
+        assert!(reader.is_empty());
+
+        let mut writer = crate::protocol::Writer::new();
+        encode_type(&plan, &expected, &mut writer, &mut scope, state, 0).unwrap();
+        assert_eq!(writer.as_slice(), wire);
+    }
+
+    #[test]
     fn play_position_round_trips_fixed_width_numbers() {
         let schema = ProtocolSchema::builtin_1_21_1().unwrap();
         let state = schema
