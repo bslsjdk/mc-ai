@@ -1,5 +1,47 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 00:35 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`5334fa681394c421b6ab260b1603530946a4140d`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 00:35 UTC+5）
+
+### 本轮开发 A：移除重复 Throw live probes
+
+- `37d43b4` 后的 Live run `48135491211` 失败在后来附加的重复整堆 Throw 检查：服务端源槽已清空，但地面掉落实体查询没有在超时前观察到 Dirt×4。
+- 深入检查 `rust/tests/live_server.rs` 后发现，原有库存集成流程在前面已经完整覆盖了单件 Throw 和整堆 Throw，并用服务端槽位 + item entity 检查真实结果。追加的第二份 Throw 测试是重复覆盖，且增加了受 item entity 拾取/查询时序影响的冗余逻辑。
+- `6c6d5c3` 删除重复测试块，保留原有的真实服务器 Throw 测试；没有删除已有覆盖。
+
+### 本轮开发 B：拒绝越界库存同步包
+
+- `ebcbf28`：在 `InventoryRuntime` 增加服务端库存包边界校验：
+  - window 0 的全量同步必须正好包含 46 个玩家 ScreenHandler 槽位。
+  - 普通 window 0 Set Slot 必须位于 0..45。
+  - 当前活动容器 Set Slot 必须位于该容器实际槽位范围。
+  - 同一活动容器已建立槽位布局后，后续全量同步不得改变槽位总数。
+  - 新增明确错误类型 `InvalidSlotIndex`、`InvalidSlotCount`；校验发生在 mutation 之前，避免错误包造成半更新。
+- `5334fa6`：新增 3 个回归测试，覆盖玩家槽位越界、活动容器槽位越界、玩家 window 0 全量同步槽位数错误，并断言失败后 revision 与库存内容不变。
+
+### 当前验证（HEAD `5334fa6`）
+
+- Rust Core run [48143402319](https://github.com/bslsjdk/mc-ai/actions/runs/48143402319)：**success**。Format/Test/Clippy 全通过；单元测试 **131 passed, 0 failed**；集成测试二进制 3 passed（没有 live 环境变量的 skip 运行，不算真实服验证）。
+- Live Server run [48143402156](https://github.com/bslsjdk/mc-ai/actions/runs/48143402156)：**in_progress**。临时 1.21.1 服务已启动，端口等待通过；Rust live protocol integration 正在执行，Python reference probes 尚未开始。
+- `37d43b4` Live run `48135491211` failure 的根因是重复的附加 Throw test，而非原有 Throw 实现；原有单件/整堆 Throw 探针在该次运行中已越过，失败只发生在尾部重复测试。
+- HEAD `5334fa6` 的 live 结果尚未取得，不能将 Core 通过外推为 Live 通过。
+
+### 下一步
+
+1. 检查 `48143402156` 的 Rust live protocol integration 与 Python reference probes 最终状态。
+2. 如果原有 Throw 测试通过，记录其准确服务端断言；若失败，按原始测试日志定位，不降低断言。
+3. 如果 live 全通过，再进入下一批真实容器 ScreenHandler 测试（箱子/熔炉）并按具体 vanilla slot rules 验证 quick-move；不能套用通用槽位顺序。
+4. 随后推进库存权威状态 reconciliation：必须根据协议和实测区分本地 socket 写出、客户端预测、服务端 correction/full sync；不要臆造不存在的 click ACK。
+5. 功能代码只进入 Rust 主线；本文件只进入 records 分支。
+
+---
+
+
 > **恢复/开发检查点：2026-12-08 18:55 UTC**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`37d43b4b0a73881f74f3ebbc309572f19119a70f`**
