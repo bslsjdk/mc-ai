@@ -113,12 +113,9 @@ impl MovementPacket {
 
     pub fn payload(self) -> Value {
         match self {
-            Self::Position {
-                x,
-                y,
-                z,
-                on_ground,
-            } => json!({ "x": x, "y": y, "z": z, "onGround": on_ground }),
+            Self::Position { x, y, z, on_ground } => {
+                json!({ "x": x, "y": y, "z": z, "onGround": on_ground })
+            }
             Self::Look {
                 yaw,
                 pitch,
@@ -295,10 +292,7 @@ impl MovementTracker {
         }
         self.last_on_ground = sample.on_ground;
 
-        MovementUpdate {
-            commands,
-            movement,
-        }
+        MovementUpdate { commands, movement }
     }
 }
 
