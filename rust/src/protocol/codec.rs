@@ -23,7 +23,10 @@ pub enum CodecError {
     #[error("unsupported protocol type node: {0}")]
     UnsupportedType(String),
     #[error("invalid value for {context}: {value}")]
-    InvalidValue { context: &'static str, value: String },
+    InvalidValue {
+        context: &'static str,
+        value: String,
+    },
     #[error("required packet field is missing: {0}")]
     MissingField(String),
     #[error("packet sequence length {actual} exceeds limit {limit}")]
@@ -233,10 +236,7 @@ fn decode_type(
         }
         TypePlan::Mapper { base, mappings } => {
             let raw = decode_type(base, reader, scope, state, depth + 1)?;
-            mappings
-                .get(&value_key(&raw))
-                .cloned()
-                .unwrap_or(raw)
+            mappings.get(&value_key(&raw)).cloned().unwrap_or(raw)
         }
         TypePlan::Option(inner) => {
             if reader.u8()? == 0 {
@@ -247,7 +247,9 @@ fn decode_type(
         }
         TypePlan::BitFlags { base, flags } => {
             if flags.len() > 64 {
-                return Err(CodecError::UnsupportedType("bitflags wider than 64 bits".into()));
+                return Err(CodecError::UnsupportedType(
+                    "bitflags wider than 64 bits".into(),
+                ));
             }
             let raw = decode_type(base, reader, scope, state, depth + 1)?;
             let bits = value_to_u64(&raw, "bitflags")?;
@@ -317,31 +319,53 @@ fn encode_type(
             Ok(())
         }
         TypePlan::Bool => {
-            writer.u8(u8::from(value.as_bool().ok_or_else(|| invalid("boolean", value))?));
+            writer.u8(u8::from(
+                value.as_bool().ok_or_else(|| invalid("boolean", value))?,
+            ));
             Ok(())
         }
         TypePlan::I8 => {
-            writer.i8(value_to_i64(value, "i8")?.try_into().map_err(|_| invalid("i8", value))?);
+            writer.i8(value_to_i64(value, "i8")?
+                .try_into()
+                .map_err(|_| invalid("i8", value))?);
             Ok(())
         }
         TypePlan::U8 => {
-            writer.u8(value_to_u64(value, "u8")?.try_into().map_err(|_| invalid("u8", value))?);
+            writer.u8(value_to_u64(value, "u8")?
+                .try_into()
+                .map_err(|_| invalid("u8", value))?);
             Ok(())
         }
         TypePlan::I16 => {
-            writer.i16(value_to_i64(value, "i16")?.try_into().map_err(|_| invalid("i16", value))?);
+            writer.i16(
+                value_to_i64(value, "i16")?
+                    .try_into()
+                    .map_err(|_| invalid("i16", value))?,
+            );
             Ok(())
         }
         TypePlan::U16 => {
-            writer.u16(value_to_u64(value, "u16")?.try_into().map_err(|_| invalid("u16", value))?);
+            writer.u16(
+                value_to_u64(value, "u16")?
+                    .try_into()
+                    .map_err(|_| invalid("u16", value))?,
+            );
             Ok(())
         }
         TypePlan::I32 => {
-            writer.i32(value_to_i64(value, "i32")?.try_into().map_err(|_| invalid("i32", value))?);
+            writer.i32(
+                value_to_i64(value, "i32")?
+                    .try_into()
+                    .map_err(|_| invalid("i32", value))?,
+            );
             Ok(())
         }
         TypePlan::U32 => {
-            writer.u32(value_to_u64(value, "u32")?.try_into().map_err(|_| invalid("u32", value))?);
+            writer.u32(
+                value_to_u64(value, "u32")?
+                    .try_into()
+                    .map_err(|_| invalid("u32", value))?,
+            );
             Ok(())
         }
         TypePlan::I64 => {
@@ -391,7 +415,9 @@ fn encode_type(
             Ok(())
         }
         TypePlan::Container(fields) => {
-            let object = value.as_object().ok_or_else(|| invalid("container", value))?;
+            let object = value
+                .as_object()
+                .ok_or_else(|| invalid("container", value))?;
             scope.push_object(value);
             for field in fields {
                 let field_value = match &field.name {
@@ -440,7 +466,9 @@ fn encode_type(
             if flags.len() > 64 {
                 return Err(CodecError::UnsupportedType("bitflags wider than 64 bits".into()));
             }
-            let object = value.as_object().ok_or_else(|| invalid("bitflags object", value))?;
+            let object = value
+                .as_object()
+                .ok_or_else(|| invalid("bitflags object", value))?;
             let mut bits = 0_u64;
             for (index, name) in flags.iter().enumerate() {
                 if object.get(name).and_then(Value::as_bool).unwrap_or(false) {
@@ -500,12 +528,10 @@ fn encode_count(
     check_sequence_length(length)?;
     match count {
         CountPlan::VarInt => {
-            let encoded: i32 = length
-                .try_into()
-                .map_err(|_| CodecError::SequenceTooLong {
-                    actual: length,
-                    limit: i32::MAX as usize,
-                })?;
+            let encoded: i32 = length.try_into().map_err(|_| CodecError::SequenceTooLong {
+                actual: length,
+                limit: i32::MAX as usize,
+            })?;
             writer.varint(encoded);
         }
         CountPlan::Fixed(expected) => {
@@ -545,7 +571,9 @@ fn decode_bitfield(
 ) -> Result<Value, CodecError> {
     let total_bits: usize = fields.iter().map(|field| usize::from(field.size)).sum();
     if total_bits > 64 {
-        return Err(CodecError::UnsupportedType("bitfield wider than 64 bits".into()));
+        return Err(CodecError::UnsupportedType(
+            "bitfield wider than 64 bits".into(),
+        ));
     }
     let byte_len = total_bits.div_ceil(8);
     let mut raw = [0_u8; 8];
@@ -558,7 +586,11 @@ fn decode_bitfield(
     for field in fields {
         let size = usize::from(field.size);
         let shift = total_bits - consumed - size;
-        let mask = if size == 64 { u64::MAX } else { (1_u64 << size) - 1 };
+        let mask = if size == 64 {
+            u64::MAX
+        } else {
+            (1_u64 << size) - 1
+        };
         let mut value = (bits >> shift) & mask;
         if field.signed && size != 0 && size < 64 && (value & (1_u64 << (size - 1))) != 0 {
             value |= !mask;
@@ -574,7 +606,9 @@ fn encode_bitfield(
     value: &Value,
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
-    let object = value.as_object().ok_or_else(|| invalid("bitfield object", value))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("bitfield object", value))?;
     let total_bits: usize = fields.iter().map(|field| usize::from(field.size)).sum();
     if total_bits > 64 {
         return Err(CodecError::UnsupportedType("bitfield wider than 64 bits".into()));
@@ -611,7 +645,9 @@ fn bytes_value(bytes: &[u8]) -> Value {
 }
 
 fn value_to_bytes(value: &Value) -> Result<Vec<u8>, CodecError> {
-    let values = value.as_array().ok_or_else(|| invalid("byte array", value))?;
+    let values = value
+        .as_array()
+        .ok_or_else(|| invalid("byte array", value))?;
     values
         .iter()
         .map(|value| {
@@ -767,8 +803,8 @@ mod tests {
 
         let encoded = encode_packet(state, packet, &input).unwrap();
         let expected = [
-            0xFF, 0x05, 0x09, b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't',
-            0x63, 0xDD, 0x02,
+            0xFF, 0x05, 0x09, b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't', 0x63, 0xDD,
+            0x02,
         ];
         assert_eq!(encoded.as_slice(), &expected);
 
