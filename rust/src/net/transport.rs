@@ -54,6 +54,13 @@ impl PacketSender {
     /// Copy and queue packet-id-plus-body. The bound limits worst-case
     /// queue memory to roughly `capacity * 1 MiB`.
     pub async fn send(&self, payload: &[u8]) -> Result<(), TransportError> {
+        if payload.len() > MAX_OUTBOUND_PACKET_LEN {
+            return Err(ProtocolError::FrameTooLarge {
+                actual: payload.len(),
+                limit: MAX_OUTBOUND_PACKET_LEN,
+            }
+            .into());
+        }
         self.send_bytes(Bytes::copy_from_slice(payload)).await
     }
 
