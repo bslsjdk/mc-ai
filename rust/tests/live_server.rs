@@ -916,22 +916,22 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert_eq!(drag_pickup.cursor.count, 2);
         assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());
 
-        // Quick craft button encodes stage in bits 2..3 and mode in bits 0..1:
-        // start (0), add slots (4), finish (8). Two slots receive one item each.
+        // Protocol 767 packs stage in the low two bits and drag mode in
+        // the high two bits. Left drag is start=0, add-slot=1, finish=2.
         client
             .click_inventory(-999, 0, SlotClickAction::QuickCraft, false, &[])
             .await
             .expect("start quick-craft drag");
         client
-            .click_inventory(32, 4, SlotClickAction::QuickCraft, false, &[])
+            .click_inventory(32, 1, SlotClickAction::QuickCraft, false, &[])
             .await
             .expect("add first quick-craft slot");
         client
-            .click_inventory(31, 4, SlotClickAction::QuickCraft, false, &[])
+            .click_inventory(31, 1, SlotClickAction::QuickCraft, false, &[])
             .await
             .expect("add second quick-craft slot");
         let drag_finish = client
-            .click_inventory(-999, 8, SlotClickAction::QuickCraft, false, &[])
+            .click_inventory(-999, 2, SlotClickAction::QuickCraft, false, &[])
             .await
             .expect("finish quick-craft drag");
 
