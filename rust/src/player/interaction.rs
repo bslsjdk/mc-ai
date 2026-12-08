@@ -210,7 +210,10 @@ impl MiningTracker {
     ) -> MiningUpdate {
         let mut update = MiningUpdate::default();
 
-        if self.target.is_some_and(|target| target.position == position) {
+        if self
+            .target
+            .is_some_and(|target| target.position == position)
+        {
             return update;
         }
 
@@ -524,7 +527,11 @@ mod tests {
             1.0,
         );
         assert_eq!(
-            update.packets.iter().map(|packet| packet.status).collect::<Vec<_>>(),
+            update
+                .packets
+                .iter()
+                .map(|packet| packet.status)
+                .collect::<Vec<_>>(),
             vec![DigStatus::Start, DigStatus::Stop]
         );
         assert_eq!(sequence.current(), 2);
