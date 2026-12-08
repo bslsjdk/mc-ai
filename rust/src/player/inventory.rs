@@ -1058,6 +1058,65 @@ mod tests {
     }
 
     #[test]
+    fn quick_craft_respects_vanilla_and_component_stack_limits() {
+        let bucket = || {
+            ItemStack::from_wire(&serde_json::json!({
+                "itemCount": 15,
+                "itemId": 908
+            }))
+            .unwrap()
+        };
+        let mut vanilla = ContainerState::new(0, 1, 1);
+        vanilla.slots[0] = bucket();
+        vanilla.cursor = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 4,
+            "itemId": 908
+        }))
+        .unwrap();
+
+        // Survival left-drag: start, select the slot, finish.
+        vanilla
+            .click(-999, 0, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+        vanilla
+            .click(0, 1, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+        vanilla
+            .click(-999, 2, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(vanilla.slots[0].count, 16);
+        assert_eq!(vanilla.cursor.count, 3);
+
+        let component_stack = |count| {
+            ItemStack::from_wire(&serde_json::json!({
+                "itemCount": count,
+                "itemId": 1,
+                "components": [{
+                    "type": "minecraft:max_stack_size",
+                    "data": 8
+                }]
+            }))
+            .unwrap()
+        };
+        let mut overridden = ContainerState::new(0, 2, 1);
+        overridden.slots[0] = component_stack(7);
+        overridden.cursor = component_stack(3);
+        overridden
+            .click(-999, 0, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+        overridden
+            .click(0, 1, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+        overridden
+            .click(-999, 2, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(overridden.slots[0].count, 8);
+        assert_eq!(overridden.cursor.count, 2);
+    }
+
+    #[test]
     fn full_sync_and_cursor_slot_update_follow_server_revision() {
         let mut container = ContainerState::new(3, 0, 2);
         container.apply_full_sync(7, vec![stack(1, 5), ItemStack::empty()], stack(2, 1));
