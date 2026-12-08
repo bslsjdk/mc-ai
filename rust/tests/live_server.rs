@@ -1,4 +1,4 @@
-use std::{env, time::Duration};
+use std::env;
 
 use bytes::Bytes;
 use mcagent_core::{
@@ -115,6 +115,4 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
         "server must echo the ping nonce"
     );
 
-    // Give the writer task a moment to observe shutdown before the transport is dropped.
-    tokio::time::sleep(Duration::from_millis(1)).await;
 }
