@@ -1,13 +1,35 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最后核对：2026-12-08**
+> **最后核对：2026-12-08（恢复核对更新）**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust 检查点：`dc33c0e77abd99b2d4bb761a81922d47d692c567`**
-> **最近已验证：Rust Core #173 成功（105 单测 + 2 个 live-test binary 测试）；Live Server #134 成功。当前提交 #174 / #135（包含真实库存点击 live probe）正在运行。**
+> **当前 Rust 检查点：`c893a55dc679dd7894157db10de586591bc82680`**
+> **最新验证状态：Rust Core #175 在 105 单测通过后因 live probe 中一处 Clippy `collapsible_if` 失败；已在 `c893a55` 修复，Rust Core run `48105722023` 与 Live Server run `48105722094` 已排队。旧提交 `7c955e5` 的 Live Server run `48105488886` 仍在运行。**
 
 这是项目长期交接的唯一入口。每次开始会话必须先读本文件，再检查 Rust 分支实际 HEAD 和 CI；不能依靠聊天历史或默认分支推断进度。
+
+## 0. 最新恢复检查点（2026-12-08）
+
+本节覆盖下方旧测试表中尚未更新的状态；每次恢复优先读本节，再查 GitHub Actions。
+
+- Rust 功能主线：`rust/core-bootstrap`
+- 当前 Rust HEAD：`c893a55dc679dd7894157db10de586591bc82680`
+- 长期记录分支：`qoder/records`
+- Python Oracle：`qoder/general-session-oqp6b7`
+- Rust Core run：[#176 / 48105722023](https://github.com/bslsjdk/mc-ai/actions/runs/48105722023)，状态：queued
+- Live Server run：[#137 / 48105722094](https://github.com/bslsjdk/mc-ai/actions/runs/48105722094)，状态：queued
+- 前一提交 `7c955e5` 的 Rust Core #175：Format 成功、105 个单测成功、3 个 live-test binary 测试成功；Clippy 在 `rust/tests/live_server.rs:480` 报 `collapsible_if`，已由 `c893a55` 合并条件修复。新 CI 尚未验证。
+- 前一提交 `7c955e5` 的 Live Server run `48105488886`：最后检查仍为 in_progress；需要重新查询最终结果。
+- 当前库存点击 live probe 已要求服务器权威回包确认 hotbar slot 清空与 cursor 收到物品；测试通过前不能把真实服务器接受标记为完成。
+
+### 下一步唯一执行顺序
+
+1. 等待并检查 Rust Core `48105722023` 和 Live Server `48105722094` 的最终状态。
+2. 若 Clippy 仍失败，读取 job log，按具体诊断修复并立即提交；若 Rust Core 通过，记录 105+ 单测及 Clippy/Format 结果。
+3. 检查 live-server probe 是否真的在 disposable 1.21.1 服务器完成库存点击；若失败，按 RCON seed、客户端登录、点击发送、服务端 slot/cursor 回包逐段定位。
+4. 点击闭环通过后，下一项开发为服务端权威状态 reconciliation：处理拒绝/修正、延迟回包、revision 不匹配、窗口关闭竞态。随后再扩展箱子等容器点击。
+5. 每个独立功能提交到 Rust 主线后，立即更新本文件并提交到 `qoder/records`。
 
 ## 1. 项目目标和约束
 
