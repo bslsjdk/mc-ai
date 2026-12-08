@@ -197,6 +197,14 @@ impl MovementTracker {
         self.ticks_since_position_packet
     }
 
+    /// Rebase movement comparisons after a server correction or respawn.
+    ///
+    /// The next local sample must be compared with the corrected position and
+    /// action flags, not with coordinates that the server has already rejected.
+    pub fn reset(&mut self, sample: MovementSample) {
+        *self = Self::new(sample);
+    }
+
     /// Choose only the packets vanilla would emit for this tick.
     ///
     /// Sprint transitions are checked before the camera guard. Sneak and
@@ -364,6 +372,34 @@ mod tests {
             ground_only.movement,
             Some(MovementPacket::Ground { on_ground: false })
         );
+    }
+
+    #[test]
+    fn reset_rebases_all_reported_state_after_server_correction() {
+        let initial = sample();
+        let mut tracker = MovementTracker::new(initial);
+        let mut corrected = initial;
+        corrected.x = 128.5;
+        corrected.y = 72.0;
+        corrected.z = -44.25;
+        corrected.yaw = 135.0;
+        corrected.pitch = -12.0;
+        corrected.sprinting = true;
+        corrected.sneaking = true;
+        corrected.on_ground = false;
+
+        tracker.reset(corrected);
+        assert_eq!(tracker.ticks_since_position_packet(), 0);
+        assert!(tracker.update(corrected).is_empty());
+
+        let mut next = corrected;
+        next.x += 0.01;
+        let update = tracker.update(next);
+        assert!(matches!(
+            update.movement,
+            Some(MovementPacket::Position { x, .. }) if x == next.x
+        ));
+        assert!(update.commands.is_empty());
     }
 
     #[test]
