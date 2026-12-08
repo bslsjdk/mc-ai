@@ -479,8 +479,14 @@ fn encode_type(
             encode_type(base, &Value::from(bits), writer, scope, state, depth + 1)
         }
         TypePlan::BitField(fields) => encode_bitfield(fields, value, writer),
-        TypePlan::AnonymousNbt => super::nbt::encode_anonymous(writer, value)?,
-        TypePlan::OptionalNbt => super::nbt::encode_optional(writer, value)?,
+        TypePlan::AnonymousNbt => {
+            super::nbt::encode_anonymous(writer, value)?;
+            Ok(())
+        }
+        TypePlan::OptionalNbt => {
+            super::nbt::encode_optional(writer, value)?;
+            Ok(())
+        }
         TypePlan::Reference(name) => {
             let referenced = state
                 .named_type(name)
