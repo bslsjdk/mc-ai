@@ -102,6 +102,27 @@ async fn rcon_item_slot_contains(
     rcon_item_slot_matches(host, port, password, holder, slot, "minecraft:stone").await
 }
 
+async fn rcon_item_entity_stack_count(
+    host: &str,
+    port: u16,
+    password: &str,
+    item_id: &str,
+) -> Option<i32> {
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!(
+            "data get entity @e[type=minecraft:item,limit=1,nbt={{Item:{{id:\"{item_id}\"}}}}] Item.count"
+        ),
+    )
+    .await;
+    output
+        .split_whitespace()
+        .last()
+        .and_then(|value| value.trim_end_matches('.').parse::<i32>().ok())
+}
+
 async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
     let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect((host, port)))
         .await
@@ -1106,6 +1127,191 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 tokio::time::Instant::now() < swap_deadline,
                 "server rejected number-key swap: main_has_dirt={main_has_dirt}, hotbar_has_stone={hotbar_has_stone}"
             );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Throw one item, then the entire remaining stack. Verify both the
+        // source inventory slot and the spawned item-entity stack count.
+        let clear_drops = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "kill @e[type=minecraft:item]",
+        )
+        .await;
+        assert!(
+            !clear_drops.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear item entities before throw test: {clear_drops}"
+        );
+        let seed_throw_one = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click inventory.24 with minecraft:stone 3",
+        )
+        .await;
+        assert!(
+            !seed_throw_one.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed single-item throw test: {seed_throw_one}"
+        );
+
+        let throw_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while client
+            .state()
+            .inventory()
+            .player()
+            .slots
+            .get(33)
+            .is_none_or(|stack| stack.item_id != 1 || stack.count != 3)
+        {
+            assert!(
+                tokio::time::Instant::now() < throw_seed_deadline,
+                "timed out waiting for single-item throw seed"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode single-item throw seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during throw seed: {data}");
+            }
+        }
+
+        let throw_one = client
+            .click_inventory(33, 0, SlotClickAction::Throw, false, &[])
+            .await
+            .expect("send single-item throw");
+        assert!(
+            throw_one
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 33 && entry.stack.item_id == 1 && entry.stack.count == 2),
+            "single-item throw prediction must leave Stone×2 in slot 33: {}",
+            throw_one.payload()
+        );
+
+        let throw_one_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_has_two = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_throw_one_source",
+                "inventory.24",
+                "minecraft:stone[count=2]",
+            )
+            .await;
+            let dropped_count = rcon_item_entity_stack_count(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "minecraft:stone",
+            )
+            .await;
+            if source_has_two && dropped_count == Some(1) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < throw_one_deadline,
+                "server rejected single-item throw: source_has_two={source_has_two}, dropped_count={dropped_count:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let clear_single_drop = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "kill @e[type=minecraft:item]",
+        )
+        .await;
+        assert!(
+            !clear_single_drop.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear single dropped item before full-stack throw: {clear_single_drop}"
+        );
+        let seed_throw_all = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click inventory.24 with minecraft:dirt 3",
+        )
+        .await;
+        assert!(
+            !seed_throw_all.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed full-stack throw test: {seed_throw_all}"
+        );
+
+        let throw_all_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while client
+            .state()
+            .inventory()
+            .player()
+            .slots
+            .get(33)
+            .is_none_or(|stack| stack.item_id != 28 || stack.count != 3)
+        {
+            assert!(
+                tokio::time::Instant::now() < throw_all_seed_deadline,
+                "timed out waiting for full-stack throw seed"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode full-stack throw seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during full-stack throw seed: {data}");
+            }
+        }
+
+        let throw_all = client
+            .click_inventory(33, 1, SlotClickAction::Throw, false, &[])
+            .await
+            .expect("send full-stack throw");
+        assert!(
+            throw_all
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 33 && entry.stack.is_empty()),
+            "full-stack throw prediction must empty slot 33: {}",
+            throw_all.payload()
+        );
+
+        let throw_all_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_still_has_dirt = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_throw_all_source",
+                "inventory.24",
+                "minecraft:dirt",
+            )
+            .await;
+            let dropped_count = rcon_item_entity_stack_count(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "minecraft:dirt",
+            )
+            .await;
+            if !source_still_has_dirt && dropped_count == Some(3) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < throw_all_deadline,
+                "server rejected full-stack throw: source_still_has_dirt={source_still_has_dirt}, dropped_count={dropped_count:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
