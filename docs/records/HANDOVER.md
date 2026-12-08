@@ -1,5 +1,39 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-08 18:54 UTC**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`37d43b4b0a73881f74f3ebbc309572f19119a70f`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-08 18:54 UTC）
+
+### Throw 真实服测试与测试夹具修正
+
+- `02351f8`：为现有 Rust 1.21.1 live inventory 流程新增单件/整堆 Throw 服务端验证。Stone×3 丢弃 1 个后要求服务端 hotbar.1 为 Stone×2 且 item entity 为 Stone×1；Dirt×4 整堆丢弃后要求源槽为空且 item entity 为 Dirt×4。
+- `02351f8` 的 Core CI Format 成功，但 Test 失败：127 passed / 1 failed。失败项是 `player_inventory_sync_id_mirrors_all_36_main_and_hotbar_slots_into_open_window`，断言玩家 revision 为 22，实际为 0。
+- 根因是测试夹具没有先给 window 0 建立独立 revision 基线，却错误地期待特殊 `windowId=-2` 更新把活动容器 revision 22 复制到玩家 inventory。协议规则要求 `-2` 忽略 stateId，玩家与活动容器 revision 独立；运行时代码行为正确。
+- `37d43b4` 只修正测试夹具：先对 window 0 应用 stateId=14 的全量同步，再开箱并应用容器 revision 22；最后断言玩家 revision 仍为 14。没有放宽槽位映射断言，也没有改运行时代码。
+- 真实服 run `48135231889`（对应 `02351f8`）已通过临时服务器启动和端口等待，Rust live integration 正在执行；它可能会因新提交触发 concurrency cancellation。其结果仍需单独检查，不能外推到 `37d43b4`。
+
+### 当前 HEAD 验证
+
+- `37d43b4` Core run `48135491186`：**in_progress**，尚未取得 Format/Test/Clippy 最终结果。
+- `02351f8` Core run `48135231969`：**failure**，127 passed / 1 failed；失败原因及夹具修正见上。
+- `02351f8` Live run `48135231889`：截至本检查点 Rust live integration **in_progress**，临时服务器和端口等待均成功。
+- 不得把任何仍在运行的 workflow 记为成功。
+
+### 下一步
+
+1. 检查 `37d43b4` Core run `48135491186` 的最终 Format/Test/Clippy。
+2. 检查 `02351f8` Live run `48135231889` 的 Rust live integration 是否完成；若完成，检查 Throw 两项 RCON 断言是否通过。即使通过，也要在记录中注明测试代码 SHA 是 `02351f8`，不是最新 Core 修复 SHA。
+3. 若 `37d43b4` Core 通过，再确保最新 HEAD 有完整 Live workflow；若旧 Live run 被取消，则用最新 HEAD 重新触发 live 验证。
+4. 后续优先处理库存 server-authoritative reconciliation：拒绝/修正、迟到 Set Slot、revision mismatch、窗口关闭竞态。
+5. 功能代码只进入 Rust 主线；交接记录只进入 records 分支。
+
+---
+
+
 > **恢复/开发检查点：2026-12-08 18:52 UTC**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`02351f850bda719225565276b9283e3c2c936e10`**
