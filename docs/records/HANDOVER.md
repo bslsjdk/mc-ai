@@ -17,9 +17,9 @@
 - 当前 Rust HEAD：`c893a55dc679dd7894157db10de586591bc82680`
 - 长期记录分支：`qoder/records`
 - Python Oracle：`qoder/general-session-oqp6b7`
-- Rust Core run：[#176 / 48105722023](https://github.com/bslsjdk/mc-ai/actions/runs/48105722023)，状态：success（Format、105 单测、3 个 live-test binary 测试、Clippy 全部通过）
+- Rust Core run：[#176 / 48105722023](https://github.com/bslsjdk/mc-ai/actions/runs/48105722023)，状态：success（Format、105 单测、Clippy 全部通过；3 个 live-test binary 测试目标在未配置服务器环境时报告 ok/skip，不计为真实服务器验收）
 - Live Server run：[#137 / 48105722094](https://github.com/bslsjdk/mc-ai/actions/runs/48105722094)，状态：in_progress（独立 disposable 1.21.1 服务器库存点击验收）
-- 前一提交 `7c955e5` 的 Rust Core #175：Format 成功、105 个单测成功、3 个 live-test binary 测试成功；Clippy 在 `rust/tests/live_server.rs:480` 报 `collapsible_if`，已由 `c893a55` 合并条件修复。新 CI 尚未验证。
+- 前一提交 `7c955e5` 的 Rust Core #175：Format 成功、105 个单测成功；3 个 live-test binary 测试目标因未配置 live server env 而 skip（不能算服务器验收）；Clippy 在 `rust/tests/live_server.rs:480` 报 `collapsible_if`，已由 `c893a55` 合并条件修复。新 CI 尚未验证。
 - 前一提交 `7c955e5` 的 Live Server run `48105488886`：最后检查仍为 in_progress；需要重新查询最终结果。
 - 当前库存点击 live probe 已要求服务器权威回包确认 hotbar slot 清空与 cursor 收到物品；测试通过前不能把真实服务器接受标记为完成。
 
