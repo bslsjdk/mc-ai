@@ -36,6 +36,12 @@ pub enum ClientRuntimeError {
     Connection(#[from] ConnectionError),
     #[error(transparent)]
     State(#[from] ClientStateError),
+    #[error("failed to apply inbound packet {packet_name}: {source}")]
+    PacketState {
+        packet_name: String,
+        #[source]
+        source: ClientStateError,
+    },
     #[error(transparent)]
     Inventory(#[from] InventoryRuntimeError),
 }
@@ -87,7 +93,17 @@ impl ClientRuntime {
             return Ok(None);
         };
 
-        let update = self.state.apply_inbound(&packet)?;
+        let packet_name = packet
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("unknown packet id {}", packet.id));
+        let update = self
+            .state
+            .apply_inbound(&packet)
+            .map_err(|source| ClientRuntimeError::PacketState {
+                packet_name,
+                source,
+            })?;
         let acknowledged_transition = if self.connection.pending_transition().is_some() {
             Some(self.connection.acknowledge_transition().await?)
         } else {
