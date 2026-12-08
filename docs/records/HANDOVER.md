@@ -4,8 +4,8 @@
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust 检查点：`98f9a7c3f978750405d8108b7a57dc5c99104047`**
-> **最近验证：Rust Core #171 成功；Live Server #132 当时仍在运行，未标记为通过。**
+> **当前 Rust 检查点：`bd53e47d2c4630c554de15914f79a0c07e68ff4e`**
+> **最近验证：Rust Core #171 成功（104 单测 + 2 个集成二进制测试）；Live Server #132 成功。当前提交 #173 / #134 正在验证。**
 
 这是项目长期交接的唯一入口。每次开始会话必须先读本文件，再检查 Rust 分支实际 HEAD 和 CI；不能依靠聊天历史或默认分支推断进度。
 
@@ -77,6 +77,8 @@ rust/src/
 9. **InventoryRuntime 服务端同步**：维护玩家 46 格背包、当前窗口、容器内容、cursor 和 revision；解码 `window_items`、`set_slot`、`open_window`、`open_horse_window`、`close_window`。
 10. **库存一致性保护**：容器尾部 36 格映射到玩家 27 格主背包 + 9 格快捷栏；窗口替换后忽略旧窗口迟到包；打开其他窗口时，窗口 0 的特殊更新仅接受快捷栏/副手；玩家槽位和当前容器副本、cursor 快照同步。
 11. **点击预测入口**：`InventoryRuntime::click` 使用已有 `ContainerState::click` 生成协议 767 的 Click Container payload。处理玩家背包与当前容器视图，补齐 Swap 涉及的玩家库存 changed slots，并同步预测后的窗口尾部与 cursor。
+12. **事务式点击发送**：`InventoryRuntime::predict_click` 在克隆状态中执行预测；`ClientRuntime::click_inventory` 先生成预测包并发送，只有网络 writer 的 `write_all` 成功后才将预测副本提交为当前库存状态。
+13. **发送完成确认**：`PacketSender::send_bytes` 通过 oneshot 等待单一 writer task 的写入完成；不再将“进入 mpsc 队列”误报成“写入 socket 成功”。写入成功仍不代表服务器接受，游戏状态仍需 clientbound 包权威确认。
 
 ### 最近完成的关键修复
 
@@ -105,12 +107,22 @@ rust/src/
 点击预测功能提交：`4f726962835b86f7caa21e501ae485a0a107c110`。
 格式修正提交：`98f9a7c3f978750405d8108b7a57dc5c99104047`。
 
+**E. 事务式点击发送和 socket 写入确认**
+
+功能提交：`1f8e50b4570acd5c9cdc1c00f11675673cc2d84d`；rustfmt 修正：`bd53e47d2c4630c554de15914f79a0c07e68ff4e`。
+
+- `PacketSender` 的 bounded queue 元素携带 oneshot completion；`send_bytes` 等到 writer task 的 `write_all` 成功才返回。
+- `InventoryRuntime::predict_click` 克隆当前库存并返回 `(predicted_state, ClickPacket)`，不会预先污染权威快照。
+- `ClientRuntime::click_inventory` 先预测，再调用 `send_packet("window_click", payload)`；只有 `write_all` 成功后才替换本地 InventoryRuntime。
+- 增加了预测非侵入性单测，验证原状态不变、预测副本改变。
+- 这只证明客户端完成了 socket write；服务器是否接受点击还必须通过后续 `set_slot` / `window_items` / revision 回包确认。当前尚未做真实服务器库存点击 live probe。
+
 新增三类点击回归测试：
 - 玩家背包 Swap 必须在 changedSlots 里报告两个位置。
 - 打开箱子时，Swap 到快捷栏必须同步玩家快捷栏副本和当前容器尾部。
 - 从容器尾部玩家快捷栏槽取物，必须更新 canonical player inventory 和 cursor。
 
-**重要限制：点击目前只是本地预测并生成 Click Container packet。当前检查点还没有证明真实服务器接受了点击，也没有完成网络发送失败时的预测回滚/服务器拒绝后的 reconciliation。**
+**重要限制：当前检查点已经将预测包发送到 socket，并在 `write_all` 成功后提交本地预测；但这仍然没有证明真实服务器接受了点击。服务器拒绝/修正后的 reconciliation 和真实服务器库存点击 live probe 尚未完成。**
 
 ## 4. 当前测试状态
 
@@ -118,14 +130,16 @@ rust/src/
 
 | 验证 | 结果 | 证据 |
 | --- | --- | --- |
-| Rust Core #171 | **成功** | [Actions #171](https://github.com/bslsjdk/mc-ai/actions/runs/48103439173) |
+| Rust Core #171（代码检查点 `98f9a7c`） | **成功** | [Actions #171](https://github.com/bslsjdk/mc-ai/actions/runs/48103439173) |
 | Rust 单元测试 | **104 passed, 0 failed** | #171 job logs |
-| Rust live-test binary 内测试 | **2 passed, 0 failed** | #171 job logs（默认测试二进制中的 live_server 测试；不是临时云服务器 workflow） |
+| Rust live-test binary 内测试 | **2 passed, 0 failed** | #171 job logs（集成测试二进制；不是独立临时服务器 workflow） |
 | Format | 成功 | #171 |
 | Clippy `-D warnings` | 成功 | #171 |
-| Live Minecraft server disposable integration #132 | **检查时仍在运行，不能记为成功** | [Live Server #132](https://github.com/bslsjdk/mc-ai/actions/runs/48103439123) |
+| Live Minecraft server disposable integration #132 | **成功** | [Live Server #132](https://github.com/bslsjdk/mc-ai/actions/runs/48103439123) |
+| 当前 Rust Core #173（检查点 `bd53e47`） | **运行中，尚无结果** | [Actions #173](https://github.com/bslsjdk/mc-ai/actions/runs/48104428459) |
+| 当前 Live Minecraft server #134（检查点 `bd53e47`） | **运行中，尚无结果** | [Live Server #134](https://github.com/bslsjdk/mc-ai/actions/runs/48104428650) |
 
-区分：#171 日志中 `tests/live_server.rs` 的 2 个测试通过，不等于独立的 disposable server workflow #132 已通过。必须再次查看 #132 最终状态。
+区分：#171 日志中 `tests/live_server.rs` 的 2 个测试通过，不等于独立的 disposable server workflow；#132 已单独成功。当前 #134 是更新后的事务式点击发送提交对应的新一轮 live workflow，仍需查看最终状态。
 
 更早的验证证据：
 - Rust Core #154 / Live Server #115：重生清理修复阶段。
@@ -138,7 +152,7 @@ rust/src/
 
 ## 5. 当前尚未完成的关键任务（按依赖排序）
 
-1. **把点击预测接到真实网络发送**：在 ClientRuntime 提供安全的库存点击命令入口；先生成预测结果和 packet，只有 outbound send 成功入队后才提交本地预测状态。发送失败不能留下虚假的本地预测。
+1. **真实服务器库存点击验证**：添加 Rust live probe，实际打开可交互容器或利用玩家背包槽位发起点击，观察服务器是否接受、回包 changed slots / cursor / revision 是否一致。注意当前 socket `write_all` 成功仍不代表服务器接受。发送失败不能留下虚假的本地预测。
 2. **点击确认与 reconciliation**：收到服务器 `set_slot` / `window_items` / revision 后，以服务器权威状态覆盖或修正预测；处理拒绝、延迟回包、revision 不匹配和窗口关闭竞态。明确预测成功 ≠ 服务器接受。
 3. **ScreenHandler 适配器**：为箱子、熔炉、工作台、铁砧、附魔台、村民、马/驴等实现准确 slot rules 和 quick-move target 顺序。当前 `quick_move_targets` 由调用方提供，不能随便用通用猜测。
 4. **物品 Registry 元数据**：ItemStack 当前默认 max_count=64；后续必须由 1.21.1 registry/item data 得到真实 max stack size，避免不可堆叠或特殊物品错误预测。
