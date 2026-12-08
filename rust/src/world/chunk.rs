@@ -94,6 +94,13 @@ impl PaletteContainer {
             if value < 0 {
                 return Err(ChunkDecodeError::InvalidVarInt(value));
             }
+            let word_count = read_non_negative_varint(reader)?;
+            if word_count != 0 {
+                return Err(ChunkDecodeError::PackedLength {
+                    actual: word_count,
+                    expected: 0,
+                });
+            }
             return Ok(Self {
                 kind,
                 bits_per_entry: 0,
@@ -289,6 +296,7 @@ mod tests {
         let mut writer = Writer::new();
         writer.u8(0);
         writer.varint(1234);
+        writer.varint(0);
         let bytes = writer.into_inner();
         let mut reader = Reader::new(&bytes);
         let palette = PaletteContainer::decode(&mut reader, PaletteKind::BlockStates).unwrap();
@@ -348,8 +356,10 @@ mod tests {
             writer.i16(0);
             writer.u8(0);
             writer.varint(0);
+            writer.varint(0); // empty long array
             writer.u8(0);
             writer.varint(1);
+            writer.varint(0); // empty long array
         }
         let bytes = writer.into_inner();
         let mut reader = Reader::new(&bytes);
