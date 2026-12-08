@@ -999,6 +999,119 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Verify number-key swap (button 1) against the authoritative server:
+        // player inventory.24 (window slot 33) swaps with hotbar.1 (slot 37).
+        let seed_main = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click inventory.24 with minecraft:stone 3",
+        )
+        .await;
+        assert!(
+            !seed_main.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed main-inventory swap stack: {seed_main}"
+        );
+        let seed_hotbar = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:dirt 4",
+        )
+        .await;
+        assert!(
+            !seed_hotbar.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed hotbar swap stack: {seed_hotbar}"
+        );
+
+        let swap_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while client
+            .state()
+            .inventory()
+            .player()
+            .slots
+            .get(33)
+            .is_none_or(|stack| stack.item_id != 1 || stack.count != 3)
+            || client
+                .state()
+                .inventory()
+                .hotbar_slot(1)
+                .is_none_or(|stack| stack.item_id != 28 || stack.count != 4)
+        {
+            assert!(
+                tokio::time::Instant::now() < swap_seed_deadline,
+                "timed out waiting for server-seeded swap inventory state"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode swap seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during swap seed: {data}");
+            }
+        }
+
+        let swap = client
+            .click_inventory(33, 1, SlotClickAction::Swap, false, &[])
+            .await
+            .expect("send hotbar number-key swap");
+        assert_eq!(swap.sync_id, 0);
+        assert!(
+            swap.changed_slots
+                .iter()
+                .any(|entry| entry.slot == 33 && entry.stack.item_id == 28 && entry.stack.count == 4),
+            "swap prediction must place Dirt×4 into player slot 33: {}",
+            swap.payload()
+        );
+        assert!(
+            swap.changed_slots
+                .iter()
+                .any(|entry| entry.slot == 37 && entry.stack.item_id == 1 && entry.stack.count == 3),
+            "swap prediction must place Stone×3 into hotbar slot 37: {}",
+            swap.payload()
+        );
+        assert_eq!(client.state().inventory().player().slots[33].item_id, 28);
+        assert_eq!(client.state().inventory().player().slots[33].count, 4);
+        assert_eq!(client.state().inventory().hotbar_slot(1).unwrap().item_id, 1);
+        assert_eq!(client.state().inventory().hotbar_slot(1).unwrap().count, 3);
+
+        let swap_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let main_has_dirt = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_swap_main",
+                "inventory.24",
+                "minecraft:dirt[count=4]",
+            )
+            .await;
+            let hotbar_has_stone = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_swap_hotbar",
+                "hotbar.1",
+                "minecraft:stone[count=3]",
+            )
+            .await;
+            if main_has_dirt && hotbar_has_stone {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < swap_deadline,
+                "server rejected number-key swap: main_has_dirt={main_has_dirt}, hotbar_has_stone={hotbar_has_stone}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
     })
     .await
     .expect("live inventory click test timed out");
