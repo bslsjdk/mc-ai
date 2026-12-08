@@ -733,16 +733,14 @@ fn encode_type(
             Ok(())
         }
         TypePlan::Tags => {
-            let tags = value
-                .as_array()
-                .ok_or_else(|| invalid("tag list", value))?;
+            let tags = value.as_array().ok_or_else(|| invalid("tag list", value))?;
             check_sequence_length(tags.len())?;
-            writer.varint(i32::try_from(tags.len()).map_err(|_| {
-                CodecError::SequenceTooLong {
+            writer.varint(
+                i32::try_from(tags.len()).map_err(|_| CodecError::SequenceTooLong {
                     actual: tags.len(),
                     limit: i32::MAX as usize,
-                }
-            })?);
+                })?,
+            );
             for tag in tags {
                 let name = tag
                     .get("tagName")
