@@ -1,5 +1,47 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-08 17:55 UTC**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`463d99c49706067f6b06e4b026f144ded119fc07`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-08 17:55 UTC）
+
+本节优先于历史记录。下次恢复先核对 Rust HEAD、Actions 和本文件。
+
+### 本轮目标调整
+
+- Agent 不需要通过鼠标拖动模拟玩家输入；应向 Agent 暴露语义级操作（例如“把当前容器槽位交换到快捷栏第 N 格”），底层仍使用 vanilla 原生动作与协议。
+- Quick Craft/拖动保留为原版客户端能力/协议兼容功能，不作为 Agent 的默认操作路径。
+- 只实现普通玩家可用的原版能力，尊重服务器规则；不做真人伪装、反作弊检测规避或绕过服务器策略。
+- Agent 观察数据应尽量用可读的结构化状态；动作结果要区分“本地写出成功”和“服务端权威确认”。
+
+### 当前提交
+
+- `8bb4309`：在 `ClientRuntime` 增加 `swap_inventory_with_hotbar(source_slot, hotbar_slot)` 语义级方法。内部校验 hotbar 范围 0..=8，再映射到原版 `SlotClickAction::Swap` 的一次 Click Container 操作；不模拟鼠标拖动。
+- `463d99c`：更新 `rust/README.md`，明确 Agent intent API 与低层点击/Quick Craft 的边界；任意槽位多步移动必须逐步等待服务端权威更新与 revision，不可将 TCP 写入成功当作服务器接受。
+- 前序 `8e1fa5e`：清理真实服库存测试重复代码；该 HEAD 的 Core 与 Live Server attempt 2 已通过。
+- 前序 `fe1789e`：新增真实服 number-key Swap 测试，RCON seed Stone×3 / Dirt×4，并验证客户端预测与服务端权威槽位。
+- 前序 `12df02d`：Quick Craft 堆叠限制回归测试，覆盖 bucket 16 与 `minecraft:max_stack_size=8`。
+- 最新完整验证基线 `8e1fa5e`：Core run `48123001113` attempt 2 success；Live Server run `48123001141` attempt 2 success。
+- 当前 HEAD `463d99c` 的 Core run `48123770634` 与 Live Server run `48123770239` 截至本记录时均为 **in_progress**。Format 已通过；Core 正在 Test，Live 正在初始化临时 1.21.1 服务。不得提前标记通过。
+- `8bb4309` 对应 workflow 因紧接着推送 README 更新而取消；最终验证以包含该代码的 HEAD `463d99c` 对应两条 workflow 为准。
+- 本轮未修改 Python Oracle 或默认分支。
+
+### 下一步
+
+1. 检查 `48123770634` 和 `48123770239` 的最终状态与 job logs。Core 若失败，定位 Test/Clippy；Live 若失败，区分容器启动、Rust live integration、Python reference probes。
+2. 若当前 HEAD CI 通过，继续将更多 Agent 操作提升为语义级 API，而不是让模型拼接 slot/button/mode：
+   - `move_to_hotbar` / `swap_with_hotbar`（先定义“移动”与“交换”区别，避免误操作）。
+   - 对具体 ScreenHandler 提供经过源码/真实服验证的 `quick_move` 路由；不可猜测容器槽位顺序。
+   - 任意槽位 `move_to_slot` 使用逐步状态机：发送一个 vanilla 操作，等待权威 slot/cursor/revision 更新，再执行下一步。
+3. 下一批优先覆盖容器、装备、合成与交互的高层意图，并为每个意图提供 precondition、结果和失败原因。
+4. 保持 server-authoritative reconciliation：拒绝/修正、迟到回包、revision 不匹配、窗口关闭竞态。
+5. 每个独立功能先提交 Rust 主线，再同步此文件；区分单测、Clippy/格式和真实服证据。
+
+---
+
 > **恢复核对：2026-12-08 17:53 UTC**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`8e1fa5e27c0daa0b33220f524fb0f228de51eaaa`**
