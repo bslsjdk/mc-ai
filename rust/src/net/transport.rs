@@ -178,7 +178,6 @@ async fn writer_loop(
     let _ = writer.shutdown().await;
 }
 
-
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
@@ -187,7 +186,7 @@ mod tests {
         net::TcpListener,
     };
 
-    use crate::protocol::{encode_frame, FrameDecoder};
+    use crate::protocol::{FrameDecoder, encode_frame};
 
     use super::TcpTransport;
 
