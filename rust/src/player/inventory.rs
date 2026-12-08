@@ -5,10 +5,55 @@
 //! server-provided revision. Per-screen quick-move routes are supplied by the
 //! concrete screen-handler adapter instead of being guessed here.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::OnceLock,
+};
 
 use serde_json::{Value, json};
 use thiserror::Error;
+
+// The pinned 1.21.1 item table contains 1,333 vanilla item definitions.
+// Parse it once, then keep the inventory hot path to one average-O(1) lookup
+// per decoded stack instead of scanning the JSON array for every slot packet.
+static ITEM_MAX_STACK_SIZES: OnceLock<HashMap<i32, i32>> = OnceLock::new();
+
+fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
+    let catalog = ITEM_MAX_STACK_SIZES.get_or_init(|| {
+        let items: Value = serde_json::from_str(include_str!(
+            "../../../mcagent/data/pc/1.21.1/items.json"
+        ))
+        .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
+        items
+            .as_array()
+            .expect("Minecraft 1.21.1 item catalog must be an array")
+            .iter()
+            .filter_map(|item| {
+                let id = item
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .and_then(|value| i32::try_from(value).ok())?;
+                let max_count = item
+                    .get("stackSize")
+                    .and_then(Value::as_i64)
+                    .and_then(|value| i32::try_from(value).ok())?;
+                (1..=99).contains(&max_count).then_some((id, max_count))
+            })
+            .collect()
+    });
+
+    // Unknown IDs are possible on modded servers. Until negotiated registries
+    // are wired into inventory decoding, retain the vanilla common default.
+    catalog.get(&item_id).copied().unwrap_or(64)
+}
+
+fn max_stack_size_component(value: &Value) -> Option<i32> {
+    let raw = value
+        .as_i64()
+        .or_else(|| value.get("value").and_then(Value::as_i64))?;
+    let max_count = i32::try_from(raw).ok()?;
+    (1..=99).contains(&max_count).then_some(max_count)
+}
 
 /// Item stack including the 1.20.5+ added/removed component delta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +102,7 @@ impl ItemStack {
             .and_then(|value| i32::try_from(value).ok())
             .ok_or(InventoryError::InvalidStackField("itemId"))?;
 
-        let mut stack = Self::new(item_id, count, 64);
+        let mut stack = Self::new(item_id, count, vanilla_item_max_stack_size(item_id));
         if let Some(components) = value.get("components").and_then(Value::as_array) {
             for component in components {
                 let name = component
@@ -65,6 +110,11 @@ impl ItemStack {
                     .and_then(Value::as_str)
                     .ok_or(InventoryError::InvalidStackField("components.type"))?;
                 let data = component.get("data").cloned().unwrap_or(Value::Null);
+                if name == "minecraft:max_stack_size" || name == "max_stack_size" {
+                    stack.max_count = max_stack_size_component(&data).ok_or(
+                        InventoryError::InvalidStackField("components.max_stack_size"),
+                    )?;
+                }
                 stack.added_components.insert(name.to_owned(), data);
             }
         }
@@ -748,6 +798,55 @@ mod tests {
 
     fn stack(item_id: i32, count: i32) -> ItemStack {
         ItemStack::new(item_id, count, 64)
+    }
+
+    #[test]
+    fn decoded_stacks_use_the_pinned_vanilla_item_catalog() {
+        for (item_id, expected_max_count) in [
+            (1, 64),   // stone
+            (908, 16), // bucket
+            (909, 1),  // water bucket
+            (993, 16), // ender pearl
+            (838, 1),  // diamond sword
+        ] {
+            let decoded = ItemStack::from_wire(&serde_json::json!({
+                "itemCount": 1,
+                "itemId": item_id
+            }))
+            .unwrap();
+            assert_eq!(decoded.max_count, expected_max_count, "item id {item_id}");
+        }
+    }
+
+    #[test]
+    fn max_stack_size_data_component_overrides_catalog_default() {
+        let decoded = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 8,
+            "itemId": 1,
+            "components": [{
+                "type": "minecraft:max_stack_size",
+                "data": 8
+            }]
+        }))
+        .unwrap();
+        assert_eq!(decoded.max_count, 8);
+        assert_eq!(decoded.added_components["minecraft:max_stack_size"], 8);
+    }
+
+    #[test]
+    fn malformed_max_stack_size_component_is_rejected() {
+        let result = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": 1,
+            "components": [{
+                "type": "minecraft:max_stack_size",
+                "data": 0
+            }]
+        }));
+        assert_eq!(
+            result.unwrap_err(),
+            super::InventoryError::InvalidStackField("components.max_stack_size")
+        );
     }
 
     #[test]
