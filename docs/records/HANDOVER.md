@@ -7,35 +7,33 @@
 > **当前 Rust HEAD：`fa398f7242f2aadbc690d91d672991f568dc1c92`**
 > **记录分支 HEAD：`24375c092d48091dbfb5baed1450c6e5d92212d0`**
 
-## 0. 最新恢复检查点（2026-12-08 16:40 UTC）
+## 0. 最新恢复检查点（2026-12-08 16:46 UTC）
 
-本节是当前最新状态，优先级高于下方历史记录和旧测试表。
+本节为当前状态，优先级高于下方历史记录；CI 状态必须以对应 run 的最终结果为准。
 
 - Rust 功能主线：`rust/core-bootstrap`
-- 当前 Rust HEAD：`fa398f7242f2aadbc690d91d672991f568dc1c92`
-- 上一功能检查点：`21132f3285e3a19ea55fcd8404e06899cf5d0be4`
-- 长期记录分支：`qoder/records`，HEAD 为 `24375c092d48091dbfb5baed1450c6e5d92212d0`
-- Python Oracle：`qoder/general-session-oqp6b7`
-- Rust Core #177 / run `48106130475`：success，Format、单测、Clippy 通过。
-- Live Server #138 / run `48106130188`：failure。库存点击测试在处理服务端 `entity_metadata` 时失败：`Entity(MissingEntity(2))`。
-- 为定位状态分发错误，提交 `fa398f7`（完整 SHA 见当前 HEAD），新增 `ClientRuntimeError::PacketState`，把失败包名和原始状态错误一起报告。
-- Rust Core #178 / run `48108321801`：failure，**只在 cargo fmt 检查阶段失败**；CI 提示 `runtime.rs` 的 map_err 格式与 rustfmt 不一致。由于格式检查先失败，不能把本次 run 当作单测或 Clippy 失败。
-- Live Server #139 / run `48108321960`：failure。新增诊断已确认失败包为 `entity_metadata`，实体 ID 为 `2`；此前同一测试中的两个其他测试通过。需要先确认该 ID 是否等于 Join Game 返回的本地玩家 entity ID，再修复本地玩家实体元数据的归属/注册逻辑。
-- 当前根因假设：`ClientState` 在 Join Game 时只把本地玩家 ID 写入 `PlayerState`，没有把本地玩家实体放入 `EntityStore`；随后 `EntityRuntime::metadata` 对不存在的 ID 严格报错。**这是待验证假设，不是已确认根因。**
-- Python Oracle 的 `EntityManager.on_metadata` 对未登记实体直接忽略；这是行为参考，但不能不加分析地复制，因为本地玩家 metadata 也可能需要进入 Agent observation。
-- 记录分支最新提交时间为 16:27:52 UTC，Rust 诊断提交为 16:37:50 UTC；记录分支落后于 Rust 主线。其最近两条记录提交中至少有一条是空提交（无文件变更），提交标题不能代替文档实际更新。
+- 当前 Rust HEAD：`6674769bd6704c6470dd394861e2e3d5ac9c3ae1`
+- 长期记录分支：`qoder/records`；本次检查开始时 HEAD 为 `8779b3d2583eff53547d9869dfbdbb57315c82ef`，当前正在同步本文档。
+- Python Oracle：`qoder/general-session-oqp6b7`；仓库默认分支仍指向它，不代表 Rust 主线。
+- 纯格式提交 `78c8d43133d17bf53db1a13a8e7a44489d9b13ee)：Rust Core #179 / run `48109296668` success，证明前一提交的 rustfmt 检查通过。
+- 本轮实体修复提交：`fe95a887a20fdc7f2a6ee09eae0f84609bc2db1d`（PlayerState 保存本地玩家 metadata）和 `6674769bd6704c6470dd394861e2e3d5ac9c3ae1`（ClientState 按本地玩家 entity ID 路由 metadata）。
+- Rust Core #181 / run `48109561092`：failure，但日志只报告 `rust/src/client.rs` 两处 rustfmt 差异（spawn_entity 测试调用应压成一行、文件末尾多余空行）；测试与 Clippy 因格式阶段失败而未执行。不能将其写作代码编译或逻辑测试失败。
+- Live Server #142 / run `48109561108`：截至 16:46 UTC 仍在运行；服务器启动和端口/RCON 等待步骤成功，Rust live protocol integration 正在执行。**尚未得到本次实体修复的最终服务器验收结果。**
+- 上一轮 Live Server #139 的服务器日志明确记录 `mcai_click` 登录时分配的 entity ID 为 `2`；Rust 诊断同时报告收到 `entity_metadata` entity ID `2` 时出现 `MissingEntity(2)`。代码路径证实 Join Game 只将本地 ID 存入 PlayerState，而未创建远端 Spawn Entity 记录；该组合证据支持本地玩家 metadata 被错误送入远端实体仓库这一根因。
+- 修复策略：本地玩家实体不是远端 Spawn Entity，不能构造伪 UUID / entity type / 坐标的远端实体记录。PlayerState 现在单独保存按 metadata index 索引的 BTreeMap；ClientState 只在包 entity ID 与当前本地玩家 ID 精确相等时路由到 PlayerState，其他实体仍走 EntityRuntime。未知非本地实体仍严格报错。
+- metadata 解析先完整校验并收集条目，再提交更新，避免包中后续字段畸形时出现半写入。Join/Respawn 会清空上一生命周期的 metadata。
+- 新增 ClientState 回归测试，覆盖本地玩家 metadata、远端实体 metadata、未知实体仍报错，以及 Respawn 清理本地 metadata；这些新测试仍待 Core 格式修复后由 CI 实际执行。
 
-### 当前唯一执行顺序
+### 当前下一步
 
-1. 对 `rust/src/runtime.rs` 执行 rustfmt，提交纯格式修复，确认 Rust Core 重新通过。
-2. 在 live probe 中打印并断言 Join Game 的 `entityId`，与失败的 `entity_metadata.entityId=2` 对照，确认是否为本地玩家。
-3. 沿 `ClientState::apply_inbound → EntityRuntime::apply_packet → EntityRuntime::metadata → EntityStore` 检查本地玩家实体生命周期；设计一个能保留本地玩家 metadata、又不会把未知/过期实体误当作有效实体的方案。
-4. 为本地玩家 metadata 添加单元测试和真实 1.21.1 live probe；同时覆盖普通实体 metadata、respawn 后 ID 重用和未知实体包。
-5. 重新跑 Rust Core 与 Live Server。只有看到服务端权威 slot/cursor 更新，才算库存点击被接受。
-6. 点击闭环通过后，再做库存拒绝/修正、延迟回包、revision 不匹配、窗口关闭竞态的 reconciliation。
-7. 完成每个独立功能后，立即更新本文件并提交到 `qoder/records`。
+1. 等待 Live Server #142 的最终结论；若测试仍失败，按最新失败包和 entity ID 继续扩展本地玩家组件，而不是忽略包。
+2. 将 `rust/src/client.rs` 按 CI 输出做纯 rustfmt 修复，单独提交并重新跑 Rust Core。
+3. 确认新单测、Clippy、Format 全过；再确认 Live Server 测试真正越过 metadata 阶段。
+4. 只有看到服务端权威 slot/cursor 更新，才算库存点击闭环通过；否则根据下一个实际失败点继续修复。
+5. 点击闭环通过后再做库存拒绝/修正、延迟回包、revision 不匹配、窗口关闭竞态 reconciliation。
+6. 每个独立功能和修复都立即提交 Rust 主线，并同步更新本文件；不要将 pending 或 skipped 记录为通过。
 
-这是项目长期交接的唯一入口。每次开始会话必须先读本文件，再检查 Rust 分支实际 HEAD 和 CI；不能依靠聊天历史或默认分支推断进度。
+这是项目长期交接的唯一入口。每次恢复必须从本文当前检查点开始，再核对 GitHub 分支与 CI；不得依靠聊天记忆或默认分支推断进度。
 
 ## 0. 最新恢复检查点（2026-12-08）
 
