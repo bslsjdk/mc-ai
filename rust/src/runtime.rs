@@ -183,6 +183,32 @@ impl ClientRuntime {
         .await
     }
 
+    /// Drop exactly one item from a visible slot in the active ScreenHandler.
+    ///
+    /// This maps to the vanilla Throw click with button 0. The local prediction
+    /// is committed after the outbound frame is written; server slot updates
+    /// remain authoritative and may correct the prediction.
+    pub async fn drop_one_inventory_item(
+        &mut self,
+        source_slot: i16,
+    ) -> Result<ClickPacket, ClientRuntimeError> {
+        self.click_inventory(source_slot, 0, SlotClickAction::Throw, false, &[])
+            .await
+    }
+
+    /// Drop the entire stack from a visible slot in the active ScreenHandler.
+    ///
+    /// This maps to the vanilla Throw click with button 1. It is deliberately
+    /// distinct from dropping one item so an Agent must express the intended
+    /// destructive scope explicitly.
+    pub async fn drop_inventory_stack(
+        &mut self,
+        source_slot: i16,
+    ) -> Result<ClickPacket, ClientRuntimeError> {
+        self.click_inventory(source_slot, 1, SlotClickAction::Throw, false, &[])
+            .await
+    }
+
     /// Send an unknown or modded packet body in the current outbound phase.
     pub async fn send_raw_packet(
         &self,
