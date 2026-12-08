@@ -51,6 +51,18 @@ pub enum InventoryRuntimeError {
     InvalidWindowId(i32),
     #[error("player inventory slot {0} is outside 0..=40")]
     InvalidPlayerInventorySlot(i16),
+    #[error("slot {slot} is outside window {window_id} bounds 0..{slot_count}")]
+    InvalidSlotIndex {
+        window_id: i32,
+        slot: i16,
+        slot_count: usize,
+    },
+    #[error("window {window_id} full sync has {actual} slots; expected {expected}")]
+    InvalidSlotCount {
+        window_id: i32,
+        expected: usize,
+        actual: usize,
+    },
     #[error("active inventory window {0} is missing from runtime state")]
     MissingActiveWindow(u8),
     #[error(transparent)]
@@ -252,6 +264,24 @@ impl InventoryRuntime {
             .get("items")
             .and_then(Value::as_array)
             .ok_or(InventoryRuntimeError::InvalidField("items"))?;
+        if window_id == 0 {
+            if values.len() != PLAYER_INVENTORY_SLOTS {
+                return Err(InventoryRuntimeError::InvalidSlotCount {
+                    window_id: 0,
+                    expected: PLAYER_INVENTORY_SLOTS,
+                    actual: values.len(),
+                });
+            }
+        } else if let Some(existing) = self.windows.get(&window_id)
+            && !existing.container.slots.is_empty()
+            && existing.container.slots.len() != values.len()
+        {
+            return Err(InventoryRuntimeError::InvalidSlotCount {
+                window_id: i32::from(window_id),
+                expected: existing.container.slots.len(),
+                actual: values.len(),
+            });
+        }
         let stacks = values
             .iter()
             .map(ItemStack::from_wire)
@@ -330,11 +360,20 @@ impl InventoryRuntime {
             .map_err(|_| InventoryRuntimeError::InvalidWindowId(raw_window_id))?;
 
         if window_id == 0 {
+            let slot_index = usize::try_from(slot)
+                .ok()
+                .filter(|index| *index < self.player.slots.len())
+                .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                    window_id: 0,
+                    slot,
+                    slot_count: self.player.slots.len(),
+                })?;
             // While another screen is open, only the hotbar and offhand
             // exceptions may update the player inventory directly.
             if self.opened_window.is_some() && !(36..=45).contains(&slot) {
                 return Ok(InventoryUpdate::Ignored);
             }
+            debug_assert_eq!(slot_index, slot as usize);
             self.player.apply_server_slot(revision, slot, stack);
             if (36..=44).contains(&slot)
                 && let Some(active_window) = self.opened_window
@@ -347,12 +386,18 @@ impl InventoryRuntime {
             }
             let window = self
                 .windows
-                .entry(window_id)
-                .or_insert_with(|| InventoryWindow {
-                    inventory_type: None,
-                    title: None,
-                    container: ContainerState::new(window_id, revision, 0),
-                });
+                .get_mut(&window_id)
+                .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+            let slot_count = window.container.slots.len();
+            let slot_index = usize::try_from(slot)
+                .ok()
+                .filter(|index| *index < slot_count)
+                .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                    window_id: i32::from(window_id),
+                    slot,
+                    slot_count,
+                })?;
+            debug_assert_eq!(slot_index, slot as usize);
             window.container.apply_server_slot(revision, slot, stack);
             if let Ok(index) = usize::try_from(slot) {
                 self.sync_player_slot_from_window(window_id, index);
