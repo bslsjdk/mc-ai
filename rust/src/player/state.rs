@@ -4,6 +4,8 @@
 //! does not predict physics or send actions; those responsibilities stay in
 //! the controller/runtime layer.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use thiserror::Error;
 
@@ -83,6 +85,7 @@ pub enum PlayerUpdate {
     AbilitiesChanged,
     GameModeChanged(GameMode),
     HotbarSlotChanged(u8),
+    MetadataChanged { entries: usize },
 }
 
 #[derive(Debug, Error)]
@@ -109,12 +112,14 @@ pub struct PlayerState {
     total_experience: Option<i32>,
     abilities: Option<PlayerAbilities>,
     selected_hotbar_slot: Option<u8>,
+    entity_metadata: BTreeMap<u8, Value>,
 }
 
 impl PlayerState {
     /// Apply Join Game identity and initial SpawnInfo values.
     pub fn apply_join(&mut self, entity_id: i32, spawn_info: &Value) {
         self.entity_id = Some(entity_id);
+        self.entity_metadata.clear();
         self.apply_spawn_info(spawn_info);
     }
 
@@ -124,6 +129,7 @@ impl PlayerState {
         self.health = None;
         self.food = None;
         self.food_saturation = None;
+        self.entity_metadata.clear();
         self.apply_spawn_info(spawn_info);
     }
 
@@ -131,6 +137,42 @@ impl PlayerState {
         if let Some(name) = spawn_info.get("gamemode").and_then(Value::as_str) {
             self.game_mode = Some(GameMode::from_spawn_name(name));
         }
+    }
+
+    /// Apply metadata attached to the local player entity.
+    ///
+    /// Join Game creates the local player directly rather than through a
+    /// Spawn Entity packet, so this metadata must not be inserted into the
+    /// remote-entity store with fabricated spawn data.
+    pub fn apply_entity_metadata(
+        &mut self,
+        data: &Value,
+    ) -> Result<PlayerUpdate, PlayerStateError> {
+        let entries = data
+            .get("metadata")
+            .and_then(Value::as_array)
+            .ok_or(PlayerStateError::InvalidField("metadata"))?;
+        let updates = entries
+            .iter()
+            .map(|entry| {
+                let key = entry
+                    .get("key")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u8::try_from(value).ok())
+                    .ok_or(PlayerStateError::InvalidField("metadata[].key"))?;
+                let value = entry
+                    .get("value")
+                    .cloned()
+                    .ok_or(PlayerStateError::InvalidField("metadata[].value"))?;
+                Ok((key, value))
+            })
+            .collect::<Result<Vec<_>, PlayerStateError>>()?;
+
+        let count = updates.len();
+        for (key, value) in updates {
+            self.entity_metadata.insert(key, value);
+        }
+        Ok(PlayerUpdate::MetadataChanged { entries: count })
     }
 
     /// Apply player-owned Play packets. Unknown packet names are ignored.
@@ -187,6 +229,11 @@ impl PlayerState {
             }
             _ => Ok(PlayerUpdate::Ignored),
         }
+    }
+
+    #[inline]
+    pub fn entity_metadata(&self) -> &BTreeMap<u8, Value> {
+        &self.entity_metadata
     }
 
     #[inline]
