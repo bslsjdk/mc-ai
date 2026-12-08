@@ -2,11 +2,12 @@ import os, sys
 
 # dev/probes/<this file> -> the repository root
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from server_config import HOST, GAME_PORT, RCON_PORT, RCON_PASSWORD
 import asyncio, sys
 from mcagent.bot import Bot
 
 async def m():
-    bot = Bot('127.0.0.1', 25570, 'BotOne')
+    bot = Bot(HOST, GAME_PORT, 'BotOne')
     await bot.connect()
     await bot.start()
     print('entityId', bot.player.entity_id, 'mode', bot.player.game_mode_name)
