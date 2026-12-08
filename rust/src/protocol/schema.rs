@@ -852,7 +852,12 @@ fn compile_structural(
                 .cloned()
                 .unwrap_or(Value::String("void".into()));
             TypePlan::TopBitSetTerminatedArray {
-                element: Box::new(compile_type_inner(&inner, definitions, depth + 1, alias_stack)?),
+                element: Box::new(compile_type_inner(
+                    &inner,
+                    definitions,
+                    depth + 1,
+                    alias_stack,
+                )?),
             }
         }
         "native" => dynamic(),
