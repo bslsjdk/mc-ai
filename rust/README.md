@@ -28,3 +28,26 @@ cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 
 The first milestone implements protocol primitives and framing only. It does
 not claim a complete Rust client or live-server compatibility yet.
+
+## Live integration testing
+
+The GitHub Actions workflow `.github/workflows/live-server.yml` starts a
+disposable vanilla 1.21.1 server (flat world, offline authentication, RCON
+enabled), waits for the game and RCON ports, runs the Rust checks, then runs
+the existing Python live probes against that same server. The container is
+owned by the job and is removed when the job ends.
+
+To run the live reference probes against a local server:
+
+```sh
+MCAI_SERVER_HOST=127.0.0.1 \
+MCAI_GAME_PORT=25570 \
+MCAI_RCON_PORT=25580 \
+MCAI_RCON_PASSWORD=mcagent \
+python dev/probes/run_suite.py
+```
+
+The probes are intentionally isolated in separate processes. During the Rust
+migration they remain a reference-client baseline; equivalent probes will be
+ported to Rust as each subsystem becomes available, rather than treating a
+Python pass as proof that the Rust implementation works.
