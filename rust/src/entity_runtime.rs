@@ -57,10 +57,7 @@ pub enum EntityRuntimeError {
     #[error("entity packet is missing or has invalid field {0}")]
     InvalidField(&'static str),
     #[error("entity packet value for {field} is invalid: {value}")]
-    InvalidValue {
-        field: &'static str,
-        value: String,
-    },
+    InvalidValue { field: &'static str, value: String },
     #[error(transparent)]
     Entity(#[from] EntityError),
 }
@@ -617,7 +614,10 @@ mod tests {
             runtime.store().get(42).unwrap().transform.position,
             [1.25, 70.0, 9.5]
         );
-        assert_eq!(runtime.store().get(42).unwrap().transform.rotation[0], 270.0);
+        assert_eq!(
+            runtime.store().get(42).unwrap().transform.rotation[0],
+            270.0
+        );
     }
 
     #[test]
@@ -681,7 +681,13 @@ mod tests {
                 }),
             )
             .unwrap();
-        let health = runtime.store().get(42).unwrap().attributes.get(&18).unwrap();
+        let health = runtime
+            .store()
+            .get(42)
+            .unwrap()
+            .attributes
+            .get(&18)
+            .unwrap();
         assert_eq!(health.value(), 30.0);
 
         runtime
