@@ -31,6 +31,8 @@ pub enum ProtocolError {
     CompressionThreshold { detail: &'static str },
     #[error("decompressed packet length mismatch: expected {expected}, got {actual}")]
     DecompressedLengthMismatch { expected: usize, actual: usize },
+    #[error("stream ended with an incomplete packet frame")]
+    TruncatedFrame,
     #[error("I/O or zlib error: {0}")]
     Io(#[from] std::io::Error),
 }
