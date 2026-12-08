@@ -627,7 +627,17 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             "server still has Stone in hotbar slot 0 after the dependent transfer; source={source_slot:?}, destination={destination_slot:?}, packets={observed_packets:?}"
         );
         assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());
-        assert_eq!(client.state().inventory().slot(35).unwrap().count, 1);
+        assert_eq!(
+            client
+                .state()
+                .inventory()
+                .player()
+                .slots
+                .get(35)
+                .unwrap()
+                .count,
+            1
+        );
         assert!(client.state().inventory().cursor().is_empty());
     })
     .await
