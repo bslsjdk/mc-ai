@@ -26,8 +26,22 @@ cargo test --manifest-path rust/Cargo.toml
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 ```
 
-The first milestone implements protocol primitives and framing only. It does
-not claim a complete Rust client or live-server compatibility yet.
+The Rust runtime now includes protocol/session handling, world and entity
+state, player movement/interaction models, and revisioned inventory prediction.
+The public runtime also exposes semantic agent operations where one vanilla
+action is sufficient (for example, swapping a container slot with a hotbar
+slot through the number-key Swap action). Agents should request intent-level
+operations rather than reproduce mouse gestures such as Quick Craft.
+
+Low-level click prediction remains available for screen-handler adapters and
+tests. Multi-step transfers between arbitrary slots must be executed as a
+server-confirmed state machine: send one vanilla action, wait for authoritative
+slot/cursor updates and the next revision, then continue. Never assume that a
+successful TCP write means the server accepted an action.
+
+The implementation targets normal vanilla client capabilities and server
+rules. It does not attempt to hide automation, spoof human input, or bypass
+server-side policy/anti-cheat systems.
 
 ## Live integration testing
 
