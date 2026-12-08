@@ -1596,7 +1596,9 @@ mod tests {
         let inventory = open_generic_window(14, 3);
         assert!(matches!(
             inventory.generic_container_quick_move_targets(0),
-            Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(Some(14)))
+            Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                Some(14)
+            ))
         ));
     }
 
