@@ -1,5 +1,50 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 00:56 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`475091846716066e626dcc2b7491f404b6594c5d`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 00:56 UTC+5）
+
+### 本轮根因修复：接入 Vanilla Position Correction
+
+- 上一 Rust Live run `48145377452` 在 chest quick-move 探针里超时，等待 `open_window`。此前的判断“Block Use packet 参数不对”只是候选原因，并未证实。
+- 对照 1.21.1 `ServerPlayNetworkHandler.onPlayerInteractBlock` 发现：服务器会在收到 `PlayerPositionLook` 后，直到收到 `Teleport Confirm` 才清除 `requestedTeleportPos`；在此期间，`onPlayerInteractBlock` 明确拒绝 block interaction。
+- 项目虽已有 `player/correction.rs` 数学模型，但 `ClientRuntime::next_update` 没有接收/应用 `position` packet，也没有发 `teleport_confirm` + 完整 `position_look`。这是独立客户端的真实功能缺口，也是 chest 不打开的根因。
+- `29313a5` 将校正逻辑接入唯一网络 reader：
+  - 解析 x/y/z、yaw/pitch、teleportId 及五个 relative flags。
+  - 用已有 `PositionCorrection::apply` 计算绝对/相对坐标与角度，并保留/清零对应速度分量。
+  - 严格按 Vanilla 顺序发送 `teleport_confirm`，再发送 `position_look`，两者都完成 socket write 后才提交本地 kinematics。
+  - `ClientPacketUpdate.position_correction` 暴露本次校正结果；`ClientRuntime::kinematics()` 暴露最新运动状态。
+- `5f53ea6` 扩展了 loopback runtime 测试：模拟 Play→Configuration→Play reconfiguration 后发送绝对位置修正；假服务器严格检查先收到正确 teleport ID 的 Teleport Confirm，再收到坐标/角度匹配且 onGround=false 的完整 Position+Look acknowledgement。
+- `3542af7`、`4750918` 仅修正 rustfmt。
+
+### 当前验证（HEAD `4750918`）
+
+- Rust Core [48146745736](https://github.com/bslsjdk/mc-ai/actions/runs/48146745736)：**success**。Format、Test、Clippy 全通过；Rust 单元测试 **137 passed, 0 failed**，集成测试二进制 3 passed（无 live 环境变量的 skip 路径，不单独算真实服证明）。
+- Live Server [48146745695](https://github.com/bslsjdk/mc-ai/actions/runs/48146745695)：截至本检查点整体 **in_progress**。临时 1.21.1 服务器启动、RCON 和端口准备全部通过；**Rust live protocol integration step 已 success**，其中包含实际开箱、识别 `generic_9x3` / 63 槽位、箱子→玩家和玩家→箱子的 Quick Move，以及 RCON 服务端最终槽位断言。Python reference probes 仍在执行，整条 workflow 尚不能标成 success。
+- 之前 `09bb884` Live run [48145377452](https://github.com/bslsjdk/mc-ai/actions/runs/48145377452) 的 `open_window` timeout 已被上述修复覆盖；不把失败历史删除或改写。
+
+### 当前已具备的 Agent 背包能力
+
+- semantic API：`quick_move_inventory_slot(source_slot)`，仅支持 1.21.1 generic_9x1..generic_9x6 和 generic_3x3。
+- generic container 方向：容器自身槽位→玩家尾部 36 格逆序；玩家尾部→容器自身槽位正序。
+- 其他 ScreenHandler 暂时明确拒绝，不猜槽位和筛选规则。
+- 真实箱子测试已经通过 Rust Live integration，预测与服务端 RCON 权威库存一致。
+
+### 下一步
+
+1. 查询 `48146745695` 的最终状态；确认 Python reference probes 也完成后再将 Live workflow 记为 success。
+2. 继续把 PlayerKinematics 与实际 movement controller / tracker 整合：本轮已保证服务器 correction 能更新本地状态并按序确认，但还要确保本地移动输入更新同一 kinematics 基线，避免后续 relative correction 加到陈旧位置。
+3. 按 1.21.1 原版具体 ScreenHandler 逐类增加 specialized quick-move adapter，建议先评估 hopper / furnace；每类都必须有准确 slot layout、canInsert/canTake、stack limit 和遍历顺序，以及真实服务器验证。
+4. 继续补 block/entity use API，并基于真实服务端的权威更新做预测 reconciliation。
+5. 功能代码只进入 Rust 主线；本文件只进入 records 分支。
+
+---
+
+
 > **恢复/开发检查点：2026-12-09 00:35 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`5334fa681394c421b6ab260b1603530946a4140d`**
