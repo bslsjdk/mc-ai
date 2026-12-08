@@ -1168,6 +1168,45 @@ mod tests {
         assert!(matches!(&compress.fields()[0].ty, TypePlan::VarInt));
     }
 
+    fn has_named_reference(plan: &TypePlan, wanted: &str) -> bool {
+        match plan {
+            TypePlan::Reference(name) => name == wanted,
+            TypePlan::Array { element, .. }
+            | TypePlan::EntityMetadataLoop { element, .. }
+            | TypePlan::TopBitSetTerminatedArray { element } => {
+                has_named_reference(element, wanted)
+            }
+            TypePlan::Container(fields) => fields
+                .iter()
+                .any(|field| has_named_reference(&field.ty, wanted)),
+            TypePlan::Switch { cases, default, .. } => {
+                cases.values().any(|case| has_named_reference(case, wanted))
+                    || has_named_reference(default, wanted)
+            }
+            TypePlan::Mapper { base, .. }
+            | TypePlan::Option(base)
+            | TypePlan::BitFlags { base, .. } => has_named_reference(base, wanted),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn recursive_item_slot_types_compile_to_named_references() {
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let play_client = schema
+            .state(ProtocolState::Play, Direction::Clientbound)
+            .unwrap();
+        let window_items = play_client.packet_by_name("window_items").unwrap();
+
+        // Slot -> SlotComponent -> food.usingConvertsTo -> Slot is a real
+        // recursive edge in the 1.21.1 protocol type graph.
+        assert!(has_named_reference(&window_items.plan, "Slot"));
+        assert!(matches!(
+            play_client.named_type("Slot"),
+            Some(TypePlan::Container(_))
+        ));
+    }
+
     #[test]
     fn version_override_rewrites_anonymous_nbt_and_recipe_mapper() {
         let schema = ProtocolSchema::builtin_1_21_1().unwrap();
