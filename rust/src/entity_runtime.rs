@@ -307,11 +307,12 @@ impl EntityRuntime {
                 .iter()
                 .map(|modifier| {
                     let operation_id = i32::from(field_i8(modifier, "operation")?);
-                    let operation = AttributeOperation::from_protocol_id(operation_id)
-                        .ok_or(EntityRuntimeError::InvalidValue {
+                    let operation = AttributeOperation::from_protocol_id(operation_id).ok_or(
+                        EntityRuntimeError::InvalidValue {
                             field: "modifiers[].operation",
                             value: operation_id.to_string(),
-                        })?;
+                        },
+                    )?;
                     Ok(AttributeModifier {
                         id: field_str(modifier, "uuid")?.to_owned(),
                         amount: field_f64(modifier, "amount")?,
