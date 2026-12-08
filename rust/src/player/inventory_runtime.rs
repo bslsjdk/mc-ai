@@ -388,14 +388,24 @@ impl InventoryRuntime {
         data: &Value,
     ) -> Result<InventoryUpdate, InventoryRuntimeError> {
         let window_id = read_u8(data, "windowId")?;
-        if let Some(mut window) = self.windows.remove(&window_id) {
+        let closes_active_window = self.opened_window == Some(window_id);
+        let had_window = if let Some(mut window) = self.windows.remove(&window_id) {
             window.container.close();
-        }
-        if self.opened_window == Some(window_id) {
+            true
+        } else {
+            false
+        };
+
+        // A delayed/duplicate close for an old window must not erase the
+        // carried stack belonging to a newer active ScreenHandler.
+        if closes_active_window {
             self.opened_window = None;
+            self.cursor = ItemStack::empty();
+            self.player.cursor = ItemStack::empty();
+        } else if !had_window {
+            return Ok(InventoryUpdate::Ignored);
         }
-        self.cursor = ItemStack::empty();
-        self.player.cursor = ItemStack::empty();
+
         Ok(InventoryUpdate::WindowClosed { window_id })
     }
 
@@ -781,6 +791,57 @@ mod tests {
         );
         assert!(inventory.window(2).is_none());
         assert!(inventory.window(3).is_some());
+    }
+
+    #[test]
+    fn stale_close_for_replaced_window_preserves_active_cursor() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 2,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Old" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 3,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Current" }
+                }),
+            )
+            .unwrap();
+
+        let items = vec![json!({ "itemCount": 0 }); 63];
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 3,
+                    "stateId": 4,
+                    "items": items,
+                    "carriedItem": stack(2, 15)
+                }),
+            )
+            .unwrap();
+        assert_eq!(inventory.opened_window(), Some(3));
+        assert_eq!(inventory.cursor().item_id, 15);
+        assert_eq!(inventory.cursor().count, 2);
+
+        assert_eq!(
+            inventory
+                .apply_packet("close_window", &json!({ "windowId": 2 }))
+                .unwrap(),
+            InventoryUpdate::Ignored
+        );
+        assert_eq!(inventory.opened_window(), Some(3));
+        assert_eq!(inventory.cursor().item_id, 15);
+        assert_eq!(inventory.cursor().count, 2);
     }
 
     #[test]
