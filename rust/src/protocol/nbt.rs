@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn anonymous_compound_round_trips_nested_values_and_modified_utf8() {
         let input = json!({
-            "message": "Null \u0000 and snow 雪 and emoji 🧭",
+            "message": "Null \u{0000} and snow 雪 and emoji 🧭",
             "health": 20,
             "large": 9_000_000_000_i64,
             "flags": [1, 0, 1],
