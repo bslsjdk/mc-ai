@@ -248,13 +248,14 @@ mod tests {
     #[test]
     fn packed_block_positions_sign_extend_x_y_and_z() {
         fn pack(x: i32, y: i32, z: i32) -> i64 {
-            ((x as i64 & 0x3ff_ffff) << 38)
-                | ((z as i64 & 0x3ff_ffff) << 12)
-                | (y as i64 & 0xfff)
+            ((x as i64 & 0x3ff_ffff) << 38) | ((z as i64 & 0x3ff_ffff) << 12) | (y as i64 & 0xfff)
         }
 
         let expected = BlockPosition::new(-12345, -61, 54321);
-        assert_eq!(BlockPosition::from_packed(pack(expected.x, expected.y, expected.z)), expected);
+        assert_eq!(
+            BlockPosition::from_packed(pack(expected.x, expected.y, expected.z)),
+            expected
+        );
     }
 
     #[test]
@@ -288,8 +289,7 @@ mod tests {
     #[test]
     fn unload_removes_chunk_from_world_index() {
         let mut world = WorldState::new(-64, 16).unwrap();
-        world
-            .insert_chunk(ChunkColumn::decode(0, 0, &one_section_bytes(), 1).unwrap());
+        world.insert_chunk(ChunkColumn::decode(0, 0, &one_section_bytes(), 1).unwrap());
         assert!(world.unload_chunk(0, 0));
         assert!(!world.unload_chunk(0, 0));
         assert_eq!(world.loaded_chunk_count(), 0);
