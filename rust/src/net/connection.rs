@@ -364,7 +364,9 @@ mod tests {
         let mut writer = Writer::with_capacity(body.len() + 5);
         writer.varint(packet.id);
         writer.write(&body);
-        encode_frame(&writer.into_inner(), compression).unwrap().to_vec()
+        encode_frame(&writer.into_inner(), compression)
+            .unwrap()
+            .to_vec()
     }
 
     async fn read_serverbound(stream: &mut TcpStream, decoder: &mut FrameDecoder) -> Bytes {
