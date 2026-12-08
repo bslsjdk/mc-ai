@@ -181,10 +181,7 @@ impl PlayerState {
     }
 
     /// Apply decoded entity attribute entries belonging to the local player.
-    pub fn apply_attribute_updates(
-        &mut self,
-        updates: Vec<AttributeUpdate>,
-    ) -> PlayerUpdate {
+    pub fn apply_attribute_updates(&mut self, updates: Vec<AttributeUpdate>) -> PlayerUpdate {
         let count = updates.len();
         for update in updates {
             self.attributes.insert(update.attribute_id, update.state);

@@ -524,4 +524,5 @@ mod tests {
             .unwrap();
         assert_eq!(state.player_entity_id(), Some(2));
         assert!(state.player().entity_metadata().is_empty());
-    }}
+    }
+}

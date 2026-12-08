@@ -403,6 +403,20 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             }
         }
 
+        // Exercise ordinary survival inventory semantics rather than the
+        // creative-mode inventory screen's specialized click behavior.
+        let mode_response = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamemode survival mcai_click",
+        )
+        .await;
+        assert!(
+            !mode_response.to_ascii_lowercase().contains("error"),
+            "RCON failed to switch test player to survival: {mode_response}"
+        );
+
         // Seed a deterministic hotbar stack through the test server's isolated
         // RCON channel, then wait for the authoritative Set Slot update.
         let response = rcon_command(
@@ -479,9 +493,14 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             let packet = &update.packet;
             let name = packet.name.as_deref().unwrap_or("<unknown>");
             let data = packet.data.as_ref().cloned().unwrap_or_default();
-            observed_packets.push(format!("{name}: {data}"));
-            if observed_packets.len() > 32 {
-                observed_packets.remove(0);
+            if matches!(
+                name,
+                "set_slot" | "window_items" | "open_window" | "close_window" | "kick_disconnect"
+            ) {
+                observed_packets.push(format!("{name}: {data}"));
+                if observed_packets.len() > 32 {
+                    observed_packets.remove(0);
+                }
             }
 
             if packet.state == ProtocolState::Play {
@@ -512,15 +531,17 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
         }
 
         if !(server_cleared_hotbar && server_filled_cursor) {
-            let server_inventory = rcon_command(
+            // A zero maximum makes /clear a read-only count query: it
+            // tells us whether the server still has the seeded stone stack.
+            let server_item_count = rcon_command(
                 &rcon_host,
                 rcon_port,
                 &rcon_password,
-                "data get entity mcai_click Inventory",
+                "clear mcai_click minecraft:stone 0",
             )
             .await;
             panic!(
-                "server did not confirm inventory click: hotbar={server_cleared_hotbar}, cursor={server_filled_cursor}; request={}; observed_packets={observed_packets:?}; server_inventory={server_inventory}",
+                "server did not confirm inventory click: hotbar={server_cleared_hotbar}, cursor={server_filled_cursor}; request={}; observed_inventory_packets={observed_packets:?}; server_stone_count={server_item_count}",
                 click.payload()
             );
         }
