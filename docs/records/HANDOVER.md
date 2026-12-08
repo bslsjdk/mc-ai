@@ -1,161 +1,193 @@
 # MC-AI 长期交接记录（当前状态）
 
 > **最后核对：2026-12-08**
-> **代码主线：`rust/core-bootstrap`**
-> **本记录分支：`qoder/records`**
-> **当前代码检查点：`40f2984312101d1379512e9958c5059fcd7d42bb`**
->
-> 本文件是当前状态的唯一交接入口。旧的 Python 客户端仍然保留作行为参考和测试 Oracle，
-> 但新功能必须优先进入 Rust 主线。不要根据后文的 Python 历史记录误判 Rust 已经实现了同等功能。
+> **代码仓库：`bslsjdk/mc-ai`**
+> **Rust 主线：`rust/core-bootstrap`**
+> **记录分支：`qoder/records`**
+> **当前 Rust 检查点：`98f9a7c3f978750405d8108b7a57dc5c99104047`**
+> **最近验证：Rust Core #171 成功；Live Server #132 当时仍在运行，未标记为通过。**
 
-## 1. 项目目标和不可变约束
+这是项目长期交接的唯一入口。每次开始会话必须先读本文件，再检查 Rust 分支实际 HEAD 和 CI；不能依靠聊天历史或默认分支推断进度。
 
-开发一个能让外部大语言模型 / Agent 真正操作 Minecraft Java 的**独立客户端**，不是服务端插件或服务端 Mod。
+## 1. 项目目标和约束
 
-- 首个目标版本：Minecraft Java **1.21.1（protocol 767）**。
-- 主实现语言：**Rust**。Python 代码保留作参考实现、协议行为对照和既有 live probe。
-- 直接连接原版服务器；测试以真实服务器回包和服务器最终状态为准。
-- 后续要支持模组环境，但当前先把原版客户端能力完整做扎实；模组适配不能反过来污染 vanilla 核心。
-- Agent 必须通过明确的工具接口操控客户端，不能把“能发数据包”误认为“Agent 已经能玩游戏”。
-- 最终能力面应覆盖普通玩家可进行的操作：移动、视角、姿态、挖掘、方块/实体交互、放置、背包和容器、合成、聊天/命令、探索、导航、战斗、生存状态、载具等。
-- **边开发边提交、边验证边提交**。一个功能或可独立验证的修复完成，就提交到 Rust 分支；随后更新本分支的交接记录。
-- 任何“完成”都必须区分：源码已实现、单元测试通过、真实服务器验证通过。三者不能混为一谈。
+开发一个可以让外部大语言模型 / Agent 真正操作 Minecraft Java 的**独立客户端**，不是服务端插件或服务端 Mod。
 
-## 2. 分支职责（非常重要）
+- 首个目标版本：Minecraft Java **1.21.1，protocol 767**。
+- 主实现语言：**Rust**。旧 Python 客户端保留作行为参考、数据参考和测试 Oracle，不把 Python 已通过的测试当作 Rust 已通过。
+- 先完整做好 vanilla 客户端闭环，再设计模组扩展；模组兼容不能污染 vanilla 核心。
+- 目标能力覆盖普通玩家可做的操作：观察世界和实体、移动/视角/跳跃/潜行/疾跑、挖掘/放置/交互、背包/容器/合成、聊天/命令、探索/导航、战斗/生存、载具等。
+- Agent 最终通过工具接口调用真实客户端运行时；“发出数据包”不等于“服务器接受”，更不等于“游戏状态已改变”。
+- 代码和记录分离：功能代码只提交到 Rust 主线；长期报告只提交到记录分支。
+- 一个完整的小功能、修复或可独立验证的阶段完成后立即提交，避免长时间积攒未提交改动。
+- 测试结论必须分开写：源码实现、Rust 单测、Clippy/格式、真实服务器验证。没有证据的状态不能写“完成”。
+
+## 2. 分支职责
 
 | 分支 | 职责 | 规则 |
 | --- | --- | --- |
-| `rust/core-bootstrap` | **当前 Rust 功能开发主线** | 所有新 Rust 功能和修复提交到这里 |
+| `rust/core-bootstrap` | **当前 Rust 功能主线** | 新 Rust 功能和修复都在这里 |
 | `qoder/records` | 长期进度、交接、协议笔记 | 只放文档，不放功能代码 |
-| `qoder/general-session-oqp6b7` | 之前的 Python 客户端和 live probes 基线 | 作为行为参考，不作为新 Rust 功能主线 |
+| `qoder/general-session-oqp6b7` | 历史 Python 客户端和 live probes | 作为行为参考和 Oracle，不作为新 Rust 功能主线 |
 
-仓库默认分支目前是 `qoder/general-session-oqp6b7`，这不代表它是当前开发主线。
-每次开始工作都必须显式检查 `rust/core-bootstrap` 的最新 HEAD，而不是依赖默认分支。
+仓库默认分支仍是 `qoder/general-session-oqp6b7`，不要因为它是默认分支就把它当成当前 Rust 主线。
 
-相关位置：
-- 当前 Rust 代码：[rust/core-bootstrap](https://github.com/bslsjdk/mc-ai/tree/rust/core-bootstrap)
-- 本交接分支：[qoder/records](https://github.com/bslsjdk/mc-ai/tree/qoder/records)
-- 协议踩坑笔记：[PROTOCOL-NOTES.md](PROTOCOL-NOTES.md)
+- [Rust 开发分支](https://github.com/bslsjdk/mc-ai/tree/rust/core-bootstrap)
+- [长期记录分支](https://github.com/bslsjdk/mc-ai/tree/qoder/records)
+- [本交接文件](HANDOVER.md)
+- [协议笔记](PROTOCOL-NOTES.md)
 
-## 3. 当前 Rust 实现状态
+## 3. 当前 Rust 代码结构
 
-截至检查点 `40f2984312101d1379512e9958c5059fcd7d42bb`，仓库已包含以下 Rust 模块：
+当前源码至少包含以下模块（恢复时仍需按 HEAD 实际检查）：
 
 ```
-rust/
-  Cargo.toml
-  src/
-    lib.rs
-    session.rs                 # 双向协议阶段状态机
-    client.rs                  # 统一世界/实体客户端状态
-    protocol/
-      buffer.rs codec.rs frame.rs nbt.rs schema.rs
-    net/
-      connection.rs transport.rs
-    world/
-      chunk.rs registry.rs runtime.rs state.rs
-    entity.rs entity_runtime.rs
-    player/
-      correction.rs interaction.rs inventory.rs movement.rs
-  tests/
-    live_server.rs
+rust/src/
+  lib.rs
+  session.rs
+  runtime.rs
+  client.rs
+  protocol/
+    buffer.rs codec.rs frame.rs nbt.rs schema.rs
+  net/
+    connection.rs transport.rs
+  world/
+    chunk.rs registry.rs runtime.rs state.rs
+  entity.rs
+  entity_runtime.rs
+  player/
+    correction.rs
+    interaction.rs
+    inventory.rs
+    inventory_runtime.rs
+    movement.rs
+    state.rs
 ```
 
-### 已经进入 Rust 主线的能力（以源码为依据）
+### 已实现并进入 Rust 主线的能力
 
-1. **协议与帧层**：1.21.1 schema 驱动的 packet 编解码、VarInt/基础 buffer、NBT、帧边界处理。
-2. **传输层**：异步 TCP transport、压缩帧处理、状态感知连接；未压缩包尽量共享接收缓冲区，帧大小和解压大小有上限。
-3. **协议阶段**：Handshake → Login → Configuration → Play，以及方向切换时先写确认包再改变 outbound 状态；支持重新进入 Configuration 的状态模型。
-4. **世界状态**：动态 registry、维度信息、区块解码、方块更新和多方块更新。
-5. **实体状态**：出生、移动、传送、速度、朝向、元数据、装备、属性、效果、乘客关系和销毁包。
-6. **玩家基础模型**：移动预测/校正、挖掘状态机和序列号、物品堆叠、容器点击预测。
-7. **统一状态入口**：`ClientState::apply_inbound` 将 decoded packet 分派给世界与实体模型。
+1. **协议与帧处理**：协议 767 schema、握手/登录/配置/游戏阶段、VarInt、NBT、压缩帧和帧边界解析。
+2. **异步网络连接**：TCP transport、压缩切换、有界 outbound writer queue、状态感知连接。
+3. **协议 Session**：Login → Configuration → Play 的阶段转换和服务器要求的确认；支持重新进入 Configuration。
+4. **世界模型**：动态 registry、维度几何、区块和生物群系调色板、方块更新/多方块更新、区块卸载、坐标查询。
+5. **实体模型**：出生、相对移动、传送、速度、朝向、metadata、装备、属性、效果、乘客关系和实体销毁。
+6. **统一客户端状态**：`ClientState::apply_inbound` 将解码后的包分派到世界、实体、玩家和库存运行时。
+7. **ClientRuntime**：`runtime.rs` 将 `MinecraftConnection` 与 `ClientState` 组合，单读者顺序接收包、更新状态并确认协议阶段；保留收到的原始 decoded packet 给调用者处理 keepalive、cookie、resource pack 等策略包。
+8. **PlayerState**：维护本地玩家 entity ID、gamemode、health、food、saturation、XP、abilities 和快捷栏选择；重生时使过期 vitals 失效。
+9. **InventoryRuntime 服务端同步**：维护玩家 46 格背包、当前窗口、容器内容、cursor 和 revision；解码 `window_items`、`set_slot`、`open_window`、`open_horse_window`、`close_window`。
+10. **库存一致性保护**：容器尾部 36 格映射到玩家 27 格主背包 + 9 格快捷栏；窗口替换后忽略旧窗口迟到包；打开其他窗口时，窗口 0 的特殊更新仅接受快捷栏/副手；玩家槽位和当前容器副本、cursor 快照同步。
+11. **点击预测入口**：`InventoryRuntime::click` 使用已有 `ContainerState::click` 生成协议 767 的 Click Container payload。处理玩家背包与当前容器视图，补齐 Swap 涉及的玩家库存 changed slots，并同步预测后的窗口尾部与 cursor。
 
-注意：这些描述代表相应 Rust 模块存在，并不自动代表完整可运行的 Agent 客户端已经完成。需要继续将连接生命周期、玩家控制器、状态分发与 Agent 工具执行真正组装起来。
+### 最近完成的关键修复
 
-### 本次恢复后完成的修复
+**A. 重生后清理旧实体**
 
 提交：`40f2984312101d1379512e9958c5059fcd7d42bb`
 
-`fix(client): clear stale entity state on respawn`
+成功应用 respawn 并切换维度后，重置 EntityRuntime，避免服务器复用实体 ID 时 Agent 读到旧世界残留；保留当前本地玩家实体 ID。该修复有回归测试。
 
-根因：`ClientState` 收到 `respawn` 后，`ClientWorld` 会切换维度并重建世界状态，但之前没有清空 `EntityRuntime`。Minecraft 服务器可以在之后重新使用实体 ID；若旧实体记录残留，Agent 可能把旧世界中的位置、元数据或装备误当作新世界状态。
+**B. 统一连接和客户端状态**
 
-修复：只有在 `respawn` 已成功应用并返回 `DimensionChanged` 后，才将实体运行时重置为默认空状态。保留当前连接的 `player_entity_id`。
+提交：`ab32f116bcea38d9c18720f411800fcfbf3eed8e`，后续模块导出和格式提交分别见历史记录。
 
-回归测试：在统一客户端状态测试中，先生成并移动实体 99，再应用 respawn；断言实体表为空、玩家实体 ID 仍为 7。
+新增 ClientRuntime 门面和 loopback 测试，覆盖压缩切换、Login Success、Finish Configuration、Play→Configuration reconfiguration。注意：当前 Runtime 还是由调用方驱动的单读者 facade，**还不是完整的后台 actor/命令通道执行器**。
 
-## 4. CI / 测试现状
+**C. 玩家状态快照**
 
-以下状态是本次检查时观察到的状态，不得在后续交接中自动改写成“全部通过”：
+提交：`fa2fc5ee6aaa66d806f5dffa71e6940b89350598`，格式修正提交：`72d4e044887431a06489c617eb3d123b5a74fd26`。
 
-| 工作流 | Run | 检查点 | 当时状态 |
-| --- | ---: | --- | --- |
-| Rust core | 154 | `40f2984` | 运行中；Format 步骤已通过，Test 正在执行 |
-| Live Minecraft server probes | 115 | `40f2984` | 运行中；等待一次性 1.21.1 Flat 服务器集成测试 |
+新建 `player/state.rs` 并接入 ClientState。玩家状态未收到服务器权威值前使用 Option，避免把默认零值冒充真实游戏状态。
 
-CI 链接：
-- [Rust core #154](https://github.com/bslsjdk/mc-ai/actions/runs/48098009167)
-- [Live server #115](https://github.com/bslsjdk/mc-ai/actions/runs/48098009193)
+**D. 库存同步和点击预测**
 
-后续恢复时先重新读取这两个 run 的最终结果。只有 Rust 单测 / clippy 与 live server workflow 的真实结果都确认后，才能记录相应通过状态。
+服务端同步初版提交：`675bdeaa8e82f4b352c182fb9a9a6e9baac0594b`；随后经过 Clippy、测试 fixture、窗口/光标一致性等修正，细节可看本分支最近提交历史。
 
-### Python 参考验证
+点击预测功能提交：`4f726962835b86f7caa21e501ae485a0a107c110`。
+格式修正提交：`98f9a7c3f978750405d8108b7a57dc5c99104047`。
 
-`qoder/general-session-oqp6b7` 上的 Python 客户端曾通过多项真实 1.21.1 服务器探针，包括登录压缩竞态、移动、挖掘、容器槽位、死亡重生、NBT 查询、命令树权限和聊天。详细输出仍以历史 `HANDOVER` / `dev/probes` 为参考。
-**这些 Python probe 通过不能作为 Rust 同等功能已经通过的证据。** Rust 必须逐项建立自己的 live test。
+新增三类点击回归测试：
+- 玩家背包 Swap 必须在 changedSlots 里报告两个位置。
+- 打开箱子时，Swap 到快捷栏必须同步玩家快捷栏副本和当前容器尾部。
+- 从容器尾部玩家快捷栏槽取物，必须更新 canonical player inventory 和 cursor。
 
-## 5. 仍未完成的核心工作
+**重要限制：点击目前只是本地预测并生成 Click Container packet。当前检查点还没有证明真实服务器接受了点击，也没有完成网络发送失败时的预测回滚/服务器拒绝后的 reconciliation。**
 
-按实际依赖排序：
+## 4. 当前测试状态
 
-1. **连接与客户端运行时组装**：建立一个明确的连接/session actor，统一拥有 `MinecraftConnection`、`ProtocolSession` 和 `ClientState`；按协议顺序接收包、应用状态、发送转换确认。处理断线、超时、取消和关闭。避免多个任务争抢同一个 socket reader。
-2. **Rust live-server 覆盖**：将 Python 参考 probes 按能力迁移为 Rust 集成测试。第一阶段覆盖 Status/Login/Configuration/Play、压缩切换、首区块、重生、实体更新、移动和挖掘。
-3. **Agent 工具层 / MCP**：实现稳定的观察快照、工具 schema、JSON-RPC stdio 服务和 CLI。工具必须调用真实运行时操作，不能只返回假结果或“计划成功”。
-4. **完整玩家控制器**：将 movement、interaction、inventory 的模型接到 packet sender 和服务端确认；做到移动、视角、跳跃、潜行/疾跑、挖掘、放置、攻击、交互、容器、装备、丢弃、聊天/命令等可执行闭环。
-5. **路径导航**：基于已加载区块、方块碰撞、玩家尺寸、跳跃/台阶和危险区域建立导航图；提供 goto/follow/reach。优先保证可达性和服务端状态同步，再优化路径长度。
-6. **真实合成执行器**：配方已存在 Python 参考数据中，但 Rust 端仍需把材料放入 2×2 / 3×3 网格、点击、收取结果，并验证槽位结果。
-7. **数据完整性**：实体 type ID → 名称、方块/方块状态碰撞形状、物品属性/工具速度、效果和属性 modifier 运算，均需对 1.21.1 数据与 vanilla 行为核实。
-8. **在线认证与签名聊天**：当前参考服务器使用 offline mode 且关闭 secure profile。真正连接需要在线认证、加密握手和适用的聊天签名/acknowledgement 流程；不能把测试配置当成所有服务器的兼容性。
-9. **模组支持**：在原版能力稳定后，定义自定义 payload、注册表和协议扩展接口；逐个模组适配，保留 vanilla 隔离边界。
+### 当前检查点 `98f9a7c3f978750405d8108b7a57dc5c99104047`
+
+| 验证 | 结果 | 证据 |
+| --- | --- | --- |
+| Rust Core #171 | **成功** | [Actions #171](https://github.com/bslsjdk/mc-ai/actions/runs/48103439173) |
+| Rust 单元测试 | **104 passed, 0 failed** | #171 job logs |
+| Rust live-test binary 内测试 | **2 passed, 0 failed** | #171 job logs（默认测试二进制中的 live_server 测试；不是临时云服务器 workflow） |
+| Format | 成功 | #171 |
+| Clippy `-D warnings` | 成功 | #171 |
+| Live Minecraft server disposable integration #132 | **检查时仍在运行，不能记为成功** | [Live Server #132](https://github.com/bslsjdk/mc-ai/actions/runs/48103439123) |
+
+区分：#171 日志中 `tests/live_server.rs` 的 2 个测试通过，不等于独立的 disposable server workflow #132 已通过。必须再次查看 #132 最终状态。
+
+更早的验证证据：
+- Rust Core #154 / Live Server #115：重生清理修复阶段。
+- Rust Core #157 / Live Server #118：ClientRuntime 阶段。
+- Rust Core #159 / Live Server #120：PlayerState 阶段。
+- Rust Core #169：库存状态同步基础阶段。
+- Rust Core #171：点击预测包装器阶段。
+
+每次恢复时都要读最新 run，而不是照搬这张表。旧 run 记录只作历史证据。
+
+## 5. 当前尚未完成的关键任务（按依赖排序）
+
+1. **把点击预测接到真实网络发送**：在 ClientRuntime 提供安全的库存点击命令入口；先生成预测结果和 packet，只有 outbound send 成功入队后才提交本地预测状态。发送失败不能留下虚假的本地预测。
+2. **点击确认与 reconciliation**：收到服务器 `set_slot` / `window_items` / revision 后，以服务器权威状态覆盖或修正预测；处理拒绝、延迟回包、revision 不匹配和窗口关闭竞态。明确预测成功 ≠ 服务器接受。
+3. **ScreenHandler 适配器**：为箱子、熔炉、工作台、铁砧、附魔台、村民、马/驴等实现准确 slot rules 和 quick-move target 顺序。当前 `quick_move_targets` 由调用方提供，不能随便用通用猜测。
+4. **物品 Registry 元数据**：ItemStack 当前默认 max_count=64；后续必须由 1.21.1 registry/item data 得到真实 max stack size，避免不可堆叠或特殊物品错误预测。
+5. **统一观察快照**：将 PlayerState、InventoryRuntime、WorldState、EntityRuntime 聚合成可序列化、带时间/版本信息的 Agent observation。
+6. **运行时 actor/命令队列**：当前 ClientRuntime 是调用方驱动的单读者 facade；后续需要单一网络 reader + 有界 command channel + 有序 writer/状态 actor，处理断线、超时、取消、关闭和 backpressure。
+7. **Agent/MCP 工具面**：提供连接状态、观察、移动、看向、挖掘、放置、交互、库存点击、聊天等工具；所有工具调用必须真正连到运行时，不得返回假成功。
+8. **Rust live probes**：逐项把 Python 参考 probes 迁移到 Rust，先覆盖连接、压缩、状态初始化、玩家移动、挖掘、方块交互、容器打开/关闭、库存点击和服务器回读。
+9. **完整普通玩家能力**：配方/合成执行、导航、战斗、生存和载具闭环。
+10. **在线认证和模组适配**：在 vanilla 主线稳定后处理在线认证、secure profile、聊天签名/acknowledgement 和 modded payload/registry 扩展。
 
 ## 6. 性能和正确性原则
 
-- 热路径优先解析借用切片，避免不必要的 JSON 中间对象和重复分配；协议 schema 在启动时编译，不在每个 packet 热路径重复解析。
-- TCP 是字节流：必须正确处理 prefix/body 被拆分、多个 frame 合并到一次 read 的情况。
-- 压缩帧同时限制 wire frame size 和 inflate 后的最大大小，避免恶意或异常数据导致无界分配。
-- 接收队列必须有界，并有明确 backpressure；不能让慢消费者造成内存持续增长。
-- 对预测状态和服务端权威状态分层；凡是需要确认的交互都定义 ack / timeout / rollback 行为。
-- 用真实 1.21.1 服务端抓包、回读状态和可复现测试校验行为。包成功写入 socket ≠ 服务器接受 ≠ 游戏状态发生预期变化。
-- 每个优化记录基准数据、正确性约束和实测结果；不能只凭“Rust 理论上更快”判断优化成功。
+- 热路径避免不必要分配：优先借用切片、复用缓冲区、避免 JSON 中间对象重复构建；但可读性和正确性先于未经测量的微优化。
+- TCP 是字节流：必须覆盖 fragmented prefix/body 和多个 coalesced frames。
+- 压缩帧同时限制输入 frame size 和 inflate 后大小。
+- 接收队列和命令队列必须有界，定义 backpressure。
+- 对预测状态与服务器权威状态分层；所有交互都要有明确 ack、超时、拒绝和回滚/重同步策略。
+- 对每项优化记录基准、输入规模、CPU/分配开销和正确性约束；不能凭“Rust 理论上更快”下结论。
+- 代码通过编译不等于功能成功；单测通过不等于真实服务器接受。
 
 ## 7. 每次中断后的固定恢复流程
 
 ### 开始工作
 
 1. 读取本文件和 `PROTOCOL-NOTES.md`。
-2. 读取 `rust/core-bootstrap` 最新 HEAD、分支 refs 和最近提交；不要沿用此文中的旧 SHA。
-3. 查看该 HEAD 对应的 Rust core / live server Actions 结果。
-4. 对照源码确认最近提交的真实内容，不能只读 commit message。
-5. 从“仍未完成的核心工作”中选择最前面的可执行任务；先建立测试和验收条件。
+2. 检查 `rust/core-bootstrap` 当前 HEAD、最近提交、目录和实际源码。
+3. 查询该 HEAD 对应的 Rust Core 与 Live Server Actions。
+4. 对照源代码确认最近提交，而不是只看 commit message。
+5. 从第 5 节找第一条未完成、依赖已满足的任务；先写出验收条件和回归测试。
 
 ### 开发期间
 
-1. 一个独立功能或修复完成后立即提交到 `rust/core-bootstrap`。
-2. 如果 CI 发现问题，先定位失败步骤和根因，再修复并提交；不要把失败 run 隐藏或误记成通过。
-3. 每一个会改变对外行为的代码功能都配套单元测试；协议/生命周期/服务端行为还要补 live test。
-4. 不把一个未完成的大功能堆成长期未提交工作区。
+1. 每完成一个可独立验证的功能或修复，立即提交到 `rust/core-bootstrap`。
+2. 每次功能提交后查看 CI；失败时读取失败步骤和日志，定位根因并修复，不跳过检查。
+3. 一项功能至少配套单元测试；涉及协议/生命周期/服务端行为时必须补 live probe。
+4. 不攒大提交；尽量让每个提交保持可编译。
+5. 一个功能提交后，更新本分支交接报告的代码 SHA、完成情况、证据和下一项任务。
 
 ### 阶段结束 / 准备停止
 
-1. 更新本文件：最新 Rust SHA、完成内容、测试结果、未解决问题、下一条具体任务。
-2. 将本文件提交到 `qoder/records`。
-3. 在最终报告里同时给出 Rust 代码提交 SHA 和 records 文档提交 SHA。
+1. 查询最新 Rust 主线 HEAD 和对应 CI 最终状态。
+2. 更新本文件：最新 SHA、通过的测试、仍在运行/失败的验证、明确的未完成项、下一条可直接执行任务。
+3. 将本文件提交到 `qoder/records`。
+4. 最终给用户报告 Rust 代码提交 SHA、records 文档提交 SHA 和 CI 链接。
 
-**最低恢复要求：下一次只看这个分支的当前 HANDOVER、Rust 主线最近提交和 CI，就能知道从哪里继续；不依赖聊天记录。**
+**恢复只依赖本文件 + Rust 主线 HEAD + 最新 Actions。聊天记录是辅助信息，不是项目进度数据库。**
 
-## 8. 历史参考资料
+## 8. 历史参考
 
-- `PROTOCOL-NOTES.md`：经过真实服务器/字节/数据源核实的 Minecraft 1.21.1 协议陷阱，继续有效；改动协议行为前先查阅。
-- `qoder/general-session-oqp6b7`：Python 行为参考客户端、完整 serverbound 动作面和 10 个历史 live probes。
-- Python 实测中发现的 slot translation、respawn 实体重置、NBT、压缩竞态、position bitfield 等坑仍然是 Rust 迁移时的回归清单。
+- `PROTOCOL-NOTES.md`：已核实的 Minecraft 1.21.1 协议陷阱。修改协议行为前先查。
+- `qoder/general-session-oqp6b7`：Python 行为参考客户端和历史 live probes。
+- 历史已发现的 slot translation、respawn entity reset、NBT、压缩竞态、position bitfield 问题仍是 Rust 回归清单。
