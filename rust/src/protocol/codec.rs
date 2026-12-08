@@ -566,10 +566,7 @@ fn encode_count(
     Ok(())
 }
 
-fn decode_bitfield(
-    fields: &[BitFieldPlan],
-    reader: &mut Reader<'_>,
-) -> Result<Value, CodecError> {
+fn decode_bitfield(fields: &[BitFieldPlan], reader: &mut Reader<'_>) -> Result<Value, CodecError> {
     let total_bits: usize = fields.iter().map(|field| usize::from(field.size)).sum();
     if total_bits > 64 {
         return Err(CodecError::UnsupportedType(
