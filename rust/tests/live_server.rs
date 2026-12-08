@@ -1202,7 +1202,6 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 &rcon_password,
                 "mcai_move_source",
                 "inventory.23",
-                "minecraft:stone",
             )
             .await;
             let hotbar_filled = rcon_item_slot_matches(
