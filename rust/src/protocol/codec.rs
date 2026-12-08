@@ -261,20 +261,183 @@ fn decode_type(
         TypePlan::BitField(fields) => decode_bitfield(fields, reader)?,
         TypePlan::AnonymousNbt => super::nbt::decode_anonymous(reader)?.to_json_value(),
         TypePlan::OptionalNbt => super::nbt::decode_optional(reader)?.to_json_value(),
+        TypePlan::RegistryEntryHolder => {
+            let encoded = reader.varint()?;
+            if encoded == 0 {
+                Value::Null
+            } else if (encoded & 1) != 0 {
+                Value::Object(Map::from_iter([(
+                    "tag".to_owned(),
+                    Value::from(encoded >> 1),
+                )]))
+            } else {
+                Value::from((encoded - 2) >> 1)
+            }
+        }
+        TypePlan::RegistryEntryHolderSet => {
+            let first = reader.varint()?;
+            if first != 0 {
+                Value::Object(Map::from_iter([(
+                    "single".to_owned(),
+                    Value::from(first - 2),
+                )]))
+            } else {
+                let count = read_non_negative_varint(reader, "registry holder set")?;
+                check_sequence_length(count)?;
+                if count == 1 {
+                    Value::Object(Map::from_iter([(
+                        "single".to_owned(),
+                        Value::from(reader.varint()?),
+                    )]))
+                } else {
+                    let mut values = Vec::with_capacity(count.min(16_384));
+                    for _ in 0..count {
+                        values.push(Value::from(reader.varint()?));
+                    }
+                    Value::Object(Map::from_iter([
+                        ("values".to_owned(), Value::Array(values)),
+                        ("empty".to_owned(), Value::from(reader.varint()?)),
+                    ]))
+                }
+            }
+        }
+        TypePlan::EntityMetadataLoop { end_value, element } => {
+            let mut entries = Vec::new();
+            loop {
+                let key = reader.u8()?;
+                if key == *end_value {
+                    break;
+                }
+                check_sequence_length(entries.len() + 1)?;
+                entries.push(decode_seeded_container(
+                    element,
+                    reader,
+                    scope,
+                    state,
+                    depth + 1,
+                    "key",
+                    Value::from(key),
+                )?);
+            }
+            Value::Array(entries)
+        }
+        TypePlan::TopBitSetTerminatedArray { element } => {
+            let mut entries = Vec::new();
+            loop {
+                let header = reader.u8()?;
+                if header == 0 || header == u8::MAX {
+                    break;
+                }
+                check_sequence_length(entries.len() + 1)?;
+                let slot = i32::from(header & 0x7f) - 1;
+                entries.push(decode_seeded_container(
+                    element,
+                    reader,
+                    scope,
+                    state,
+                    depth + 1,
+                    "slot",
+                    Value::from(slot),
+                )?);
+                if (header & 0x80) != 0 {
+                    break;
+                }
+            }
+            Value::Array(entries)
+        }
         TypePlan::Reference(name) => {
             let referenced = state
                 .named_type(name)
                 .ok_or_else(|| CodecError::MissingTypeReference(name.clone()))?;
             decode_type(referenced, reader, scope, state, depth + 1)?
         }
-        TypePlan::RegistryEntryHolder
-        | TypePlan::RegistryEntryHolderSet
-        | TypePlan::EntityMetadataLoop { .. }
-        | TypePlan::TopBitSetTerminatedArray { .. }
-        | TypePlan::Dynamic { .. } => {
+        TypePlan::Dynamic { .. } => {
             return Err(CodecError::UnsupportedType(type_name(plan)));
         }
     })
+}
+
+fn read_non_negative_varint(
+    reader: &mut Reader<'_>,
+    context: &'static str,
+) -> Result<usize, CodecError> {
+    let value = reader.varint()?;
+    if value < 0 {
+        return Err(invalid(context, &Value::from(value)));
+    }
+    Ok(value as usize)
+}
+
+fn decode_seeded_container(
+    plan: &TypePlan,
+    reader: &mut Reader<'_>,
+    scope: &mut Scope,
+    state: &StateSchema,
+    depth: usize,
+    seeded_name: &'static str,
+    seeded_value: Value,
+) -> Result<Value, CodecError> {
+    let TypePlan::Container(fields) = plan else {
+        return Err(CodecError::UnsupportedType(
+            "seeded protocol list element must be a container".into(),
+        ));
+    };
+
+    let mut object = Map::with_capacity(fields.len());
+    object.insert(seeded_name.to_owned(), seeded_value.clone());
+    scope.push();
+    scope.insert(seeded_name, seeded_value);
+
+    for field in fields {
+        if field.name.as_deref() == Some(seeded_name) {
+            continue;
+        }
+        let value = decode_field(field, reader, scope, state, depth + 1)?;
+        if let Some(name) = &field.name {
+            object.insert(name.clone(), value.clone());
+            scope.insert(name, value);
+        } else {
+            merge_anonymous(&mut object, &value);
+            scope.merge_object(&value);
+        }
+    }
+    scope.pop();
+    Ok(Value::Object(object))
+}
+
+fn encode_seeded_container(
+    plan: &TypePlan,
+    value: &Value,
+    writer: &mut Writer,
+    scope: &mut Scope,
+    state: &StateSchema,
+    depth: usize,
+    seeded_name: &'static str,
+) -> Result<(), CodecError> {
+    let TypePlan::Container(fields) = plan else {
+        return Err(CodecError::UnsupportedType(
+            "seeded protocol list element must be a container".into(),
+        ));
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("seeded protocol container", value))?;
+    scope.push_object(value);
+
+    for field in fields {
+        if field.name.as_deref() == Some(seeded_name) {
+            continue;
+        }
+        let field_value = match &field.name {
+            Some(name) => object
+                .get(name)
+                .ok_or_else(|| CodecError::MissingField(name.clone()))?,
+            None => value,
+        };
+        encode_type(&field.ty, field_value, writer, scope, state, depth + 1)?;
+    }
+    scope.pop();
+    Ok(())
 }
 
 fn decode_field(
@@ -489,17 +652,118 @@ fn encode_type(
             super::nbt::encode_optional(writer, &nbt)?;
             Ok(())
         }
+        TypePlan::RegistryEntryHolder => {
+            if value.is_null() {
+                writer.varint(0);
+            } else if let Some(tag_value) = value.get("tag") {
+                let tag = value_to_i32(tag_value, "registry tag ID")?;
+                let encoded = tag
+                    .checked_mul(2)
+                    .and_then(|raw| raw.checked_add(1))
+                    .ok_or_else(|| invalid("registry tag ID", tag_value))?;
+                writer.varint(encoded);
+            } else {
+                let id = value_to_i32(value, "registry entry ID")?;
+                let encoded = id
+                    .checked_mul(2)
+                    .and_then(|raw| raw.checked_add(2))
+                    .ok_or_else(|| invalid("registry entry ID", value))?;
+                writer.varint(encoded);
+            }
+            Ok(())
+        }
+        TypePlan::RegistryEntryHolderSet => {
+            if let Some(values) = value.get("values").and_then(Value::as_array) {
+                check_sequence_length(values.len())?;
+                writer.varint(0);
+                writer.varint(i32::try_from(values.len()).map_err(|_| {
+                    CodecError::SequenceTooLong {
+                        actual: values.len(),
+                        limit: i32::MAX as usize,
+                    }
+                })?);
+                for item in values {
+                    writer.varint(value_to_i32(item, "registry holder ID")?);
+                }
+                writer.varint(
+                    value
+                        .get("empty")
+                        .map(|item| value_to_i32(item, "empty holder marker"))
+                        .transpose()?
+                        .unwrap_or(0),
+                );
+            } else if let Some(single) = value.get("single") {
+                let id = value_to_i32(single, "registry holder ID")?;
+                writer.varint(
+                    id.checked_add(2)
+                        .ok_or_else(|| invalid("registry holder ID", single))?,
+                );
+            } else if value.is_number() {
+                let id = value_to_i32(value, "registry holder ID")?;
+                writer.varint(
+                    id.checked_add(2)
+                        .ok_or_else(|| invalid("registry holder ID", value))?,
+                );
+            } else {
+                writer.varint(0);
+                writer.varint(1);
+                writer.varint(0);
+            }
+            Ok(())
+        }
+        TypePlan::EntityMetadataLoop { end_value, element } => {
+            let entries = value
+                .as_array()
+                .ok_or_else(|| invalid("entity metadata array", value))?;
+            check_sequence_length(entries.len())?;
+            for entry in entries {
+                let key = entry
+                    .get("key")
+                    .and_then(Value::as_u64)
+                    .and_then(|raw| u8::try_from(raw).ok())
+                    .ok_or_else(|| invalid("entity metadata key", entry))?;
+                if key == *end_value {
+                    return Err(invalid("entity metadata key conflicts with terminator", entry));
+                }
+                writer.u8(key);
+                encode_seeded_container(element, entry, writer, scope, state, depth + 1, "key")?;
+            }
+            writer.u8(*end_value);
+            Ok(())
+        }
+        TypePlan::TopBitSetTerminatedArray { element } => {
+            let entries = value
+                .as_array()
+                .ok_or_else(|| invalid("top-bit terminated array", value))?;
+            check_sequence_length(entries.len())?;
+            if entries.is_empty() {
+                writer.u8(0);
+                return Ok(());
+            }
+            for (index, entry) in entries.iter().enumerate() {
+                let slot = entry
+                    .get("slot")
+                    .and_then(Value::as_i64)
+                    .and_then(|raw| raw.checked_add(1))
+                    .and_then(|raw| u8::try_from(raw).ok())
+                    .filter(|raw| *raw > 0 && *raw <= 0x7f)
+                    .ok_or_else(|| invalid("top-bit array slot", entry))?;
+                let mut header = slot;
+                if index + 1 == entries.len() {
+                    header |= 0x80;
+                }
+                writer.u8(header);
+                encode_seeded_container(element, entry, writer, scope, state, depth + 1, "slot")?;
+            }
+            Ok(())
+        }
         TypePlan::Reference(name) => {
             let referenced = state
                 .named_type(name)
                 .ok_or_else(|| CodecError::MissingTypeReference(name.clone()))?;
             encode_type(referenced, value, writer, scope, state, depth + 1)
         }
-        TypePlan::RegistryEntryHolder
-        | TypePlan::RegistryEntryHolderSet
-        | TypePlan::EntityMetadataLoop { .. }
-        | TypePlan::TopBitSetTerminatedArray { .. }
-        | TypePlan::Dynamic { .. } => Err(CodecError::UnsupportedType(type_name(plan))),
+        TypePlan::Dynamic { .. } => Err(CodecError::UnsupportedType(type_name(plan))),
     }
 }
 
