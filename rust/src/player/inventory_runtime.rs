@@ -642,6 +642,18 @@ mod tests {
             )
             .unwrap();
 
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 2,
+                    "items": vec![json!({ "itemCount": 0 }); 63],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
         assert_eq!(
             inventory
                 .apply_packet(
