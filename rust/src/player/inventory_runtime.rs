@@ -302,7 +302,7 @@ impl InventoryRuntime {
         if slot > 8 {
             return None;
         }
-        self.player.slots.get((PLAYER_HOTBAR_BASE + slot as usize))
+        self.player.slots.get(PLAYER_HOTBAR_BASE + slot as usize)
     }
 
     #[inline]
