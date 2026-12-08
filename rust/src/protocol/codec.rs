@@ -1144,10 +1144,14 @@ mod tests {
             assert_eq!(writer.as_slice(), wire.as_slice());
         }
 
-        for (wire, expected) in [
-            (vec![5], json!({"single": 3})),
-            (vec![0, 1, 9], json!({"single": 9})),
-            (vec![0, 2, 1, 2, 0], json!({"values": [1, 2], "empty": 0})),
+        for (wire, expected, canonical) in [
+            (vec![5], json!({"single": 3}), vec![5]),
+            (vec![0, 1, 9], json!({"single": 9}), vec![11]),
+            (
+                vec![0, 2, 1, 2, 0],
+                json!({"values": [1, 2], "empty": 0}),
+                vec![0, 2, 1, 2, 0],
+            ),
         ] {
             let mut reader = crate::protocol::Reader::new(&wire);
             let decoded = decode_type(
@@ -1171,7 +1175,19 @@ mod tests {
                 0,
             )
             .unwrap();
-            assert_eq!(writer.as_slice(), wire.as_slice());
+            assert_eq!(writer.as_slice(), canonical.as_slice());
+
+            let mut canonical_reader = crate::protocol::Reader::new(&canonical);
+            let canonical_value = decode_type(
+                &TypePlan::RegistryEntryHolderSet,
+                &mut canonical_reader,
+                &mut scope,
+                state_schema,
+                0,
+            )
+            .unwrap();
+            assert_eq!(canonical_value, expected);
+            assert!(canonical_reader.is_empty());
         }
     }
 
