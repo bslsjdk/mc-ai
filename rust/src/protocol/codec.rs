@@ -301,6 +301,27 @@ fn decode_type(
                 }
             }
         }
+        TypePlan::Tags => {
+            let count = read_non_negative_varint(reader, "tag list")?;
+            check_sequence_length(count)?;
+            let mut tags = Vec::with_capacity(count.min(16_384));
+            for _ in 0..count {
+                let name_len = read_non_negative_varint(reader, "tag name length")?;
+                check_sequence_length(name_len)?;
+                let name = String::from_utf8_lossy(reader.read(name_len)?).into_owned();
+                let entry_count = read_non_negative_varint(reader, "tag entry count")?;
+                check_sequence_length(entry_count)?;
+                let mut entries = Vec::with_capacity(entry_count.min(16_384));
+                for _ in 0..entry_count {
+                    entries.push(Value::from(reader.varint()?));
+                }
+                tags.push(Value::Object(Map::from_iter([
+                    ("tagName".to_owned(), Value::String(name)),
+                    ("entries".to_owned(), Value::Array(entries)),
+                ])));
+            }
+            Value::Array(tags)
+        }
         TypePlan::EntityMetadataLoop { end_value, element } => {
             let mut entries = Vec::new();
             loop {
@@ -711,6 +732,48 @@ fn encode_type(
             }
             Ok(())
         }
+        TypePlan::Tags => {
+            let tags = value
+                .as_array()
+                .ok_or_else(|| invalid("tag list", value))?;
+            check_sequence_length(tags.len())?;
+            writer.varint(i32::try_from(tags.len()).map_err(|_| {
+                CodecError::SequenceTooLong {
+                    actual: tags.len(),
+                    limit: i32::MAX as usize,
+                }
+            })?);
+            for tag in tags {
+                let name = tag
+                    .get("tagName")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CodecError::MissingField("tagName".into()))?;
+                let name_bytes = name.as_bytes();
+                check_sequence_length(name_bytes.len())?;
+                writer.varint(i32::try_from(name_bytes.len()).map_err(|_| {
+                    CodecError::SequenceTooLong {
+                        actual: name_bytes.len(),
+                        limit: i32::MAX as usize,
+                    }
+                })?);
+                writer.write(name_bytes);
+                let entries = tag
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| CodecError::MissingField("entries".into()))?;
+                check_sequence_length(entries.len())?;
+                writer.varint(i32::try_from(entries.len()).map_err(|_| {
+                    CodecError::SequenceTooLong {
+                        actual: entries.len(),
+                        limit: i32::MAX as usize,
+                    }
+                })?);
+                for entry in entries {
+                    writer.varint(value_to_i32(entry, "tag entry ID")?);
+                }
+            }
+            Ok(())
+        }
         TypePlan::EntityMetadataLoop { end_value, element } => {
             let entries = value
                 .as_array()
@@ -1048,6 +1111,7 @@ fn check_sequence_length(length: usize) -> Result<(), CodecError> {
 
 fn type_name(plan: &TypePlan) -> String {
     match plan {
+        TypePlan::Tags => "tags".into(),
         TypePlan::AnonymousNbt => "anonymousNbt".into(),
         TypePlan::OptionalNbt => "anonOptionalNbt".into(),
         TypePlan::RegistryEntryHolder => "registryEntryHolder".into(),
