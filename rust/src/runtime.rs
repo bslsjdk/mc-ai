@@ -118,7 +118,7 @@ fn validate_move_inventory_to_hotbar(
 
     let target = slots
         .get(visible_hotbar_slot)
-        .ok_or(ClientRuntimeError::HotbarSlotCannotAccept(hotbar_slot))?;
+        .ok_or(ClientRuntimeError::HotbarSlotUnavailable(hotbar_slot))?;
     if !target.is_empty()
         || !inventory
             .hotbar_slot(hotbar_slot)
