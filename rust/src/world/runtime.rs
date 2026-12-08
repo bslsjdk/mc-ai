@@ -435,9 +435,12 @@ mod tests {
         );
         assert_eq!(
             client
-                .apply_play_packet("keep_alive", &json!({
-                    "keepAliveId": 1
-                }))
+                .apply_play_packet(
+                    "keep_alive",
+                    &json!({
+                        "keepAliveId": 1
+                    })
+                )
                 .unwrap(),
             WorldUpdate::Ignored
         );
