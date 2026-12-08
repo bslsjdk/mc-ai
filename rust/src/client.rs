@@ -6,6 +6,7 @@ use thiserror::Error;
 use crate::{
     entity_runtime::{EntityRuntime, EntityRuntimeError, EntityUpdate},
     net::InboundPacket,
+    player::state::{PlayerState, PlayerStateError, PlayerUpdate},
     protocol::schema::ProtocolState,
     world::runtime::{ClientWorld, ClientWorldError, WorldUpdate},
 };
@@ -19,6 +20,7 @@ pub enum ClientUpdate {
     PlayerJoined { entity_id: i32, dimension_id: i32 },
     World(WorldUpdate),
     Entity(EntityUpdate),
+    Player(PlayerUpdate),
 }
 
 #[derive(Debug, Error)]
@@ -29,6 +31,8 @@ pub enum ClientStateError {
     World(#[from] ClientWorldError),
     #[error(transparent)]
     Entity(#[from] EntityRuntimeError),
+    #[error(transparent)]
+    Player(#[from] PlayerStateError),
 }
 
 /// Long-lived state snapshot for one connected Minecraft client.
@@ -39,7 +43,7 @@ pub enum ClientStateError {
 pub struct ClientState {
     world: ClientWorld,
     entities: EntityRuntime,
-    player_entity_id: Option<i32>,
+    player: PlayerState,
 }
 
 impl ClientState {
@@ -86,7 +90,10 @@ impl ClientState {
                         WorldUpdate::DimensionChanged { dimension_id } => dimension_id,
                         _ => return Ok(ClientUpdate::World(update)),
                     };
-                    self.player_entity_id = Some(entity_id);
+                    self.player.apply_join(
+                        entity_id,
+                        data.get("worldState").unwrap_or(&Value::Null),
+                    );
                     return Ok(ClientUpdate::PlayerJoined {
                         entity_id,
                         dimension_id,
@@ -102,6 +109,8 @@ impl ClientState {
                         && matches!(world_update, WorldUpdate::DimensionChanged { .. })
                     {
                         self.entities = EntityRuntime::default();
+                        self.player
+                            .apply_respawn(data.get("worldState").unwrap_or(&Value::Null));
                     }
                     return Ok(ClientUpdate::World(world_update));
                 }
@@ -109,6 +118,11 @@ impl ClientState {
                 let entity_update = self.entities.apply_packet(name, data)?;
                 if entity_update != EntityUpdate::Ignored {
                     return Ok(ClientUpdate::Entity(entity_update));
+                }
+
+                let player_update = self.player.apply_packet(name, data)?;
+                if player_update != PlayerUpdate::Ignored {
+                    return Ok(ClientUpdate::Player(player_update));
                 }
             }
             _ => {}
@@ -133,8 +147,16 @@ impl ClientState {
         &mut self.entities
     }
 
+    pub fn player(&self) -> &PlayerState {
+        &self.player
+    }
+
+    pub fn player_mut(&mut self) -> &mut PlayerState {
+        &mut self.player
+    }
+
     pub fn player_entity_id(&self) -> Option<i32> {
-        self.player_entity_id
+        self.player.entity_id()
     }
 }
 
@@ -145,7 +167,10 @@ mod tests {
 
     use super::{ClientState, ClientUpdate, WorldUpdate};
     use crate::{
-        entity_runtime::EntityUpdate, net::InboundPacket, protocol::schema::ProtocolState,
+        entity_runtime::EntityUpdate,
+        net::InboundPacket,
+        player::state::{GameMode, PlayerUpdate},
+        protocol::schema::ProtocolState,
     };
 
     fn packet(state: ProtocolState, name: &str, data: Value) -> InboundPacket {
@@ -189,6 +214,41 @@ mod tests {
     }
 
     #[test]
+    fn player_packets_are_dispatched_into_the_unified_client_state() {
+        let mut state = ClientState::new();
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "update_health",
+                    json!({
+                        "health": 18.0,
+                        "food": 17,
+                        "foodSaturation": 3.5
+                    }),
+                ))
+                .unwrap(),
+            ClientUpdate::Player(PlayerUpdate::VitalsChanged)
+        );
+        assert_eq!(state.player().health(), Some(18.0));
+        assert_eq!(state.player().food(), Some(17));
+        assert_eq!(state.player().food_saturation(), Some(3.5));
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "game_state_change",
+                    json!({ "reason": "change_game_mode", "gameMode": 2.0 }),
+                ))
+                .unwrap(),
+            ClientUpdate::Player(PlayerUpdate::GameModeChanged(GameMode::Adventure))
+        );
+        assert_eq!(state.player().game_mode(), Some(GameMode::Adventure));
+    }
+
+    #[test]
     fn configuration_play_world_and_entity_packets_share_one_state() {
         let mut state = ClientState::new();
         let registry = packet(
@@ -208,7 +268,7 @@ mod tests {
             "login",
             json!({
                 "entityId": 7,
-                "worldState": { "dimension": 0 }
+                "worldState": { "dimension": 0, "gamemode": "survival" }
             }),
         );
         assert_eq!(
@@ -219,6 +279,7 @@ mod tests {
             }
         );
         assert_eq!(state.player_entity_id(), Some(7));
+        assert_eq!(state.player().game_mode(), Some(GameMode::Survival));
         assert_eq!(
             state.world().dimension().unwrap().key,
             "minecraft:overworld"
@@ -257,7 +318,7 @@ mod tests {
         let respawn = packet(
             ProtocolState::Play,
             "respawn",
-            json!({ "worldState": { "dimension": 0 } }),
+            json!({ "worldState": { "dimension": 0, "gamemode": "adventure" } }),
         );
         assert_eq!(
             state.apply_inbound(&respawn).unwrap(),
@@ -266,6 +327,7 @@ mod tests {
         assert!(state.entities().store().is_empty());
         // Respawn does not change the connection's local player entity ID.
         assert_eq!(state.player_entity_id(), Some(7));
+        assert_eq!(state.player().game_mode(), Some(GameMode::Adventure));
 
         let unknown = InboundPacket {
             state: ProtocolState::Play,

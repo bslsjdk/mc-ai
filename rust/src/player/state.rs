@@ -1,0 +1,387 @@
+//! Authoritative state for the locally controlled player.
+//!
+//! This module only consumes values decoded from vanilla 1.21.1 packets. It
+//! does not predict physics or send actions; those responsibilities stay in
+//! the controller/runtime layer.
+
+use serde_json::Value;
+use thiserror::Error;
+
+/// Vanilla game-mode IDs used by Join Game and Change Game State.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameMode {
+    Survival,
+    Creative,
+    Adventure,
+    Spectator,
+    Unknown,
+}
+
+impl GameMode {
+    pub const fn from_id(id: i32) -> Self {
+        match id {
+            0 => Self::Survival,
+            1 => Self::Creative,
+            2 => Self::Adventure,
+            3 => Self::Spectator,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn from_spawn_name(name: &str) -> Self {
+        match name {
+            "survival" => Self::Survival,
+            "creative" => Self::Creative,
+            "adventure" => Self::Adventure,
+            "spectator" => Self::Spectator,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub const fn id(self) -> Option<i32> {
+        match self {
+            Self::Survival => Some(0),
+            Self::Creative => Some(1),
+            Self::Adventure => Some(2),
+            Self::Spectator => Some(3),
+            Self::Unknown => None,
+        }
+    }
+}
+
+/// The decoded Player Abilities bit flags and movement speeds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayerAbilities {
+    pub invulnerable: bool,
+    pub flying: bool,
+    pub allow_flying: bool,
+    pub creative: bool,
+    pub flying_speed: f32,
+    pub walking_speed: f32,
+}
+
+impl PlayerAbilities {
+    fn from_packet(data: &Value) -> Result<Self, PlayerStateError> {
+        let flags = field_i8(data, "flags")? as u8;
+        Ok(Self {
+            invulnerable: flags & 0x01 != 0,
+            flying: flags & 0x02 != 0,
+            allow_flying: flags & 0x04 != 0,
+            creative: flags & 0x08 != 0,
+            flying_speed: field_f32(data, "flyingSpeed")?,
+            walking_speed: field_f32(data, "walkingSpeed")?,
+        })
+    }
+}
+
+/// Changed player-owned state after applying one decoded packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerUpdate {
+    Ignored,
+    VitalsChanged,
+    ExperienceChanged,
+    AbilitiesChanged,
+    GameModeChanged(GameMode),
+    HotbarSlotChanged(u8),
+}
+
+#[derive(Debug, Error)]
+pub enum PlayerStateError {
+    #[error("player packet is missing or has invalid field {0}")]
+    InvalidField(&'static str),
+    #[error("player packet field {field} has invalid value {value}")]
+    InvalidValue { field: &'static str, value: String },
+}
+
+/// Snapshot of the player controlled by this client.
+///
+/// Fields remain optional until the server has sent their authoritative value;
+/// this avoids presenting default zeroes as real health, XP or ability state.
+#[derive(Debug, Default)]
+pub struct PlayerState {
+    entity_id: Option<i32>,
+    game_mode: Option<GameMode>,
+    health: Option<f32>,
+    food: Option<i32>,
+    food_saturation: Option<f32>,
+    experience_bar: Option<f32>,
+    experience_level: Option<i32>,
+    total_experience: Option<i32>,
+    abilities: Option<PlayerAbilities>,
+    selected_hotbar_slot: Option<u8>,
+}
+
+impl PlayerState {
+    /// Apply Join Game identity and initial SpawnInfo values.
+    pub fn apply_join(&mut self, entity_id: i32, spawn_info: &Value) {
+        self.entity_id = Some(entity_id);
+        self.apply_spawn_info(spawn_info);
+    }
+
+    /// Reset values invalidated by a respawn while retaining persistent player
+    /// identity and XP until the server sends their next authoritative updates.
+    pub fn apply_respawn(&mut self, spawn_info: &Value) {
+        self.health = None;
+        self.food = None;
+        self.food_saturation = None;
+        self.apply_spawn_info(spawn_info);
+    }
+
+    fn apply_spawn_info(&mut self, spawn_info: &Value) {
+        if let Some(name) = spawn_info.get("gamemode").and_then(Value::as_str) {
+            self.game_mode = Some(GameMode::from_spawn_name(name));
+        }
+    }
+
+    /// Apply player-owned Play packets. Unknown packet names are ignored.
+    pub fn apply_packet(
+        &mut self,
+        name: &str,
+        data: &Value,
+    ) -> Result<PlayerUpdate, PlayerStateError> {
+        match name {
+            "update_health" => {
+                self.health = Some(field_f32(data, "health")?);
+                self.food = Some(field_i32(data, "food")?);
+                self.food_saturation = Some(field_f32(data, "foodSaturation")?);
+                Ok(PlayerUpdate::VitalsChanged)
+            }
+            "experience" => {
+                self.experience_bar = Some(field_f32(data, "experienceBar")?);
+                self.experience_level = Some(field_i32(data, "level")?);
+                self.total_experience = Some(field_i32(data, "totalExperience")?);
+                Ok(PlayerUpdate::ExperienceChanged)
+            }
+            "abilities" => {
+                self.abilities = Some(PlayerAbilities::from_packet(data)?);
+                Ok(PlayerUpdate::AbilitiesChanged)
+            }
+            "held_item_slot" => {
+                let raw = field_i8(data, "slot")?;
+                let slot = u8::try_from(raw).map_err(|_| PlayerStateError::InvalidValue {
+                    field: "slot",
+                    value: raw.to_string(),
+                })?;
+                if slot > 8 {
+                    return Err(PlayerStateError::InvalidValue {
+                        field: "slot",
+                        value: slot.to_string(),
+                    });
+                }
+                self.selected_hotbar_slot = Some(slot);
+                Ok(PlayerUpdate::HotbarSlotChanged(slot))
+            }
+            "game_state_change"
+                if data.get("reason").and_then(Value::as_str) == Some("change_game_mode") =>
+            {
+                let raw = field_f32(data, "gameMode")?;
+                if !raw.is_finite() || raw.fract() != 0.0 {
+                    return Err(PlayerStateError::InvalidValue {
+                        field: "gameMode",
+                        value: raw.to_string(),
+                    });
+                }
+                let mode = GameMode::from_id(raw as i32);
+                self.game_mode = Some(mode);
+                Ok(PlayerUpdate::GameModeChanged(mode))
+            }
+            _ => Ok(PlayerUpdate::Ignored),
+        }
+    }
+
+    #[inline]
+    pub const fn entity_id(&self) -> Option<i32> {
+        self.entity_id
+    }
+
+    #[inline]
+    pub const fn game_mode(&self) -> Option<GameMode> {
+        self.game_mode
+    }
+
+    #[inline]
+    pub const fn health(&self) -> Option<f32> {
+        self.health
+    }
+
+    #[inline]
+    pub const fn food(&self) -> Option<i32> {
+        self.food
+    }
+
+    #[inline]
+    pub const fn food_saturation(&self) -> Option<f32> {
+        self.food_saturation
+    }
+
+    #[inline]
+    pub const fn experience_bar(&self) -> Option<f32> {
+        self.experience_bar
+    }
+
+    #[inline]
+    pub const fn experience_level(&self) -> Option<i32> {
+        self.experience_level
+    }
+
+    #[inline]
+    pub const fn total_experience(&self) -> Option<i32> {
+        self.total_experience
+    }
+
+    #[inline]
+    pub const fn abilities(&self) -> Option<PlayerAbilities> {
+        self.abilities
+    }
+
+    #[inline]
+    pub const fn selected_hotbar_slot(&self) -> Option<u8> {
+        self.selected_hotbar_slot
+    }
+}
+
+fn field_i8(data: &Value, field: &'static str) -> Result<i8, PlayerStateError> {
+    data.get(field)
+        .and_then(Value::as_i64)
+        .and_then(|value| i8::try_from(value).ok())
+        .ok_or(PlayerStateError::InvalidField(field))
+}
+
+fn field_i32(data: &Value, field: &'static str) -> Result<i32, PlayerStateError> {
+    data.get(field)
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or(PlayerStateError::InvalidField(field))
+}
+
+fn field_f32(data: &Value, field: &'static str) -> Result<f32, PlayerStateError> {
+    data.get(field)
+        .and_then(Value::as_f64)
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite())
+        .ok_or(PlayerStateError::InvalidField(field))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{GameMode, PlayerAbilities, PlayerState, PlayerUpdate};
+
+    #[test]
+    fn join_and_vitals_packets_build_authoritative_player_snapshot() {
+        let mut player = PlayerState::default();
+        player.apply_join(42, &json!({ "gamemode": "survival" }));
+        assert_eq!(player.entity_id(), Some(42));
+        assert_eq!(player.game_mode(), Some(GameMode::Survival));
+
+        assert_eq!(
+            player
+                .apply_packet(
+                    "update_health",
+                    &json!({
+                        "health": 16.5,
+                        "food": 13,
+                        "foodSaturation": 4.0
+                    }),
+                )
+                .unwrap(),
+            PlayerUpdate::VitalsChanged
+        );
+        assert_eq!(player.health(), Some(16.5));
+        assert_eq!(player.food(), Some(13));
+        assert_eq!(player.food_saturation(), Some(4.0));
+    }
+
+    #[test]
+    fn abilities_experience_hotbar_and_game_mode_are_decoded() {
+        let mut player = PlayerState::default();
+        assert_eq!(
+            player
+                .apply_packet(
+                    "abilities",
+                    &json!({
+                        "flags": 7,
+                        "flyingSpeed": 0.05,
+                        "walkingSpeed": 0.1
+                    }),
+                )
+                .unwrap(),
+            PlayerUpdate::AbilitiesChanged
+        );
+        assert_eq!(
+            player.abilities(),
+            Some(PlayerAbilities {
+                invulnerable: true,
+                flying: true,
+                allow_flying: true,
+                creative: false,
+                flying_speed: 0.05,
+                walking_speed: 0.1,
+            })
+        );
+
+        assert_eq!(
+            player
+                .apply_packet(
+                    "experience",
+                    &json!({
+                        "experienceBar": 0.75,
+                        "level": 19,
+                        "totalExperience": 430
+                    }),
+                )
+                .unwrap(),
+            PlayerUpdate::ExperienceChanged
+        );
+        assert_eq!(player.experience_bar(), Some(0.75));
+        assert_eq!(player.experience_level(), Some(19));
+        assert_eq!(player.total_experience(), Some(430));
+
+        assert_eq!(
+            player
+                .apply_packet("held_item_slot", &json!({ "slot": 8 }))
+                .unwrap(),
+            PlayerUpdate::HotbarSlotChanged(8)
+        );
+        assert_eq!(player.selected_hotbar_slot(), Some(8));
+
+        assert_eq!(
+            player
+                .apply_packet(
+                    "game_state_change",
+                    &json!({ "reason": "change_game_mode", "gameMode": 1.0 }),
+                )
+                .unwrap(),
+            PlayerUpdate::GameModeChanged(GameMode::Creative)
+        );
+        assert_eq!(player.game_mode(), Some(GameMode::Creative));
+    }
+
+    #[test]
+    fn respawn_invalidates_vitals_but_keeps_identity_and_experience() {
+        let mut player = PlayerState::default();
+        player.apply_join(42, &json!({ "gamemode": "survival" }));
+        player
+            .apply_packet(
+                "update_health",
+                &json!({ "health": 0.0, "food": 0, "foodSaturation": 0.0 }),
+            )
+            .unwrap();
+        player
+            .apply_packet(
+                "experience",
+                &json!({ "experienceBar": 0.25, "level": 5, "totalExperience": 50 }),
+            )
+            .unwrap();
+
+        player.apply_respawn(&json!({ "gamemode": "adventure" }));
+        assert_eq!(player.entity_id(), Some(42));
+        assert_eq!(player.game_mode(), Some(GameMode::Adventure));
+        assert_eq!(player.health(), None);
+        assert_eq!(player.food(), None);
+        assert_eq!(player.food_saturation(), None);
+        assert_eq!(player.experience_level(), Some(5));
+        assert_eq!(player.total_experience(), Some(50));
+    }
+}

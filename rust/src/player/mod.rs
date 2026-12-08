@@ -3,3 +3,4 @@ pub mod correction;
 pub mod interaction;
 pub mod inventory;
 pub mod movement;
+pub mod state;
