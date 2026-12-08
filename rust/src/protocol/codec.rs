@@ -8,9 +8,8 @@
 use serde_json::{Map, Number, Value};
 use thiserror::Error;
 
-use super::{
-    CountPlan, FieldPlan, PacketDef, ProtocolError, Reader, StateSchema, TypePlan, Writer,
-};
+use super::schema::{BitFieldPlan, CountPlan, FieldPlan, PacketDef, StateSchema, TypePlan};
+use super::{ProtocolError, Reader, Writer};
 
 const MAX_SEQUENCE_ITEMS: usize = 1_000_000;
 const MAX_NESTING: usize = 128;
@@ -185,7 +184,7 @@ fn decode_type(
         TypePlan::I64 => Value::from(reader.i64()?),
         TypePlan::U64 => Value::from(reader.u64()?),
         TypePlan::F32 => number_value(f64::from(reader.f32()?))?,
-        TypePlan::F64 => number_value(reader.f64())?,
+        TypePlan::F64 => number_value(reader.f64()?)?,
         TypePlan::String(count) => {
             let length = decode_count(count, reader, scope, state, depth + 1)?;
             Value::String(String::from_utf8_lossy(reader.read(length)?).into_owned())
@@ -568,7 +567,7 @@ fn encode_count(
 }
 
 fn decode_bitfield(
-    fields: &[super::BitFieldPlan],
+    fields: &[BitFieldPlan],
     reader: &mut Reader<'_>,
 ) -> Result<Value, CodecError> {
     let total_bits: usize = fields.iter().map(|field| usize::from(field.size)).sum();
