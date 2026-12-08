@@ -254,14 +254,8 @@ impl ClientRuntime {
             .state
             .inventory()
             .generic_container_quick_move_targets(source_slot)?;
-        self.click_inventory(
-            source_slot,
-            0,
-            SlotClickAction::QuickMove,
-            false,
-            &targets,
-        )
-        .await
+        self.click_inventory(source_slot, 0, SlotClickAction::QuickMove, false, &targets)
+            .await
     }
 
     /// Swap a visible container slot with a hotbar slot using one vanilla
