@@ -503,9 +503,7 @@ impl InventoryRuntime {
     fn sync_window_slot_from_player_slot(&mut self, window_id: u8, player_slot: usize) {
         let offset = match player_slot {
             PLAYER_MAIN_BASE..=35 => player_slot - PLAYER_MAIN_BASE,
-            PLAYER_HOTBAR_BASE..=44 => {
-                PLAYER_MAIN_SLOTS + player_slot - PLAYER_HOTBAR_BASE
-            }
+            PLAYER_HOTBAR_BASE..=44 => PLAYER_MAIN_SLOTS + player_slot - PLAYER_HOTBAR_BASE,
             _ => return,
         };
         let Some(window) = self.windows.get_mut(&window_id) else {
@@ -1148,7 +1146,10 @@ mod tests {
                         }),
                     )
                     .unwrap(),
-                InventoryUpdate::SlotChanged { window_id: -2, slot }
+                InventoryUpdate::SlotChanged {
+                    window_id: -2,
+                    slot
+                }
             );
         }
 
