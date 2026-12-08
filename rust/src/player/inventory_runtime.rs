@@ -1228,6 +1228,18 @@ mod tests {
     #[test]
     fn player_inventory_sync_id_mirrors_all_36_main_and_hotbar_slots_into_open_window() {
         let mut inventory = InventoryRuntime::default();
+        // Establish an independent window-0 revision before opening the chest.
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 14,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
         inventory
             .apply_packet(
                 "open_window",
@@ -1285,7 +1297,7 @@ mod tests {
         }
 
         assert_eq!(inventory.window(5).unwrap().container.revision, 22);
-        assert_eq!(inventory.player().revision, 22);
+        assert_eq!(inventory.player().revision, 14);
     }
 
     #[test]
