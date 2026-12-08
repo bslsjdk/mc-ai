@@ -12,8 +12,10 @@ use crate::{
     client::{ClientState, ClientStateError, ClientUpdate},
     net::{ConnectionError, InboundPacket, MinecraftConnection},
     player::{
+        correction::{CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags},
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{InventoryRuntime, InventoryRuntimeError},
+        movement::MovementSample,
     },
     protocol::schema::ProtocolState,
     session::SessionAction,
@@ -28,6 +30,8 @@ pub struct ClientPacketUpdate {
     pub update: ClientUpdate,
     /// Protocol transition automatically acknowledged after state application.
     pub acknowledged_transition: Option<SessionAction>,
+    /// Server position correction applied and acknowledged in vanilla packet order.
+    pub position_correction: Option<CorrectionResponse>,
 }
 
 #[derive(Debug, Error)]
@@ -62,6 +66,57 @@ pub enum ClientRuntimeError {
     EmptyCursorForPickupAll,
     #[error("collecting matching items requires an empty slot in the active screen, got {0}")]
     InvalidPickupAllAnchor(i16),
+    #[error("server position correction is missing or has invalid field {0}")]
+    InvalidPositionCorrectionField(&'static str),
+}
+
+fn decode_position_correction(data: &Value) -> Result<PositionCorrection, ClientRuntimeError> {
+    let read_f64 = |field: &'static str| {
+        data.get(field)
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+            .ok_or(ClientRuntimeError::InvalidPositionCorrectionField(field))
+    };
+    let read_f32 = |field: &'static str| {
+        data.get(field)
+            .and_then(Value::as_f64)
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .ok_or(ClientRuntimeError::InvalidPositionCorrectionField(field))
+    };
+    let teleport_id = data
+        .get("teleportId")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or(ClientRuntimeError::InvalidPositionCorrectionField(
+            "teleportId",
+        ))?;
+    let flags = data
+        .get("flags")
+        .and_then(Value::as_object)
+        .ok_or(ClientRuntimeError::InvalidPositionCorrectionField("flags"))?;
+    let read_flag = |field: &'static str| {
+        flags
+            .get(field)
+            .and_then(Value::as_bool)
+            .ok_or(ClientRuntimeError::InvalidPositionCorrectionField("flags"))
+    };
+
+    Ok(PositionCorrection {
+        x: read_f64("x")?,
+        y: read_f64("y")?,
+        z: read_f64("z")?,
+        yaw: read_f32("yaw")?,
+        pitch: read_f32("pitch")?,
+        teleport_id,
+        flags: RelativePositionFlags {
+            x: read_flag("x")?,
+            y: read_flag("y")?,
+            z: read_flag("z")?,
+            yaw: read_flag("yaw")?,
+            pitch: read_flag("pitch")?,
+        },
+    })
 }
 
 /// Validate a non-destructive move into an empty hotbar slot.
@@ -138,6 +193,7 @@ fn validate_move_inventory_to_hotbar(
 pub struct ClientRuntime {
     connection: MinecraftConnection,
     state: ClientState,
+    kinematics: PlayerKinematics,
 }
 
 impl ClientRuntime {
@@ -146,6 +202,7 @@ impl ClientRuntime {
         Ok(Self {
             connection: MinecraftConnection::connect(host, port).await?,
             state: ClientState::new(),
+            kinematics: PlayerKinematics::default(),
         })
     }
 
@@ -186,6 +243,32 @@ impl ClientRuntime {
                 source,
             }
         })?;
+
+        // Vanilla handles Player Position And Look corrections inside the
+        // single ordered network reader. It applies relative flags, sends
+        // Teleport Confirm, then sends the full position acknowledgement
+        // before processing another inbound packet. The server gates block
+        // interaction while this teleport confirmation is outstanding.
+        let position_correction = if packet.state == ProtocolState::Play
+            && packet.name.as_deref() == Some("position")
+        {
+            let data = packet
+                .data
+                .as_ref()
+                .ok_or(ClientRuntimeError::InvalidPositionCorrectionField(
+                    "packet body",
+                ))?;
+            let correction = decode_position_correction(data)?;
+            let response = correction.apply(self.kinematics);
+            for (name, payload) in response.ordered_payloads() {
+                self.connection.send_packet(name, &payload).await?;
+            }
+            self.kinematics = response.state;
+            Some(response)
+        } else {
+            None
+        };
+
         let acknowledged_transition = if self.connection.pending_transition().is_some() {
             Some(self.connection.acknowledge_transition().await?)
         } else {
@@ -196,6 +279,7 @@ impl ClientRuntime {
             packet,
             update,
             acknowledged_transition,
+            position_correction,
         }))
     }
 
@@ -370,6 +454,12 @@ impl ClientRuntime {
     ) -> Result<(), ClientRuntimeError> {
         self.connection.send_raw_packet(packet_id, body).await?;
         Ok(())
+    }
+
+    /// Latest local kinematics after server position corrections.
+    #[inline]
+    pub const fn kinematics(&self) -> PlayerKinematics {
+        self.kinematics
     }
 
     #[inline]
