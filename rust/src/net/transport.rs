@@ -25,7 +25,8 @@ use tokio::{
 use crate::protocol::{encode_frame, FrameDecoder, ProtocolError};
 
 const READ_BUFFER_SIZE: usize = 64 * 1024;
-const DEFAULT_OUTBOUND_CAPACITY: usize = 256;
+const DEFAULT_OUTBOUND_CAPACITY: usize = 64;
+const MAX_OUTBOUND_PACKET_LEN: usize = 1024 * 1024;
 const NO_COMPRESSION: usize = usize::MAX;
 
 /// Transport-level failure.
@@ -50,14 +51,25 @@ pub struct PacketSender {
 }
 
 impl PacketSender {
-    /// Send packet-id-plus-body. The frame is encoded using the latest
-    /// compression threshold, then queued in FIFO order.
+    /// Copy and queue packet-id-plus-body. The bound limits worst-case
+    /// queue memory to roughly `capacity * 1 MiB`.
     pub async fn send(&self, payload: &[u8]) -> Result<(), TransportError> {
-        let raw = self.compression_threshold.load(Ordering::Acquire);
-        let threshold = (raw != NO_COMPRESSION).then_some(raw);
-        let frame = encode_frame(payload, threshold)?;
+        self.send_bytes(Bytes::copy_from_slice(payload)).await
+    }
+
+    /// Queue an owned packet body without copying it. Compression and framing
+    /// happen in the single writer task immediately before the socket write,
+    /// so queued packets always use the current protocol compression state.
+    pub async fn send_bytes(&self, payload: Bytes) -> Result<(), TransportError> {
+        if payload.len() > MAX_OUTBOUND_PACKET_LEN {
+            return Err(ProtocolError::FrameTooLarge {
+                actual: payload.len(),
+                limit: MAX_OUTBOUND_PACKET_LEN,
+            }
+            .into());
+        }
         self.outbound
-            .send(frame)
+            .send(payload)
             .await
             .map_err(|_| TransportError::OutboundClosed)
     }
@@ -93,8 +105,9 @@ impl TcpTransport {
         let (reader, writer) = stream.into_split();
         let (outbound, receiver) = mpsc::channel(outbound_capacity);
         let compression_threshold = Arc::new(AtomicUsize::new(NO_COMPRESSION));
+        let writer_compression = Arc::clone(&compression_threshold);
 
-        tokio::spawn(writer_loop(writer, receiver));
+        tokio::spawn(writer_loop(writer, receiver, writer_compression));
 
         Ok(Self {
             reader,
@@ -149,8 +162,15 @@ impl TcpTransport {
 async fn writer_loop(
     mut writer: OwnedWriteHalf,
     mut receiver: mpsc::Receiver<Bytes>,
+    compression_threshold: Arc<AtomicUsize>,
 ) {
-    while let Some(frame) = receiver.recv().await {
+    while let Some(payload) = receiver.recv().await {
+        let raw = compression_threshold.load(Ordering::Acquire);
+        let threshold = (raw != NO_COMPRESSION).then_some(raw);
+        let frame = match encode_frame(&payload, threshold) {
+            Ok(frame) => frame,
+            Err(_) => return,
+        };
         if writer.write_all(&frame).await.is_err() {
             return;
         }
