@@ -19,6 +19,8 @@ const MAX_NESTING: usize = 128;
 pub enum CodecError {
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
+    #[error(transparent)]
+    Nbt(#[from] super::nbt::NbtError),
     #[error("unsupported protocol type node: {0}")]
     UnsupportedType(String),
     #[error("invalid value for {context}: {value}")]
@@ -257,15 +259,15 @@ fn decode_type(
             Value::Object(object)
         }
         TypePlan::BitField(fields) => decode_bitfield(fields, reader)?,
+        TypePlan::AnonymousNbt => super::nbt::decode_anonymous(reader)?,
+        TypePlan::OptionalNbt => super::nbt::decode_optional(reader)?,
         TypePlan::Reference(name) => {
             let referenced = state
                 .named_type(name)
                 .ok_or_else(|| CodecError::MissingTypeReference(name.clone()))?;
             decode_type(referenced, reader, scope, state, depth + 1)?
         }
-        TypePlan::AnonymousNbt
-        | TypePlan::OptionalNbt
-        | TypePlan::RegistryEntryHolder
+        TypePlan::RegistryEntryHolder
         | TypePlan::RegistryEntryHolderSet
         | TypePlan::EntityMetadataLoop { .. }
         | TypePlan::TopBitSetTerminatedArray { .. }
@@ -477,15 +479,15 @@ fn encode_type(
             encode_type(base, &Value::from(bits), writer, scope, state, depth + 1)
         }
         TypePlan::BitField(fields) => encode_bitfield(fields, value, writer),
+        TypePlan::AnonymousNbt => super::nbt::encode_anonymous(writer, value)?,
+        TypePlan::OptionalNbt => super::nbt::encode_optional(writer, value)?,
         TypePlan::Reference(name) => {
             let referenced = state
                 .named_type(name)
                 .ok_or_else(|| CodecError::MissingTypeReference(name.clone()))?;
             encode_type(referenced, value, writer, scope, state, depth + 1)
         }
-        TypePlan::AnonymousNbt
-        | TypePlan::OptionalNbt
-        | TypePlan::RegistryEntryHolder
+        TypePlan::RegistryEntryHolder
         | TypePlan::RegistryEntryHolderSet
         | TypePlan::EntityMetadataLoop { .. }
         | TypePlan::TopBitSetTerminatedArray { .. }
