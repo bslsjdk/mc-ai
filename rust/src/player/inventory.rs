@@ -1,0 +1,801 @@
+//! Inventory, item-stack and revisioned container click prediction.
+//!
+//! A container click is predicted locally first. The outbound Click Container
+//! packet contains only changed slots, plus the predicted cursor stack and the
+//! server-provided revision. Per-screen quick-move routes are supplied by the
+//! concrete screen-handler adapter instead of being guessed here.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use thiserror::Error;
+
+/// Item stack including the 1.20.5+ added/removed component delta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemStack {
+    pub item_id: i32,
+    pub count: i32,
+    pub max_count: i32,
+    pub added_components: BTreeMap<String, Value>,
+    pub removed_components: BTreeSet<String>,
+}
+
+impl Default for ItemStack {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl ItemStack {
+    pub const fn empty() -> Self {
+        Self {
+            item_id: 0,
+            count: 0,
+            max_count: 64,
+            added_components: BTreeMap::new(),
+            removed_components: BTreeSet::new(),
+        }
+    }
+
+    pub fn new(item_id: i32, count: i32, max_count: i32) -> Self {
+        if count <= 0 {
+            return Self::empty();
+        }
+        Self {
+            item_id,
+            count,
+            max_count: max_count.max(1),
+            added_components: BTreeMap::new(),
+            removed_components: BTreeSet::new(),
+        }
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.count <= 0
+    }
+
+    pub fn same_item_and_components(&self, other: &Self) -> bool {
+        !self.is_empty()
+            && !other.is_empty()
+            && self.item_id == other.item_id
+            && self.added_components == other.added_components
+            && self.removed_components == other.removed_components
+    }
+
+    pub fn wire_value(&self) -> Value {
+        if self.is_empty() {
+            return json!({ "itemCount": 0 });
+        }
+        let components: Vec<Value> = self
+            .added_components
+            .iter()
+            .map(|(name, value)| json!({ "type": name, "data": value }))
+            .collect();
+        let remove_components: Vec<Value> = self
+            .removed_components
+            .iter()
+            .map(|name| json!({ "type": name }))
+            .collect();
+        json!({
+            "itemCount": self.count,
+            "itemId": self.item_id,
+            "addedComponentCount": components.len(),
+            "removedComponentCount": remove_components.len(),
+            "components": components,
+            "removeComponents": remove_components
+        })
+    }
+
+    fn split_off(&mut self, amount: i32) -> Self {
+        let taken = amount.clamp(0, self.count);
+        if taken == 0 {
+            return Self::empty();
+        }
+        self.count -= taken;
+        let mut output = self.clone();
+        output.count = taken;
+        if self.count == 0 {
+            *self = Self::empty();
+        }
+        output
+    }
+
+    fn room(&self, slot_max: i32) -> i32 {
+        if self.is_empty() {
+            slot_max.max(0)
+        } else {
+            (slot_max.min(self.max_count) - self.count).max(0)
+        }
+    }
+}
+
+/// Per-slot policy supplied by the concrete vanilla screen-handler adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotRule {
+    pub can_take: bool,
+    pub can_insert: bool,
+    pub max_count: i32,
+}
+
+impl Default for SlotRule {
+    fn default() -> Self {
+        Self {
+            can_take: true,
+            can_insert: true,
+            max_count: 64,
+        }
+    }
+}
+
+/// Slot click action IDs follow vanilla SlotActionType enum declaration order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SlotClickAction {
+    Pickup = 0,
+    QuickMove = 1,
+    Swap = 2,
+    Clone = 3,
+    Throw = 4,
+    QuickCraft = 5,
+    PickupAll = 6,
+}
+
+impl SlotClickAction {
+    pub const fn id(self) -> i32 {
+        self as i32
+    }
+}
+
+/// A changed slot in Click Container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedSlot {
+    pub slot: i16,
+    pub stack: ItemStack,
+}
+
+/// Exact predicted payload required by 1.21.1 Click Container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClickPacket {
+    pub sync_id: u8,
+    pub revision: i32,
+    pub slot: i16,
+    pub button: i8,
+    pub action: SlotClickAction,
+    pub changed_slots: Vec<ChangedSlot>,
+    pub cursor: ItemStack,
+}
+
+impl ClickPacket {
+    pub const fn packet_name(&self) -> &'static str {
+        "window_click"
+    }
+
+    pub fn payload(&self) -> Value {
+        let changed_slots: Vec<Value> = self
+            .changed_slots
+            .iter()
+            .map(|entry| {
+                json!({
+                    "location": entry.slot,
+                    "item": entry.stack.wire_value()
+                })
+            })
+            .collect();
+        json!({
+            "windowId": self.sync_id,
+            "stateId": self.revision,
+            "slot": self.slot,
+            "mouseButton": self.button,
+            "mode": self.action.id(),
+            "changedSlots": changed_slots,
+            "cursorItem": self.cursor.wire_value()
+        })
+    }
+}
+
+/// Client-side quick-craft drag session (stage 0 -> 1* -> 2).
+#[derive(Debug, Clone, Default)]
+struct QuickCraftState {
+    mode: Option<u8>,
+    slots: BTreeSet<usize>,
+}
+
+/// Predicted state for one open screen handler.
+#[derive(Debug, Clone)]
+pub struct ContainerState {
+    pub sync_id: u8,
+    pub revision: i32,
+    pub slots: Vec<ItemStack>,
+    pub rules: Vec<SlotRule>,
+    pub cursor: ItemStack,
+    quick_craft: QuickCraftState,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum InventoryError {
+    #[error("slot index {slot} is outside the container size {length}")]
+    SlotOutOfRange { slot: usize, length: usize },
+    #[error("changed slot count {actual} exceeds packet limit {limit}")]
+    TooManyChangedSlots { actual: usize, limit: usize },
+    #[error("container player inventory does not contain hotbar/offhand slot {slot}")]
+    PlayerSlotOutOfRange { slot: usize },
+}
+
+impl ContainerState {
+    pub fn new(sync_id: u8, revision: i32, slot_count: usize) -> Self {
+        Self {
+            sync_id,
+            revision,
+            slots: vec![ItemStack::empty(); slot_count],
+            rules: vec![SlotRule::default(); slot_count],
+            cursor: ItemStack::empty(),
+            quick_craft: QuickCraftState::default(),
+        }
+    }
+
+    pub fn apply_full_sync(
+        &mut self,
+        revision: i32,
+        stacks: Vec<ItemStack>,
+        cursor: ItemStack,
+    ) {
+        self.revision = revision;
+        self.slots = stacks;
+        self.rules.resize(self.slots.len(), SlotRule::default());
+        self.cursor = cursor;
+        self.quick_craft = QuickCraftState::default();
+    }
+
+    pub fn apply_server_slot(&mut self, revision: i32, slot: i16, stack: ItemStack) {
+        self.revision = revision;
+        if slot == -1 {
+            self.cursor = stack;
+        } else if let Ok(index) = usize::try_from(slot)
+            && let Some(target) = self.slots.get_mut(index)
+        {
+            *target = stack;
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.cursor = ItemStack::empty();
+        self.quick_craft = QuickCraftState::default();
+    }
+
+    /// Apply a click prediction and construct its changed-slot packet.
+    ///
+    /// quick_move_targets is the exact destination ordering defined by the
+    /// active vanilla ScreenHandler subclass. For all other click kinds it is
+    /// ignored. player_inventory uses vanilla PlayerInventory indices:
+    /// hotbar 0..8 and offhand 40.
+    pub fn click(
+        &mut self,
+        slot: i16,
+        button: i8,
+        action: SlotClickAction,
+        creative: bool,
+        player_inventory: &mut [ItemStack],
+        quick_move_targets: &[usize],
+    ) -> Result<ClickPacket, InventoryError> {
+        let before = self.slots.clone();
+        self.apply_click(slot, button, action, creative, player_inventory, quick_move_targets)?;
+
+        let mut changed_slots = Vec::new();
+        for (index, (old, new)) in before.iter().zip(&self.slots).enumerate() {
+            if old != new {
+                changed_slots.push(ChangedSlot {
+                    slot: index as i16,
+                    stack: new.clone(),
+                });
+            }
+        }
+        if changed_slots.len() > 128 {
+            return Err(InventoryError::TooManyChangedSlots {
+                actual: changed_slots.len(),
+                limit: 128,
+            });
+        }
+
+        Ok(ClickPacket {
+            sync_id: self.sync_id,
+            revision: self.revision,
+            slot,
+            button,
+            action,
+            changed_slots,
+            cursor: self.cursor.clone(),
+        })
+    }
+
+    fn apply_click(
+        &mut self,
+        slot: i16,
+        button: i8,
+        action: SlotClickAction,
+        creative: bool,
+        player_inventory: &mut [ItemStack],
+        quick_move_targets: &[usize],
+    ) -> Result<(), InventoryError> {
+        if action == SlotClickAction::QuickCraft {
+            return self.quick_craft(slot, button, creative);
+        }
+        self.quick_craft = QuickCraftState::default();
+
+        match action {
+            SlotClickAction::Pickup => self.pickup(slot, button),
+            SlotClickAction::QuickMove => self.quick_move(slot, quick_move_targets),
+            SlotClickAction::Swap => self.swap(slot, button, player_inventory),
+            SlotClickAction::Clone => self.clone_stack(slot, creative),
+            SlotClickAction::Throw => self.throw_stack(slot, button),
+            SlotClickAction::PickupAll => self.pickup_all(slot, button),
+            SlotClickAction::QuickCraft => unreachable!(),
+        }
+    }
+
+    fn pickup(&mut self, slot: i16, button: i8) -> Result<(), InventoryError> {
+        if button != 0 && button != 1 {
+            return Ok(());
+        }
+        if slot == -999 {
+            if !self.cursor.is_empty() {
+                let amount = if button == 0 { self.cursor.count } else { 1 };
+                self.cursor.split_off(amount);
+            }
+            return Ok(());
+        }
+        let index = self.checked_slot(slot)?;
+        let rule = self.rules[index];
+        let target = &mut self.slots[index];
+        let left = button == 0;
+
+        if target.is_empty() {
+            if !self.cursor.is_empty() && rule.can_insert {
+                let amount = if left { self.cursor.count } else { 1 };
+                let amount = amount.min(self.cursor.room(rule.max_count));
+                if amount > 0 {
+                    let placed = self.cursor.split_off(amount);
+                    *target = placed;
+                }
+            }
+        } else if self.cursor.is_empty() {
+            if rule.can_take {
+                let amount = if left {
+                    target.count
+                } else {
+                    (target.count + 1) / 2
+                };
+                self.cursor = target.split_off(amount);
+            }
+        } else if rule.can_insert {
+            if target.same_item_and_components(&self.cursor) {
+                let amount = if left { self.cursor.count } else { 1 };
+                let amount = amount.min(target.room(rule.max_count));
+                if amount > 0 {
+                    let moved = self.cursor.split_off(amount);
+                    target.count += moved.count;
+                }
+            } else if rule.can_take && self.cursor.count <= rule.max_count {
+                std::mem::swap(target, &mut self.cursor);
+            }
+        } else if target.same_item_and_components(&self.cursor) && rule.can_take {
+            let amount = if left {
+                target.count
+            } else {
+                (target.count + 1) / 2
+            };
+            let amount = amount.min(self.cursor.room(self.cursor.max_count));
+            if amount > 0 {
+                let moved = target.split_off(amount);
+                self.cursor.count += moved.count;
+            }
+        }
+        Ok(())
+    }
+
+    fn quick_move(
+        &mut self,
+        slot: i16,
+        targets: &[usize],
+    ) -> Result<(), InventoryError> {
+        let source = self.checked_slot(slot)?;
+        if !self.rules[source].can_take || self.slots[source].is_empty() {
+            return Ok(());
+        }
+        let mut moving = self.slots[source].clone();
+
+        // First merge into compatible non-empty destinations, then fill empty
+        // destinations. The concrete screen handler chooses the order/range.
+        for empty_pass in [false, true] {
+            for &destination in targets {
+                if destination == source {
+                    continue;
+                }
+                let target = self
+                    .slots
+                    .get_mut(destination)
+                    .ok_or(InventoryError::SlotOutOfRange {
+                        slot: destination,
+                        length: self.slots.len(),
+                    })?;
+                let rule = self.rules[destination];
+                if !rule.can_insert {
+                    continue;
+                }
+                if empty_pass != target.is_empty() {
+                    continue;
+                }
+                if !target.is_empty() && !target.same_item_and_components(&moving) {
+                    continue;
+                }
+                let room = target.room(rule.max_count);
+                let amount = room.min(moving.count);
+                if amount <= 0 {
+                    continue;
+                }
+                let inserted = moving.split_off(amount);
+                if target.is_empty() {
+                    *target = inserted;
+                } else {
+                    target.count += inserted.count;
+                }
+                if moving.is_empty() {
+                    break;
+                }
+            }
+            if moving.is_empty() {
+                break;
+            }
+        }
+        self.slots[source] = if moving.count == self.slots[source].count {
+            self.slots[source].clone()
+        } else {
+            moving
+        };
+        if self.slots[source].count == 0 {
+            self.slots[source] = ItemStack::empty();
+        }
+        Ok(())
+    }
+
+    fn swap(
+        &mut self,
+        slot: i16,
+        button: i8,
+        player_inventory: &mut [ItemStack],
+    ) -> Result<(), InventoryError> {
+        let Some(player_slot) = (if (0..9).contains(&button) || button == 40 {
+            usize::try_from(button).ok()
+        } else {
+            None
+        }) else {
+            return Ok(());
+        };
+        if player_slot >= player_inventory.len() {
+            return Err(InventoryError::PlayerSlotOutOfRange { slot: player_slot });
+        }
+        let index = self.checked_slot(slot)?;
+        let rule = self.rules[index];
+        let player_stack = &mut player_inventory[player_slot];
+        let target = &mut self.slots[index];
+
+        if player_stack.is_empty() && !target.is_empty() {
+            if rule.can_take {
+                *player_stack = std::mem::replace(target, ItemStack::empty());
+            }
+        } else if target.is_empty() && !player_stack.is_empty() {
+            if rule.can_insert {
+                let amount = player_stack.count.min(rule.max_count);
+                *target = player_stack.split_off(amount);
+            }
+        } else if !player_stack.is_empty() && !target.is_empty() && rule.can_take && rule.can_insert {
+            if player_stack.count > rule.max_count {
+                let moved = player_stack.split_off(rule.max_count);
+                let old_target = std::mem::replace(target, moved);
+                if player_stack.is_empty() {
+                    *player_stack = old_target;
+                }
+            } else {
+                std::mem::swap(player_stack, target);
+            }
+        }
+        Ok(())
+    }
+
+    fn clone_stack(&mut self, slot: i16, creative: bool) -> Result<(), InventoryError> {
+        if !creative || !self.cursor.is_empty() {
+            return Ok(());
+        }
+        let index = self.checked_slot(slot)?;
+        if !self.slots[index].is_empty() {
+            self.cursor = self.slots[index].clone();
+            self.cursor.count = self.cursor.max_count;
+        }
+        Ok(())
+    }
+
+    fn throw_stack(&mut self, slot: i16, button: i8) -> Result<(), InventoryError> {
+        if !self.cursor.is_empty() || slot < 0 {
+            return Ok(());
+        }
+        let index = self.checked_slot(slot)?;
+        if !self.rules[index].can_take {
+            return Ok(());
+        }
+        let amount = if button == 0 { 1 } else { self.slots[index].count };
+        self.slots[index].split_off(amount);
+        Ok(())
+    }
+
+    fn pickup_all(&mut self, slot: i16, button: i8) -> Result<(), InventoryError> {
+        if slot < 0 || self.cursor.is_empty() || (button != 0 && button != 1) {
+            return Ok(());
+        }
+        let clicked = self.checked_slot(slot)?;
+        if !self.slots[clicked].is_empty() && self.rules[clicked].can_take {
+            return Ok(());
+        }
+
+        let indices: Vec<usize> = if button == 0 {
+            (0..self.slots.len()).collect()
+        } else {
+            (0..self.slots.len()).rev().collect()
+        };
+        for partial_only in [true, false] {
+            for index in &indices {
+                if self.cursor.count >= self.cursor.max_count {
+                    return Ok(());
+                }
+                if !self.rules[*index].can_take {
+                    continue;
+                }
+                let source = &mut self.slots[*index];
+                if source.is_empty() || !source.same_item_and_components(&self.cursor) {
+                    continue;
+                }
+                if partial_only && source.count >= source.max_count {
+                    continue;
+                }
+                let amount = source
+                    .count
+                    .min(self.cursor.max_count - self.cursor.count);
+                let removed = source.split_off(amount);
+                self.cursor.count += removed.count;
+            }
+        }
+        Ok(())
+    }
+
+    fn quick_craft(&mut self, slot: i16, button: i8, creative: bool) -> Result<(), InventoryError> {
+        let stage = ((button as u8) >> 2) & 3;
+        let mode = (button as u8) & 3;
+        match stage {
+            0 => {
+                self.quick_craft = QuickCraftState::default();
+                if self.cursor.is_empty() || mode > 2 || (mode == 2 && !creative) {
+                    return Ok(());
+                }
+                self.quick_craft.mode = Some(mode);
+            }
+            1 => {
+                let Some(active_mode) = self.quick_craft.mode else {
+                    return Ok(());
+                };
+                let index = self.checked_slot(slot)?;
+                let rule = self.rules[index];
+                let target = &self.slots[index];
+                if !rule.can_insert || (!target.is_empty() && !target.same_item_and_components(&self.cursor)) {
+                    return Ok(());
+                }
+                if active_mode != 2 && self.cursor.count <= self.quick_craft.slots.len() as i32 {
+                    return Ok(());
+                }
+                self.quick_craft.slots.insert(index);
+            }
+            2 => {
+                let Some(active_mode) = self.quick_craft.mode.take() else {
+                    self.quick_craft.slots.clear();
+                    return Ok(());
+                };
+                let indices: Vec<usize> = self.quick_craft.slots.iter().copied().collect();
+                let total = self.cursor.count;
+                let slots_count = indices.len() as i32;
+                if slots_count == 0 {
+                    return Ok(());
+                }
+                for index in indices {
+                    let rule = self.rules[index];
+                    let target = &mut self.slots[index];
+                    let existing = target.count;
+                    let desired = match active_mode {
+                        0 => total / slots_count,
+                        1 => 1,
+                        2 => self.cursor.max_count,
+                        _ => 0,
+                    };
+                    let target_max = rule.max_count.min(self.cursor.max_count);
+                    let add = (desired + existing).min(target_max) - existing;
+                    if add <= 0 {
+                        continue;
+                    }
+                    if target.is_empty() {
+                        *target = self.cursor.clone();
+                        target.count = add;
+                    } else {
+                        target.count += add;
+                    }
+                    if active_mode != 2 {
+                        self.cursor.count -= add;
+                    }
+                }
+                if self.cursor.count <= 0 {
+                    self.cursor = ItemStack::empty();
+                }
+                self.quick_craft.slots.clear();
+            }
+            _ => {
+                self.quick_craft = QuickCraftState::default();
+            }
+        }
+        Ok(())
+    }
+
+    fn checked_slot(&self, slot: i16) -> Result<usize, InventoryError> {
+        let index = usize::try_from(slot).map_err(|_| InventoryError::SlotOutOfRange {
+            slot: usize::MAX,
+            length: self.slots.len(),
+        })?;
+        if index >= self.slots.len() {
+            return Err(InventoryError::SlotOutOfRange {
+                slot: index,
+                length: self.slots.len(),
+            });
+        }
+        Ok(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ContainerState, ItemStack, SlotClickAction, SlotRule};
+
+    fn stack(item_id: i32, count: i32) -> ItemStack {
+        ItemStack::new(item_id, count, 64)
+    }
+
+    #[test]
+    fn left_pickup_moves_entire_stack_to_cursor_and_reports_changed_slot() {
+        let mut container = ContainerState::new(2, 17, 5);
+        container.slots[1] = stack(12, 16);
+        let packet = container
+            .click(1, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+        assert!(container.slots[1].is_empty());
+        assert_eq!(container.cursor.count, 16);
+        assert_eq!(packet.sync_id, 2);
+        assert_eq!(packet.revision, 17);
+        assert_eq!(packet.changed_slots.len(), 1);
+        assert_eq!(packet.changed_slots[0].slot, 1);
+        assert_eq!(packet.payload()["cursorItem"]["itemCount"], 16);
+    }
+
+    #[test]
+    fn right_pickup_takes_ceiling_half_and_right_place_adds_one() {
+        let mut container = ContainerState::new(0, 1, 3);
+        container.slots[0] = stack(4, 5);
+        container
+            .click(0, 1, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+        assert_eq!(container.cursor.count, 3);
+        assert_eq!(container.slots[0].count, 2);
+
+        container
+            .click(1, 1, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+        assert_eq!(container.slots[1].count, 1);
+        assert_eq!(container.cursor.count, 2);
+    }
+
+    #[test]
+    fn matching_stack_merges_only_up_to_slot_limit() {
+        let mut container = ContainerState::new(0, 8, 2);
+        container.slots[0] = stack(7, 60);
+        container.cursor = stack(7, 10);
+        container.rules[0] = SlotRule {
+            can_take: true,
+            can_insert: true,
+            max_count: 64,
+        };
+        container
+            .click(0, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+        assert_eq!(container.slots[0].count, 64);
+        assert_eq!(container.cursor.count, 6);
+    }
+
+    #[test]
+    fn shift_click_uses_supplied_screen_handler_destination_order() {
+        let mut container = ContainerState::new(1, 9, 5);
+        container.slots[0] = stack(3, 20);
+        container.slots[2] = stack(3, 60);
+        let packet = container
+            .click(0, 0, SlotClickAction::QuickMove, false, &mut [], &[2, 4, 3])
+            .unwrap();
+        assert!(container.slots[0].is_empty());
+        assert_eq!(container.slots[2].count, 64);
+        assert_eq!(container.slots[4].count, 16);
+        assert_eq!(packet.changed_slots.len(), 3);
+    }
+
+    #[test]
+    fn hotbar_swap_moves_item_to_player_inventory_slot() {
+        let mut container = ContainerState::new(0, 0, 4);
+        container.slots[1] = stack(9, 12);
+        let mut player_inventory = vec![ItemStack::empty(); 41];
+        player_inventory[2] = stack(10, 5);
+
+        let packet = container
+            .click(1, 2, SlotClickAction::Swap, false, &mut player_inventory, &[])
+            .unwrap();
+        assert_eq!(container.slots[1].item_id, 10);
+        assert_eq!(player_inventory[2].item_id, 9);
+        assert_eq!(packet.changed_slots.len(), 1);
+    }
+
+    #[test]
+    fn creative_clone_populates_cursor_to_max_stack_size() {
+        let mut container = ContainerState::new(0, 0, 2);
+        container.slots[0] = stack(22, 3);
+        container
+            .click(0, 2, SlotClickAction::Clone, true, &mut [], &[])
+            .unwrap();
+        assert_eq!(container.cursor.count, 64);
+        assert_eq!(container.slots[0].count, 3);
+    }
+
+    #[test]
+    fn throw_one_or_all_mutates_only_selected_slot() {
+        let mut container = ContainerState::new(0, 0, 2);
+        container.slots[0] = stack(1, 8);
+        container
+            .click(0, 0, SlotClickAction::Throw, false, &mut [], &[])
+            .unwrap();
+        assert_eq!(container.slots[0].count, 7);
+        container
+            .click(0, 1, SlotClickAction::Throw, false, &mut [], &[])
+            .unwrap();
+        assert!(container.slots[0].is_empty());
+    }
+
+    #[test]
+    fn quick_craft_distributes_left_drag_evenly() {
+        let mut container = ContainerState::new(0, 0, 4);
+        container.cursor = stack(2, 12);
+        container
+            .click(-999, 0, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap(); // stage 0
+        container
+            .click(0, 4, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap(); // stage 1, slot 0
+        container
+            .click(1, 4, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap(); // stage 1, slot 1
+        let packet = container
+            .click(-999, 8, SlotClickAction::QuickCraft, false, &mut [], &[])
+            .unwrap(); // stage 2
+        assert_eq!(container.slots[0].count, 6);
+        assert_eq!(container.slots[1].count, 6);
+        assert!(container.cursor.is_empty());
+        assert_eq!(packet.changed_slots.len(), 2);
+    }
+
+    #[test]
+    fn full_sync_and_cursor_slot_update_follow_server_revision() {
+        let mut container = ContainerState::new(3, 0, 2);
+        container.apply_full_sync(7, vec![stack(1, 5), ItemStack::empty()], stack(2, 1));
+        assert_eq!(container.revision, 7);
+        assert_eq!(container.cursor.item_id, 2);
+        container.apply_server_slot(8, 0, stack(4, 9));
+        assert_eq!(container.revision, 8);
+        assert_eq!(container.slots[0].item_id, 4);
+    }
+}
