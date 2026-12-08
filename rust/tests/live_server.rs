@@ -10,8 +10,14 @@ use mcagent_core::{
     },
 };
 
-fn build_packet(state: &mcagent_core::protocol::schema::StateSchema, name: &str, value: serde_json::Value) -> Bytes {
-    let packet = state.packet_by_name(name).expect("packet exists in compiled schema");
+fn build_packet(
+    state: &mcagent_core::protocol::schema::StateSchema,
+    name: &str,
+    value: serde_json::Value,
+) -> Bytes {
+    let packet = state
+        .packet_by_name(name)
+        .expect("packet exists in compiled schema");
     let body = encode_packet(state, packet, &value).expect("packet body encodes");
     let mut writer = Writer::with_capacity(body.len() + 5);
     writer.varint(packet.id);
@@ -51,7 +57,11 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
             "nextState": 1
         }),
     );
-    transport.sender().send_bytes(handshake_packet).await.unwrap();
+    transport
+        .sender()
+        .send_bytes(handshake_packet)
+        .await
+        .unwrap();
 
     // Status Request is packet ID 0 with an empty body in protocol 767.
     transport
@@ -106,8 +116,8 @@ async fn connects_to_live_1_21_1_server_and_round_trips_status() {
     let pong_packet = status_clientbound
         .packet_by_id(pong_id)
         .expect("known status pong packet");
-    let pong_value = decode_packet(&status_clientbound, pong_packet, reader.rest())
-        .expect("decode status pong");
+    let pong_value =
+        decode_packet(&status_clientbound, pong_packet, reader.rest()).expect("decode status pong");
     assert!(
         pong_value
             .as_object()
