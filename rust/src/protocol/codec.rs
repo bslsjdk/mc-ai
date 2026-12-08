@@ -1,0 +1,809 @@
+//! Execution engine for compiled packet type plans.
+//!
+//! The codec walks immutable TypePlan nodes; it never reparses protocol JSON.
+//! Scope frames hold only the fields needed by count/switch expressions.
+//! Unsupported native/NBT nodes fail explicitly rather than emitting guessed
+//! bytes.
+
+use serde_json::{Map, Number, Value};
+use thiserror::Error;
+
+use super::{
+    CountPlan, FieldPlan, PacketDef, ProtocolError, Reader, StateSchema, TypePlan, Writer,
+};
+
+const MAX_SEQUENCE_ITEMS: usize = 1_000_000;
+const MAX_NESTING: usize = 128;
+
+/// Failure while encoding or decoding a schema-compiled packet.
+#[derive(Debug, Error)]
+pub enum CodecError {
+    #[error(transparent)]
+    Protocol(#[from] ProtocolError),
+    #[error("unsupported protocol type node: {0}")]
+    UnsupportedType(String),
+    #[error("invalid value for {context}: {value}")]
+    InvalidValue { context: &'static str, value: String },
+    #[error("required packet field is missing: {0}")]
+    MissingField(String),
+    #[error("packet sequence length {actual} exceeds limit {limit}")]
+    SequenceTooLong { actual: usize, limit: usize },
+    #[error("protocol type nesting exceeds the maximum of 128")]
+    NestingLimit,
+    #[error("packet has {0} trailing bytes after decoding")]
+    TrailingBytes(usize),
+    #[error("compiled recursive type reference is missing: {0}")]
+    MissingTypeReference(String),
+}
+
+/// Decode one packet body using a previously compiled state/direction schema.
+/// The payload excludes the outer packet ID VarInt.
+pub fn decode_packet(
+    state: &StateSchema,
+    packet: &PacketDef,
+    payload: &[u8],
+) -> Result<Value, CodecError> {
+    if matches!(&packet.plan, TypePlan::Void) {
+        if !payload.is_empty() {
+            return Err(CodecError::TrailingBytes(payload.len()));
+        }
+        return Ok(Value::Object(Map::new()));
+    }
+
+    let mut reader = Reader::new(payload);
+    let mut scope = Scope::default();
+    let value = decode_type(&packet.plan, &mut reader, &mut scope, state, 0)?;
+    let remaining = reader.remaining();
+    if remaining != 0 {
+        return Err(CodecError::TrailingBytes(remaining));
+    }
+    Ok(value)
+}
+
+/// Encode one packet body. The outer packet ID and frame are added by the
+/// connection/transport layer.
+pub fn encode_packet(
+    state: &StateSchema,
+    packet: &PacketDef,
+    payload: &Value,
+) -> Result<Vec<u8>, CodecError> {
+    if matches!(&packet.plan, TypePlan::Void) {
+        return Ok(Vec::new());
+    }
+    let mut writer = Writer::new();
+    let mut scope = Scope::default();
+    encode_type(&packet.plan, payload, &mut writer, &mut scope, state, 0)?;
+    Ok(writer.into_inner())
+}
+
+#[derive(Default)]
+struct Scope {
+    frames: Vec<Map<String, Value>>,
+}
+
+impl Scope {
+    fn push(&mut self) {
+        self.frames.push(Map::new());
+    }
+
+    fn push_object(&mut self, value: &Value) {
+        self.frames
+            .push(value.as_object().cloned().unwrap_or_else(Map::new));
+    }
+
+    fn pop(&mut self) {
+        self.frames.pop();
+    }
+
+    fn insert(&mut self, name: &str, value: Value) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.insert(name.to_owned(), value);
+        }
+    }
+
+    fn merge_object(&mut self, value: &Value) {
+        let Some(object) = value.as_object() else {
+            return;
+        };
+        if let Some(frame) = self.frames.last_mut() {
+            for (key, value) in object {
+                frame.insert(key.clone(), value.clone());
+            }
+        }
+    }
+
+    fn get(&self, path: &str) -> Option<&Value> {
+        if self.frames.is_empty() {
+            return None;
+        }
+
+        let mut depth = if path.starts_with('/') {
+            0
+        } else {
+            self.frames.len() - 1
+        };
+        let mut parts = path.split('/').filter(|part| !part.is_empty()).peekable();
+
+        while let Some(part) = parts.peek().copied() {
+            if part == ".." {
+                if depth > 0 {
+                    depth -= 1;
+                }
+                parts.next();
+            } else if part == "." {
+                parts.next();
+            } else {
+                break;
+            }
+        }
+
+        let first = parts.next()?;
+        let mut current = self.frames.get(depth)?.get(first)?;
+        for part in parts {
+            current = match current {
+                Value::Object(object) => object.get(part)?,
+                Value::Array(array) => array.get(part.parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(current)
+    }
+}
+
+fn decode_type(
+    plan: &TypePlan,
+    reader: &mut Reader<'_>,
+    scope: &mut Scope,
+    state: &StateSchema,
+    depth: usize,
+) -> Result<Value, CodecError> {
+    if depth > MAX_NESTING {
+        return Err(CodecError::NestingLimit);
+    }
+
+    Ok(match plan {
+        TypePlan::Void => Value::Null,
+        TypePlan::VarInt | TypePlan::OptVarInt => {
+            let value = reader.varint()?;
+            if matches!(plan, TypePlan::OptVarInt) && value == -1 {
+                Value::Null
+            } else {
+                Value::from(value)
+            }
+        }
+        TypePlan::VarLong => Value::from(reader.varlong()?),
+        TypePlan::Bool => Value::Bool(reader.u8()? != 0),
+        TypePlan::I8 => Value::from(reader.i8()?),
+        TypePlan::U8 => Value::from(reader.u8()?),
+        TypePlan::I16 => Value::from(reader.i16()?),
+        TypePlan::U16 => Value::from(reader.u16()?),
+        TypePlan::I32 => Value::from(reader.i32()?),
+        TypePlan::U32 => Value::from(reader.u32()?),
+        TypePlan::I64 => Value::from(reader.i64()?),
+        TypePlan::U64 => Value::from(reader.u64()?),
+        TypePlan::F32 => number_value(f64::from(reader.f32()?))?,
+        TypePlan::F64 => number_value(reader.f64())?,
+        TypePlan::String(count) => {
+            let length = decode_count(count, reader, scope, state, depth + 1)?;
+            Value::String(String::from_utf8_lossy(reader.read(length)?).into_owned())
+        }
+        TypePlan::Buffer(count) | TypePlan::ByteArray(count) => {
+            let length = decode_count(count, reader, scope, state, depth + 1)?;
+            bytes_value(reader.read(length)?)
+        }
+        TypePlan::RestBuffer => bytes_value(reader.rest()),
+        TypePlan::Uuid => Value::String(format_uuid(reader.read(16)?)),
+        TypePlan::Array { count, element } => {
+            let length = decode_count(count, reader, scope, state, depth + 1)?;
+            check_sequence_length(length)?;
+            let mut values = Vec::with_capacity(length.min(16_384));
+            for _ in 0..length {
+                values.push(decode_type(element, reader, scope, state, depth + 1)?);
+            }
+            Value::Array(values)
+        }
+        TypePlan::Container(fields) => {
+            let mut object = Map::with_capacity(fields.len());
+            scope.push();
+            for field in fields {
+                let value = decode_field(field, reader, scope, state, depth + 1)?;
+                if let Some(name) = &field.name {
+                    object.insert(name.clone(), value.clone());
+                    scope.insert(name, value);
+                } else {
+                    merge_anonymous(&mut object, &value);
+                    scope.merge_object(&value);
+                }
+            }
+            scope.pop();
+            Value::Object(object)
+        }
+        TypePlan::Switch {
+            compare_to,
+            cases,
+            default,
+        } => {
+            let selected = compare_to
+                .as_deref()
+                .and_then(|path| scope.get(path))
+                .map(switch_key)
+                .and_then(|key| cases.get(&key))
+                .unwrap_or(default);
+            decode_type(selected, reader, scope, state, depth + 1)?
+        }
+        TypePlan::Mapper { base, mappings } => {
+            let raw = decode_type(base, reader, scope, state, depth + 1)?;
+            mappings
+                .get(&value_key(&raw))
+                .cloned()
+                .unwrap_or(raw)
+        }
+        TypePlan::Option(inner) => {
+            if reader.u8()? == 0 {
+                Value::Null
+            } else {
+                decode_type(inner, reader, scope, state, depth + 1)?
+            }
+        }
+        TypePlan::BitFlags { base, flags } => {
+            if flags.len() > 64 {
+                return Err(CodecError::UnsupportedType("bitflags wider than 64 bits".into()));
+            }
+            let raw = decode_type(base, reader, scope, state, depth + 1)?;
+            let bits = value_to_u64(&raw, "bitflags")?;
+            let mut object = Map::with_capacity(flags.len());
+            for (index, name) in flags.iter().enumerate() {
+                object.insert(name.clone(), Value::Bool((bits & (1_u64 << index)) != 0));
+            }
+            Value::Object(object)
+        }
+        TypePlan::BitField(fields) => decode_bitfield(fields, reader)?,
+        TypePlan::Reference(name) => {
+            let referenced = state
+                .named_type(name)
+                .ok_or_else(|| CodecError::MissingTypeReference(name.clone()))?;
+            decode_type(referenced, reader, scope, state, depth + 1)?
+        }
+        TypePlan::AnonymousNbt
+        | TypePlan::OptionalNbt
+        | TypePlan::RegistryEntryHolder
+        | TypePlan::RegistryEntryHolderSet
+        | TypePlan::EntityMetadataLoop { .. }
+        | TypePlan::TopBitSetTerminatedArray { .. }
+        | TypePlan::Dynamic { .. } => {
+            return Err(CodecError::UnsupportedType(type_name(plan)));
+        }
+    })
+}
+
+fn decode_field(
+    field: &FieldPlan,
+    reader: &mut Reader<'_>,
+    scope: &mut Scope,
+    state: &StateSchema,
+    depth: usize,
+) -> Result<Value, CodecError> {
+    decode_type(&field.ty, reader, scope, state, depth + 1)
+}
+
+fn encode_type(
+    plan: &TypePlan,
+    value: &Value,
+    writer: &mut Writer,
+    scope: &mut Scope,
+    state: &StateSchema,
+    depth: usize,
+) -> Result<(), CodecError> {
+    if depth > MAX_NESTING {
+        return Err(CodecError::NestingLimit);
+    }
+
+    match plan {
+        TypePlan::Void => Ok(()),
+        TypePlan::VarInt => {
+            writer.varint(value_to_i32(value, "VarInt")?);
+            Ok(())
+        }
+        TypePlan::OptVarInt => {
+            writer.varint(if value.is_null() {
+                -1
+            } else {
+                value_to_i32(value, "optional VarInt")?
+            });
+            Ok(())
+        }
+        TypePlan::VarLong => {
+            writer.varlong(value_to_i64(value, "VarLong")?);
+            Ok(())
+        }
+        TypePlan::Bool => {
+            writer.u8(u8::from(value.as_bool().ok_or_else(|| invalid("boolean", value))?));
+            Ok(())
+        }
+        TypePlan::I8 => {
+            writer.i8(value_to_i64(value, "i8")?.try_into().map_err(|_| invalid("i8", value))?);
+            Ok(())
+        }
+        TypePlan::U8 => {
+            writer.u8(value_to_u64(value, "u8")?.try_into().map_err(|_| invalid("u8", value))?);
+            Ok(())
+        }
+        TypePlan::I16 => {
+            writer.i16(value_to_i64(value, "i16")?.try_into().map_err(|_| invalid("i16", value))?);
+            Ok(())
+        }
+        TypePlan::U16 => {
+            writer.u16(value_to_u64(value, "u16")?.try_into().map_err(|_| invalid("u16", value))?);
+            Ok(())
+        }
+        TypePlan::I32 => {
+            writer.i32(value_to_i64(value, "i32")?.try_into().map_err(|_| invalid("i32", value))?);
+            Ok(())
+        }
+        TypePlan::U32 => {
+            writer.u32(value_to_u64(value, "u32")?.try_into().map_err(|_| invalid("u32", value))?);
+            Ok(())
+        }
+        TypePlan::I64 => {
+            writer.i64(value_to_i64(value, "i64")?);
+            Ok(())
+        }
+        TypePlan::U64 => {
+            writer.u64(value_to_u64(value, "u64")?);
+            Ok(())
+        }
+        TypePlan::F32 => {
+            writer.f32(value.as_f64().ok_or_else(|| invalid("f32", value))? as f32);
+            Ok(())
+        }
+        TypePlan::F64 => {
+            writer.f64(value.as_f64().ok_or_else(|| invalid("f64", value))?);
+            Ok(())
+        }
+        TypePlan::String(count) => {
+            let text = value.as_str().ok_or_else(|| invalid("string", value))?;
+            let bytes = text.as_bytes();
+            encode_count(count, bytes.len(), writer, scope, state, depth + 1)?;
+            writer.write(bytes);
+            Ok(())
+        }
+        TypePlan::Buffer(count) | TypePlan::ByteArray(count) => {
+            let bytes = value_to_bytes(value)?;
+            encode_count(count, bytes.len(), writer, scope, state, depth + 1)?;
+            writer.write(&bytes);
+            Ok(())
+        }
+        TypePlan::RestBuffer => {
+            writer.write(&value_to_bytes(value)?);
+            Ok(())
+        }
+        TypePlan::Uuid => {
+            writer.write(&parse_uuid(value)?);
+            Ok(())
+        }
+        TypePlan::Array { count, element } => {
+            let values = value.as_array().ok_or_else(|| invalid("array", value))?;
+            check_sequence_length(values.len())?;
+            encode_count(count, values.len(), writer, scope, state, depth + 1)?;
+            for item in values {
+                encode_type(element, item, writer, scope, state, depth + 1)?;
+            }
+            Ok(())
+        }
+        TypePlan::Container(fields) => {
+            let object = value.as_object().ok_or_else(|| invalid("container", value))?;
+            scope.push_object(value);
+            for field in fields {
+                let field_value = match &field.name {
+                    Some(name) => object
+                        .get(name)
+                        .ok_or_else(|| CodecError::MissingField(name.clone()))?,
+                    None => value,
+                };
+                encode_type(&field.ty, field_value, writer, scope, state, depth + 1)?;
+            }
+            scope.pop();
+            Ok(())
+        }
+        TypePlan::Switch {
+            compare_to,
+            cases,
+            default,
+        } => {
+            let selected = compare_to
+                .as_deref()
+                .and_then(|path| scope.get(path))
+                .map(switch_key)
+                .and_then(|key| cases.get(&key))
+                .unwrap_or(default);
+            encode_type(selected, value, writer, scope, state, depth + 1)
+        }
+        TypePlan::Mapper { base, mappings } => {
+            let mapped = mappings.iter().find(|(_, mapped)| *mapped == value);
+            let raw = if let Some((key, _)) = mapped {
+                parse_mapper_value(key)?
+            } else {
+                value.clone()
+            };
+            encode_type(base, &raw, writer, scope, state, depth + 1)
+        }
+        TypePlan::Option(inner) => {
+            if value.is_null() {
+                writer.u8(0);
+                Ok(())
+            } else {
+                writer.u8(1);
+                encode_type(inner, value, writer, scope, state, depth + 1)
+            }
+        }
+        TypePlan::BitFlags { base, flags } => {
+            if flags.len() > 64 {
+                return Err(CodecError::UnsupportedType("bitflags wider than 64 bits".into()));
+            }
+            let object = value.as_object().ok_or_else(|| invalid("bitflags object", value))?;
+            let mut bits = 0_u64;
+            for (index, name) in flags.iter().enumerate() {
+                if object.get(name).and_then(Value::as_bool).unwrap_or(false) {
+                    bits |= 1_u64 << index;
+                }
+            }
+            encode_type(base, &Value::from(bits), writer, scope, state, depth + 1)
+        }
+        TypePlan::BitField(fields) => encode_bitfield(fields, value, writer),
+        TypePlan::Reference(name) => {
+            let referenced = state
+                .named_type(name)
+                .ok_or_else(|| CodecError::MissingTypeReference(name.clone()))?;
+            encode_type(referenced, value, writer, scope, state, depth + 1)
+        }
+        TypePlan::AnonymousNbt
+        | TypePlan::OptionalNbt
+        | TypePlan::RegistryEntryHolder
+        | TypePlan::RegistryEntryHolderSet
+        | TypePlan::EntityMetadataLoop { .. }
+        | TypePlan::TopBitSetTerminatedArray { .. }
+        | TypePlan::Dynamic { .. } => Err(CodecError::UnsupportedType(type_name(plan))),
+    }
+}
+
+fn decode_count(
+    count: &CountPlan,
+    reader: &mut Reader<'_>,
+    scope: &mut Scope,
+    state: &StateSchema,
+    depth: usize,
+) -> Result<usize, CodecError> {
+    let value = match count {
+        CountPlan::VarInt => Value::from(reader.varint()?),
+        CountPlan::Fixed(value) => return Ok(*value),
+        CountPlan::Path(path) => scope
+            .get(path)
+            .cloned()
+            .ok_or_else(|| CodecError::MissingField(path.clone()))?,
+        CountPlan::Type(plan) => decode_type(plan, reader, scope, state, depth + 1)?,
+        CountPlan::Rest => return Ok(reader.remaining()),
+    };
+    let length = value_to_u64(&value, "sequence length")?;
+    let length = usize::try_from(length).map_err(|_| invalid("sequence length", &value))?;
+    check_sequence_length(length)?;
+    Ok(length)
+}
+
+fn encode_count(
+    count: &CountPlan,
+    length: usize,
+    writer: &mut Writer,
+    scope: &mut Scope,
+    state: &StateSchema,
+    depth: usize,
+) -> Result<(), CodecError> {
+    check_sequence_length(length)?;
+    match count {
+        CountPlan::VarInt => {
+            let encoded: i32 = length
+                .try_into()
+                .map_err(|_| CodecError::SequenceTooLong {
+                    actual: length,
+                    limit: i32::MAX as usize,
+                })?;
+            writer.varint(encoded);
+        }
+        CountPlan::Fixed(expected) => {
+            if *expected != length {
+                return Err(CodecError::SequenceTooLong {
+                    actual: length,
+                    limit: *expected,
+                });
+            }
+        }
+        CountPlan::Path(path) => {
+            let expected = scope
+                .get(path)
+                .ok_or_else(|| CodecError::MissingField(path.clone()))?;
+            if value_to_u64(expected, "count path")? != length as u64 {
+                return Err(invalid("count path length", expected));
+            }
+        }
+        CountPlan::Type(plan) => {
+            encode_type(
+                plan,
+                &Value::from(length as u64),
+                writer,
+                scope,
+                state,
+                depth + 1,
+            )?;
+        }
+        CountPlan::Rest => {}
+    }
+    Ok(())
+}
+
+fn decode_bitfield(
+    fields: &[super::BitFieldPlan],
+    reader: &mut Reader<'_>,
+) -> Result<Value, CodecError> {
+    let total_bits: usize = fields.iter().map(|field| usize::from(field.size)).sum();
+    if total_bits > 64 {
+        return Err(CodecError::UnsupportedType("bitfield wider than 64 bits".into()));
+    }
+    let byte_len = total_bits.div_ceil(8);
+    let mut raw = [0_u8; 8];
+    let start = 8 - byte_len;
+    raw[start..].copy_from_slice(reader.read(byte_len)?);
+    let bits = u64::from_be_bytes(raw);
+    let mut consumed = 0_usize;
+    let mut output = Map::with_capacity(fields.len());
+
+    for field in fields {
+        let size = usize::from(field.size);
+        let shift = total_bits - consumed - size;
+        let mask = if size == 64 { u64::MAX } else { (1_u64 << size) - 1 };
+        let mut value = (bits >> shift) & mask;
+        if field.signed && size != 0 && size < 64 && (value & (1_u64 << (size - 1))) != 0 {
+            value |= !mask;
+        }
+        output.insert(field.name.clone(), Value::from(value as i64));
+        consumed += size;
+    }
+    Ok(Value::Object(output))
+}
+
+fn encode_bitfield(
+    fields: &[super::BitFieldPlan],
+    value: &Value,
+    writer: &mut Writer,
+) -> Result<(), CodecError> {
+    let object = value.as_object().ok_or_else(|| invalid("bitfield object", value))?;
+    let total_bits: usize = fields.iter().map(|field| usize::from(field.size)).sum();
+    if total_bits > 64 {
+        return Err(CodecError::UnsupportedType("bitfield wider than 64 bits".into()));
+    }
+    let mut bits = 0_u64;
+    let mut consumed = 0_usize;
+    for field in fields {
+        let field_value = object
+            .get(&field.name)
+            .ok_or_else(|| CodecError::MissingField(field.name.clone()))?;
+        let size = usize::from(field.size);
+        let raw = value_to_i64(field_value, "bitfield member")? as u64;
+        let mask = if size == 64 { u64::MAX } else { (1_u64 << size) - 1 };
+        let shift = total_bits - consumed - size;
+        bits |= (raw & mask) << shift;
+        consumed += size;
+    }
+    let byte_len = total_bits.div_ceil(8);
+    let bytes = bits.to_be_bytes();
+    writer.write(&bytes[8 - byte_len..]);
+    Ok(())
+}
+
+fn merge_anonymous(target: &mut Map<String, Value>, value: &Value) {
+    if let Value::Object(fields) = value {
+        for (name, field) in fields {
+            target.insert(name.clone(), field.clone());
+        }
+    }
+}
+
+fn bytes_value(bytes: &[u8]) -> Value {
+    Value::Array(bytes.iter().copied().map(Value::from).collect())
+}
+
+fn value_to_bytes(value: &Value) -> Result<Vec<u8>, CodecError> {
+    let values = value.as_array().ok_or_else(|| invalid("byte array", value))?;
+    values
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|number| u8::try_from(number).ok())
+                .ok_or_else(|| invalid("byte value", value))
+        })
+        .collect()
+}
+
+fn parse_uuid(value: &Value) -> Result<[u8; 16], CodecError> {
+    let text = value.as_str().ok_or_else(|| invalid("UUID", value))?;
+    let mut hex = String::with_capacity(32);
+    for character in text.chars() {
+        if character != '-' {
+            hex.push(character);
+        }
+    }
+    if hex.len() != 32 || !hex.is_ascii() {
+        return Err(invalid("UUID", value));
+    }
+    let mut bytes = [0_u8; 16];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16)
+            .map_err(|_| invalid("UUID", value))?;
+    }
+    Ok(bytes)
+}
+
+fn format_uuid(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(36);
+    use std::fmt::Write as _;
+    for (index, byte) in bytes.iter().enumerate() {
+        if matches!(index, 4 | 6 | 8 | 10) {
+            hex.push('-');
+        }
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn parse_mapper_value(key: &str) -> Result<Value, CodecError> {
+    if let Ok(value) = key.parse::<i64>() {
+        Ok(Value::from(value))
+    } else {
+        Ok(Value::String(key.to_owned()))
+    }
+}
+
+fn switch_key(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(value) => value.to_string(),
+        Value::Null => "null".into(),
+        _ => value.to_string(),
+    }
+}
+
+fn value_key(value: &Value) -> String {
+    switch_key(value)
+}
+
+fn value_to_i64(value: &Value, context: &'static str) -> Result<i64, CodecError> {
+    value
+        .as_i64()
+        .or_else(|| value.as_u64().and_then(|number| i64::try_from(number).ok()))
+        .ok_or_else(|| CodecError::InvalidValue {
+            context,
+            value: value.to_string(),
+        })
+}
+
+fn value_to_i32(value: &Value, context: &'static str) -> Result<i32, CodecError> {
+    value_to_i64(value, context)?
+        .try_into()
+        .map_err(|_| CodecError::InvalidValue {
+            context,
+            value: value.to_string(),
+        })
+}
+
+fn value_to_u64(value: &Value, context: &'static str) -> Result<u64, CodecError> {
+    value
+        .as_u64()
+        .or_else(|| value.as_i64().and_then(|number| u64::try_from(number).ok()))
+        .ok_or_else(|| CodecError::InvalidValue {
+            context,
+            value: value.to_string(),
+        })
+}
+
+fn number_value(value: f64) -> Result<Value, CodecError> {
+    Number::from_f64(value)
+        .map(Value::Number)
+        .ok_or_else(|| CodecError::InvalidValue {
+            context: "finite float",
+            value: value.to_string(),
+        })
+}
+
+fn invalid(context: &'static str, value: &Value) -> CodecError {
+    CodecError::InvalidValue {
+        context,
+        value: value.to_string(),
+    }
+}
+
+fn check_sequence_length(length: usize) -> Result<(), CodecError> {
+    if length > MAX_SEQUENCE_ITEMS {
+        return Err(CodecError::SequenceTooLong {
+            actual: length,
+            limit: MAX_SEQUENCE_ITEMS,
+        });
+    }
+    Ok(())
+}
+
+fn type_name(plan: &TypePlan) -> String {
+    match plan {
+        TypePlan::AnonymousNbt => "anonymousNbt".into(),
+        TypePlan::OptionalNbt => "anonOptionalNbt".into(),
+        TypePlan::RegistryEntryHolder => "registryEntryHolder".into(),
+        TypePlan::RegistryEntryHolderSet => "registryEntryHolderSet".into(),
+        TypePlan::EntityMetadataLoop { .. } => "entityMetadataLoop".into(),
+        TypePlan::TopBitSetTerminatedArray { .. } => "topBitSetTerminatedArray".into(),
+        TypePlan::Dynamic { kind, .. } => kind.clone(),
+        _ => "unknown".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{decode_packet, encode_packet};
+    use crate::protocol::schema::{Direction, ProtocolSchema, ProtocolState};
+
+    #[test]
+    fn handshake_set_protocol_round_trips_exact_bytes() {
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Handshaking, Direction::Serverbound)
+            .unwrap();
+        let packet = state.packet_by_name("set_protocol").unwrap();
+        let input = json!({
+            "protocolVersion": 767,
+            "serverHost": "localhost",
+            "serverPort": 25565,
+            "nextState": 2
+        });
+
+        let encoded = encode_packet(state, packet, &input).unwrap();
+        let expected = [
+            0xFF, 0x05, 0x09, b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't',
+            0x63, 0xDD, 0x02,
+        ];
+        assert_eq!(encoded.as_slice(), &expected);
+
+        let decoded = decode_packet(state, packet, &encoded).unwrap();
+        assert_eq!(decoded, input);
+    }
+
+    #[test]
+    fn login_compression_threshold_decodes_from_real_packet_schema() {
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Login, Direction::Clientbound)
+            .unwrap();
+        let packet = state.packet_by_name("compress").unwrap();
+
+        let decoded = decode_packet(state, packet, &[0x80, 0x01]).unwrap();
+        assert_eq!(decoded, json!({ "threshold": 128 }));
+    }
+
+    #[test]
+    fn play_position_round_trips_fixed_width_numbers() {
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .unwrap();
+        let packet = state.packet_by_name("position").unwrap();
+        let input = json!({
+            "x": 12.5,
+            "y": 64.0,
+            "z": -8.25,
+            "onGround": true
+        });
+
+        let encoded = encode_packet(state, packet, &input).unwrap();
+        let decoded = decode_packet(state, packet, &encoded).unwrap();
+        assert_eq!(decoded, input);
+    }
+}
