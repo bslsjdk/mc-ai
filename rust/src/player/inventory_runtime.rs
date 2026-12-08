@@ -101,13 +101,7 @@ impl InventoryRuntime {
         quick_move_targets: &[usize],
     ) -> Result<(Self, ClickPacket), InventoryRuntimeError> {
         let mut predicted = self.clone();
-        let packet = predicted.click(
-            slot,
-            button,
-            action,
-            creative,
-            quick_move_targets,
-        )?;
+        let packet = predicted.click(slot, button, action, creative, quick_move_targets)?;
         Ok((predicted, packet))
     }
 
