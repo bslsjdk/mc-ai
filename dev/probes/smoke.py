@@ -2,7 +2,9 @@ import os, sys
 
 # dev/probes/<this file> -> the repository root
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from server_config import HOST, GAME_PORT, RCON_PORT, RCON_PASSWORD
 import asyncio, sys, time
+from pathlib import Path
 from collections import Counter
 from mcagent.protocol.schema import load_schema
 from mcagent.net.connection import Connection
@@ -10,7 +12,7 @@ from mcagent.net import login
 from mcagent.world.chunk import parse_chunk_data
 async def main():
     sc=load_schema('1.21.1')
-    conn=Connection(sc,'127.0.0.1',25565); await conn.connect()
+    conn=Connection(sc,HOST,GAME_PORT); await conn.connect()
     await login.authenticate(conn,'QoderBot'); await login.complete_configuration(conn)
     lp=await conn.expect('login',timeout=15)
     print('play entityId',lp.data['entityId'],'world',lp.data.get('worldState'))
@@ -31,7 +33,7 @@ async def main():
     # dump block palette of the chunk we stand in
     if chunks:
         import json
-        blocks=json.load(open('/data/workspace/mc-ai/mcagent/data/pc/1.21.1/blocks.json'))
+        blocks=json.load(open(Path(__file__).resolve().parents[2] / 'mcagent/data/pc/1.21.1/blocks.json'))
         bystate={}
         for b in blocks:
             for sid in range(b['defaultState'] and b['minStateId'], b['maxStateId']+1): bystate.setdefault(sid,b['name'])
