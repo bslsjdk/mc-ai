@@ -536,7 +536,10 @@ mod tests {
     };
 
     use crate::{
-        player::inventory_runtime::InventoryRuntime,
+        player::{
+            inventory_runtime::InventoryRuntime,
+            movement::{MovementPacket, MovementSample, PlayerCommand},
+        },
         protocol::{
             FrameDecoder, Reader, Writer,
             codec::{decode_packet, encode_packet},
@@ -826,6 +829,32 @@ mod tests {
             assert_eq!(movement_payload["yaw"], 90.0);
             assert_eq!(movement_payload["pitch"], 15.0);
             assert_eq!(movement_payload["onGround"], false);
+
+            // The next local sample must be compared against the corrected
+            // position. Vanilla emits action edges before its movement packet.
+            for expected_action in ["start_sprinting", "start_sneaking"] {
+                let action_frame = read_packet(&mut stream, &mut decoder).await;
+                let mut reader = Reader::new(&action_frame);
+                let action_id = reader.varint().unwrap();
+                let action_packet = serverbound.packet_by_id(action_id).unwrap();
+                assert_eq!(action_packet.name, "entity_action");
+                let action_payload =
+                    decode_packet(serverbound, action_packet, reader.rest()).unwrap();
+                assert_eq!(action_payload["entityId"], 42);
+                assert_eq!(action_payload["actionId"], expected_action);
+            }
+
+            let local_movement = read_packet(&mut stream, &mut decoder).await;
+            let mut reader = Reader::new(&local_movement);
+            let local_movement_id = reader.varint().unwrap();
+            let local_movement_packet = serverbound.packet_by_id(local_movement_id).unwrap();
+            assert_eq!(local_movement_packet.name, "position");
+            let local_movement_payload =
+                decode_packet(serverbound, local_movement_packet, reader.rest()).unwrap();
+            assert_eq!(local_movement_payload["x"], 13.0);
+            assert_eq!(local_movement_payload["y"], 71.0);
+            assert_eq!(local_movement_payload["z"], -8.25);
+            assert_eq!(local_movement_payload["onGround"], false);
         });
 
         let mut runtime = ClientRuntime::connect("127.0.0.1", address.port())
@@ -886,6 +915,10 @@ mod tests {
             Some(SessionAction::AcknowledgeConfigurationReady)
         );
 
+        runtime
+            .state_mut()
+            .player_mut()
+            .apply_join(42, &json!({ "gamemode": "survival" }));
         let corrected = runtime.next_update().await.unwrap().unwrap();
         assert_eq!(corrected.packet.name.as_deref(), Some("position"));
         assert!(corrected.position_correction.is_some());
@@ -895,6 +928,34 @@ mod tests {
         assert_eq!(kinematics.movement.z, -8.25);
         assert_eq!(kinematics.movement.yaw, 90.0);
         assert_eq!(kinematics.movement.pitch, 15.0);
+
+        let movement = runtime
+            .update_movement(MovementSample {
+                x: 13.0,
+                y: 71.0,
+                z: -8.25,
+                yaw: 90.0,
+                pitch: 15.0,
+                on_ground: false,
+                sprinting: true,
+                sneaking: true,
+                ..MovementSample::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            movement.commands,
+            vec![PlayerCommand::StartSprinting, PlayerCommand::StartSneaking]
+        );
+        assert_eq!(
+            movement.movement,
+            Some(MovementPacket::Position {
+                x: 13.0,
+                y: 71.0,
+                z: -8.25,
+                on_ground: false
+            })
+        );
 
         server.await.unwrap();
     }
