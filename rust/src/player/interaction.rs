@@ -365,6 +365,79 @@ impl SelectedSlotTracker {
     }
 }
 
+
+/// Entity interaction mode. The wire mouse values match 1.21.1:
+/// 0 = interact, 1 = attack, 2 = interact-at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EntityInteraction {
+    Interact { hand: Hand },
+    Attack,
+    InteractAt { hand: Hand, relative_hit: [f32; 3] },
+}
+
+impl EntityInteraction {
+    pub const fn packet_name(self) -> &'static str {
+        "use_entity"
+    }
+
+    /// Build the fields in vanilla's PlayerInteractEntityC2SPacket order.
+    pub fn payload(self, entity_id: i32, sneaking: bool) -> Value {
+        match self {
+            Self::Interact { hand } => json!({
+                "target": entity_id,
+                "mouse": 0,
+                "hand": hand.id(),
+                "sneaking": sneaking
+            }),
+            Self::Attack => json!({
+                "target": entity_id,
+                "mouse": 1,
+                "sneaking": sneaking
+            }),
+            Self::InteractAt { hand, relative_hit } => json!({
+                "target": entity_id,
+                "mouse": 2,
+                "x": relative_hit[0],
+                "y": relative_hit[1],
+                "z": relative_hit[2],
+                "hand": hand.id(),
+                "sneaking": sneaking
+            }),
+        }
+    }
+}
+
+/// Player-only actions encoded through PlayerActionC2SPacket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerAction {
+    DropItem,
+    DropAllItems,
+    ReleaseUseItem,
+    SwapItemWithOffhand,
+}
+
+impl PlayerAction {
+    pub const fn status_id(self) -> i32 {
+        match self {
+            Self::DropItem => 4,
+            Self::DropAllItems => 5,
+            Self::ReleaseUseItem => 5,
+            Self::SwapItemWithOffhand => 6,
+        }
+    }
+
+    pub fn payload(self) -> Value {
+        // These action IDs are the protocol's block_dig status values. The
+        // caller supplies the canonical sentinel block position and face.
+        json!({
+            "status": self.status_id(),
+            "location": BlockPos::new(0, 0, 0).packet_value(),
+            "face": Face::Down.id(),
+            "sequence": 0
+        })
+    }
+}
+
 /// Build a PlayerInteractBlock packet after ray targeting and reach checks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockUse {
@@ -420,8 +493,8 @@ impl ItemUse {
 #[cfg(test)]
 mod tests {
     use super::{
-        BlockPos, BlockUse, DigStatus, Face, Hand, ItemUse, MiningMode, MiningTracker,
-        PendingUpdateSequence, SelectedSlotTracker,
+        BlockPos, BlockUse, DigStatus, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningTracker,
+        PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
     };
 
     fn pos() -> BlockPos {
@@ -598,6 +671,36 @@ mod tests {
             pitch: -15.0,
         };
         assert_eq!(item.payload(&mut sequence)["sequence"], 2);
+    }
+
+
+    #[test]
+    fn entity_interactions_encode_three_distinct_vanilla_forms() {
+        let interact = EntityInteraction::Interact { hand: Hand::Main };
+        assert_eq!(interact.payload(17, false)["mouse"], 0);
+        assert_eq!(interact.payload(17, false)["hand"], 0);
+
+        let attack = EntityInteraction::Attack;
+        assert_eq!(attack.payload(17, true)["mouse"], 1);
+        assert_eq!(attack.payload(17, true)["sneaking"], true);
+        assert!(attack.payload(17, true).get("hand").is_none());
+
+        let interact_at = EntityInteraction::InteractAt {
+            hand: Hand::Off,
+            relative_hit: [0.25, 1.0, -0.5],
+        };
+        let payload = interact_at.payload(17, false);
+        assert_eq!(payload["mouse"], 2);
+        assert_eq!(payload["hand"], 1);
+        assert_eq!(payload["x"], 0.25);
+        assert_eq!(payload["y"], 1.0);
+        assert_eq!(payload["z"], -0.5);
+    }
+
+    #[test]
+    fn player_drop_actions_use_dig_packet_status_namespace() {
+        assert_eq!(PlayerAction::DropItem.payload()["status"], 4);
+        assert_eq!(PlayerAction::DropAllItems.payload()["status"], 5);
     }
 
     #[test]
