@@ -367,6 +367,9 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
                             .expect("decline server resource pack");
                     }
                     "disconnect" => panic!("server rejected configuration: {data}"),
+                    // ClientRuntime has already applied registry, tag and
+                    // feature-flag packets to its authoritative ClientState.
+                    "registry_data" | "tags" | "feature_flags" => {}
                     "store_cookie"
                     | "custom_payload"
                     | "reset_chat"
