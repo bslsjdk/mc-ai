@@ -541,6 +541,31 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             }
         }
 
+        // Read the actual server-side cursor and source slot before issuing
+        // the dependent action. Click Container has no mandatory success ACK.
+        let first_source_slot = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "execute if items entity mcai_click hotbar.0 minecraft:stone run say MCAI_SOURCE_SLOT_HAS_STONE",
+        )
+        .await;
+        let first_cursor_slot = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "execute if items entity mcai_click player.cursor minecraft:stone run say MCAI_CURSOR_HAS_STONE",
+        )
+        .await;
+        eprintln!(
+            "MCAI first-click server state: source={first_source_slot:?}, cursor={first_cursor_slot:?}"
+        );
+        assert!(
+            first_cursor_slot.contains("MCAI_CURSOR_HAS_STONE")
+                && !first_source_slot.contains("MCAI_SOURCE_SLOT_HAS_STONE"),
+            "first click did not move Stone from hotbar to cursor; source={first_source_slot:?}, cursor={first_cursor_slot:?}, packets={observed_packets:?}"
+        );
+
         // If click #1 succeeded, the cursor now holds the Stone and this
         // second click deposits it into player-inventory slot 35 (inventory.26
         // in server commands). If click #1 was ignored, the server sees an
@@ -615,8 +640,15 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             "execute if items entity mcai_click inventory.26 minecraft:stone run say MCAI_TARGET_SLOT_HAS_STONE",
         )
         .await;
+        let final_cursor_slot = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "execute if items entity mcai_click player.cursor minecraft:stone run say MCAI_CURSOR_HAS_STONE",
+        )
+        .await;
         eprintln!(
-            "MCAI authoritative slot probes: source={source_slot:?}, destination={destination_slot:?}, packets={observed_packets:?}"
+            "MCAI authoritative slot probes: source={source_slot:?}, destination={destination_slot:?}, cursor={final_cursor_slot:?}, packets={observed_packets:?}"
         );
         assert!(
             destination_slot.contains("MCAI_TARGET_SLOT_HAS_STONE"),
@@ -624,7 +656,11 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
         );
         assert!(
             !source_slot.contains("MCAI_SOURCE_SLOT_HAS_STONE"),
-            "server still has Stone in hotbar slot 0 after the dependent transfer; source={source_slot:?}, destination={destination_slot:?}, packets={observed_packets:?}"
+            "server still has Stone in hotbar slot 0 after the dependent transfer; source={source_slot:?}, destination={destination_slot:?}, cursor={final_cursor_slot:?}, packets={observed_packets:?}"
+        );
+        assert!(
+            !final_cursor_slot.contains("MCAI_CURSOR_HAS_STONE"),
+            "server still has Stone on the cursor after the dependent transfer; source={source_slot:?}, destination={destination_slot:?}, cursor={final_cursor_slot:?}, packets={observed_packets:?}"
         );
         assert!(client.state().inventory().hotbar_slot(0).unwrap().is_empty());
         assert_eq!(
