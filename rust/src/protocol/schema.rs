@@ -1043,7 +1043,9 @@ mod tests {
             panic!("tile entity packet should compile as a container");
         };
         assert!(
-            fields.iter().any(|field| matches!(&field.ty, TypePlan::AnonymousNbt)),
+            fields
+                .iter()
+                .any(|field| matches!(&field.ty, TypePlan::AnonymousNbt)),
             "the vanilla 1.21.1 override must keep the root tag anonymous"
         );
 
@@ -1052,6 +1054,11 @@ mod tests {
             .unwrap()
             .packet_by_name("declare_recipes")
             .unwrap();
-        assert!(recipes.fields().iter().any(|field| !matches!(&field.ty, TypePlan::Dynamic { .. })));
+        assert!(
+            recipes
+                .fields()
+                .iter()
+                .any(|field| !matches!(&field.ty, TypePlan::Dynamic { .. }))
+        );
     }
 }
