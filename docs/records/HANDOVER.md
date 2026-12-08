@@ -1,42 +1,45 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最后核对：2026-12-08 17:25 UTC**
+> **最后核对：2026-12-08 17:27 UTC**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
 > **当前 Rust HEAD：`9ea4fa96137d0e2ee3047732f5785ce686566c7b`**
 
-## 0. 最新恢复检查点（2026-12-08 17:25 UTC）
+## 0. 最新恢复检查点（2026-12-08 17:27 UTC）
 
-本节为当前状态，优先级高于下方历史记录。所有测试结论按其实际 job/step 记录，Rust Core 的 live-test 缺少服务器环境时仅算 skip，不算真实服务器验收。
+本节为最新状态，优先级高于下方历史记录。Rust Core、Rust live integration、Python reference probes 分开记录；Core 中无真实服务器环境时的 live-test skip 不算服务器验收。
 
 - Rust 功能主线：`rust/core-bootstrap`
 - 当前 Rust HEAD：`9ea4fa96137d0e2ee3047732f5785ce686566c7b`
-- 长期记录分支：`qoder/records`；本次记录更新前 HEAD：`839d326b54358ffc9ba470df6a557bfdb6b12dc3`
-- Python Oracle：`qoder/general-session-oqp6b7`；仓库默认分支仍指向历史 Python Oracle，不代表 Rust 主线。
-- Core #193 / run `48117201290`（commit `6a0750b`）：Format、Test、Lint 均 success。
-- Core #194 / run `48117681577`（commit `9ea4fa9`）：Format、Test、Lint 均 success。
-- Live #154 / run `48117201598`（commit `6a0750b`）：failure 在 RCON scoreboard objective 初始化断言。服务器实际返回 `Created new objective [mcai_probe]`，而测试错误地只接受 `Added new objective`；因此当轮没有执行槽位探测，不能记为库存点击失败。
-- 修正提交 `9ea4fa96137d0e2ee3047732f5785ce686566c7b`：断言改为接受服务器的实际创建回复。
-- Live #155 / run `48117681662`（commit `9ea4fa9`）：截至本检查点整条 workflow 仍 in_progress；job `147659419567` 的 **Run Rust live protocol integration** step 已 success，后续 **Run live reference-client probes** step 正在运行，最终 job/run 尚未完成。
-- Live #155 Rust integration 已执行新测试 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state`。测试通过 RCON scoreboard 查询服务端状态：第一次点击后验证 `hotbar.0` 不再含 Stone、`player.cursor` 含 Stone；第二次点击后验证 `inventory.26` 含 Stone、`hotbar.0` 与 `player.cursor` 均不含 Stone。因为该 Rust live step success，这些断言均已通过。这是目前第一个有效的服务端权威库存点击证据。
-- 协议字节仍已由 Core 单元测试验证：1.21.1 protocol 767 serverbound `window_click` packet id `0x0e`；slot36/stateId2 的完整实际字节为 `0e 00 02 00 24 00 00 01 00 24 00 01 01 00 00`。字段顺序与仓库内 `mcagent/data/pc/1.21.1/protocol.json` 一致。
-- Live 测试不再假设成功点击必须收到 `set_slot` / `window_items`：服务端预测与客户端一致时可能不发纠正包；测试以独立服务端槽位探测验证实际状态。
-- 本地玩家 metadata 修复提交：`fe95a887a20fdc7f2a6ee09eae0f84609bc2db1d`、`6674769bd6704c6470dd394861e2e3d5ac9c3ae1`。本地玩家属性与共享解析器提交：`c5b49ffb40d99ce89fe15d38177e315b81147b00`、`a214b1bf73c4e90920a92e02eae893498500d1aa`、`98d5f81d5230a422c8bef54c9c7602af5c90a589`。真实服务器测试已越过本地玩家 metadata 与属性初始化。
+- 长期记录分支：`qoder/records`；本次记录更新前 HEAD：`8b3ed06fe23dab5bbdcc0908fff4bbba4ad10b93`
+- Python Oracle：`qoder/general-session-oqp6b7`；默认分支仍是旧 Python Oracle，不代表 Rust 主线。
+- Core #193 / run `48117201290`（commit `6a0750b`）：Format、Test、Lint success。
+- Core #194 / run `48117681577`（commit `9ea4fa9`）：Format、Test、Lint success。
+- Live #155 / run `48117681662`（commit `9ea4fa9`）：**整条 workflow success**。Rust real-server integration 3/3 passed；Python live reference-client probes 10/10 passed。环境启动、MC 端口、RCON、Rust 工具链均通过。
+- Live #155 库存点击用例 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state`：服务端 RCON scoreboard probe 的权威结果：
+  - 初始 RCON seeded hotbar slot 0：Stone×1；Rust 收到 `set_slot(windowId=0,stateId=2,slot=36)`。
+  - 第一次左键点击 payload：`windowId=0,stateId=2,slot=36,button=0,mode=0`；精确 wire bytes：`0e 00 02 00 24 00 00 01 00 24 00 01 01 00 00`。
+  - 第一次点击后服务端读数：`hotbar.0=false`，`player.cursor=true`。
+  - 第二次左键将 cursor 中 Stone 放入 window slot 35（玩家 `inventory.26`）；服务端读数：`hotbar.0=false`、`inventory.26=true`、`player.cursor=false`。
+  - 点击后观察到的库存回包列表为空；这是正常结果：服务器与客户端预测一致时不需要发送槽位校正包。验收依据是服务端权威槽位，而不是强制等待 `set_slot` / `window_items`。
+  - 测试输出：`test result: ok. 3 passed; 0 failed`。
+- Live #154 / run `48117201598`（commit `6a0750b`）失败原因仅为测试误判 RCON objective 创建文本（服务器实际返回 `Created new objective [mcai_probe]`，测试当时只接受 `Added new objective`），因此未执行槽位探测；已在 `9ea4fa9` 修正，Live #155 验收通过。
+- 协议字节 Core 测试覆盖：1.21.1 protocol 767 serverbound `window_click` packet id `0x0e`；slot36/stateId2 的完整实际字节为上述十六进制序列。字段顺序依据仓库 `mcagent/data/pc/1.21.1/protocol.json`。
+- 本地玩家 metadata 修复提交：`fe95a887a20fdc7f2a6ee09eae0f84609bc2db1d`、`6674769bd6704c6470dd394861e2e3d5ac9c3ae1`。本地玩家属性与共享解析器提交：`c5b49ffb40d99ce89fe15d38177e315b81147b00`、`a214b1bf73c4e90920a92e02eae893498500d1aa`、`98d5f81d5230a422c8bef54c9c7602af5c90a589`。真实服务器登录测试已越过本地玩家 metadata 与 attributes 初始化。
 - 库存诊断/协议测试提交历史：`7198738db10c921d1943ec96f9b79ba2ab6c3efd`、`7a25092557bb7815d89b3adb71e517e028f960b2`、`c6b5832c1dc7a1eb1fc5893f9b51cb5a26d00937`、`17368448e8ef4a2e76190134b9a53be26ecdbfca`、`d6513eeba7575f3cfd21c0e0a04278d8e5454ea7`、`2885ec16a1973dfcf05064242efbf0e759100a2c`、`9b1fd15464fde82b1fba526cdc95538bbb3f4f04`、`a97cc68f0a57bbbc049f1868e5b68f23f6c244a4`、`6a0750bbb41c86687c41181afb93915c9cae94cf`、`9ea4fa96137d0e2ee3047732f5785ce686566c7b`。
-- 代码工程说明：`ClientRuntime::click_inventory` 发送前在克隆状态上预测，只有 writer 完成 socket `write_all` 才提交预测副本；这仍不等于服务端接受。当前 server-authoritative 验收通过 live RCON 槽位查询，不依赖服务器一定发纠正包。
-- 旧的 #146/#147/#149/#153/#154 失败中有多个是测试诊断自身问题（不正确的 RCON 文本响应假设、未考虑静默确认、错误字符串匹配），不能归类为客户端点击逻辑实际失败；已由后续测试逻辑替换或修正。
+- 架构语义：客户端预测副本只在 socket writer 的 `write_all` 成功后提交；这代表写入本地 socket 成功，不代表服务端接受。服务器端点击结果可能静默，验证必须查看服务端状态。库存窗口尾部 player inventory 镜像与原始窗口 stateId 分开处理。
 
 ### 当前下一步
 
-1. 等待 Live #155 的 Python reference-client probes 和整个 workflow 最终结论；只要该步骤通过，记录整条 Live #155 success；若失败，按实际 Python probe 结果分开处理，不回滚已通过的 Rust 代码。
-2. Rust Core #194 已全绿。Live #155 的 Rust server integration 已全绿，保持这一结论并保存日志/证据。
-3. 完整验收后，继续扩展库存正确性测试：右键取半/放一、合并堆叠、swap、quick-move、quick-craft、throw、pickup-all、容器尾槽映射、cursor 更新和 server revision 修正。每个模式都需要服务端状态断言，而非仅测预测值。
-4. 为库存运行时补充 server correction/rejection/revision mismatch/迟到包/关闭窗口竞态；验证不同窗口状态版本互不污染。
-5. 再按普通玩家能力清单继续推进 crafting、container interaction、block/entity interaction、movement/combat 等；先检查当前代码与缺口，不一次性添加未经验证的能力。
-6. 每个独立修复立即提交 Rust 主线并同步本文件；pending、cancelled、skipped 不得写成通过。
+1. 先扩展真实服点击用例：右键从奇数堆叠取半（5 → cursor 3 + source 2），再右键往空槽放 1（cursor 2 + target 1），用服务端 `execute if items` 的 count predicate 或等价可靠查询验证数量，不只验证物品存在。
+2. 继续验证 Quick Move/Shift-click、Swap、Throw、Quick Craft、Pickup All 等操作。单元测试预测逻辑与真实服权威结果分层；每一种操作至少有一个真实服务端验收。
+3. 库存状态生命周期：检查 revision / stateId 同步、窗口替换/关闭、迟到包、服务器完整重同步、窗口尾部 slots 与玩家 canonical inventory 镜像。协议 stateId 只从服务器更新；不得本地擅自递增。
+4. 在扩大菜单种类前先完成通用库存动作验证，再覆盖 chest、furnace、crafting、anvil、merchant 等不同 slot layout/规则。
+5. 库存稳定后再按普通玩家能力矩阵继续推进 block/entity interaction、movement、survival/combat、crafting、vehicles/navigation 等；Agent 的决策与长期记忆继续留在外部 Agent tool，mc-ai 专注执行、观测与状态。
+6. 每个独立功能立即提交 Rust 主线并同步本文件；pending、cancelled、skipped 不得记录为通过。
 
-这是项目长期交接的唯一入口。每次恢复必须从本节开始，并重新核对 GitHub branch heads 与 Actions；默认分支仍是 Python Oracle，不能用默认分支推断 Rust 状态。
+这是项目长期交接的唯一入口。每次恢复必须从本节开始，重新核对 Rust、records、Python Oracle 三个分支和最新 Actions；默认分支不能用来推断 Rust 状态。
 
 ## 0. 最新恢复检查点（2026-12-08）
 
