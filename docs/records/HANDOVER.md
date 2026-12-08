@@ -1,217 +1,161 @@
-# 交接记录 · 1.21.1 客户端
+# MC-AI 长期交接记录（当前状态）
 
-> 这个分支（`qoder/records`）专门放进度记录和踩坑笔记，不放功能代码。
-> 代码在 `qoder/general-session-oqp6b7`（从该分支 HEAD 切出来，所以这里也能看到全部源码）。
-> 记录截止：2026-12-07。
+> **最后核对：2026-12-08**
+> **代码主线：`rust/core-bootstrap`**
+> **本记录分支：`qoder/records`**
+> **当前代码检查点：`40f2984312101d1379512e9958c5059fcd7d42bb`**
+>
+> 本文件是当前状态的唯一交接入口。旧的 Python 客户端仍然保留作行为参考和测试 Oracle，
+> 但新功能必须优先进入 Rust 主线。不要根据后文的 Python 历史记录误判 Rust 已经实现了同等功能。
 
-## 0. 一句话状态
+## 1. 项目目标和不可变约束
 
-一个能连上原版 1.21.1 服务器、把玩家能做的操作全部发出去、并且服务端认下来的
-**纯客户端**已经跑通并且实测过；剩下的是"让 agent 真正会玩"的那一层（寻路、合成、
-观察快照的 agent 接口/MCP）和一些数据补齐（实体名、碰撞分类）。
+开发一个能让外部大语言模型 / Agent 真正操作 Minecraft Java 的**独立客户端**，不是服务端插件或服务端 Mod。
 
-## 1. 目标（原始需求）
+- 首个目标版本：Minecraft Java **1.21.1（protocol 767）**。
+- 主实现语言：**Rust**。Python 代码保留作参考实现、协议行为对照和既有 live probe。
+- 直接连接原版服务器；测试以真实服务器回包和服务器最终状态为准。
+- 后续要支持模组环境，但当前先把原版客户端能力完整做扎实；模组适配不能反过来污染 vanilla 核心。
+- Agent 必须通过明确的工具接口操控客户端，不能把“能发数据包”误认为“Agent 已经能玩游戏”。
+- 最终能力面应覆盖普通玩家可进行的操作：移动、视角、姿态、挖掘、方块/实体交互、放置、背包和容器、合成、聊天/命令、探索、导航、战斗、生存状态、载具等。
+- **边开发边提交、边验证边提交**。一个功能或可独立验证的修复完成，就提交到 Rust 分支；随后更新本分支的交接记录。
+- 任何“完成”都必须区分：源码已实现、单元测试通过、真实服务器验证通过。三者不能混为一谈。
 
-1. 让 AI agent 能玩的 Minecraft Java **客户端**——直接连服务器，不是服务端 mod/plugin。
-2. 服务器由我搭（已完成，见 §2）。
-3. 客户端由我自己写（协议实现/适配是我写的代码，不是引第三方 protocol 库）。
-4. 以后要能加载模组，适配层也由我写；**当前明确推迟**，先做原版。
-5. 支持玩家能做的**全部操作**（移动、挖掘、放置、攻击、背包、合成、聊天/命令……）。
-6. 目标版本先做 **1.21.1**。
-7. **边上传仓库边测**——每块验证过就推，不等全部做完。
+## 2. 分支职责（非常重要）
 
-## 2. 环境状态（沙箱里，重启会丢）
-
-| 实例 | 目录 | jar | 游戏端口 | RCON | 说明 |
-| --- | --- | --- | --- | --- | --- |
-| overworld | `/data/server` | `server-1.21.1.jar` | 25565 | 25575 | 正常地形，pid 2424 |
-| superflat | `/data/server/flat` | `server-1.21.1.jar` | 25570 | 25580 | 平地，地面 y=-60，pid 3140 |
-
-两台都用：`online-mode=false`、`enforce-secure-profile=false`、
-`network-compression-threshold=256`、`view-distance=8`、`spawn-protection=0`、
-RCON 密码 `mcagent`。测试账号 **ActBot**（在 flat 上被 `op` 过）。
-
-注意两个"我自己造的坑"：早期测试用 `setblock` 把出生点下面的方块换掉过，导致 ActBot
-卡在 y=-61 的洞里死掉；已经用 `fill 0 -61 0 15 -61 15 minecraft:grass_block` 修好，
-另外 flat 的 `difficulty` 被测试脚本改成了 `hard`（`damage ... player_attack` 在和平难度
-下会返回"Target is invulnerable"，别误判成客户端 bug）。
-
-## 3. 仓库结构
-
-```
-mcagent/
-  protocol/   buffer.py nbt.py codec.py schema.py   ← 纯协议，无状态
-  net/        transport.py connection.py login.py crypto.py
-  world/      world.py chunk.py blocks.py items.py  ← 方块/区块/物品模型
-  player/     physics.py inventory.py controller.py ← 状态 + 动作面
-  entities.py                                       ← 实体追踪
-  bot.py                                            ← 组装成能跑的客户端
-  events.py                                         ← 极简事件总线
-  tools/rcon.py                                     ← RCON 客户端（测试用）
-  data/pc/1.21.1/   protocol.json blocks.json items.json foods.json
-                    materials.json attributes.json recipes.json version.json
-  data/overrides/1.21.1.json                        ← 版本差异=数据补丁
-dev/probes/    10 个对着真服务器跑的验证脚本（见 §6）
-tests/         test_physics.py test_inventory.py + data/（录制的真实包）
-```
-
-约 6000 行 Python（不含 vendored 数据）。`mcagent/agent/` 目前是空壳，只有 `__init__.py`。
-
-## 4. 提交历史（代码分支）
-
-| commit | 内容 |
-| --- | --- |
-| `99579cc` | schema 驱动的 codec、transport、login（handshake→login→configuration→play） |
-| `85b0903` | 世界/区块/方块/物品/实体模型，全部对着真服抓包校验 |
-| `30de9ef` | 物理（vanilla 形状）+ 背包模型 |
-| `36e2e8a` | **登录压缩竞态修复**（见笔记 §压缩） |
-| `a0a663b` | **定长 buffer 编码修复**（签名 256B、acknowledged 3B） |
-| `5ae01a4` | 容器槽位翻译、respawn 清实体、World 接受 tuple/dict/Entity |
-| `356f0f8` | `controller.py`：完整 serverbound 动作面（1111 行，96 个方法） |
-| `b2925e9` | `bot.py`：pump + 20Hz tick + `observe()` 快照（543 行） |
-| `b1ff275` | `dev/probes/`：验证脚本入库 |
-
-## 5. 已经做完并且实测过什么
-
-### 5.1 协议层（不靠手写 packet 定义）
-
-`mcagent/data/pc/1.21.1/protocol.json`（vendored minecraft-data）是唯一事实来源，
-`schema.py` 把它装载成可用结构，`codec.py` 按名字编解码任意 packet。版本/模组差异
-一律走 **数据覆盖**（`data/overrides/1.21.1.json` 里的 `replace_types` / `patch_mappers`），
-不改代码——这是为后面模组适配留的口子。
-
-已经证明的两处"数据源本身是错的"：
-
-* 匿名 NBT：minecraft-data 全用 `anonOptionalNbt`（前面多一个 presence 字节），
-  原版服务器直接写裸 tag。签名更新、`set_container_items` 的 lore 都会错。
-  覆盖成 `anonymousNbt`，影响 6 个类型。
-* 配方表：minecraft-data 还留着 1.21.1 已经删掉的 `crafting_special_repairitem`，
-  导致其后所有 id 偏 1。修完 `declare_recipes` 1290 条全部解出。
-
-### 5.2 网络
-
-握手、登录（offline 模式）、configuration 阶段（`register_payload`/`finish_config`/
-动态 registry）、play 阶段、压缩阈值切换、分包重组。压缩开关在 **解码时刻**生效，
-因为服务器经常把 `compress` 和 `login_success` 塞在同一个 TCP 段里。
-`crypto.py`（RSA/shared-secret）有，但 offline 下不走。
-
-### 5.3 世界状态
-
-`map_chunk`（含 24 section、block entities、light 的 trust/unsupported 边）、
-`unload_chunk`、`block_change`、`multi_block_change`、`chunk_biomes`、`update_light`、
-`update_view_position`、动态 registry（dimension/damage_type/enchantment/instrument 等）、
-`blocks.json` 的 state-id 区间推导（最后一个 property 变化最快、bool 是 `true,false`）。
-
-### 5.4 玩家动作面（`controller.py`）
-
-* 移动/视角：`walk/hop/stop/set_input/look_at/face_block/send_position/tick`，客户端预测
-  + `teleport`/`teleport_confirm` 对齐，服务器完全接受预测（只收到一个 `position` 包，
-  没有橡皮筋）。
-* 姿态：`set_flying/update_abilities/set_abilities/set_settings`（abilities 位：
-  0x01 invulnerable, 0x02 flying, 0x04 allow flying, 0x08 creative）。
-* 交互：`swing/use_hand/release_use/place/use_block/attack/interact/interact_at`。
-* 挖掘：`dig_start/dig_abort/dig_finish/dig`（status: 0 start,1 abort,2 finish,
-  3 drop stack,4 drop one,5 release,6 swap hands）、`drop_item/swap_hands`。
-* 容器：`click/quick_move/stash/take/number_click/throw_slot/clone_stack/drag/move_to/
-  swap_slots/open_block/close_container/pick_up_cursor`（1.21 的 click type：
-  0 pick,1 shift,2 number,3 clone,4 throw,5 drag,6 subtask）。
-* 背包/选择：`select_hotbar/select_item/set_creative_slot`。
-* 合成：`craft/display_recipe/set_slot_state`（见 §7 未完成里的"真正的合成"）。
-* 聊天：`say/command/acknowledge_chat/tab_complete`，包含 1.21 的签名/无签名消息布局。
-* NBT：`query_block_nbt/query_entity_nbt`，`write_sign/write_book/name_item/pick_block`。
-* 载具：`steer/steer_boat/dismount/mounted`。
-* 杂项：`respawn/keep_alive/pong/request_stats/chunk_batch_received/
-  resource_pack_response/custom_payload/spectate/set_difficulty/lock_difficulty/
-  select_trade/enchant/set_beacon/open_advancement_tab/generate_structure/summary`。
-
-### 5.5 `bot.py`：把它变成"一个能跑的客户端"
-
-单个 reader pump 把入站包同时喂给状态机和 waiter；20Hz 的 tick 驱动预测；
-`observe(radius)` 出 JSON-able 快照（`player/vitals/inventory/around/chunks/chat/time/connection`）；
-`on/wait/wait_until/every_tick` 是 agent 层的挂钩；死亡自动 `perform_respawn`。
-
-## 6. 验证证据（`dev/probes/`，全部 0 decode errors）
-
-| 脚本 | 实测输出 |
-| --- | --- |
-| `login_compression_race.py` | 连续 10 次登录全干净，无卡 configuration |
-| `movement.py` | 走 1s = **4.14** 格，疾跑 1s = **5.647** 格；`ticks 105 / sent 57`；`rx 114 tx 65 decode_errors 0` |
-| `actions.py` | 箱子 `stash True` → 槽位 `{0: wheat×40, 54: dirt×8, 55: diamond_pickaxe×1}` → `take back True`；tab → `entries ['time']`；`time add` 生效；give 成功；`dig {'ok': True, 'block': 'dirt', 'ticks': 15, 'harvestable': True}`；结尾 `rx 376 tx 30 decode_errors 0` |
-| `lifecycle.py` | `open {..., 'windowId': 1, 'type': 2, 'slots': 63}`、`sent close True` → `opened now None`；`recipes 1290` |
-| `death_respawn.py` | `damage → Applied 100.0`；`saw dead at 0.05`、`death 0.00 / respawning +1.51 / respawn +1.51`；`after hp 20.0` |
-| `nbt_query.py` | 普通方块 `nbt: None`、箱子 `nbt: {'Items': []}`；`query_entity_nbt` 拿到完整实体 NBT（`Pos/Health/Motion/Item/Air/OnGround/UUID/Age…`） |
-| `command_tree.py` | 非 op 10 条根命令，`op` 后 82 条；证明"unknown command"是权限不是编码 |
-| `inventory.py` / `chat.py` / `smoke.py` | 槽位流、聊天组件扁平化、原始 login+首区块 |
-
-`update_health` 的解码用字节对字节核过：原始 `00 00 00 00 14 41 69 99 9a` →
-`{'health': 0.0, 'food': 20, 'foodSaturation': 14.6}`，与 RCON
-`data get entity ActBot Health` 的 `0.0f` 一致。
-
-## 7. 没做 / 已知缺陷（按建议优先级）
-
-1. **agent 层（`mcagent/agent/`）是空的**。`Bot.observe()` 已经备好，缺：观察快照→
-   文本/JSON 的稳定格式、tool schema、MCP stdio 的 JSON-RPC 服务、CLI。这是"能给
-   agent 用"的最后一步。
-2. **寻路（`mcagent/player/pathfind.py`）没有**。A\* over world model，加
-   `goto/follow/reach`。现在只有"往前走的预测"，没有"到某地去"。
-3. **合成只到"发请求"**。`craft/display_recipe` 会发 `craft_recipe_request` /
-   `displayed_recipe`，但 2×2/3×3 grid 的摆放（`place_ingredient` + 真点击 +
-   拿产物）没实现。1290 条 `declare_recipes` 已经在 `bot.recipes` 里，够用了。
-4. **实体类型名没解析**：`type_id: 58` 这种，因为缺 `entity_types.json`。
-   做法：拿 vendored `entities.json` + `language.json` 生成 id→name 映射；如果实体
-   数据不全，用 `/summon` + 读 `spawn_entity` 反查。目前只能从 NBT 里看出
-   （`query_entity_nbt` 返回 `Item` 就说明是 item 实体）。
-5. **`blocks.NON_SOLID` 分类不全**：`ladder`、`scaffolding`、`lever` 在里面没问题，
-   但 `farmland`/`dirt_path`（有碰撞高度）和 `spawner`（实体可穿、玩家不可）等仍是
-   按名字硬编码的近似，没和 1.21.1 的真实碰撞数据核对过。物理里"能不能踩上去"依赖它。
-6. **`tests/test_decode_vectors.py` 不存在**，但 `data/overrides/1.21.1.json` 和
-   `blocks.py` 的注释都引用了它。素材是有的：`tests/data/packets/` 里已经录了
-   `0x77_declare_recipes.bin`(108270B)、`0x13_window_items.bin`、两个 `map_chunk`，
-   `index.json` 记了 state/方向/包名/长度。缺的只是"离线重放这些字节"的那个测试——
-   补上它，`replace_types`/`patch_mappers` 这两个覆盖就从"实机验证"升级成"回归测试"。
-7. **`server/setup_server.py` 没写**（`server/` 是空目录）。§2 的参数现在靠手工。
-8. **`README.md` / 顶层 `docs/` 没写**（本记录在 `docs/records/`，但缺"怎么用"）。
-9. **聊天签名没做**：现在靠 `enforce-secure-profile=false`。要连真服/需要签名的服，
-   得实现 last-message 链 + RSA/Mojang 签名流程；`crypto.py` 只覆盖了登录那一段。
-10. **模组适配**按需求推迟。口子已经留好：新增一个版本的 `protocol.json` + 一个
-    override 文件即可，代价取决于模组装进 vanilla packet 里的自定义 payload 有多少
-    （需要 `custom_payload` 分发，这个包客户端已经会发了）。
-11. **没有渲染**。这是有意的——agent 靠 `observe()` 的世界模型，不需要画面。
-
-## 8. 建议的下一步顺序
-
-| 顺序 | 做什么 | 验收标准 |
+| 分支 | 职责 | 规则 |
 | --- | --- | --- |
-| 1 | `tests/test_decode_vectors.py`（素材已在 `tests/data/packets/`） | `pytest` 离线全绿；故意还原 override 会变红 |
-| 2 | `entity_types.json` 生成 + `entities.type_name()` | probe 里 `entity 1515 item` 而不是 `58` |
-| 3 | 真实合成：grid 摆放 + 取产物 | 从木板合成工作台，槽位里出现产物 |
-| 4 | `pathfind.py` + `goto/follow/reach` | `goto(20, -60, 20)` 到达且不卡；掉坑能绕 |
-| 5 | `mcagent/agent/`：快照 + tool schema + MCP stdio + CLI | 另一个进程用 MCP 驱动这个 bot 走完"挖矿→合成→放置" |
-| 6 | `blocks` 碰撞数据核对 | `farmland/dirt_path/spawner` 行为与原版一致 |
-| 7 | `server/setup_server.py` + `README.md` | 一条命令从空目录起一个 flat 服 |
+| `rust/core-bootstrap` | **当前 Rust 功能开发主线** | 所有新 Rust 功能和修复提交到这里 |
+| `qoder/records` | 长期进度、交接、协议笔记 | 只放文档，不放功能代码 |
+| `qoder/general-session-oqp6b7` | 之前的 Python 客户端和 live probes 基线 | 作为行为参考，不作为新 Rust 功能主线 |
 
-## 9. 五分钟上手
+仓库默认分支目前是 `qoder/general-session-oqp6b7`，这不代表它是当前开发主线。
+每次开始工作都必须显式检查 `rust/core-bootstrap` 的最新 HEAD，而不是依赖默认分支。
 
-```sh
-# 起一个 1.21.1 服务器（参数见 §2），然后：
-python3 dev/probes/smoke.py          # 原始协议：login + 首区块
-python3 dev/probes/movement.py       # 完整 Bot：走、跑、挖、看
-python3 dev/probes/actions.py        # 箱子/创造/命令/tab
+相关位置：
+- 当前 Rust 代码：[rust/core-bootstrap](https://github.com/bslsjdk/mc-ai/tree/rust/core-bootstrap)
+- 本交接分支：[qoder/records](https://github.com/bslsjdk/mc-ai/tree/qoder/records)
+- 协议踩坑笔记：[PROTOCOL-NOTES.md](PROTOCOL-NOTES.md)
+
+## 3. 当前 Rust 实现状态
+
+截至检查点 `40f2984312101d1379512e9958c5059fcd7d42bb`，仓库已包含以下 Rust 模块：
+
+```
+rust/
+  Cargo.toml
+  src/
+    lib.rs
+    session.rs                 # 双向协议阶段状态机
+    client.rs                  # 统一世界/实体客户端状态
+    protocol/
+      buffer.rs codec.rs frame.rs nbt.rs schema.rs
+    net/
+      connection.rs transport.rs
+    world/
+      chunk.rs registry.rs runtime.rs state.rs
+    entity.rs entity_runtime.rs
+    player/
+      correction.rs interaction.rs inventory.rs movement.rs
+  tests/
+    live_server.rs
 ```
 
-```python
-import asyncio
-from mcagent.bot import Bot
+### 已经进入 Rust 主线的能力（以源码为依据）
 
-async def main():
-    async with Bot("127.0.0.1", 25570, "ActBot") as bot:
-        await asyncio.sleep(2.0)                 # 等区块
-        await bot.player.walk("north")
-        await asyncio.sleep(1.0)
-        await bot.player.walk("stop")
-        print(bot.observe(16))
+1. **协议与帧层**：1.21.1 schema 驱动的 packet 编解码、VarInt/基础 buffer、NBT、帧边界处理。
+2. **传输层**：异步 TCP transport、压缩帧处理、状态感知连接；未压缩包尽量共享接收缓冲区，帧大小和解压大小有上限。
+3. **协议阶段**：Handshake → Login → Configuration → Play，以及方向切换时先写确认包再改变 outbound 状态；支持重新进入 Configuration 的状态模型。
+4. **世界状态**：动态 registry、维度信息、区块解码、方块更新和多方块更新。
+5. **实体状态**：出生、移动、传送、速度、朝向、元数据、装备、属性、效果、乘客关系和销毁包。
+6. **玩家基础模型**：移动预测/校正、挖掘状态机和序列号、物品堆叠、容器点击预测。
+7. **统一状态入口**：`ClientState::apply_inbound` 将 decoded packet 分派给世界与实体模型。
 
-asyncio.run(main())
-```
+注意：这些描述代表相应 Rust 模块存在，并不自动代表完整可运行的 Agent 客户端已经完成。需要继续将连接生命周期、玩家控制器、状态分发与 Agent 工具执行真正组装起来。
 
-协议层面的坑都在同目录的 `PROTOCOL-NOTES.md`。
+### 本次恢复后完成的修复
+
+提交：`40f2984312101d1379512e9958c5059fcd7d42bb`
+
+`fix(client): clear stale entity state on respawn`
+
+根因：`ClientState` 收到 `respawn` 后，`ClientWorld` 会切换维度并重建世界状态，但之前没有清空 `EntityRuntime`。Minecraft 服务器可以在之后重新使用实体 ID；若旧实体记录残留，Agent 可能把旧世界中的位置、元数据或装备误当作新世界状态。
+
+修复：只有在 `respawn` 已成功应用并返回 `DimensionChanged` 后，才将实体运行时重置为默认空状态。保留当前连接的 `player_entity_id`。
+
+回归测试：在统一客户端状态测试中，先生成并移动实体 99，再应用 respawn；断言实体表为空、玩家实体 ID 仍为 7。
+
+## 4. CI / 测试现状
+
+以下状态是本次检查时观察到的状态，不得在后续交接中自动改写成“全部通过”：
+
+| 工作流 | Run | 检查点 | 当时状态 |
+| --- | ---: | --- | --- |
+| Rust core | 154 | `40f2984` | 运行中；Format 步骤已通过，Test 正在执行 |
+| Live Minecraft server probes | 115 | `40f2984` | 运行中；等待一次性 1.21.1 Flat 服务器集成测试 |
+
+CI 链接：
+- [Rust core #154](https://github.com/bslsjdk/mc-ai/actions/runs/48098009167)
+- [Live server #115](https://github.com/bslsjdk/mc-ai/actions/runs/48098009193)
+
+后续恢复时先重新读取这两个 run 的最终结果。只有 Rust 单测 / clippy 与 live server workflow 的真实结果都确认后，才能记录相应通过状态。
+
+### Python 参考验证
+
+`qoder/general-session-oqp6b7` 上的 Python 客户端曾通过多项真实 1.21.1 服务器探针，包括登录压缩竞态、移动、挖掘、容器槽位、死亡重生、NBT 查询、命令树权限和聊天。详细输出仍以历史 `HANDOVER` / `dev/probes` 为参考。
+**这些 Python probe 通过不能作为 Rust 同等功能已经通过的证据。** Rust 必须逐项建立自己的 live test。
+
+## 5. 仍未完成的核心工作
+
+按实际依赖排序：
+
+1. **连接与客户端运行时组装**：建立一个明确的连接/session actor，统一拥有 `MinecraftConnection`、`ProtocolSession` 和 `ClientState`；按协议顺序接收包、应用状态、发送转换确认。处理断线、超时、取消和关闭。避免多个任务争抢同一个 socket reader。
+2. **Rust live-server 覆盖**：将 Python 参考 probes 按能力迁移为 Rust 集成测试。第一阶段覆盖 Status/Login/Configuration/Play、压缩切换、首区块、重生、实体更新、移动和挖掘。
+3. **Agent 工具层 / MCP**：实现稳定的观察快照、工具 schema、JSON-RPC stdio 服务和 CLI。工具必须调用真实运行时操作，不能只返回假结果或“计划成功”。
+4. **完整玩家控制器**：将 movement、interaction、inventory 的模型接到 packet sender 和服务端确认；做到移动、视角、跳跃、潜行/疾跑、挖掘、放置、攻击、交互、容器、装备、丢弃、聊天/命令等可执行闭环。
+5. **路径导航**：基于已加载区块、方块碰撞、玩家尺寸、跳跃/台阶和危险区域建立导航图；提供 goto/follow/reach。优先保证可达性和服务端状态同步，再优化路径长度。
+6. **真实合成执行器**：配方已存在 Python 参考数据中，但 Rust 端仍需把材料放入 2×2 / 3×3 网格、点击、收取结果，并验证槽位结果。
+7. **数据完整性**：实体 type ID → 名称、方块/方块状态碰撞形状、物品属性/工具速度、效果和属性 modifier 运算，均需对 1.21.1 数据与 vanilla 行为核实。
+8. **在线认证与签名聊天**：当前参考服务器使用 offline mode 且关闭 secure profile。真正连接需要在线认证、加密握手和适用的聊天签名/acknowledgement 流程；不能把测试配置当成所有服务器的兼容性。
+9. **模组支持**：在原版能力稳定后，定义自定义 payload、注册表和协议扩展接口；逐个模组适配，保留 vanilla 隔离边界。
+
+## 6. 性能和正确性原则
+
+- 热路径优先解析借用切片，避免不必要的 JSON 中间对象和重复分配；协议 schema 在启动时编译，不在每个 packet 热路径重复解析。
+- TCP 是字节流：必须正确处理 prefix/body 被拆分、多个 frame 合并到一次 read 的情况。
+- 压缩帧同时限制 wire frame size 和 inflate 后的最大大小，避免恶意或异常数据导致无界分配。
+- 接收队列必须有界，并有明确 backpressure；不能让慢消费者造成内存持续增长。
+- 对预测状态和服务端权威状态分层；凡是需要确认的交互都定义 ack / timeout / rollback 行为。
+- 用真实 1.21.1 服务端抓包、回读状态和可复现测试校验行为。包成功写入 socket ≠ 服务器接受 ≠ 游戏状态发生预期变化。
+- 每个优化记录基准数据、正确性约束和实测结果；不能只凭“Rust 理论上更快”判断优化成功。
+
+## 7. 每次中断后的固定恢复流程
+
+### 开始工作
+
+1. 读取本文件和 `PROTOCOL-NOTES.md`。
+2. 读取 `rust/core-bootstrap` 最新 HEAD、分支 refs 和最近提交；不要沿用此文中的旧 SHA。
+3. 查看该 HEAD 对应的 Rust core / live server Actions 结果。
+4. 对照源码确认最近提交的真实内容，不能只读 commit message。
+5. 从“仍未完成的核心工作”中选择最前面的可执行任务；先建立测试和验收条件。
+
+### 开发期间
+
+1. 一个独立功能或修复完成后立即提交到 `rust/core-bootstrap`。
+2. 如果 CI 发现问题，先定位失败步骤和根因，再修复并提交；不要把失败 run 隐藏或误记成通过。
+3. 每一个会改变对外行为的代码功能都配套单元测试；协议/生命周期/服务端行为还要补 live test。
+4. 不把一个未完成的大功能堆成长期未提交工作区。
+
+### 阶段结束 / 准备停止
+
+1. 更新本文件：最新 Rust SHA、完成内容、测试结果、未解决问题、下一条具体任务。
+2. 将本文件提交到 `qoder/records`。
+3. 在最终报告里同时给出 Rust 代码提交 SHA 和 records 文档提交 SHA。
+
+**最低恢复要求：下一次只看这个分支的当前 HANDOVER、Rust 主线最近提交和 CI，就能知道从哪里继续；不依赖聊天记录。**
+
+## 8. 历史参考资料
+
+- `PROTOCOL-NOTES.md`：经过真实服务器/字节/数据源核实的 Minecraft 1.21.1 协议陷阱，继续有效；改动协议行为前先查阅。
+- `qoder/general-session-oqp6b7`：Python 行为参考客户端、完整 serverbound 动作面和 10 个历史 live probes。
+- Python 实测中发现的 slot translation、respawn 实体重置、NBT、压缩竞态、position bitfield 等坑仍然是 Rust 迁移时的回归清单。
