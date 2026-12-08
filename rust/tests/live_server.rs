@@ -88,19 +88,6 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     response.2
 }
 
-fn packet_field_i64(packet: &mcagent_core::net::InboundPacket, field: &str) -> Option<i64> {
-    packet.data.as_ref()?.get(field)?.as_i64()
-}
-
-fn packet_item_count(packet: &mcagent_core::net::InboundPacket) -> Option<i64> {
-    packet
-        .data
-        .as_ref()?
-        .get("item")?
-        .get("itemCount")?
-        .as_i64()
-}
-
 async fn answer_play_control(runtime: &ClientRuntime, name: &str, data: &serde_json::Value) {
     match name {
         "keep_alive" => {
