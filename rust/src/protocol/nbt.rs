@@ -736,7 +736,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{NbtValue, decode_anonymous, decode_optional, encode_anonymous, encode_optional};
+    use super::{MARKER, NbtValue, decode_anonymous, decode_optional, encode_anonymous, encode_optional};
     use crate::protocol::{Reader, Writer};
 
     fn sample_value() -> NbtValue {
