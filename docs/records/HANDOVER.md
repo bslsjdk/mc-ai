@@ -1,12 +1,35 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最后核对：2026-12-08 17:27 UTC**
+> **最后核对：2026-12-08 17:36 UTC**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust HEAD：`9ea4fa96137d0e2ee3047732f5785ce686566c7b`**
+> **当前 Rust HEAD：`6c009618fb9a7963cebdd9e9635bdecc7ed4e156`**
 
-## 0. 最新恢复检查点（2026-12-08 17:27 UTC）
+## 0. 最新恢复检查点（2026-12-08 17:36 UTC）
+
+本节是当前恢复入口，优先级高于下方历史检查点。恢复时仍需重新核对分支 HEAD 与 Actions，不可把本节时间之后的状态当成已验证。
+
+- Rust 功能主线：`rust/core-bootstrap`
+- 当前 Rust HEAD：`6c009618fb9a7963cebdd9e9635bdecc7ed4e156`
+- 本轮功能提交：`c7873302d060b7a4727746ee05c94148f01e1d14`（为 1.21.1 物品栈上限建立目录查表）；后续格式修正：`6c009618fb9a7963cebdd9e9635bdecc7ed4e156`。
+- Rust Core run [48119833062](https://github.com/bslsjdk/mc-ai/actions/runs/48119833062)：**success**。Format、Test、Clippy 全部成功；Rust 单元测试 **110 passed, 0 failed**。其中 Core job 内的 3 个 live-test binary case 没有服务器环境，不作为真实服验收证据。
+- Live Server run [48119833346](https://github.com/bslsjdk/mc-ai/actions/runs/48119833346)：截至本检查点仍为 **in_progress**。服务容器、Minecraft 端口与 RCON 准备成功；步骤 `Run Rust live protocol integration` 已 **success**；步骤 `Run live reference-client probes` 仍在运行。因此不得把整条 workflow 记录为 success。
+- 作为上一提交的独立真实服证据：Core run [48119039995](https://github.com/bslsjdk/mc-ai/actions/runs/48119039995) 与 Live Server run [48119040076](https://github.com/bslsjdk/mc-ai/actions/runs/48119040076) 均 **success**；该 live 流程包含左键转移、右键从 5 个物品取半（2 留槽、3 到 cursor）以及右键放置 1 个（cursor 剩 2）的服务端 RCON 数量断言。
+- 新增物品栈上限：从仓库固定的 `mcagent/data/pc/1.21.1/items.json` 加载 1,333 个 vanilla item id → stackSize，借助 `OnceLock<HashMap<i32, i32>>` 只初始化一次；每个新解码 ItemStack 使用平均 O(1) 查找，不再把所有物品都当作 64 堆叠。数据分布为 stackSize=1：183 项、16：45 项、64：1,105 项。
+- `minecraft:max_stack_size` 组件可覆盖 vanilla 目录默认值，支持直接整数和带 `value` 的对象；只接受 1..=99，非法值会报错。新增测试覆盖 stone、bucket、water bucket、ender pearl、diamond sword、组件覆盖与非法值。
+- 当前边界：未出现在 vanilla 目录中的 modded item ID 暂时回退到 64；后续应由已协商的动态 item registry 提供运行时映射，不能把静态 vanilla 表当作模组注册表。
+- 本次没有修改 Python Oracle、默认分支或其他源码模块。
+
+### 下一步执行顺序
+
+1. 先重新检查 Live Server run `48119833346` 的最终结果；只在完整 workflow 结束后记录总结果。Rust live integration 步骤已通过，但该 workflow 当时的 Python reference probes 仍在运行。
+2. 为栈上限添加行为级回归：验证 max_count=16 的 bucket 堆叠在槽位已 15 时最多只能合并 1 个；验证 max_stack_size 组件覆盖值同样限制 pickup/merge/quick-craft，而不只是验证字段被正确解析。
+3. 扩展库存动作的真实服务器权威验收：Swap、Throw、Quick Craft、Pickup All；Quick Move 需要先打开具体容器，并按对应 vanilla ScreenHandler 的 slot 路由测试。窗口 0 的 shift-click 已知是 no-op，不能用通用规则伪造。
+4. 继续做预测与服务端权威状态 reconciliation：处理拒绝/修正、迟到回包、revision 不匹配、窗口关闭竞态；网络 write 成功不等于服务端接受。
+5. 每个独立功能完成并经过相应验证后，立即提交 Rust 主线并同步本文件。Core 单测、Clippy/格式、真实服务器测试必须分开记录。
+
+## 0. 历史恢复检查点（2026-12-08 17:27 UTC）
 
 本节为最新状态，优先级高于下方历史记录。Rust Core、Rust live integration、Python reference probes 分开记录；Core 中无真实服务器环境时的 live-test skip 不算服务器验收。
 
