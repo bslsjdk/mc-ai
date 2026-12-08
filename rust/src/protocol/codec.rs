@@ -128,9 +128,7 @@ impl Scope {
 
         while let Some(part) = parts.peek().copied() {
             if part == ".." {
-                if depth > 0 {
-                    depth -= 1;
-                }
+                depth = depth.saturating_sub(1);
                 parts.next();
             } else if part == "." {
                 parts.next();
