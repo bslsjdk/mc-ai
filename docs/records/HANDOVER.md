@@ -1,5 +1,39 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复核对：2026-12-08 17:51 UTC**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`8e1fa5e27c0daa0b33220f524fb0f228de51eaaa`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新恢复检查点（2026-12-08 17:51 UTC）
+
+本节优先于下方历史检查点。每次恢复必须重新检查分支 HEAD、Actions 和记录分支，不可只依赖本文件。
+
+- 仓库默认分支仍是旧 Python Oracle：`qoder/general-session-oqp6b7`。Rust 功能主线为 `rust/core-bootstrap`，长期记录分支为 `qoder/records`。
+- 当前 Rust HEAD：`8e1fa5e27c0daa0b33220f524fb0f228de51eaaa`。
+- 本轮提交链：
+  - `12df02d`：为 Quick Craft 添加回归测试，覆盖 vanilla bucket max_count=16 与 `minecraft:max_stack_size=8` 组件覆盖；按协议 stage 0/1/2 操作序列验证槽位与 cursor 数量。
+  - `fe1789e`：新增真实服 hotbar number-key Swap 测试。RCON 分别 seed player inventory.24 的 Stone×3 和 hotbar.1 的 Dirt×4；Rust 发送 slot 33 / button 1 的 Swap；同时断言预测 payload、客户端状态和服务器 RCON 权威槽位数量。
+  - `8e1fa5e`：移除 live inventory 测试末尾重复的循环尾部，修正测试结构。
+- 最近完整成功基线（commit `a0dc978`）：Core run `48122221362` success；Live Server run `48122221424` success，Rust live integration 与 Python reference-client probes 两个步骤均通过。
+- 对 `12df02d` 的 Core run `48122877162`：第一次 attempt 被取消，但日志明确显示 Format 通过、**114 passed / 0 failed**、Clippy 命令成功完成；取消发生在 Clippy 之后，不能将 workflow 整体标为 success。Attempt 2 截至本检查点仍在运行。
+- 对 `12df02d` 的 Live Server run `48122877120`：第一次 attempt 在容器初始化阶段被取消；attempt 2 截至本检查点仍在运行。
+- 对当前 HEAD `8e1fa5e`：Core run `48123001113` 与 Live Server run `48123001141` 的 attempt 1 被取消；已请求重跑单个 job，attempt 2 截至本检查点为 pending/queued。不能把它们记为通过。
+- 当前新增 Swap 测试还没有可确认的真实服务器 CI 结果；必须等待当前 HEAD 对应的 Live Server workflow 完整成功。
+- 本轮只改 Rust 主线测试代码与本记录；没有改 Python Oracle 或默认分支。
+
+### 下一步执行顺序
+
+1. 首先检查当前 HEAD `8e1fa5e` 对应的 Core run `48123001113` 和 Live Server run `48123001141` 的 attempt 2 最终状态。若再次取消，读取 job 日志并只重跑取消的 job；若失败，按实际失败步骤定位。
+2. 若通过，记录 114+ 单测、Format、Clippy 和 Rust live-server 的独立结果；Swap 真实服断言必须确认 RCON 数量 predicate 成功。
+3. Quick Craft 目前有本地单元测试，但还没有 Rust 真实服权威验证。下一项应将 stage 0/1/2 drag 流程加入 live-server integration，使用服务器权威槽位数量验证，不只检查客户端预测。
+4. 随后扩展 Throw、Pickup All 的真实服务器测试；Quick Move 必须先打开具体容器并使用该 ScreenHandler 的真实 slot 路由。
+5. 再处理库存状态 reconciliation：拒绝/修正、迟到回包、revision 不匹配、窗口关闭竞态。socket write 成功不等于服务端接受。
+6. 每个独立功能先提交 Rust 主线，再同步本文件；单测、Clippy/格式、真实服结果必须分开记录。
+
+---
+
 > **恢复核对：2026-12-08 17:50 UTC**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`12df02da95bba89c4882a4b3955dfb7eb7c35b0d`**
