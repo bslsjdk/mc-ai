@@ -706,7 +706,7 @@ mod tests {
         let mut selected = SelectedSlotTracker::default();
         assert_eq!(selected.update(3).unwrap()["slotId"], 3);
         assert!(selected.update(3).is_none());
-        assert_eq!(selected.update(12).unwrap()["slotId"], 3);
+        assert!(selected.update(12).is_none());
         assert_eq!(selected.last_sent(), Some(3));
     }
 }
