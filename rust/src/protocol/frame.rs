@@ -129,7 +129,7 @@ impl FrameDecoder {
             let Some((frame_len, prefix_len)) = peek_varint(&self.buffer)? else {
                 break;
             };
-            if frame_len < 0 {
+            if frame_len <= 0 {
                 return Err(ProtocolError::InvalidLength(frame_len));
             }
             let frame_len = frame_len as usize;
@@ -170,10 +170,9 @@ impl FrameDecoder {
                     detail: "uncompressed packet is at or above the negotiated threshold",
                 });
             }
-            // Copy-free path is not possible after stripping the inner VarInt
-            // with the current Bytes ownership; copy only the small/normal
-            // uncompressed payload into a compact Bytes allocation.
-            return Ok(Bytes::copy_from_slice(compressed_or_plain));
+            // Bytes::slice shares the backing allocation after dropping the
+            // inner length prefix; no payload copy or new byte buffer.
+            return Ok(framed_body.slice(reader.position()..));
         }
 
         if declared_len < 0 {
@@ -288,11 +287,14 @@ mod tests {
 
     #[test]
     fn rejects_compression_threshold_violation() {
-        let small = encode_frame(&[1; 16], Some(8)).unwrap();
+        // A frame produced without compression has its first payload byte
+        // interpreted as the declared inflated size after compression is on.
+        // This gives a deliberately malformed declared size below threshold.
+        let malformed = encode_frame(&[1, 2, 3, 4], None).unwrap();
         let mut decoder = FrameDecoder::default();
         decoder.set_compression(Some(8));
         assert!(matches!(
-            decoder.feed(&small),
+            decoder.feed(&malformed),
             Err(ProtocolError::CompressionThreshold { .. })
         ));
     }
