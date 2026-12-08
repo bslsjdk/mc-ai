@@ -277,14 +277,16 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                             assert_eq!(connection.outbound_state(), ProtocolState::Play);
                         }
                         "registry_data" => {
-                            world.apply_registry_packet(&data)
+                            world
+                                .apply_registry_packet(&data)
                                 .expect("apply synchronized registry data");
                         }
                         "tags" => {
                             world.apply_tags(&data).expect("apply synchronized tags");
                         }
                         "feature_flags" => {
-                            world.apply_feature_flags(&data)
+                            world
+                                .apply_feature_flags(&data)
                                 .expect("apply synchronized feature flags");
                         }
                         // Other configuration extension payloads do not alter
@@ -302,7 +304,8 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                 ProtocolState::Play => {
                     match name {
                         "login" => {
-                            world.apply_play_packet(name, &data)
+                            world
+                                .apply_play_packet(name, &data)
                                 .expect("apply Join Game and resolve dimension geometry");
                             assert!(data["entityId"].is_i64(), "Join Game has entityId: {data}");
                             assert!(
@@ -312,16 +315,20 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
                             saw_join = true;
                         }
                         "map_chunk" => {
-                            world.apply_play_packet(name, &data)
+                            world
+                                .apply_play_packet(name, &data)
                                 .expect("decode and store authoritative chunk sections");
                             assert!(
-                                world.world().is_some_and(|state| state.loaded_chunk_count() > 0),
+                                world
+                                    .world()
+                                    .is_some_and(|state| state.loaded_chunk_count() > 0),
                                 "received chunk must be present in the local world model"
                             );
                             saw_chunk = true;
                         }
                         "respawn" | "unload_chunk" | "block_change" | "multi_block_change" => {
-                            world.apply_play_packet(name, &data)
+                            world
+                                .apply_play_packet(name, &data)
                                 .expect("apply authoritative world update");
                         }
                         "keep_alive" => {
@@ -369,9 +376,14 @@ async fn joins_live_1_21_1_world_and_receives_chunk_data() {
             config_packets > 0,
             "Configuration phase must process packets"
         );
-        assert!(world.dimension().is_some(), "Join Game must resolve a dimension");
         assert!(
-            world.world().is_some_and(|state| state.loaded_chunk_count() > 0),
+            world.dimension().is_some(),
+            "Join Game must resolve a dimension"
+        );
+        assert!(
+            world
+                .world()
+                .is_some_and(|state| state.loaded_chunk_count() > 0),
             "at least one received chunk must be queryable locally"
         );
     })
