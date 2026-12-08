@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use thiserror::Error;
 
-use super::inventory::{ContainerState, InventoryError, ItemStack};
+use super::inventory::{
+    ChangedSlot, ClickPacket, ContainerState, InventoryError, ItemStack, SlotClickAction,
+};
 
 const PLAYER_INVENTORY_SLOTS: usize = 46;
 const PLAYER_TAIL_SLOTS: usize = 36;
@@ -44,6 +46,8 @@ pub enum InventoryRuntimeError {
     InvalidField(&'static str),
     #[error("unsupported negative inventory window ID {0}")]
     InvalidWindowId(i32),
+    #[error("active inventory window {0} is missing from runtime state")]
+    MissingActiveWindow(u8),
     #[error(transparent)]
     Stack(#[from] InventoryError),
 }
@@ -83,6 +87,135 @@ impl InventoryRuntime {
             "close_window" => self.apply_close_window(data),
             _ => Ok(InventoryUpdate::Ignored),
         }
+    }
+
+    /// Predict a click against the currently visible container and build
+    /// the exact Click Container payload for protocol 767.
+    ///
+    /// The active screen's trailing player-inventory slots and the canonical
+    /// player inventory are mirrored after prediction. Swap actions mutate a
+    /// separate vanilla PlayerInventory-indexed array, so their changed slots
+    /// are explicitly folded back into the Click Container changed-slot list.
+    pub fn click(
+        &mut self,
+        slot: i16,
+        button: i8,
+        action: SlotClickAction,
+        creative: bool,
+        quick_move_targets: &[usize],
+    ) -> Result<ClickPacket, InventoryRuntimeError> {
+        let mut player_inventory = self.player_inventory_snapshot();
+        let before = player_inventory.clone();
+        let active_window = self.opened_window;
+
+        let mut packet = if let Some(window_id) = active_window {
+            let window = self
+                .windows
+                .get_mut(&window_id)
+                .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+            window.container.click(
+                slot,
+                button,
+                action,
+                creative,
+                &mut player_inventory,
+                quick_move_targets,
+            )?
+        } else {
+            self.player.click(
+                slot,
+                button,
+                action,
+                creative,
+                &mut player_inventory,
+                quick_move_targets,
+            )?
+        };
+
+        let mut changed_slots: BTreeMap<i16, ItemStack> = packet
+            .changed_slots
+            .into_iter()
+            .map(|entry| (entry.slot, entry.stack))
+            .collect();
+
+        if let Some(window_id) = active_window {
+            let window = self
+                .windows
+                .get_mut(&window_id)
+                .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+            let total = window.container.slots.len();
+            let tail_base = (total >= PLAYER_TAIL_SLOTS).then_some(total - PLAYER_TAIL_SLOTS);
+
+            for inventory_index in 0..41 {
+                let player_slot = player_inventory_window_zero_slot(inventory_index);
+                if before[inventory_index] != player_inventory[inventory_index] {
+                    // Swap actions change the auxiliary PlayerInventory array.
+                    // Reflect those changes into both visible copies.
+                    let stack = player_inventory[inventory_index].clone();
+                    if let Some(window_slot) =
+                        active_window_slot(inventory_index, tail_base)
+                        && let Some(target) = window.container.slots.get_mut(window_slot)
+                    {
+                        *target = stack.clone();
+                        changed_slots.insert(window_slot as i16, stack.clone());
+                    }
+                    if let Some(target) = self.player.slots.get_mut(player_slot) {
+                        *target = stack;
+                    }
+                } else if let Some(window_slot) =
+                    active_window_slot(inventory_index, tail_base)
+                    && let Some(stack) = window.container.slots.get(window_slot).cloned()
+                {
+                    // Pickup / quick-move / throw actions mutate the screen
+                    // handler slots. Those slots are authoritative for the
+                    // player-inventory tail while a container is open.
+                    player_inventory[inventory_index] = stack.clone();
+                    if let Some(target) = self.player.slots.get_mut(player_slot) {
+                        *target = stack;
+                    }
+                } else {
+                    // Armor and offhand are absent from non-player screens.
+                    // They remain sourced from the canonical player window.
+                }
+            }
+            self.cursor = window.container.cursor.clone();
+        } else {
+            for inventory_index in 0..41 {
+                let player_slot = player_inventory_window_zero_slot(inventory_index);
+                if before[inventory_index] != player_inventory[inventory_index] {
+                    let stack = player_inventory[inventory_index].clone();
+                    if let Some(target) = self.player.slots.get_mut(player_slot) {
+                        *target = stack.clone();
+                    }
+                    changed_slots.insert(player_slot as i16, stack);
+                } else if let Some(stack) = self.player.slots.get(player_slot).cloned() {
+                    // The player screen itself is authoritative for ordinary
+                    // pickup/quick-move changes to its visible slots.
+                    player_inventory[inventory_index] = stack;
+                }
+            }
+            self.cursor = self.player.cursor.clone();
+        }
+
+        packet.changed_slots = changed_slots
+            .into_iter()
+            .map(|(slot, stack)| ChangedSlot { slot, stack })
+            .collect();
+        packet.cursor = self.cursor.clone();
+        self.sync_cursor_to_windows();
+        Ok(packet)
+    }
+
+    fn player_inventory_snapshot(&self) -> Vec<ItemStack> {
+        (0..41)
+            .map(|index| {
+                self.player
+                    .slots
+                    .get(player_inventory_window_zero_slot(index))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect()
     }
 
     fn apply_window_items(
@@ -400,6 +533,28 @@ impl InventoryRuntime {
     }
 }
 
+/// Map vanilla PlayerInventory indices to window-0 screen slots.
+fn player_inventory_window_zero_slot(index: usize) -> usize {
+    match index {
+        0..=8 => PLAYER_HOTBAR_BASE + index,
+        9..=35 => index,
+        36..=39 => 5 + (index - 36),
+        40 => 45,
+        _ => unreachable!("PlayerInventory index is bounded to 0..=40"),
+    }
+}
+
+/// Map a vanilla PlayerInventory index to the same slot in a non-player
+/// window. Armor and offhand are not present in the standard 36-slot tail.
+fn active_window_slot(index: usize, tail_base: Option<usize>) -> Option<usize> {
+    let base = tail_base?;
+    match index {
+        0..=8 => Some(base + PLAYER_MAIN_SLOTS + index),
+        9..=35 => Some(base + (index - PLAYER_MAIN_BASE)),
+        _ => None,
+    }
+}
+
 fn read_i32(data: &Value, field: &'static str) -> Result<i32, InventoryRuntimeError> {
     data.get(field)
         .and_then(Value::as_i64)
@@ -433,6 +588,7 @@ mod tests {
     use serde_json::json;
 
     use super::{InventoryRuntime, InventoryUpdate};
+    use crate::player::inventory::SlotClickAction;
 
     fn stack(count: i32, item_id: i32) -> serde_json::Value {
         json!({
@@ -710,6 +866,123 @@ mod tests {
             .unwrap();
         assert_eq!(inventory.window(4).unwrap().container.slots[27].item_id, 20);
         assert_eq!(inventory.window(4).unwrap().container.slots[54].item_id, 21);
+    }
+
+    #[test]
+    fn player_inventory_swap_includes_both_changed_slots() {
+        let mut inventory = InventoryRuntime::default();
+        let mut items = vec![json!({ "itemCount": 0 }); 46];
+        items[5] = stack(1, 99);
+        items[36] = stack(1, 5);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 12,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let packet = inventory
+            .click(5, 0, SlotClickAction::Swap, false, &[])
+            .unwrap();
+        assert_eq!(packet.sync_id, 0);
+        assert_eq!(inventory.player().slots[5].item_id, 5);
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 99);
+        assert_eq!(
+            packet
+                .changed_slots
+                .iter()
+                .map(|entry| (entry.slot, entry.stack.item_id))
+                .collect::<Vec<_>>(),
+            vec![(5, 5), (36, 99)]
+        );
+    }
+
+    #[test]
+    fn container_swap_updates_player_hotbar_tail_and_click_payload() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 2,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        let mut items = vec![json!({ "itemCount": 0 }); 63];
+        items[0] = stack(1, 99);
+        items[54] = stack(1, 5);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 2,
+                    "stateId": 8,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let packet = inventory
+            .click(0, 0, SlotClickAction::Swap, false, &[])
+            .unwrap();
+        assert_eq!(inventory.window(2).unwrap().container.slots[0].item_id, 5);
+        assert_eq!(inventory.window(2).unwrap().container.slots[54].item_id, 99);
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 99);
+        assert_eq!(
+            packet
+                .changed_slots
+                .iter()
+                .map(|entry| (entry.slot, entry.stack.item_id))
+                .collect::<Vec<_>>(),
+            vec![(0, 5), (54, 99)]
+        );
+    }
+
+    #[test]
+    fn pickup_from_container_player_tail_updates_canonical_inventory_and_cursor() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 6,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        let mut items = vec![json!({ "itemCount": 0 }); 63];
+        items[54] = stack(3, 7);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 6,
+                    "stateId": 10,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let packet = inventory
+            .click(54, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        assert!(inventory.window(6).unwrap().container.slots[54].is_empty());
+        assert!(inventory.hotbar_slot(0).unwrap().is_empty());
+        assert_eq!(inventory.cursor().item_id, 7);
+        assert_eq!(packet.cursor.item_id, 7);
+        assert_eq!(packet.changed_slots.len(), 1);
+        assert_eq!(packet.changed_slots[0].slot, 54);
+        assert!(packet.changed_slots[0].stack.is_empty());
     }
 
     #[test]
