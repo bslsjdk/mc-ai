@@ -790,7 +790,12 @@ fn compile_structural(
                 })
                 .unwrap_or_default();
             TypePlan::BitFlags {
-                base: Box::new(compile_type_inner(&base, definitions, depth + 1, alias_stack)?),
+                base: Box::new(compile_type_inner(
+                    &base,
+                    definitions,
+                    depth + 1,
+                    alias_stack,
+                )?),
                 flags,
             }
         }
@@ -833,7 +838,12 @@ fn compile_structural(
                 .unwrap_or(255);
             TypePlan::EntityMetadataLoop {
                 end_value,
-                element: Box::new(compile_type_inner(&inner, definitions, depth + 1, alias_stack)?),
+                element: Box::new(compile_type_inner(
+                    &inner,
+                    definitions,
+                    depth + 1,
+                    alias_stack,
+                )?),
             }
         }
         "topBitSetTerminatedArray" => {
