@@ -1373,4 +1373,64 @@ mod tests {
         let decoded = decode_packet(state, packet, &encoded).unwrap();
         assert_eq!(decoded, input);
     }
+    #[test]
+    fn click_container_packet_uses_protocol_767_id_and_exact_wire_bytes() {
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .unwrap();
+        let packet = state.packet_by_name("window_click").unwrap();
+        assert_eq!(packet.id, 0x0e);
+
+        let input = json!({
+            "windowId": 0,
+            "stateId": 2,
+            "slot": 36,
+            "mouseButton": 0,
+            "mode": 0,
+            "changedSlots": [
+                { "location": 36, "item": { "itemCount": 0 } }
+            ],
+            "cursorItem": {
+                "itemCount": 1,
+                "itemId": 1,
+                "addedComponentCount": 0,
+                "removedComponentCount": 0,
+                "components": [],
+                "removeComponents": []
+            }
+        });
+        let encoded = encode_packet(state, packet, &input).unwrap();
+        let expected_body = [
+            0x00, // windowId (u8)
+            0x02, // stateId (VarInt)
+            0x00, 0x24, // slot (i16)
+            0x00, // mouseButton (i8)
+            0x00, // mode (VarInt)
+            0x01, // changedSlots length (VarInt)
+            0x00, 0x24, // changed slot location (i16)
+            0x00, // changed slot: empty stack
+            0x01, // cursor item count
+            0x01, // cursor item ID (minecraft:stone)
+            0x00, // added component count
+            0x00, // removed component count
+        ];
+        assert_eq!(encoded.as_ref(), expected_body);
+
+        let mut packet_bytes = crate::protocol::Writer::new();
+        packet_bytes.varint(packet.id);
+        packet_bytes.write(&encoded);
+        assert_eq!(
+            packet_bytes.as_slice(),
+            [
+                0x0e, // packet ID
+                0x00, 0x02, 0x00, 0x24, 0x00, 0x00, 0x01,
+                0x00, 0x24, 0x00, 0x01, 0x01, 0x00, 0x00
+            ]
+        );
+
+        let decoded = decode_packet(state, packet, &encoded).unwrap();
+        assert_eq!(decoded, input);
+    }
+
 }

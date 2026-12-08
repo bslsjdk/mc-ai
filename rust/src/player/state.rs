@@ -246,6 +246,11 @@ impl PlayerState {
     }
 
     #[inline]
+    pub const fn game_mode(&self) -> Option<GameMode> {
+        self.game_mode
+    }
+
+    #[inline]
     pub fn entity_metadata(&self) -> &BTreeMap<u8, Value> {
         &self.entity_metadata
     }

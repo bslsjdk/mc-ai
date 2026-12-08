@@ -431,6 +431,7 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             "RCON failed to seed test item: {response}"
         );
 
+        let mut seed_packets = Vec::new();
         let seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         while client
             .state()
@@ -450,16 +451,49 @@ async fn runtime_click_is_confirmed_by_live_server_slot_and_cursor_updates() {
             let name = update.packet.name.as_deref().unwrap_or("<unknown>");
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
             if update.packet.state == ProtocolState::Play {
+                if matches!(name, "set_slot" | "window_items") {
+                    seed_packets.push(format!("{name}: {data}"));
+                }
                 answer_play_control(&client, name, &data).await;
                 assert_ne!(name, "kick_disconnect", "server disconnected: {data}");
             }
         }
+
+        assert_eq!(
+            client.state().player().game_mode(),
+            Some(mcagent_core::player::state::GameMode::Survival),
+            "RCON game-mode update must be reflected in authoritative PlayerState"
+        );
+        eprintln!("MCAI inventory seed updates: {seed_packets:?}");
 
         let click = client
             .click_inventory(36, 0, SlotClickAction::Pickup, false, &[])
             .await
             .expect("send inventory click through ClientRuntime");
         assert_eq!(click.sync_id, 0);
+        let schema = ProtocolSchema::builtin_1_21_1().expect("load protocol 767 schema");
+        let state_schema = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .expect("serverbound Play schema");
+        let click_definition = state_schema
+            .packet_by_name("window_click")
+            .expect("Click Container packet definition");
+        let click_body = encode_packet(state_schema, click_definition, &click.payload())
+            .expect("encode actual Click Container request");
+        let mut encoded_click = Writer::new();
+        encoded_click.varint(click_definition.id);
+        encoded_click.write(&click_body);
+        let encoded_click = encoded_click.into_inner();
+        eprintln!(
+            "MCAI Click Container wire: packet_id=0x{:02x}, bytes={:02x?}",
+            click_definition.id,
+            encoded_click
+        );
+        assert_eq!(click_definition.id, 0x0e);
+        assert_eq!(
+            decode_packet(state_schema, click_definition, &click_body).unwrap(),
+            click.payload()
+        );
         assert!(
             click
                 .changed_slots
