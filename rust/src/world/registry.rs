@@ -170,9 +170,7 @@ impl RegistryStore {
                         entry
                             .as_i64()
                             .and_then(|number| i32::try_from(number).ok())
-                            .ok_or(RegistryError::InvalidField(
-                                "tags[].tags[].entries[]",
-                            ))
+                            .ok_or(RegistryError::InvalidField("tags[].tags[].entries[]"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 tags.insert(name, entries);
@@ -212,10 +210,7 @@ impl RegistryStore {
     }
 
     pub fn tag(&self, registry: &str, name: &str) -> Option<&[i32]> {
-        self.tags
-            .get(registry)?
-            .get(name)
-            .map(Vec::as_slice)
+        self.tags.get(registry)?.get(name).map(Vec::as_slice)
     }
 
     pub fn has_feature(&self, name: &str) -> bool {
@@ -232,11 +227,11 @@ impl RegistryStore {
 
     /// Resolve a dimension-type registry ID from Join Game's SpawnInfo.
     pub fn dimension(&self, registry_id: i32) -> Result<DimensionInfo, RegistryError> {
-        let registry = self
-            .registry("minecraft:dimension_type")
-            .ok_or(RegistryError::InvalidDimension(
-                "minecraft:dimension_type registry is absent".into(),
-            ))?;
+        let registry =
+            self.registry("minecraft:dimension_type")
+                .ok_or(RegistryError::InvalidDimension(
+                    "minecraft:dimension_type registry is absent".into(),
+                ))?;
         let entry = registry
             .entry(registry_id)
             .ok_or_else(|| RegistryError::InvalidDimension(format!("registry ID {registry_id}")))?;
@@ -294,8 +289,11 @@ fn nbt_number(compound: &Value, key: &str) -> Option<f64> {
 }
 
 fn nbt_boolean(compound: &Value, key: &str) -> Option<bool> {
-    nbt_scalar(compound, key)
-        .and_then(|value| value.as_bool().or_else(|| value.as_i64().map(|value| value != 0)))
+    nbt_scalar(compound, key).and_then(|value| {
+        value
+            .as_bool()
+            .or_else(|| value.as_i64().map(|value| value != 0))
+    })
 }
 
 #[cfg(test)]
