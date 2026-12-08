@@ -158,6 +158,10 @@ pub enum TypePlan {
     TopBitSetTerminatedArray {
         element: Box<TypePlan>,
     },
+    /// Reference to a named type in the owning StateSchema. This breaks
+    /// legitimate recursive protocol types (for example Slot -> SlotComponent)
+    /// without building cyclic Rust values or copying the recursive subtree.
+    Reference(String),
     /// Reserved for schema features not yet implemented by the Rust executor.
     /// Keeping the original descriptor preserves forward compatibility.
     Dynamic {
@@ -195,6 +199,7 @@ impl PacketDef {
 pub struct StateSchema {
     by_id: HashMap<i32, Arc<PacketDef>>,
     by_name: HashMap<String, Arc<PacketDef>>,
+    named_types: HashMap<String, TypePlan>,
 }
 
 impl StateSchema {
@@ -208,6 +213,11 @@ impl StateSchema {
 
     pub fn packet_count(&self) -> usize {
         self.by_id.len()
+    }
+
+    /// Resolve a named type referenced by a recursive TypePlan node.
+    pub fn named_type(&self, name: &str) -> Option<&TypePlan> {
+        self.named_types.get(name)
     }
 
     pub fn packets(&self) -> impl Iterator<Item = &PacketDef> {
@@ -375,7 +385,16 @@ fn build_state_schema(types: &Map<String, Value>) -> Result<StateSchema, SchemaE
     let cases = switch_cases(params_type)
         .ok_or_else(|| SchemaError::Invalid("packet params field is not a switch".into()))?;
 
-    let mut state = StateSchema::default();
+    let mut named_types = HashMap::with_capacity(types.len());
+    for name in types.keys() {
+        let plan = compile_type(&Value::String(name.clone()), types, 0)?;
+        named_types.insert(name.clone(), plan);
+    }
+
+    let mut state = StateSchema {
+        named_types,
+        ..StateSchema::default()
+    };
     for (raw_id, packet_name_value) in mappings {
         let Some(packet_name) = packet_name_value.as_str() else {
             continue;
@@ -443,10 +462,20 @@ fn compile_type(
     definitions: &Map<String, Value>,
     depth: usize,
 ) -> Result<TypePlan, SchemaError> {
-    if depth > 64 {
-        return Err(SchemaError::Invalid(
-            "type alias recursion exceeds 64".into(),
-        ));
+    let mut alias_stack = Vec::with_capacity(16);
+    compile_type_inner(descriptor, definitions, depth, &mut alias_stack)
+}
+
+fn compile_type_inner(
+    descriptor: &Value,
+    definitions: &Map<String, Value>,
+    depth: usize,
+    alias_stack: &mut Vec<String>,
+) -> Result<TypePlan, SchemaError> {
+    if depth > 256 {
+        return Err(SchemaError::Invalid(format!(
+            "schema nesting exceeds 256 near {descriptor}"
+        )));
     }
 
     if let Some(name) = descriptor.as_str() {
@@ -454,7 +483,13 @@ fn compile_type(
             return Ok(primitive);
         }
         if is_structural(name) {
-            return compile_structural(name, &Value::Null, definitions, depth + 1);
+            return compile_structural(
+                name,
+                &Value::Null,
+                definitions,
+                depth + 1,
+                alias_stack,
+            );
         }
         if let Some(definition) = definitions.get(name) {
             if definition.as_str() == Some("native") {
@@ -463,7 +498,13 @@ fn compile_type(
                     args: Value::Null,
                 });
             }
-            return compile_type(definition, definitions, depth + 1);
+            if alias_stack.iter().any(|item| item == name) {
+                return Ok(TypePlan::Reference(name.to_owned()));
+            }
+            alias_stack.push(name.to_owned());
+            let result = compile_type_inner(definition, definitions, depth + 1, alias_stack);
+            alias_stack.pop();
+            return result;
         }
         return Ok(TypePlan::Dynamic {
             kind: name.to_owned(),
@@ -497,7 +538,13 @@ fn compile_type(
                     args: args.clone(),
                 });
             }
-            return compile_type(definition, definitions, depth + 1);
+            if alias_stack.iter().any(|item| item == kind) {
+                return Ok(TypePlan::Reference(kind.to_owned()));
+            }
+            alias_stack.push(kind.to_owned());
+            let result = compile_type_inner(definition, definitions, depth + 1, alias_stack);
+            alias_stack.pop();
+            return result;
         }
         return Ok(TypePlan::Dynamic {
             kind: kind.to_owned(),
@@ -505,7 +552,7 @@ fn compile_type(
         });
     }
 
-    compile_structural(kind, args, definitions, depth + 1)
+    compile_structural(kind, args, definitions, depth + 1, alias_stack)
 }
 
 fn compile_primitive(kind: &str) -> Option<TypePlan> {
@@ -560,6 +607,7 @@ fn compile_structural(
     args: &Value,
     definitions: &Map<String, Value>,
     depth: usize,
+    alias_stack: &mut Vec<String>,
 ) -> Result<TypePlan, SchemaError> {
     let dynamic = || TypePlan::Dynamic {
         kind: kind.to_owned(),
@@ -573,9 +621,9 @@ fn compile_structural(
         "optvarint" => TypePlan::OptVarInt,
         "bool" => TypePlan::Bool,
         "string" | "pstring" => {
-            TypePlan::String(compile_count(args, definitions, depth + 1, true)?)
+            TypePlan::String(compile_count(args, definitions, depth + 1, true, alias_stack)?)
         }
-        "buffer" => TypePlan::Buffer(compile_count(args, definitions, depth + 1, false)?),
+        "buffer" => TypePlan::Buffer(compile_count(args, definitions, depth + 1, false, alias_stack)?),
         "ByteArray" => TypePlan::ByteArray(compile_count(args, definitions, depth + 1, true)?),
         "restBuffer" => TypePlan::RestBuffer,
         "UUID" => TypePlan::Uuid,
@@ -586,7 +634,7 @@ fn compile_structural(
                 .unwrap_or_else(|| Value::String("u8".into()));
             TypePlan::Array {
                 count: compile_count(args, definitions, depth + 1, true)?,
-                element: Box::new(compile_type(&element, definitions, depth + 1)?),
+                element: Box::new(compile_type_inner(&element, definitions, depth + 1, alias_stack)?),
             }
         }
         "container" => {
@@ -599,7 +647,7 @@ fn compile_structural(
                 })?;
                 compiled.push(FieldPlan {
                     name,
-                    ty: compile_type(field_type, definitions, depth + 1)?,
+                    ty: compile_type_inner(field_type, definitions, depth + 1, alias_stack)?,
                 });
             }
             TypePlan::Container(compiled)
@@ -614,13 +662,13 @@ fn compile_structural(
                 for (name, descriptor) in fields {
                     cases.insert(
                         name.clone(),
-                        compile_type(descriptor, definitions, depth + 1)?,
+                        compile_type_inner(descriptor, definitions, depth + 1, alias_stack)?,
                     );
                 }
             }
             let default = args
                 .get("default")
-                .map(|v| compile_type(v, definitions, depth + 1))
+                .map(|v| compile_type_inner(v, definitions, depth + 1, alias_stack))
                 .transpose()?
                 .unwrap_or(TypePlan::Void);
             TypePlan::Switch {
@@ -644,11 +692,11 @@ fn compile_structural(
                 }
             }
             TypePlan::Mapper {
-                base: Box::new(compile_type(&base, definitions, depth + 1)?),
+                base: Box::new(compile_type_inner(&base, definitions, depth + 1, alias_stack)?),
                 mappings,
             }
         }
-        "option" => TypePlan::Option(Box::new(compile_type(args, definitions, depth + 1)?)),
+        "option" => TypePlan::Option(Box::new(compile_type_inner(args, definitions, depth + 1, alias_stack)?)),
         "bitflags" => {
             let base = args
                 .get("type")
@@ -712,7 +760,7 @@ fn compile_structural(
                 .unwrap_or(255);
             TypePlan::EntityMetadataLoop {
                 end_value,
-                element: Box::new(compile_type(&inner, definitions, depth + 1)?),
+                element: Box::new(compile_type_inner(&inner, definitions, depth + 1, alias_stack)?),
             }
         }
         "topBitSetTerminatedArray" => {
@@ -734,6 +782,7 @@ fn compile_count(
     definitions: &Map<String, Value>,
     depth: usize,
     default_varint: bool,
+    alias_stack: &mut Vec<String>,
 ) -> Result<CountPlan, SchemaError> {
     if let Some(count) = args.get("count") {
         if let Some(length) = count.as_u64().and_then(|v| usize::try_from(v).ok()) {
@@ -747,10 +796,11 @@ fn compile_count(
         )));
     }
     if let Some(count_type) = args.get("countType") {
-        return Ok(CountPlan::Type(Box::new(compile_type(
+        return Ok(CountPlan::Type(Box::new(compile_type_inner(
             count_type,
             definitions,
             depth + 1,
+            alias_stack,
         )?)));
     }
     if default_varint {
