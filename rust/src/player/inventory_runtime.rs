@@ -152,8 +152,7 @@ impl InventoryRuntime {
                     // Swap actions change the auxiliary PlayerInventory array.
                     // Reflect those changes into both visible copies.
                     let stack = player_inventory[inventory_index].clone();
-                    if let Some(window_slot) =
-                        active_window_slot(inventory_index, tail_base)
+                    if let Some(window_slot) = active_window_slot(inventory_index, tail_base)
                         && let Some(target) = window.container.slots.get_mut(window_slot)
                     {
                         *target = stack.clone();
@@ -162,8 +161,7 @@ impl InventoryRuntime {
                     if let Some(target) = self.player.slots.get_mut(player_slot) {
                         *target = stack;
                     }
-                } else if let Some(window_slot) =
-                    active_window_slot(inventory_index, tail_base)
+                } else if let Some(window_slot) = active_window_slot(inventory_index, tail_base)
                     && let Some(stack) = window.container.slots.get(window_slot).cloned()
                 {
                     // Pickup / quick-move / throw actions mutate the screen
