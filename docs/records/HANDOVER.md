@@ -1,37 +1,37 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最后核对：2026-12-08 16:40 UTC**
+> **最后核对：2026-12-08 16:49 UTC**
 > **代码仓库：`bslsjdk/mc-ai`**
 > **Rust 主线：`rust/core-bootstrap`**
 > **记录分支：`qoder/records`**
-> **当前 Rust HEAD：`fa398f7242f2aadbc690d91d672991f568dc1c92`**
-> **记录分支 HEAD：`24375c092d48091dbfb5baed1450c6e5d92212d0`**
+> **当前 Rust HEAD：`98d5f81d5230a422c8bef54c9c7602af5c90a589`**
 
-## 0. 最新恢复检查点（2026-12-08 16:46 UTC）
+## 0. 最新恢复检查点（2026-12-08 16:49 UTC）
 
 本节为当前状态，优先级高于下方历史记录；CI 状态必须以对应 run 的最终结果为准。
 
 - Rust 功能主线：`rust/core-bootstrap`
-- 当前 Rust HEAD：`6674769bd6704c6470dd394861e2e3d5ac9c3ae1`
-- 长期记录分支：`qoder/records`；本次检查开始时 HEAD 为 `8779b3d2583eff53547d9869dfbdbb57315c82ef`，当前正在同步本文档。
+- 当前 Rust HEAD：`98d5f81d5230a422c8bef54c9c7602af5c90a589`
+- 长期记录分支：`qoder/records`
 - Python Oracle：`qoder/general-session-oqp6b7`；仓库默认分支仍指向它，不代表 Rust 主线。
-- 纯格式提交 `78c8d43133d17bf53db1a13a8e7a44489d9b13ee)：Rust Core #179 / run `48109296668` success，证明前一提交的 rustfmt 检查通过。
-- 本轮实体修复提交：`fe95a887a20fdc7f2a6ee09eae0f84609bc2db1d`（PlayerState 保存本地玩家 metadata）和 `6674769bd6704c6470dd394861e2e3d5ac9c3ae1`（ClientState 按本地玩家 entity ID 路由 metadata）。
-- Rust Core #181 / run `48109561092`：failure，但日志只报告 `rust/src/client.rs` 两处 rustfmt 差异（spawn_entity 测试调用应压成一行、文件末尾多余空行）；测试与 Clippy 因格式阶段失败而未执行。不能将其写作代码编译或逻辑测试失败。
-- Live Server #142 / run `48109561108`：截至 16:46 UTC 仍在运行；服务器启动和端口/RCON 等待步骤成功，Rust live protocol integration 正在执行。**尚未得到本次实体修复的最终服务器验收结果。**
-- 上一轮 Live Server #139 的服务器日志明确记录 `mcai_click` 登录时分配的 entity ID 为 `2`；Rust 诊断同时报告收到 `entity_metadata` entity ID `2` 时出现 `MissingEntity(2)`。代码路径证实 Join Game 只将本地 ID 存入 PlayerState，而未创建远端 Spawn Entity 记录；该组合证据支持本地玩家 metadata 被错误送入远端实体仓库这一根因。
-- 修复策略：本地玩家实体不是远端 Spawn Entity，不能构造伪 UUID / entity type / 坐标的远端实体记录。PlayerState 现在单独保存按 metadata index 索引的 BTreeMap；ClientState 只在包 entity ID 与当前本地玩家 ID 精确相等时路由到 PlayerState，其他实体仍走 EntityRuntime。未知非本地实体仍严格报错。
-- metadata 解析先完整校验并收集条目，再提交更新，避免包中后续字段畸形时出现半写入。Join/Respawn 会清空上一生命周期的 metadata。
-- 新增 ClientState 回归测试，覆盖本地玩家 metadata、远端实体 metadata、未知实体仍报错，以及 Respawn 清理本地 metadata；这些新测试仍待 Core 格式修复后由 CI 实际执行。
+- 格式修复提交 `78c8d43133d17bf53db1a13a8e7a44489d9b13ee)：Rust Core #179 / run `48109296668` success。
+- 本地玩家 metadata 修复：`fe95a887a20fdc7f2a6ee09eae0f84609bc2db1d`、`6674769bd6704c6470dd394861e2e3d5ac9c3ae1`。真实服务器 #142 / run `48109561108` 已越过 `entity_metadata`，后续在 `entity_update_attributes` 上失败；这证明 metadata 路由修复至少通过了该真实包，不代表整个登录或库存点击闭环通过。
+- 本地玩家属性支持：`c5b49ffb40d99ce89fe15d38177e315b81147b00` 新增本地属性状态；`a214b1bf73c4e90920a92e02eae893498500d1aa` 提取共享属性包解析器；`98d5f81d5230a422c8bef54c9c7602af5c90a589` 将本地玩家属性包按精确 entity ID 路由至 PlayerState。
+- 属性解析现在由 `EntityRuntime::decode_attribute_updates` 统一完成；普通远端实体仍通过同一解析结果更新 EntityStore，避免维护两份属性字段解码逻辑。PlayerState 用属性 registry ID 保存 typed AttributeState，Join/Respawn 清除上一生命周期数据。
+- 新增测试覆盖本地玩家的 movement_speed 与 max_health、远端实体 metadata、未知非本地实体拒绝，以及 Respawn 清理旧 metadata。新一轮 Core CI 尚未执行这些测试。
+- Rust Core #181 / run `48109561092` failure：只因 `client.rs` 的 rustfmt 差异退出，测试和 Clippy 未执行；该格式修复尚待合并到下一次提交。
+- Rust Core #184 / run `48110332303`：当前 pending。此前在中间提交触发的 #182/#183 因快速连续推送而取消，不能作为测试证据。
+- Live Server #145 / run `48110332500`：当前 pending。上次 #142 / run `48109561108` 在 metadata 之后失败于 `entity_update_attributes`，实体 ID 仍为 `2`，说明本地玩家初始化包不仅有 metadata，还包括属性。
+- 服务器上一轮日志明确记录 `mcai_click` 登录时分配的 entity ID 为 `2`；状态错误包 entity ID 也是 `2`。Join Game 保存本地 ID，且本地玩家并不会经由普通 Spawn Entity 创建，这些证据支持将 self components 作为 PlayerState 的独立分支处理，而不是构造虚假的远端实体。
 
 ### 当前下一步
 
-1. 等待 Live Server #142 的最终结论；若测试仍失败，按最新失败包和 entity ID 继续扩展本地玩家组件，而不是忽略包。
-2. 将 `rust/src/client.rs` 按 CI 输出做纯 rustfmt 修复，单独提交并重新跑 Rust Core。
-3. 确认新单测、Clippy、Format 全过；再确认 Live Server 测试真正越过 metadata 阶段。
-4. 只有看到服务端权威 slot/cursor 更新，才算库存点击闭环通过；否则根据下一个实际失败点继续修复。
+1. 先检查 Rust Core #184 是否仅有格式问题，按 CI rustfmt 输出一次性修正所有格式差异，避免多次无意义推送。
+2. 等待 Live Server #145 的结果，确认属性包是否已通过；根据下一个真实失败包决定是否还要将本地装备、效果等组件纳入 PlayerState，不提前吞掉未知包。
+3. Core 必须 Format、全部单测、Clippy 全过；Live Server 必须走过 Join/配置/玩家初始化并进入库存 seed 与 click 阶段。
+4. 只有看到服务端权威 slot/cursor 更新，才算库存点击闭环通过；否则根据真实服务器返回继续修复。
 5. 点击闭环通过后再做库存拒绝/修正、延迟回包、revision 不匹配、窗口关闭竞态 reconciliation。
-6. 每个独立功能和修复都立即提交 Rust 主线，并同步更新本文件；不要将 pending 或 skipped 记录为通过。
+6. 每个独立功能和修复都立即提交 Rust 主线，并同步更新本文件；pending、cancelled、skipped 均不能写成通过。
 
 这是项目长期交接的唯一入口。每次恢复必须从本文当前检查点开始，再核对 GitHub 分支与 CI；不得依靠聊天记忆或默认分支推断进度。
 
