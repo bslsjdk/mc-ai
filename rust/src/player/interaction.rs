@@ -92,7 +92,7 @@ impl PendingUpdateSequence {
         self.current
     }
 
-    pub fn next(&mut self) -> i32 {
+    pub fn allocate(&mut self) -> i32 {
         self.current = self.current.wrapping_add(1);
         self.current
     }
@@ -228,7 +228,7 @@ impl MiningTracker {
             });
         }
 
-        let start_sequence = sequence.next();
+        let start_sequence = sequence.allocate();
         update.packets.push(DigPacket {
             status: DigStatus::Start,
             position,
@@ -250,7 +250,7 @@ impl MiningTracker {
         }
 
         if break_delta >= 1.0 {
-            let stop_sequence = sequence.next();
+            let stop_sequence = sequence.allocate();
             update.packets.push(DigPacket {
                 status: DigStatus::Stop,
                 position,
@@ -308,7 +308,7 @@ impl MiningTracker {
                     status: DigStatus::Stop,
                     position: target.position,
                     face: target.face,
-                    sequence: sequence.next(),
+                    sequence: sequence.allocate(),
                 }],
                 local_break: Some(target.position),
                 progress: Some(1.0),
@@ -462,7 +462,7 @@ impl BlockUse {
             "cursorY": self.cursor[1],
             "cursorZ": self.cursor[2],
             "insideBlock": self.inside_block,
-            "sequence": sequence.next()
+            "sequence": sequence.allocate()
         })
     }
 }
@@ -483,7 +483,7 @@ impl ItemUse {
     pub fn payload(self, sequence: &mut PendingUpdateSequence) -> Value {
         json!({
             "hand": self.hand.id(),
-            "sequence": sequence.next(),
+            "sequence": sequence.allocate(),
             "rotation": { "x": self.yaw, "y": self.pitch }
         })
     }
@@ -504,8 +504,8 @@ mod tests {
     fn sequence_starts_at_one_and_wraps_like_java_i32() {
         let mut sequence = PendingUpdateSequence::new();
         assert_eq!(sequence.current(), 0);
-        assert_eq!(sequence.next(), 1);
-        assert_eq!(sequence.next(), 2);
+        assert_eq!(sequence.allocate(), 1);
+        assert_eq!(sequence.allocate(), 2);
     }
 
     #[test]
