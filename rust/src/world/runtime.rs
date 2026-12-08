@@ -10,11 +10,26 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldUpdate {
     Ignored,
-    DimensionChanged { dimension_id: i32 },
-    ChunkLoaded { x: i32, z: i32 },
-    ChunkUnloaded { x: i32, z: i32, existed: bool },
-    BlockChanged { position: BlockPosition, applied: bool },
-    SectionBlocksChanged { records: usize, applied: usize },
+    DimensionChanged {
+        dimension_id: i32,
+    },
+    ChunkLoaded {
+        x: i32,
+        z: i32,
+    },
+    ChunkUnloaded {
+        x: i32,
+        z: i32,
+        existed: bool,
+    },
+    BlockChanged {
+        position: BlockPosition,
+        applied: bool,
+    },
+    SectionBlocksChanged {
+        records: usize,
+        applied: usize,
+    },
 }
 
 #[derive(Debug, Error)]
@@ -46,8 +61,8 @@ impl ClientWorld {
     }
 
     pub fn apply_registry_packet(&mut self, data: &Value) -> Result<bool, ClientWorldError> {
-        let is_dimension_registry = data.get("id").and_then(Value::as_str)
-            == Some("minecraft:dimension_type");
+        let is_dimension_registry =
+            data.get("id").and_then(Value::as_str) == Some("minecraft:dimension_type");
         self.registries.apply_registry_data(data)?;
 
         if is_dimension_registry {
@@ -79,7 +94,8 @@ impl ClientWorld {
     ) -> Result<WorldUpdate, ClientWorldError> {
         match name {
             "login" | "respawn" => {
-                let spawn = data.get("worldState")
+                let spawn = data
+                    .get("worldState")
                     .ok_or(ClientWorldError::MissingField("worldState"))?;
                 let dimension_id = field_i32(spawn, "dimension")?;
                 let dimension = self.registries.dimension(dimension_id)?;
@@ -91,7 +107,9 @@ impl ClientWorld {
                 let x = field_i32(data, "x")?;
                 let z = field_i32(data, "z")?;
                 let bytes = field_bytes(data, "chunkData")?;
-                let world = self.world.as_mut()
+                let world = self
+                    .world
+                    .as_mut()
                     .ok_or(ClientWorldError::MissingField("Join Game before map_chunk"))?;
                 world.decode_and_insert_chunk(x, z, &bytes)?;
                 Ok(WorldUpdate::ChunkLoaded { x, z })
@@ -99,17 +117,21 @@ impl ClientWorld {
             "unload_chunk" => {
                 let x = field_i32(data, "chunkX")?;
                 let z = field_i32(data, "chunkZ")?;
-                let world = self.world.as_mut()
-                    .ok_or(ClientWorldError::MissingField("Join Game before unload_chunk"))?;
+                let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
+                    "Join Game before unload_chunk",
+                ))?;
                 let existed = world.unload_chunk(x, z);
                 Ok(WorldUpdate::ChunkUnloaded { x, z, existed })
             }
             "block_change" => {
-                let position = parse_position(data.get("location")
-                    .ok_or(ClientWorldError::MissingField("location"))?)?;
+                let position = parse_position(
+                    data.get("location")
+                        .ok_or(ClientWorldError::MissingField("location"))?,
+                )?;
                 let state_id = field_i32(data, "type")?;
-                let world = self.world.as_mut()
-                    .ok_or(ClientWorldError::MissingField("Join Game before block_change"))?;
+                let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
+                    "Join Game before block_change",
+                ))?;
                 let applied = world.apply_block_update(position, state_id)?;
                 Ok(WorldUpdate::BlockChanged { position, applied })
             }
@@ -135,7 +157,8 @@ impl ClientWorld {
     }
 
     pub fn dimension_count(&self) -> usize {
-        self.registries.registry("minecraft:dimension_type")
+        self.registries
+            .registry("minecraft:dimension_type")
             .map_or(0, |registry| registry.len())
     }
 
@@ -150,32 +173,41 @@ impl ClientWorld {
         &mut self,
         data: &Value,
     ) -> Result<WorldUpdate, ClientWorldError> {
-        let coordinates = data.get("chunkCoordinates")
+        let coordinates = data
+            .get("chunkCoordinates")
             .ok_or(ClientWorldError::MissingField("chunkCoordinates"))?;
         let chunk_x = field_i32(coordinates, "x")?;
         let chunk_z = field_i32(coordinates, "z")?;
         let section_y = field_i32(coordinates, "y")?;
-        let records = data.get("records").and_then(Value::as_array)
+        let records = data
+            .get("records")
+            .and_then(Value::as_array)
             .ok_or(ClientWorldError::MissingField("records"))?;
-        let world = self.world.as_mut()
-            .ok_or(ClientWorldError::MissingField("Join Game before multi_block_change"))?;
+        let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
+            "Join Game before multi_block_change",
+        ))?;
 
-        let chunk_base_x = chunk_x.checked_mul(16)
+        let chunk_base_x = chunk_x
+            .checked_mul(16)
             .ok_or(ClientWorldError::CoordinateOverflow)?;
-        let chunk_base_z = chunk_z.checked_mul(16)
+        let chunk_base_z = chunk_z
+            .checked_mul(16)
             .ok_or(ClientWorldError::CoordinateOverflow)?;
-        let section_base_y = section_y.checked_mul(16)
+        let section_base_y = section_y
+            .checked_mul(16)
             .ok_or(ClientWorldError::CoordinateOverflow)?;
 
         let mut applied = 0;
         for record in records {
-            let raw = record.as_u64().and_then(|value| u32::try_from(value).ok())
+            let raw = record
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
                 .ok_or_else(|| ClientWorldError::InvalidField {
                     field: "records",
                     value: record.to_string(),
                 })?;
-            let state_id = i32::try_from(raw >> 12)
-                .map_err(|_| ClientWorldError::InvalidField {
+            let state_id =
+                i32::try_from(raw >> 12).map_err(|_| ClientWorldError::InvalidField {
                     field: "record state ID",
                     value: (raw >> 12).to_string(),
                 })?;
@@ -184,39 +216,56 @@ impl ClientWorld {
             let local_z = ((local >> 4) & 0x0f) as i32;
             let local_y = (local & 0x0f) as i32;
             let position = BlockPosition::new(
-                chunk_base_x.checked_add(local_x)
+                chunk_base_x
+                    .checked_add(local_x)
                     .ok_or(ClientWorldError::CoordinateOverflow)?,
-                section_base_y.checked_add(local_y)
+                section_base_y
+                    .checked_add(local_y)
                     .ok_or(ClientWorldError::CoordinateOverflow)?,
-                chunk_base_z.checked_add(local_z)
+                chunk_base_z
+                    .checked_add(local_z)
                     .ok_or(ClientWorldError::CoordinateOverflow)?,
             );
             applied += usize::from(world.apply_block_update(position, state_id)?);
         }
 
-        Ok(WorldUpdate::SectionBlocksChanged { records: records.len(), applied })
+        Ok(WorldUpdate::SectionBlocksChanged {
+            records: records.len(),
+            applied,
+        })
     }
 }
 
 fn field_i32(value: &Value, field: &'static str) -> Result<i32, ClientWorldError> {
-    value.get(field).and_then(Value::as_i64)
+    value
+        .get(field)
+        .and_then(Value::as_i64)
         .and_then(|number| i32::try_from(number).ok())
         .ok_or_else(|| ClientWorldError::InvalidField {
             field,
-            value: value.get(field).map_or_else(|| "missing".into(), Value::to_string),
+            value: value
+                .get(field)
+                .map_or_else(|| "missing".into(), Value::to_string),
         })
 }
 
 fn field_bytes(value: &Value, field: &'static str) -> Result<Vec<u8>, ClientWorldError> {
-    let values = value.get(field).and_then(Value::as_array)
+    let values = value
+        .get(field)
+        .and_then(Value::as_array)
         .ok_or(ClientWorldError::MissingField(field))?;
-    values.iter().map(|entry| {
-        entry.as_u64().and_then(|number| u8::try_from(number).ok())
-            .ok_or_else(|| ClientWorldError::InvalidField {
-                field,
-                value: entry.to_string(),
-            })
-    }).collect()
+    values
+        .iter()
+        .map(|entry| {
+            entry
+                .as_u64()
+                .and_then(|number| u8::try_from(number).ok())
+                .ok_or_else(|| ClientWorldError::InvalidField {
+                    field,
+                    value: entry.to_string(),
+                })
+        })
+        .collect()
 }
 
 fn parse_position(value: &Value) -> Result<BlockPosition, ClientWorldError> {
@@ -279,10 +328,9 @@ mod tests {
         let mut client = ClientWorld::new();
         assert!(client.apply_registry_packet(&registry_packet()).unwrap());
         assert_eq!(client.dimension_count(), 2);
-        let update = client.apply_play_packet(
-            "login",
-            &json!({ "worldState": { "dimension": 1 } }),
-        ).unwrap();
+        let update = client
+            .apply_play_packet("login", &json!({ "worldState": { "dimension": 1 } }))
+            .unwrap();
         assert_eq!(update, WorldUpdate::DimensionChanged { dimension_id: 1 });
         let dimension = client.dimension().unwrap();
         assert_eq!(dimension.key, "minecraft:test_dimension");
@@ -295,48 +343,104 @@ mod tests {
     fn chunk_and_block_packet_updates_are_applied_and_unloaded() {
         let mut client = ClientWorld::new();
         client.apply_registry_packet(&registry_packet()).unwrap();
-        client.apply_play_packet("login", &json!({
-            "worldState": { "dimension": 1 }
-        })).unwrap();
+        client
+            .apply_play_packet(
+                "login",
+                &json!({
+                    "worldState": { "dimension": 1 }
+                }),
+            )
+            .unwrap();
 
-        let chunk_data: Vec<_> = one_section_bytes().into_iter()
-            .map(serde_json::Value::from).collect();
-        assert_eq!(client.apply_play_packet("map_chunk", &json!({
-            "x": -1, "z": 2, "chunkData": chunk_data
-        })).unwrap(), WorldUpdate::ChunkLoaded { x: -1, z: 2 });
+        let chunk_data: Vec<_> = one_section_bytes()
+            .into_iter()
+            .map(serde_json::Value::from)
+            .collect();
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "map_chunk",
+                    &json!({
+                        "x": -1, "z": 2, "chunkData": chunk_data
+                    }),
+                )
+                .unwrap(),
+            WorldUpdate::ChunkLoaded { x: -1, z: 2 }
+        );
 
         let position = BlockPosition::new(-15, 3, 34);
         assert_eq!(client.block_state(position).unwrap(), Some(5));
 
-        assert_eq!(client.apply_play_packet("block_change", &json!({
-            "location": { "x": -15, "y": 3, "z": 34 }, "type": 7
-        })).unwrap(), WorldUpdate::BlockChanged { position, applied: true });
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "block_change",
+                    &json!({
+                        "location": { "x": -15, "y": 3, "z": 34 }, "type": 7
+                    })
+                )
+                .unwrap(),
+            WorldUpdate::BlockChanged {
+                position,
+                applied: true
+            }
+        );
         assert_eq!(client.block_state(position).unwrap(), Some(7));
 
         let record = (9_u32 << 12) | (1 << 8) | (2 << 4) | 3;
-        assert_eq!(client.apply_play_packet("multi_block_change", &json!({
-            "chunkCoordinates": { "x": -1, "z": 2, "y": 0 },
-            "records": [record]
-        })).unwrap(), WorldUpdate::SectionBlocksChanged { records: 1, applied: 1 });
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "multi_block_change",
+                    &json!({
+                        "chunkCoordinates": { "x": -1, "z": 2, "y": 0 },
+                        "records": [record]
+                    }),
+                )
+                .unwrap(),
+            WorldUpdate::SectionBlocksChanged {
+                records: 1,
+                applied: 1
+            }
+        );
         assert_eq!(client.block_state(position).unwrap(), Some(9));
 
-        assert_eq!(client.apply_play_packet("unload_chunk", &json!({
-            "chunkX": -1, "chunkZ": 2
-        })).unwrap(), WorldUpdate::ChunkUnloaded {
-            x: -1, z: 2, existed: true
-        });
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "unload_chunk",
+                    &json!({
+                        "chunkX": -1, "chunkZ": 2
+                    })
+                )
+                .unwrap(),
+            WorldUpdate::ChunkUnloaded {
+                x: -1,
+                z: 2,
+                existed: true
+            }
+        );
         assert_eq!(client.block_state(position).unwrap(), None);
     }
 
     #[test]
     fn unrelated_packets_and_registries_are_ignored() {
         let mut client = ClientWorld::new();
-        assert!(!client.apply_registry_packet(&json!({
-            "id": "minecraft:block", "entries": []
-        })).unwrap());
-        assert_eq!(client.apply_play_packet("keep_alive", &json!({
-            "keepAliveId": 1
-        })).unwrap(), WorldUpdate::Ignored);
+        assert!(
+            !client
+                .apply_registry_packet(&json!({
+                    "id": "minecraft:block", "entries": []
+                }))
+                .unwrap()
+        );
+        assert_eq!(
+            client
+                .apply_play_packet("keep_alive", &json!({
+                    "keepAliveId": 1
+                }))
+                .unwrap(),
+            WorldUpdate::Ignored
+        );
         assert!(client.world().is_none());
     }
 }
