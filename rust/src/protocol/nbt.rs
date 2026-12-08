@@ -369,7 +369,12 @@ fn decode_payload(
             }
             let mut values = Vec::with_capacity(length.min(16_384));
             for _ in 0..length {
-                values.push(decode_payload(reader, element_type, depth + 1, budget_start)?);
+                values.push(decode_payload(
+                    reader,
+                    element_type,
+                    depth + 1,
+                    budget_start,
+                )?);
             }
             NbtValue::List {
                 element_type,
@@ -546,7 +551,9 @@ fn check_array_budget(
     length: usize,
     element_bytes: usize,
 ) -> Result<(), NbtError> {
-    let additional = length.checked_mul(element_bytes).ok_or(NbtError::SizeLimit)?;
+    let additional = length
+        .checked_mul(element_bytes)
+        .ok_or(NbtError::SizeLimit)?;
     check_read_budget(reader, start, additional)
 }
 
@@ -555,7 +562,10 @@ fn check_read_budget(reader: &Reader<'_>, start: usize, additional: usize) -> Re
         .position()
         .checked_sub(start)
         .ok_or(NbtError::SizeLimit)?;
-    if consumed.checked_add(additional).is_none_or(|size| size > MAX_NBT_BYTES) {
+    if consumed
+        .checked_add(additional)
+        .is_none_or(|size| size > MAX_NBT_BYTES)
+    {
         Err(NbtError::SizeLimit)
     } else {
         Ok(())
@@ -620,9 +630,7 @@ fn decode_modified_utf8(bytes: &[u8]) -> Result<String, NbtError> {
                     return Err(NbtError::InvalidModifiedUtf8);
                 }
                 let unit = (u16::from(first & 0x1F) << 6) | u16::from(second & 0x3F);
-                if (unit == 0 && (first != 0xC0 || second != 0x80))
-                    || (unit != 0 && unit < 0x80)
-                {
+                if (unit == 0 && (first != 0xC0 || second != 0x80)) || (unit != 0 && unit < 0x80) {
                     return Err(NbtError::InvalidModifiedUtf8);
                 }
                 units.push(unit);
@@ -695,9 +703,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{
-        NbtValue, decode_anonymous, decode_optional, encode_anonymous, encode_optional,
-    };
+    use super::{NbtValue, decode_anonymous, decode_optional, encode_anonymous, encode_optional};
     use crate::protocol::{Reader, Writer};
 
     fn sample_value() -> NbtValue {
@@ -706,7 +712,10 @@ mod tests {
         nested.insert("precise".into(), NbtValue::Float(1.25));
         nested.insert("longs".into(), NbtValue::LongArray(vec![1, -2, 3]));
         let mut root = BTreeMap::new();
-        root.insert("message".into(), NbtValue::String("Null \0 snow 雪 emoji 🧭".into()));
+        root.insert(
+            "message".into(),
+            NbtValue::String("Null \0 snow 雪 emoji 🧭".into()),
+        );
         root.insert("short".into(), NbtValue::Short(20));
         root.insert("nested".into(), NbtValue::Compound(nested));
         root.insert(
