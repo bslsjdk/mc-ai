@@ -1,0 +1,99 @@
+# Vanilla 1.21.1 client behavior reference
+
+This document records implementation requirements derived from Minecraft Java 1.21.1 client behavior. It is a behavioral specification for the Rust headless client; it is not copied game source.
+
+## Target and source hierarchy
+
+- Target: Minecraft Java Edition 1.21.1, protocol 767, data version 3955.
+- Primary inspection surface: https://mcsrc.dev/ . It downloads the selected Mojang game JAR in the browser and decompiles it locally with Vineflower.
+- Cross-check source mirror: https://github.com/Soumeh/1.21.1-Deobfuscated . This is a 1.21.1 Yarn-mapped Vineflower decompilation, a community mirror and not an official Mojang source distribution.
+- Name/mapping lookup: https://mappings.dev/1.21.1/
+- Wire-format reference: https://minecraft.wiki/w/Java_Edition_protocol/Packets
+
+Do not treat the existing Python package as the specification. It is a second implementation and a differential-test oracle only. If Python behavior disagrees with the 1.21.1 vanilla client, inspect the vanilla behavior and protocol packet before changing Rust.
+
+## Vanilla call-chain findings
+
+### Connection and protocol phases
+
+The vanilla client has distinct Handshaking, Status, Login, Configuration, and Play phases. Login success is not the point at which the client is ready to play.
+
+ClientConnection owns the connection pipeline, packet listener, per-direction protocol state, and compression pipeline. It can transition inbound and outbound protocol state separately. A Rust session must therefore serialize state transitions with packet processing; it must not decode a packet using whichever state happens to be current after a later transition.
+
+ClientCommonNetworkHandler handles behavior shared across phases, including keep-alive replies, common ping/pong, cookies, server transfer, disconnects, custom payloads, and resource-pack requests. These are not optional details for a robust multiplayer client.
+
+ClientConfigurationNetworkHandler processes dynamic registries, synchronized tags, enabled feature flags, and known-pack negotiation. On the Ready packet it constructs the Play listener with the resolved registry context, transitions inbound to Play, sends the Ready acknowledgement, and transitions outbound to Play. Reconfiguration from Play must also be supported.
+
+### Play state and world model
+
+ClientPlayNetworkHandler is the vanilla packet-to-client-state dispatcher. Its responsibilities span:
+
+- initial game join: dimension, dimension type, world properties, view/simulation distance, player entity ID, game mode, abilities, and spawn metadata;
+- chunk data: chunk coordinates, section data, heightmaps, block entities, and light data;
+- separate biome and light updates, chunk unloads, block updates, and block-entity updates;
+- entity spawn/removal, relative movement, teleport, velocity, metadata, equipment, attributes, effects, passengers, and camera changes;
+- player health, food/experience, abilities, death/respawn, and position corrections;
+- inventory/container synchronization, chat, commands and suggestions, recipes, advancements, scoreboard, teams, boss bars, maps, trades, and other server-driven state.
+
+A packet decoder alone is insufficient. Each accepted packet must update a coherent local state model and emit an event to the agent layer.
+
+### Player movement
+
+ClientPlayerEntity.sendMovementPackets does not blindly send a full position packet every tick. It sends sprint and sneak state transitions only when those states change. It tracks the last reported position and rotation, sends a position update when squared displacement exceeds the vanilla threshold or the 20-tick reminder fires, chooses the minimal packet form (position, look, both, or ground-only), and tracks on-ground changes. Vehicle movement has a distinct packet representation.
+
+When the server corrects the player, the client interprets each position/rotation flag as relative or absolute, applies the correction, sends the teleport confirmation, and immediately sends a full movement acknowledgement. The Rust implementation must preserve this ordering.
+
+### Block and entity interaction
+
+ClientPlayerInteractionManager synchronizes the selected hotbar slot before interactions. Survival mining is a state machine: start, repeated local progress updates, stop on completion, or abort on cancellation/change of target. Creative mode has a different fast-break path.
+
+Vanilla wraps relevant world interactions in a monotonically increasing pending-update sequence. The sequence is sent with block-breaking and block-use actions so the client prediction and server acknowledgement can be reconciled. Do not implement these actions as isolated packet constructors without a sequence manager.
+
+Block use, item use, entity attack, entity interaction, and interaction-at-location are distinct operations and distinct packet forms. Hand, hit vector, facing, sneaking state, held item, cooldown, game mode, and world-border checks can affect the action.
+
+### Containers and inventory
+
+A container is not just a map of slot IDs. Vanilla maintains a screen sync ID, revision, cursor stack, selected slot, and local predicted slot contents. For a click it snapshots the old slots, applies the click to its local screen handler, computes the changed-slot map, then sends the sync ID, revision, clicked slot, button, action type, changed stacks, and cursor stack. Server responses reconcile the prediction.
+
+The Rust inventory model must preserve item components, count, damage, custom data, cursor state, container type, slot layout, revision, and sync ID. It must model the action types (pickup, quick move, swap, clone, throw, quick craft, and pickup-all), not just left/right click.
+
+## Capability target
+
+“Everything a normal player can do” means all protocol-visible gameplay capabilities exposed by a headless client, not reproducing the graphical renderer, audio engine, keyboard UI, or the game's visual screens. The AI-facing API should expose the same underlying operations and authoritative state.
+
+| Capability group | Required behavior |
+|---|---|
+| Connection | Status, offline login, online authentication/encryption, compression, keep-alive, ping/pong, cookies, custom payloads, resource packs, transfer, reconnect, clean disconnect |
+| Configuration | Dynamic registries, tags, feature flags, known packs, registry-aware codec context, transition to Play and reconfiguration |
+| World perception | Dimensions, chunk sections, palettes, heightmaps, biomes, lighting, block states, block entities, border, time, weather, spawn |
+| Player state | Position, rotation, velocity, ground state, health, food, experience, game mode, abilities, effects, attributes, cooldowns, vehicle/passenger state |
+| Movement | Walk, strafe, sprint, sneak, jump, swim, climb, fly where allowed, glide, mount/dismount, vehicle control, server correction and teleport confirmation |
+| Blocks | Ray targeting, mine start/continue/stop/abort, place, use, interact with block entities, sign/book editing, container open/close |
+| Items | Select hotbar, main/off hand, use/release, drop, pickup observation, item components, stack and durability tracking |
+| Containers | Click actions, cursor, drag/quick-craft, shift-click, hotbar swap, double-click pickup, crafting, anvil, enchanting, smithing, loom, merchant and horse screens |
+| Entities | Spawn/despawn, movement, look, metadata, attributes, equipment, effects, health/status, passenger links, attack and interact |
+| Communication | Chat, signed chat/session state, command execution, command tree, tab-completion suggestions, system/game messages |
+| Server systems | Recipes, advancements, statistics, scoreboard, teams, boss bars, maps, trade offers, resource packs and common custom payload handling |
+
+Client-only rendering and sound are deliberately outside the first headless implementation. They can later be exposed as optional perception products, but must not block protocol/gameplay parity.
+
+## Rust architecture constraints
+
+1. **One ordered session actor.** It owns protocol phase, packet dispatch, compression/encryption transition, teleport confirmations, and sequence counters. Other tasks send commands through bounded channels.
+2. **Typed authoritative state.** Keep world, player, entity, inventory, registry and session state separate. Packet handlers update state and emit typed events.
+3. **Prediction is explicit.** Movement and inventory/block interaction can have local predicted state, but every prediction must carry the matching server sequence/revision so it can be reconciled or rolled back.
+4. **Registry-aware decoding.** Item stacks, block states, components, dimensions, registry holders and chunk palettes cannot be fully decoded using a schema-only JSON plan; the active registry context is part of the decoder.
+5. **No guessed packets.** Every packet encoder/decoder is versioned against the checked-in 1.21.1 schema and tested with captured vectors plus a real 1.21.1 server.
+6. **Hot path allocation budget.** Frame parsing and packet dispatch should use borrowed slices/Bytes where possible. Convert to owned agent-facing values only when data enters persistent world/entity/inventory state.
+7. **Server truth wins.** Local prediction improves responsiveness; authoritative server updates and confirmations resolve the final state.
+
+## Delivery order and acceptance tests
+
+1. **Session lifecycle:** handshake, Login Start, compression transition, Login Success, Login Acknowledged, Configuration negotiation, Ready handshake, Play, reconfiguration, disconnect. Test offline mode first; test authenticated online mode separately.
+2. **Registry and codecs:** full network NBT with size/depth bounds and tag-type preservation, registry-aware values, item stack/components, entity metadata and chunk section palettes.
+3. **World/entity state:** join, chunk load/unload, block/biome/light update, spawn/move/remove entities, attributes/effects/equipment, player correction.
+4. **Player control:** movement packet selection, sprint/sneak transitions, teleport confirmation, hotbar sync, mining sequence, block use, item use, entity interaction.
+5. **Inventory and screens:** open/close, full slot sync, revisioned clicks with changed-slot prediction, crafting and special container actions.
+6. **Full player parity:** chat/commands, recipes, advancements, scoreboard, maps, trades, books/signs, resource packs and common custom payload handling.
+
+Every milestone gets (a) unit tests, (b) differential vectors from the vanilla 1.21.1 behavior, (c) a live vanilla server probe that verifies the server-side result, and (d) regression coverage. A subprocess exiting successfully is not enough; each probe must assert the feature it claims to test.
