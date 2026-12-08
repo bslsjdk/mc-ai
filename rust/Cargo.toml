@@ -1,0 +1,11 @@
+[package]
+name = "mcagent-core"
+version = "0.1.0"
+edition = "2024"
+description = "Rust-first Minecraft Java Edition agent runtime"
+publish = false
+
+[dependencies]
+bytes = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+thiserror = "2"
