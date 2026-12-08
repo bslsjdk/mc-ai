@@ -123,18 +123,28 @@ impl ClientState {
 
                 // Join Game establishes the local player directly; unlike
                 // remote players and mobs, it has no Spawn Entity record.
-                // Route its metadata to PlayerState instead of looking up a
-                // deliberately absent entry in the remote-entity store.
-                if name == "entity_metadata"
-                    && self.player.entity_id().is_some_and(|entity_id| {
-                        data.get("entityId")
-                            .and_then(Value::as_i64)
-                            .and_then(|value| i32::try_from(value).ok())
-                            == Some(entity_id)
-                    })
-                {
-                    let player_update = self.player.apply_entity_metadata(data)?;
-                    return Ok(ClientUpdate::Player(player_update));
+                // Route self-owned entity components to PlayerState and keep
+                // remote entities in EntityStore.
+                if self.player.entity_id().is_some_and(|entity_id| {
+                    data.get("entityId")
+                        .and_then(Value::as_i64)
+                        .and_then(|value| i32::try_from(value).ok())
+                        == Some(entity_id)
+                }) {
+                    match name {
+                        "entity_metadata" => {
+                            let player_update = self.player.apply_entity_metadata(data)?;
+                            return Ok(ClientUpdate::Player(player_update));
+                        }
+                        "entity_update_attributes" => {
+                            let (entity_id, updates) =
+                                EntityRuntime::decode_attribute_updates(data)?;
+                            debug_assert_eq!(self.player.entity_id(), Some(entity_id));
+                            let player_update = self.player.apply_attribute_updates(updates);
+                            return Ok(ClientUpdate::Player(player_update));
+                        }
+                        _ => {}
+                    }
                 }
 
                 let entity_update = self.entities.apply_packet(name, data)?;
@@ -448,6 +458,24 @@ mod tests {
             state.entities().store().get(2).is_none(),
             "local player must not be fabricated as a remote Spawn Entity"
         );
+
+        let local_attributes = packet(
+            ProtocolState::Play,
+            "entity_update_attributes",
+            json!({
+                "entityId": 2,
+                "properties": [
+                    { "key": "generic.movement_speed", "value": 0.1, "modifiers": [] },
+                    { "key": "generic.max_health", "value": 20.0, "modifiers": [] }
+                ]
+            }),
+        );
+        assert_eq!(
+            state.apply_inbound(&local_attributes).unwrap(),
+            ClientUpdate::Player(PlayerUpdate::AttributesChanged { attributes: 2 })
+        );
+        assert_eq!(state.player().attributes().get(&21).unwrap().value(), 0.1);
+        assert_eq!(state.player().attributes().get(&18).unwrap().value(), 20.0);
 
         state
             .apply_inbound(&packet(
