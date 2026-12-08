@@ -1027,12 +1027,12 @@ fn patch_mapper_nodes(
                             continue;
                         }
                         let mut id = parse_mapping_id(raw_id)? as i64;
-                        if let (Some(min), Some(by)) = (shift_min, shift_by) {
-                            if id >= min {
-                                id = id.checked_add(by).ok_or_else(|| {
-                                    SchemaError::Invalid("mapper ID shift overflow".into())
-                                })?;
-                            }
+                        if let (Some(min), Some(by)) = (shift_min, shift_by)
+                            && id >= min
+                        {
+                            id = id.checked_add(by).ok_or_else(|| {
+                                SchemaError::Invalid("mapper ID shift overflow".into())
+                            })?;
                         }
                         rewritten.insert(id.to_string(), mapped_name.clone());
                     }
