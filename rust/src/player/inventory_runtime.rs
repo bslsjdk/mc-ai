@@ -444,7 +444,6 @@ impl InventoryRuntime {
             return;
         }
         let base = total - PLAYER_TAIL_SLOTS;
-        let revision = window.container.revision;
         for offset in 0..PLAYER_TAIL_SLOTS {
             let Some(stack) = window.container.slots.get(base + offset).cloned() else {
                 continue;
@@ -454,8 +453,12 @@ impl InventoryRuntime {
             } else {
                 PLAYER_HOTBAR_BASE + (offset - PLAYER_MAIN_SLOTS)
             };
-            self.player
-                .apply_server_slot(revision, player_slot as i16, stack);
+            // The active container and player inventory are distinct
+            // ScreenHandlers with independent revision counters. Mirroring
+            // contents must not copy the active container's revision.
+            if let Some(target) = self.player.slots.get_mut(player_slot) {
+                *target = stack;
+            }
         }
     }
 
@@ -542,10 +545,11 @@ impl InventoryRuntime {
         } else {
             PLAYER_HOTBAR_BASE + (offset - PLAYER_MAIN_SLOTS)
         };
-        if let Some(stack) = window.container.slots.get(window_slot).cloned() {
-            let revision = window.container.revision;
-            self.player
-                .apply_server_slot(revision, player_slot as i16, stack);
+        if let Some(stack) = window.container.slots.get(window_slot).cloned()
+            && let Some(target) = self.player.slots.get_mut(player_slot)
+        {
+            // Keep window-0 revision independent from the active window's ID.
+            *target = stack;
         }
     }
 
@@ -1310,6 +1314,10 @@ mod tests {
             )
             .unwrap();
         let player_revision_before_special_updates = inventory.player().revision;
+        assert_eq!(
+            player_revision_before_special_updates, 14,
+            "window 7 stateId must not overwrite the independent window-0 revision"
+        );
 
         inventory
             .apply_packet(
