@@ -1077,7 +1077,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         }
 
         let swap = client
-            .click_inventory(33, 1, SlotClickAction::Swap, false, &[])
+            .swap_inventory_with_hotbar(33, 1)
             .await
             .expect("send hotbar number-key swap");
         assert_eq!(swap.sync_id, 0);
@@ -1182,7 +1182,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         }
 
         let throw_one = client
-            .click_inventory(33, 0, SlotClickAction::Throw, false, &[])
+            .drop_one_inventory_item(33)
             .await
             .expect("send single-item throw");
         assert!(
@@ -1272,7 +1272,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         }
 
         let throw_all = client
-            .click_inventory(33, 1, SlotClickAction::Throw, false, &[])
+            .drop_inventory_stack(33)
             .await
             .expect("send full-stack throw");
         assert!(
