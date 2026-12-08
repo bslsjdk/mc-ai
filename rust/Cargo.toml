@@ -9,3 +9,4 @@ publish = false
 bytes = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 thiserror = "2"
+tokio = { version = "1", features = ["rt", "net", "io-util", "sync"] }
