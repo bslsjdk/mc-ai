@@ -7346,6 +7346,11 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
+        client
+            .select_hotbar_slot(0)
+            .await
+            .expect("synchronize the selected hotbar slot before mining");
+
         let set_mining_target = rcon_command(
             &rcon_host,
             rcon_port,
