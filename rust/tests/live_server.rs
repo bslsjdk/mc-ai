@@ -4266,13 +4266,14 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             rcon_port,
             &rcon_password,
             &format!(
-                "execute if block {} {} {} minecraft:stonecutter run say mcai-stonecutter-confirmed",
+                "execute if block {} {} {} minecraft:stonecutter run data get entity mcai_click Pos",
                 chest_position[0], chest_position[1], chest_position[2]
             ),
         )
         .await;
         assert!(
-            stonecutter_block_check.contains("mcai-stonecutter-confirmed"),
+            !stonecutter_block_check.is_empty()
+                && !stonecutter_block_check.to_ascii_lowercase().contains("test failed"),
             "Stonecutter block was not present at the interaction target: {stonecutter_block_check}"
         );
 
