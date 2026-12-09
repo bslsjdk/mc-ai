@@ -1,3 +1,44 @@
+# 恢复检查点 — 2026-12-09 23:58 UTC+5（mc-ai 主线已切换；Mining adapter PR #13 验证中）
+
+## 当前仓库实况（以本次 GitHub 查询为准）
+
+- 仓库：`bslsjdk/mc-ai`，私有仓库，Rust 为主要语言。
+- 默认分支：`mc-ai`。本次可见的最新主线提交：`2e7e31773a48bace510e4cc2d267bd5bd5401ddb`（Navigation rustfmt 自动提交）。
+- `main` 仍是独立保留分支；不要把它当成默认开发主线，也不要未经比较就强行重置/覆盖。
+- 长期记录仍在 `qoder/records`；Python 行为 Oracle 仍在 `qoder/general-session-oqp6b7`。
+- 本次查询可见 21 个分支。存在多个并行工作线：`nav/core`、`nav/physics-verified`、`fix/nav-jump-test`、`fix/nav-overhanging-colliders`、`feat/mining-input-adapter-verified3`、Crafter 与 runtime 相关历史分支。分支存在不等于每条都仍在活跃开发，开始改动前必须逐条核实最新 commit。
+- 本次 PR 搜索可见的 open PR 是 #13；其他已完成 PR 见后文历史记录。
+
+## Mining input adapter — PR #13（当前待决）
+
+- PR：[#13 feat(mining): resolve authoritative break context inputs](https://github.com/bslsjdk/mc-ai/pull/13)。
+- head branch：`feat/mining-input-adapter-verified3`。
+- head SHA：`25b54b79411ac4ce1198cf41465cb6cbd350ab3d`。
+- base：`mc-ai`；PR 当前 GitHub 状态为 open、mergeable=true，尚未合并。
+- 实现内容：从固定 1.21.1 `blocks.json` 构建 OnceLock 排序区间表，使用 partition_point 做 O(log N) hardness 查询；解析 ToolComponent 有序 rules、block ID/tag selector，并独立执行 speed 与 correct-for-drops 的 first-match scans；从同步 registry 与 PlayerState 解析挖掘属性和 Haste/Mining Fatigue；提供 `build_mining_break_context`。
+- 明确未完成：默认 item components 尚未完整物化；`Block.Settings.toolRequired` 精确元数据未覆盖；submerged / on_ground 仍由调用方提供；该 adapter 尚未完全接入 mining tick 的自动上下文构建。
+- Core run `48379678827`：success（head SHA 对应）。
+- Live run `48379624931`：success（同一 head SHA；Rust live integration 与 Python reference probes 均通过）。
+- 同一 SHA 的后续 Live run `48379678840`：failure。job `148573981707` 的最终 panic 是 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state` 外层 120 秒 timeout（`rust/tests/live_server.rs:7489`）；此前日志显示首轮库存点击状态已观察到，后续测试推进到 Anvil seed verification 以及 Crafter/RCON 操作。仅凭现有日志尚不能把 timeout 精确归因到 mining adapter，也不能据此声称某个具体操作失败。
+- 已重新触发 run `48379678840` 的 failed jobs；本次检查时状态为 in_progress。必须等待该次重跑终态并检查 job/logs。
+- 合并纪律：虽然同 SHA 已有一次完整 Core + Live 成功，但后续同 SHA Live 失败且重跑尚未结束。先完成重跑；若再次失败，定位真实阻塞点并修复/重跑。不要把 flaky Live 当成 adapter 已验证无误，也不要因为一次失败就推断 adapter 本身有错。
+
+## 协作/并行开发可见性
+
+- GitHub 当前可见的 PR #13 和其相关提交作者显示为 `bslsjdk`；自动格式提交显示为 `github-actions[bot]`。
+- 分支结构和历史 HANDOVER 明确记录过并行 Navigation Agent/工作线；当前能确认有并行分支与另一条 Mining adapter 工作线，但 GitHub 归属显示无法区分同一账号背后的不同 AI Agent 身份。不要编造协作者姓名或把分支名当成人名。
+- 开发时避免直接覆盖 `nav/core`、`nav/physics-verified` 等并行工作；先比较 commit ancestry 与文件 diff，再集成。
+
+## 下一条可执行任务
+
+1. 轮询 Live rerun `48379678840`。若 success，记录同 SHA 的成功/失败两次运行及 flake 事实；若 failure，读取最新日志和对应源代码，找出实际停滞的 await / packet / RCON 调用。
+2. PR #13 通过稳定性复核后，合并到 `mc-ai`；合并后立即记录 merge SHA 和新的 Core/Live 结果。
+3. 下一阶段补全 Vanilla 默认 ItemStack component catalog 与精确 toolRequired 数据，再将 MiningBreakContext 接入 ClientRuntime mining tick；对不同工具、Haste/Fatigue、水下/离地分别增加状态模型和 live probes。
+4. Navigation fence/overhanging collider 的未解决问题继续隔离处理；不得放宽物理断言或覆盖并行分支。
+5. 每个独立功能通过 Core + 必要的 Live 后立即合并，并同步更新本文件；不要累积大量未合并功能。
+
+---
+
 # 最新检查点 — 2026-12-09（Mining formula 已合并；输入适配器 PR #12 验证中）
 
 ## 默认分支与同步状态
