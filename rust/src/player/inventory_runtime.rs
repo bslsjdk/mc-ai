@@ -4066,13 +4066,7 @@ mod tests {
         // The normal fixture applies handler rules during the initial full sync,
         // so construct a valid menu first and then corrupt only its slot vector.
         let mut malformed = open_generic_window(15, 3);
-        malformed
-            .windows
-            .get_mut(&4)
-            .unwrap()
-            .container
-            .slots
-            .pop();
+        malformed.windows.get_mut(&4).unwrap().container.slots.pop();
         assert!(matches!(
             malformed.quick_move_targets(0),
             Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
