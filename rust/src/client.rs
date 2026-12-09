@@ -697,17 +697,21 @@ mod tests {
         );
         // The synthetic entity type 99 is not the pinned item type, so the
         // vanilla fallback must not classify its index 8 as an item stack.
-        assert!(state.entities().store().get(99).unwrap().item_stack.is_none());
+        assert!(
+            state
+                .entities()
+                .store()
+                .get(99)
+                .unwrap()
+                .item_stack
+                .is_none()
+        );
 
         let mut item_state = ClientState::new();
         let mut item_spawn = spawn_entity();
         item_spawn["type"] = json!(58);
         item_state
-            .apply_inbound(&packet(
-                ProtocolState::Play,
-                "spawn_entity",
-                item_spawn,
-            ))
+            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", item_spawn))
             .unwrap();
         let item_metadata = packet(
             ProtocolState::Play,
@@ -782,7 +786,15 @@ mod tests {
             ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id: 99 })
         );
         assert_eq!(
-            state.entities().store().get(99).unwrap().item_stack.as_ref().unwrap().count,
+            state
+                .entities()
+                .store()
+                .get(99)
+                .unwrap()
+                .item_stack
+                .as_ref()
+                .unwrap()
+                .count,
             2
         );
     }
