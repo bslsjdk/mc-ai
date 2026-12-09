@@ -335,9 +335,11 @@ mod tests {
 
         assert_eq!(update, ClientUpdate::RecipesUpdated { cooking_recipes: 1 });
         assert!(state.recipes().recipes_received());
-        assert!(state
-            .recipes()
-            .is_smeltable(crate::recipe_runtime::CookingKind::Smelting, 42));
+        assert!(
+            state
+                .recipes()
+                .is_smeltable(crate::recipe_runtime::CookingKind::Smelting, 42)
+        );
     }
 
     #[test]
