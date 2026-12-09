@@ -251,10 +251,7 @@ async fn wait_for_observed_drop(
                     .and_then(|id| client.state().entities().store().get(id));
                 eprintln!(
                     "DROP TRACE name={name} id={entity_id:?} update={:?} item_type_id={item_type_id:?} player_pos=[{},{},{}] entity={entity:?} data={data}",
-                    update.update,
-                    player.x,
-                    player.y,
-                    player.z
+                    update.update, player.x, player.y, player.z
                 );
             }
             answer_play_control(client, name, &data).await;
