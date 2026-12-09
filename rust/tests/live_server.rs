@@ -3862,6 +3862,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .changed_slots
             .iter()
             .any(|entry| entry.slot == 32 && entry.stack.is_empty()));
+        settle_live_screen_updates(&mut client, "Brewing Stand after initial fuel move").await;
         let first_fuel_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let fuel_confirmed = rcon_block_item_slot_matches(
@@ -3886,10 +3887,28 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             if fuel_confirmed && player_source_empty {
                 break;
             }
-            assert!(
-                tokio::time::Instant::now() < first_fuel_deadline,
-                "Vanilla did not confirm the first Blaze Powder stack in fuel slot 4"
-            );
+            if tokio::time::Instant::now() >= first_fuel_deadline {
+                let block_state = rcon_command(
+                    &rcon_host,
+                    rcon_port,
+                    &rcon_password,
+                    &format!(
+                        "data get block {} {} {} Items",
+                        chest_position[0], chest_position[1], chest_position[2]
+                    ),
+                )
+                .await;
+                let player_state = rcon_command(
+                    &rcon_host,
+                    rcon_port,
+                    &rcon_password,
+                    "data get entity mcai_click Inventory[{Slot:0b}]",
+                )
+                .await;
+                panic!(
+                    "Vanilla did not confirm initial fuel QUICK_MOVE; fuel_ok={fuel_confirmed}, source_empty={player_source_empty}, block_items={block_state}, player_hotbar0={player_state}"
+                );
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
@@ -3911,6 +3930,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 && entry.stack.item_id == vanilla_item_id("blaze_powder").unwrap()
                 && entry.stack.count == 6
         }));
+        settle_live_screen_updates(&mut client, "Brewing Stand after partial fuel move").await;
         let partial_fuel_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let fuel_full = rcon_block_item_slot_matches(
@@ -3968,6 +3988,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .changed_slots
             .iter()
             .any(|entry| entry.slot == 33 && entry.stack.is_empty()));
+        settle_live_screen_updates(&mut client, "Brewing Stand after ingredient fallback").await;
         let ingredient_fallback_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let ingredient_confirmed = rcon_block_item_slot_matches(
@@ -4018,6 +4039,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     && entry.stack.item_id == vanilla_item_id("glass_bottle").unwrap()
                     && entry.stack.count == 1
             }));
+            settle_live_screen_updates(&mut client, "Brewing Stand after bottle click").await;
             let source_after = client
                 .state()
                 .inventory()
