@@ -2129,6 +2129,158 @@ mod tests {
     }
 
     #[test]
+    fn crafting_quick_move_repeats_until_recipe_exhaustion_and_merges_in_reverse_order() {
+        let oak_log = vanilla_item_id("oak_log").unwrap();
+        let oak_planks = vanilla_item_id("oak_planks").unwrap();
+        let recipes = crafting_recipe_runtime(oak_log, oak_planks, 4);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[4] = ItemStack::new(oak_log, 3, 64);
+
+        let plan = recipes
+            .plan_crafting_result_quick_move(
+                &grid,
+                &ItemStack::new(oak_planks, 4, 64),
+                &empty_player_inventory(),
+                0,
+            )
+            .unwrap();
+
+        assert_eq!(plan.crafts_completed, 3);
+        assert_eq!(plan.output_inserted, 12);
+        assert!(plan.crafting_grid.iter().all(ItemStack::is_empty));
+        assert!(plan.next_output.is_empty());
+        assert_eq!(plan.player_inventory[8].item_id, oak_planks);
+        assert_eq!(plan.player_inventory[8].count, 12);
+        assert!(plan.world_drops.is_empty());
+    }
+
+    #[test]
+    fn crafting_quick_move_partially_inserts_output_then_drops_the_overflow() {
+        let oak_log = vanilla_item_id("oak_log").unwrap();
+        let oak_planks = vanilla_item_id("oak_planks").unwrap();
+        let stone = vanilla_item_id("stone").unwrap();
+        let recipes = crafting_recipe_runtime(oak_log, oak_planks, 4);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[4] = ItemStack::new(oak_log, 2, 64);
+        let mut inventory = vec![ItemStack::new(stone, 64, 64); 41];
+        inventory[8] = ItemStack::new(oak_planks, 62, 64);
+
+        let plan = recipes
+            .plan_crafting_result_quick_move(
+                &grid,
+                &ItemStack::new(oak_planks, 4, 64),
+                &inventory,
+                0,
+            )
+            .unwrap();
+
+        assert_eq!(plan.crafts_completed, 1);
+        assert_eq!(plan.output_inserted, 2);
+        assert_eq!(plan.player_inventory[8].count, 64);
+        assert_eq!(plan.world_drops.len(), 1);
+        assert_eq!(plan.world_drops[0].item_id, oak_planks);
+        assert_eq!(plan.world_drops[0].count, 2);
+        assert_eq!(plan.crafting_grid[4].count, 1);
+        assert_eq!(plan.next_output.item_id, oak_planks);
+        assert_eq!(plan.next_output.count, 4);
+    }
+
+    #[test]
+    fn crafting_quick_move_with_full_inventory_is_a_noop() {
+        let oak_log = vanilla_item_id("oak_log").unwrap();
+        let oak_planks = vanilla_item_id("oak_planks").unwrap();
+        let stone = vanilla_item_id("stone").unwrap();
+        let recipes = crafting_recipe_runtime(oak_log, oak_planks, 4);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[4] = ItemStack::new(oak_log, 2, 64);
+        let inventory = vec![ItemStack::new(stone, 64, 64); 41];
+        let output = ItemStack::new(oak_planks, 4, 64);
+
+        let plan = recipes
+            .plan_crafting_result_quick_move(&grid, &output, &inventory, 0)
+            .unwrap();
+
+        assert_eq!(plan.crafts_completed, 0);
+        assert_eq!(plan.output_inserted, 0);
+        assert_eq!(plan.crafting_grid, grid);
+        assert_eq!(plan.player_inventory, inventory);
+        assert_eq!(plan.next_output, output);
+        assert!(plan.world_drops.is_empty());
+    }
+
+    #[test]
+    fn crafting_quick_move_inserts_remainders_using_player_inventory_order() {
+        let water_bucket = vanilla_item_id("water_bucket").unwrap();
+        let bucket = vanilla_item_id("bucket").unwrap();
+        let oak_planks = vanilla_item_id("oak_planks").unwrap();
+        let stone = vanilla_item_id("stone").unwrap();
+        let recipes = crafting_recipe_runtime(water_bucket, oak_planks, 1);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[4] = ItemStack::new(water_bucket, 2, 1);
+        let mut inventory = vec![ItemStack::new(stone, 64, 64); 41];
+        inventory[0] = ItemStack::new(bucket, 63, 16);
+        inventory[8] = ItemStack::new(oak_planks, 62, 64);
+
+        let plan = recipes
+            .plan_crafting_result_quick_move(
+                &grid,
+                &ItemStack::new(oak_planks, 1, 64),
+                &inventory,
+                0,
+            )
+            .unwrap();
+
+        assert_eq!(plan.crafts_completed, 1);
+        assert_eq!(plan.output_inserted, 1);
+        assert_eq!(plan.player_inventory[0].item_id, bucket);
+        assert_eq!(plan.player_inventory[0].count, 64);
+        assert_eq!(plan.player_inventory[8].item_id, oak_planks);
+        assert_eq!(plan.player_inventory[8].count, 63);
+        assert_eq!(plan.crafting_grid[4].item_id, water_bucket);
+        assert_eq!(plan.crafting_grid[4].count, 1);
+        assert!(plan.world_drops.is_empty());
+    }
+
+    #[test]
+    fn crafting_quick_move_records_remainder_drops_and_preserves_item_counts() {
+        let water_bucket = vanilla_item_id("water_bucket").unwrap();
+        let bucket = vanilla_item_id("bucket").unwrap();
+        let oak_planks = vanilla_item_id("oak_planks").unwrap();
+        let stone = vanilla_item_id("stone").unwrap();
+        let recipes = crafting_recipe_runtime(water_bucket, oak_planks, 1);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[4] = ItemStack::new(water_bucket, 2, 1);
+        let mut inventory = vec![ItemStack::new(stone, 64, 64); 41];
+        inventory[8] = ItemStack::new(oak_planks, 62, 64);
+
+        let plan = recipes
+            .plan_crafting_result_quick_move(
+                &grid,
+                &ItemStack::new(oak_planks, 1, 64),
+                &inventory,
+                0,
+            )
+            .unwrap();
+
+        assert_eq!(plan.crafts_completed, 2);
+        assert_eq!(plan.output_inserted, 2);
+        assert!(plan.crafting_grid.iter().all(ItemStack::is_empty));
+        assert!(plan.next_output.is_empty());
+        assert_eq!(plan.player_inventory[8].count, 64);
+        assert_eq!(plan.world_drops.len(), 2);
+        assert!(plan.world_drops.iter().all(|drop| {
+            drop.item_id == bucket && drop.count == 1
+        }));
+
+        let dropped_buckets: i32 = plan.world_drops.iter().map(|drop| drop.count).sum();
+        assert_eq!(2 - plan.crafting_grid.iter().map(|stack| stack.count).sum::<i32>(), 2);
+        assert_eq!(dropped_buckets + plan.player_inventory.iter()
+            .filter(|stack| stack.item_id == bucket)
+            .map(|stack| stack.count)
+            .sum::<i32>(), 0);
+    }
+
+    #[test]
     fn malformed_cooking_recipe_does_not_replace_previous_snapshot() {
         let mut recipes = RecipeRuntime::new();
         recipes
