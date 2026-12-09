@@ -5,6 +5,8 @@
 //! Outbound writes use the connection's bounded queue and are issued between
 //! receive polls; a dedicated command-channel actor can be layered above this API.
 
+use std::time::Instant;
+
 use serde_json::Value;
 use thiserror::Error;
 
@@ -68,6 +70,8 @@ pub enum ClientRuntimeError {
     SourceAlreadyInHotbar(u8),
     #[error("collecting matching items requires a non-empty cursor stack")]
     EmptyCursorForPickupAll,
+    #[error("inventory state has a partial correction; wait for a full authoritative window snapshot")]
+    InventoryResyncRequired,
     #[error("collecting matching items requires an empty slot in the active screen, got {0}")]
     InvalidPickupAllAnchor(i16),
     #[error("server position correction is missing or has invalid field {0}")]
@@ -239,6 +243,13 @@ impl ClientRuntime {
             return Ok(None);
         };
 
+        // There is no explicit per-click acknowledgement in protocol 767.
+        // Expire optimistic actions when the ordered reader next receives data;
+        // a subsequent full container snapshot can still restore a safe state.
+        self.state
+            .inventory_mut()
+            .expire_pending_actions(Instant::now());
+
         let packet_name = packet
             .name
             .clone()
@@ -309,7 +320,10 @@ impl ClientRuntime {
         creative: bool,
         quick_move_targets: &[usize],
     ) -> Result<ClickPacket, ClientRuntimeError> {
-        let (predicted, packet) = self.state.inventory().predict_click_with_crafting(
+        if self.state.inventory().needs_authoritative_resync() {
+            return Err(ClientRuntimeError::InventoryResyncRequired);
+        }
+        let (mut predicted, packet) = self.state.inventory().predict_click_with_crafting(
             slot,
             button,
             action,
@@ -320,6 +334,8 @@ impl ClientRuntime {
                 selected_hotbar_slot: self.state.player().selected_hotbar_slot(),
             },
         )?;
+
+        predicted.register_predicted_action(self.state.inventory(), &packet)?;
 
         self.connection
             .send_packet(packet.packet_name(), &packet.payload())
