@@ -1,3 +1,33 @@
+# 最新检查点 — 2026-12-09（本地玩家效果分流修复，四级 Beacon Rust Live 已通过）
+
+## 当前分支
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`fd05f71748b7ce260342cbac8602aaf3796cdb3a`
+- 进度记录分支：`qoder/records`
+
+## 本地玩家效果状态修复
+- 上一个四级 Beacon Live run [48333114820](https://github.com/bslsjdk/mc-ai/actions/runs/48333114820) 失败于合法的本地玩家 `entity_effect` 包：Join Game 直接创建 PlayerState，不会创建远程 EntityStore 实体，所以旧的通用 EntityRuntime 路由返回 MissingEntity。
+- ClientState 已扩展本地实体包分流：当 `entityId == PlayerState.entity_id` 时，`entity_effect` / `remove_entity_effect` 交给 PlayerState；远程实体仍走 EntityStore。
+- PlayerState 新增 `effects: BTreeMap<i32, EntityEffect>`，保存本地玩家效果 ID、放大等级、剩余 tick、ambient、粒子和图标标志；Join Game/Respawn 清空本地效果。
+- 新增 PlayerState 单测与 ClientState 本地/远程分流测试，验证本地效果插入、移除、重生清理，以及远程实体效果仍进入 EntityStore。
+
+## 四级 Beacon Live
+- Live 探针使用真实 9×9、7×7、5×5、3×3 四层铁块基座，等待服务器 block entity Levels=4。
+- 重新打开 37 槽 Beacon 菜单，保留并验证 primary Speed；插入 emerald 支付后设置 Speed + Speed；确认 property 0/1/2、支付消耗及 primary_effect/secondary_effect NBT。
+- 上一次失败时服务器日志确认基座三层成功填充（81、49、25 blocks）；真正阻断是客户端未处理本地玩家 entity_effect。修复后当前 Rust disposable-server integration 已 **success**。
+
+## 当前验证（HEAD）
+- Core run [48334307439](https://github.com/bslsjdk/mc-ai/actions/runs/48334307439)：**success**，Format、Test、Clippy 全成功。
+- Live run [48334307486](https://github.com/bslsjdk/mc-ai/actions/runs/48334307486)：**in_progress**；Rust live protocol integration **success**；Python reference-client probes **in_progress**；cleanup 未结束。
+- 四级 Beacon 尚不能标记 Live 全验证，直到 Python probes + cleanup 全部成功。
+
+## 下一步
+1. 轮询 Live run `48334307486`，确认 Python reference-client probes 和 cleanup 终态。
+2. 如果 Python probe 失败，检查它是否覆盖 Beacon 改动以及首个实际错误；不要用 Rust integration success 替代完整 Live success。
+3. Live 完整通过后，将四级 Beacon 标记为 Core + Live 通过；之后继续普通非战斗菜单或其他原版状态同步功能。
+
+---
+
 # 最新检查点 — 2026-12-09（本地玩家状态效果路由修复）
 
 ## 代码状态
