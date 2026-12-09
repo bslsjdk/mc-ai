@@ -1889,7 +1889,6 @@ mod tests {
         ));
     }
 
-
     #[test]
     fn shulker_box_quick_move_uses_63_slot_vanilla_layout_and_direction() {
         // Shulker Box is raw menu ID 20 in the pinned 1.21.1 registration order.
@@ -1988,9 +1987,12 @@ mod tests {
         let stone_move = inventory
             .click(55, 0, SlotClickAction::QuickMove, false, &stone_targets)
             .unwrap();
-        assert!(stone_move.changed_slots.iter().any(|entry| {
-            entry.slot == 55 && entry.stack.is_empty()
-        }));
+        assert!(
+            stone_move
+                .changed_slots
+                .iter()
+                .any(|entry| { entry.slot == 55 && entry.stack.is_empty() })
+        );
         assert!(stone_move.changed_slots.iter().any(|entry| {
             entry.slot == 0 && entry.stack.item_id == stone_id && entry.stack.count == 4
         }));
