@@ -3130,6 +3130,190 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         // Open a real crafting table and verify its 46-slot layout, player-to-grid
         // quick-move, and one normal result pickup against server-authoritative updates.
+        // Replace the Shulker Box with an Enchanting Table and verify
+        // EnchantmentScreenHandler's two input routes against the live server.
+        let set_enchanting_table = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:enchanting_table",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_enchanting_table.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Enchanting Table: {set_enchanting_table}"
+        );
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 5
+                }),
+            )
+            .await
+            .expect("interact with the live Enchanting Table block");
+
+        let mut enchantment_window_id = None;
+        let mut enchantment_content_synced = false;
+        let enchantment_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while enchantment_window_id.is_none() || !enchantment_content_synced {
+            assert!(
+                tokio::time::Instant::now() < enchantment_open_deadline,
+                "timed out waiting for server-opened Enchanting Table: window={enchantment_window_id:?}, synced={enchantment_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Enchanting Table-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while opening Enchanting Table: {data}"
+                );
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(13),
+                        "Vanilla 1.21.1 EnchantmentScreenHandler uses raw menu ID 13"
+                    );
+                    enchantment_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && enchantment_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    enchantment_content_synced = true;
+                }
+            }
+        }
+
+        let enchantment_window_id =
+            enchantment_window_id.expect("open_window supplied an Enchanting Table sync ID");
+        let enchantment_window = client
+            .state()
+            .inventory()
+            .window(enchantment_window_id)
+            .expect("opened Enchanting Table is present in InventoryRuntime");
+        assert_eq!(
+            enchantment_window.inventory_type_key.as_deref(),
+            Some("minecraft:enchantment")
+        );
+        assert_eq!(enchantment_window.container.slots.len(), 38);
+        assert_eq!(enchantment_window.container.rules[0].max_count, 1);
+
+        let seed_enchantment_inputs = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:lapis_lazuli 5",
+        )
+        .await;
+        let seed_enchantment_item = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:stone 3",
+        )
+        .await;
+        for response in [&seed_enchantment_inputs, &seed_enchantment_item] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed Enchanting Table quick-move inputs: {response}"
+            );
+        }
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            enchantment_window_id,
+            None,
+            &[
+                (29, vanilla_item_id("lapis_lazuli").unwrap(), 5),
+                (30, stone_id, 3),
+            ],
+            &[],
+            "authoritative Enchanting Table player-tail inputs",
+        )
+        .await;
+
+        // Lapis goes to the restricted second slot; ordinary items contribute
+        // exactly one item to the empty first slot.
+        let lapis_to_enchantment = client
+            .quick_move_inventory_slot(29)
+            .await
+            .expect("quick-move Lapis into Enchanting Table slot 1");
+        assert_eq!(lapis_to_enchantment.sync_id, enchantment_window_id);
+        assert!(lapis_to_enchantment.changed_slots.iter().any(|entry| {
+            entry.slot == 1
+                && entry.stack.item_id == vanilla_item_id("lapis_lazuli").unwrap()
+                && entry.stack.count == 5
+        }));
+        assert!(lapis_to_enchantment.changed_slots.iter().any(|entry| {
+            entry.slot == 29 && entry.stack.is_empty()
+        }));
+        wait_for_crafting_window_slots(
+            &mut client,
+            enchantment_window_id,
+            None,
+            &[
+                (1, vanilla_item_id("lapis_lazuli").unwrap(), 5),
+                (30, stone_id, 3),
+            ],
+            &[29],
+            "authoritative Lapis insertion",
+        )
+        .await;
+
+        let item_to_enchantment = client
+            .quick_move_inventory_slot(30)
+            .await
+            .expect("quick-move one Stone into Enchanting Table slot 0");
+        assert_eq!(item_to_enchantment.sync_id, enchantment_window_id);
+        assert!(item_to_enchantment.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.item_id == stone_id && entry.stack.count == 1
+        }));
+        assert!(item_to_enchantment.changed_slots.iter().any(|entry| {
+            entry.slot == 30 && entry.stack.item_id == stone_id && entry.stack.count == 2
+        }));
+        wait_for_crafting_window_slots(
+            &mut client,
+            enchantment_window_id,
+            None,
+            &[
+                (0, stone_id, 1),
+                (1, vanilla_item_id("lapis_lazuli").unwrap(), 5),
+                (30, stone_id, 2),
+            ],
+            &[29],
+            "authoritative one-item Enchanting Table insertion",
+        )
+        .await;
+
+        let blocked_item_to_enchantment = client
+            .quick_move_inventory_slot(30)
+            .await
+            .expect("attempt to quick-move another item while Enchanting Table slot 0 is occupied");
+        assert!(
+            blocked_item_to_enchantment.changed_slots.is_empty(),
+            "Vanilla must not overwrite an occupied Enchanting Table item slot"
+        );
+
         let set_crafting_table = rcon_command(
             &rcon_host,
             rcon_port,
@@ -3160,7 +3344,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     "cursorY": 0.5,
                     "cursorZ": 0.5,
                     "insideBlock": false,
-                    "sequence": 5
+                    "sequence": 6
                 }),
             )
             .await
