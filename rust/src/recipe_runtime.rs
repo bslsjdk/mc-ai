@@ -872,10 +872,20 @@ pub enum RecipeRuntimeError {
     InvalidRecipes,
     #[error("cooking recipe {recipe} is missing a valid ingredient list")]
     InvalidIngredient { recipe: String },
+    #[error("stonecutting recipe {recipe} is missing a valid result stack")]
+    InvalidStonecuttingResult { recipe: String },
     #[error("crafting recipe {recipe} has an invalid or unsupported wire layout")]
     InvalidCraftingRecipe { recipe: String },
     #[error(transparent)]
     Stack(#[from] InventoryError),
+}
+
+/// One server-declared Stonecutter recipe, preserving declaration order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StonecuttingRecipe {
+    pub name: String,
+    pub ingredient_item_ids: Vec<i32>,
+    pub result: ItemStack,
 }
 
 /// Synchronized recipe inputs and item fuel classification for Vanilla menus.
@@ -891,6 +901,7 @@ pub struct RecipeRuntime {
     recipes_received: bool,
     crafting_recipes: Vec<CraftingRecipe>,
     stonecutting_inputs: HashSet<i32>,
+    stonecutting_recipes: Vec<StonecuttingRecipe>,
     special_crafting_recipe_types: HashSet<String>,
     unsupported_crafting_recipe_types: HashSet<String>,
     fuel_items: HashSet<i32>,
@@ -918,6 +929,7 @@ impl RecipeRuntime {
         let mut smoking = HashSet::new();
         let mut crafting = Vec::new();
         let mut stonecutting_inputs = HashSet::new();
+        let mut stonecutting_recipes = Vec::new();
         let mut special_crafting = HashSet::new();
         let mut unsupported_crafting_types = HashSet::new();
         let mut cooking_recipe_count = 0;
@@ -970,12 +982,33 @@ impl RecipeRuntime {
                     .ok_or_else(|| RecipeRuntimeError::InvalidIngredient {
                         recipe: recipe_name.clone(),
                     })?;
+                let mut ingredient_item_ids = Vec::with_capacity(ingredient.len());
                 for stack in ingredient {
                     let stack = ItemStack::from_wire(stack)?;
                     if !stack.is_empty() {
                         stonecutting_inputs.insert(stack.item_id);
+                        if !ingredient_item_ids.contains(&stack.item_id) {
+                            ingredient_item_ids.push(stack.item_id);
+                        }
                     }
                 }
+                let result = recipe
+                    .get("data")
+                    .and_then(|data| data.get("result"))
+                    .ok_or_else(|| RecipeRuntimeError::InvalidStonecuttingResult {
+                        recipe: recipe_name.clone(),
+                    })?;
+                let result = ItemStack::from_wire(result)?;
+                if result.is_empty() {
+                    return Err(RecipeRuntimeError::InvalidStonecuttingResult {
+                        recipe: recipe_name.clone(),
+                    });
+                }
+                stonecutting_recipes.push(StonecuttingRecipe {
+                    name: recipe_name,
+                    ingredient_item_ids,
+                    result,
+                });
                 continue;
             }
 
@@ -1001,6 +1034,7 @@ impl RecipeRuntime {
         self.smoking_inputs = smoking;
         self.crafting_recipes = crafting;
         self.stonecutting_inputs = stonecutting_inputs;
+        self.stonecutting_recipes = stonecutting_recipes;
         self.special_crafting_recipe_types = special_crafting;
         self.unsupported_crafting_recipe_types = unsupported_crafting_types;
         self.recipes_received = true;
@@ -1406,6 +1440,20 @@ impl RecipeRuntime {
     pub fn is_stonecutting_input(&self, item_id: i32) -> Option<bool> {
         self.stonecutting_inputs()
             .map(|inputs| inputs.contains(&item_id))
+    }
+
+    /// Recipe candidates in the order received from the server. The order is
+    /// the button index order consumed by StonecutterScreenHandler.onButtonClick.
+    pub fn stonecutting_recipes_for_item(
+        &self,
+        item_id: i32,
+    ) -> Option<Vec<&StonecuttingRecipe>> {
+        self.recipes_received.then(|| {
+            self.stonecutting_recipes
+                .iter()
+                .filter(|recipe| recipe.ingredient_item_ids.contains(&item_id))
+                .collect()
+        })
     }
 
     pub fn crafting_recipe_count(&self) -> usize {
