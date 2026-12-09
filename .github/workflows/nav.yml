@@ -1,0 +1,56 @@
+name: Navigation core
+
+# Independent of `rust.yml`: this workflow owns `rust/nav/**` only, so a failure
+# here never blocks the container/inventory mainline, and a mainline change
+# never re-runs the navigation suite. Everything is built on the runner — no
+# local toolchain is involved and nothing is installed on the phone.
+on:
+  push:
+    branches:
+      - "nav/**"
+    paths:
+      - "rust/nav/**"
+      - ".github/workflows/nav.yml"
+  pull_request:
+    paths:
+      - "rust/nav/**"
+      - ".github/workflows/nav.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: fmt + clippy + tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/nav
+
+      - name: Format
+        run: cargo fmt --manifest-path rust/nav/Cargo.toml --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path rust/nav/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --manifest-path rust/nav/Cargo.toml --all-targets -- --nocapture
