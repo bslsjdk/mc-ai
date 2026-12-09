@@ -2381,6 +2381,253 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Replace the Hopper with a Furnace and validate recipe/fuel-driven
+        // quick-move classification against the authoritative 1.21.1 server.
+        let set_furnace = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:furnace[facing=north]",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_furnace.to_ascii_lowercase().contains("error"),
+            "RCON failed to replace Hopper with Furnace: {set_furnace}"
+        );
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 3
+                }),
+            )
+            .await
+            .expect("interact with the live Furnace block");
+
+        let mut furnace_window_id = None;
+        let mut furnace_content_synced = false;
+        let furnace_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while furnace_window_id.is_none() || !furnace_content_synced {
+            assert!(
+                tokio::time::Instant::now() < furnace_open_deadline,
+                "timed out waiting for server-opened Furnace: window={furnace_window_id:?}, synced={furnace_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Furnace-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening Furnace: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(14),
+                        "vanilla Furnace uses ScreenHandlerType raw ID 14"
+                    );
+                    furnace_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && furnace_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    furnace_content_synced = true;
+                }
+            }
+        }
+
+        let furnace_window_id = furnace_window_id.expect("open_window supplied a Furnace sync ID");
+        let furnace_window = client
+            .state()
+            .inventory()
+            .window(furnace_window_id)
+            .expect("opened Furnace is present in InventoryRuntime");
+        assert_eq!(
+            furnace_window.inventory_type_key.as_deref(),
+            Some("minecraft:furnace")
+        );
+        assert_eq!(furnace_window.container.slots.len(), 39);
+        assert!(
+            client.state().recipes().recipes_received(),
+            "server must synchronize cooking recipes before Furnace automation"
+        );
+        assert!(
+            client.state().recipes().fuel_tags_ready(),
+            "server must synchronize all Vanilla item fuel tags before Furnace automation"
+        );
+        let iron_ore_id = crate::player::inventory::vanilla_item_id("iron_ore")
+            .expect("pinned item catalog contains iron_ore");
+        let coal_id = crate::player::inventory::vanilla_item_id("coal")
+            .expect("pinned item catalog contains coal");
+        assert!(
+            client
+                .state()
+                .recipes()
+                .is_smeltable(crate::recipe_runtime::CookingKind::Smelting, iron_ore_id),
+            "server recipe snapshot must classify iron_ore as a smelting input"
+        );
+        assert_eq!(
+            client.state().recipes().is_fuel(coal_id),
+            Some(true),
+            "server item tags/fuel map must classify coal as fuel"
+        );
+
+        let seed_furnace_iron = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:iron_ore 3",
+        )
+        .await;
+        let seed_furnace_coal = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:coal 3",
+        )
+        .await;
+        for response in [&seed_furnace_iron, &seed_furnace_coal] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed Furnace quick-move sources: {response}"
+            );
+        }
+
+        let furnace_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(furnace_window_id)
+            .is_some_and(|window| {
+                window.container.slots.get(30).is_some_and(|stack| {
+                    stack.item_id == iron_ore_id && stack.count == 3
+                }) && window.container.slots.get(31).is_some_and(|stack| {
+                    stack.item_id == coal_id && stack.count == 3
+                })
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < furnace_seed_deadline,
+                "timed out waiting for server-seeded iron ore and coal in Furnace player tail"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Furnace inventory seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during Furnace seed: {data}");
+            }
+        }
+
+        let iron_to_furnace = client
+            .quick_move_inventory_slot(30)
+            .await
+            .expect("quick-move smeltable iron ore into Furnace input");
+        assert_eq!(iron_to_furnace.sync_id, furnace_window_id);
+        assert!(iron_to_furnace.changed_slots.iter().any(|entry| {
+            entry.slot == 30 && entry.stack.is_empty()
+        }));
+        assert!(iron_to_furnace.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.item_id == iron_ore_id && entry.stack.count == 3
+        }));
+
+        let iron_to_furnace_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let furnace_has_iron = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_furnace_iron_target",
+                chest_position,
+                "container.0",
+                "minecraft:iron_ore[count=3]",
+            )
+            .await;
+            let player_iron_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_furnace_iron_source",
+                "hotbar.0",
+                "minecraft:iron_ore",
+            )
+            .await;
+            if furnace_has_iron && player_iron_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < iron_to_furnace_deadline,
+                "server Furnace input quick-move mismatch: furnace_has_iron={furnace_has_iron}, player_iron_empty={player_iron_empty}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let coal_to_furnace = client
+            .quick_move_inventory_slot(31)
+            .await
+            .expect("quick-move fuel coal into Furnace fuel slot");
+        assert_eq!(coal_to_furnace.sync_id, furnace_window_id);
+        assert!(coal_to_furnace.changed_slots.iter().any(|entry| {
+            entry.slot == 31 && entry.stack.is_empty()
+        }));
+        assert!(coal_to_furnace.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == coal_id && entry.stack.count == 3
+        }));
+
+        let coal_to_furnace_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let furnace_has_coal = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_furnace_coal_target",
+                chest_position,
+                "container.1",
+                "minecraft:coal[count=3]",
+            )
+            .await;
+            let player_coal_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_furnace_coal_source",
+                "hotbar.1",
+                "minecraft:coal",
+            )
+            .await;
+            if furnace_has_coal && player_coal_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < coal_to_furnace_deadline,
+                "server Furnace fuel quick-move mismatch: furnace_has_coal={furnace_has_coal}, player_coal_empty={player_coal_empty}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
     })
     .await
     .expect("live inventory click test timed out");
