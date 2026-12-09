@@ -4116,14 +4116,18 @@ mod tests {
                 "craft_progress_bar",
                 &json!({ "windowId": 4, "property": 10, "value": 0 }),
             ),
-            Err(super::InventoryRuntimeError::InvalidField("crafter property index"))
+            Err(super::InventoryRuntimeError::InvalidField(
+                "crafter property index"
+            ))
         ));
         assert!(matches!(
             inventory.apply_packet(
                 "craft_progress_bar",
                 &json!({ "windowId": 4, "property": 0, "value": 2 }),
             ),
-            Err(super::InventoryRuntimeError::InvalidField("crafter property value"))
+            Err(super::InventoryRuntimeError::InvalidField(
+                "crafter property value"
+            ))
         ));
         assert_eq!(inventory.window(4).unwrap().properties.get(&0), None);
         assert!(!inventory.window(4).unwrap().container.rules[0].can_insert);
