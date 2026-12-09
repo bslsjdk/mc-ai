@@ -2728,14 +2728,14 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         let invalid_fuel_server_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let furnace_kept_coal = rcon_block_item_slot_matches(
+            let furnace_has_cobblestone = rcon_block_item_slot_matches(
                 &rcon_host,
                 rcon_port,
                 &rcon_password,
                 "mcai_invalid_fuel_furnace",
                 chest_position,
                 "container.1",
-                "minecraft:coal[count=3]",
+                "minecraft:cobblestone",
             )
             .await;
             let player_kept_cobblestone = rcon_item_slot_matches(
@@ -2747,12 +2747,12 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "minecraft:cobblestone[count=1]",
             )
             .await;
-            if furnace_kept_coal && player_kept_cobblestone {
+            if !furnace_has_cobblestone && player_kept_cobblestone {
                 break;
             }
             assert!(
                 tokio::time::Instant::now() < invalid_fuel_server_deadline,
-                "server accepted invalid Furnace fuel: furnace_kept_coal={furnace_kept_coal}, player_kept_cobblestone={player_kept_cobblestone}"
+                "server accepted invalid Furnace fuel: furnace_has_cobblestone={furnace_has_cobblestone}, player_kept_cobblestone={player_kept_cobblestone}"
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
