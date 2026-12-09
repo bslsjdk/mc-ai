@@ -523,6 +523,52 @@ fn a_door_is_a_panel_so_a_closed_door_does_not_fill_its_cell() {
 }
 
 #[test]
+fn resting_against_a_wall_does_not_accumulate_into_a_tunnel() {
+    // Regression for a real bug. A player pressed against a wall sits at
+    // `2.0 - 0.3 = 1.7`. The next tick adds `+0.3` again, and in binary that is
+    // `2.0000000000000004`, so the clip limit comes out as `-4.4e-16`. Treating
+    // "not exactly zero" as "not beyond the face" let the player walk straight
+    // through the wall and end up ten blocks away.
+    //
+    // The fix is an epsilon on the *acceptance* test, not on the clip distance:
+    // float dust is not overlap.
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.flat(0, STONE);
+    for z in -8..=8 {
+        for y in 0..2 {
+            world.set(2, y, z, STONE);
+        }
+    }
+    let mut physics = Physics::new(&world, &table);
+    let mut position = [0.5, 0.0, 0.5];
+    let mut velocity = [0.0, 0.0, 0.0];
+    for _ in 0..80 {
+        let tick = physics.tick(
+            position,
+            velocity,
+            TickInput {
+                forward: 1.0,
+                yaw: -90.0,
+                ..TickInput::default()
+            },
+        );
+        position = tick.position;
+        velocity = tick.velocity;
+    }
+    assert!(
+        position[0] < 2.0,
+        "80 ticks of walking into a wall must not pass through it, x = {}",
+        position[0]
+    );
+    assert!(
+        position[0] > 1.5,
+        "but the player should still be pressed up against it, x = {}",
+        position[0]
+    );
+}
+
+#[test]
 fn unloaded_terrain_blocks_movement_instead_of_reading_as_air() {
     let table = table();
     let mut world = GridWorld::new(-64, 384);

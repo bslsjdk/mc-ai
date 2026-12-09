@@ -162,7 +162,13 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
+fn integrate(
+    velocity: [f64; 3],
+    ax: f64,
+    az: f64,
+    grounded: bool,
+    input: &TickInput,
+) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
@@ -502,13 +508,23 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
             }
             if distance < 0.0 {
                 let limit = other.span(index, false) - area.span(index, true);
-                if limit <= 0.0 && limit > distance {
-                    distance = limit;
+                // Vanilla only clips against colliders wholly beyond the moving
+                // face. The epsilon is not slack for real overlap: it absorbs the
+                // float dust a previous clip leaves behind, which would otherwise
+                // make `limit` a tiny positive number and let the player walk
+                // straight through the collider.
+                if limit <= EPSILON && limit > distance {
+                    distance = limit.min(0.0);
                 }
             } else {
                 let limit = other.span(index, true) - area.span(index, false);
-                if limit >= 0.0 && limit < distance {
-                    distance = limit;
+                // Same asymmetry on the positive side. Without the epsilon, a
+                // player resting against a wall sits at `2.0 - 0.3`, and the next
+                // tick computes `(2.0 - 0.3) + 0.3 = 2.0000000000000004`, making
+                // `limit` -4.4e-16. Rejecting that as "not beyond the face" is
+                // exactly how a walking bot ends up passing through a fence.
+                if limit >= -EPSILON && limit < distance {
+                    distance = limit.max(0.0);
                 }
             }
         }
