@@ -946,7 +946,7 @@ mod tests {
     fn furnace_fuel_slot_rejects_items_outside_the_synced_fuel_allowlist() {
         let fuel_id = 803;
         let mut container = ContainerState::new(2, 1, 3);
-        container.rules[1].allowed_item_ids = Some(Arc::new(HashSet::from([fuel_id])));
+        container.rules[1].allowed_item_ids = Some(std::sync::Arc::new(std::collections::HashSet::from([fuel_id])));
         container.cursor = stack(1, 3);
 
         container
