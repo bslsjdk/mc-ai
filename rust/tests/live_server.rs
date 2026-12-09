@@ -3261,6 +3261,29 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         // Lapis goes to the restricted second slot; ordinary items contribute
         // exactly one item to the empty first slot.
+        // Drain late player-tail synchronization packets after the initial
+        // window_items snapshot. A late set_slot may advance the ScreenHandler
+        // revision; clicking against the earlier revision is correctly ignored
+        // by vanilla even when the visible slot contents already look current.
+        loop {
+            match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
+                Err(_) => break,
+                Ok(Ok(Some(update))) => {
+                    let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+                    let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                    if update.packet.state == ProtocolState::Play {
+                        answer_play_control(&client, name, &data).await;
+                        assert_ne!(
+                            name, "kick_disconnect",
+                            "server disconnected while settling Enchanting Table inventory: {data}"
+                        );
+                    }
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(error)) => panic!("failed to drain Enchanting Table synchronization: {error}"),
+            }
+        }
+
         let lapis_revision_before = client
             .state()
             .inventory()
@@ -3268,11 +3291,20 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .unwrap()
             .container
             .revision;
+        eprintln!(
+            "MCAI Enchanting Table pre-click: sync_id={enchantment_window_id}, revision={lapis_revision_before}, slot29={:?}, slot1={:?}",
+            client.state().inventory().window(enchantment_window_id).unwrap().container.slots[29],
+            client.state().inventory().window(enchantment_window_id).unwrap().container.slots[1]
+        );
         let lapis_to_enchantment = client
             .quick_move_inventory_slot(29)
             .await
             .expect("quick-move Lapis into Enchanting Table slot 1");
         assert_eq!(lapis_to_enchantment.sync_id, enchantment_window_id);
+        eprintln!(
+            "MCAI Enchanting Table QUICK_MOVE payload: {}",
+            lapis_to_enchantment.payload()
+        );
         assert!(lapis_to_enchantment.changed_slots.iter().any(|entry| {
             entry.slot == 1
                 && entry.stack.item_id == vanilla_item_id("lapis_lazuli").unwrap()
