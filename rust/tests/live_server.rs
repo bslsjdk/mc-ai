@@ -4208,7 +4208,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }),
             "reverse-order QUICK_MOVE should use the empty hotbar.8 slot first; changed_slots={:?}, player_tail={:?}",
             bottle_back_to_player.changed_slots,
-            client.state().inventory().window(brewing_window_id).unwrap().container.slots[32..41]
+            &client.state().inventory().window(brewing_window_id).unwrap().container.slots[32..41]
         );
         assert!(
             !rcon_block_item_slot_matches(
