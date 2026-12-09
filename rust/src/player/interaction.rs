@@ -250,17 +250,12 @@ impl MiningTracker {
         }
 
         if break_delta >= 1.0 {
-            let stop_sequence = sequence.allocate();
-            update.packets.push(DigPacket {
-                status: DigStatus::Stop,
-                position,
-                face,
-                sequence: stop_sequence,
-            });
+            // Vanilla's attackBlock fast path breaks immediately but still
+            // sends only START_DESTROY_BLOCK; STOP is reserved for a later
+            // updateBlockBreakingProgress completion.
             update.local_break = Some(position);
             update.progress = Some(1.0);
             update.completed = true;
-            self.cooldown_ticks = 5;
             return update;
         }
 
@@ -297,7 +292,7 @@ impl MiningTracker {
             return MiningUpdate::default();
         }
 
-        if break_delta.is_finite() && break_delta > 0.0 {
+        if break_delta > 0.0 {
             target.progress = (target.progress + break_delta).min(1.0);
         }
         if target.progress >= 1.0 {
@@ -501,6 +496,29 @@ mod tests {
     }
 
     #[test]
+    fn block_and_item_actions_share_one_monotonic_sequence() {
+        let mut sequence = PendingUpdateSequence::new();
+        let block = BlockUse {
+            hand: Hand::Main,
+            position: pos(),
+            face: Face::Up,
+            cursor: [0.5, 0.5, 0.5],
+            inside_block: false,
+        }
+        .payload(&mut sequence);
+        let item = ItemUse {
+            hand: Hand::Off,
+            yaw: 90.0,
+            pitch: 15.0,
+        }
+        .payload(&mut sequence);
+
+        assert_eq!(block["sequence"], 1);
+        assert_eq!(item["sequence"], 2);
+        assert_eq!(sequence.current(), 2);
+    }
+
+    #[test]
     fn sequence_starts_at_one_and_wraps_like_java_i32() {
         let mut sequence = PendingUpdateSequence::new();
         assert_eq!(sequence.current(), 0);
@@ -536,6 +554,27 @@ mod tests {
         assert_eq!(finish.packets[0].sequence, 2);
         assert_eq!(finish.local_break, Some(pos()));
         assert!(finish.completed);
+    }
+
+    #[test]
+    fn positive_infinite_tick_delta_completes_active_mining() {
+        let mut sequence = PendingUpdateSequence::new();
+        let mut mining = MiningTracker::default();
+        mining.start(
+            &mut sequence,
+            pos(),
+            Face::North,
+            MiningMode::Survival,
+            false,
+            0.1,
+        );
+
+        let update = mining.tick(&mut sequence, false, f32::INFINITY);
+        assert_eq!(update.packets.len(), 1);
+        assert_eq!(update.packets[0].status, DigStatus::Stop);
+        assert_eq!(update.packets[0].sequence, 2);
+        assert_eq!(update.local_break, Some(pos()));
+        assert!(update.completed);
     }
 
     #[test]
@@ -587,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn instant_survival_break_sends_start_and_stop() {
+    fn instant_survival_break_sends_start_only_without_cooldown() {
         let mut sequence = PendingUpdateSequence::new();
         let mut mining = MiningTracker::default();
         let update = mining.start(
@@ -596,7 +635,7 @@ mod tests {
             Face::North,
             MiningMode::Survival,
             false,
-            1.0,
+            f32::INFINITY,
         );
         assert_eq!(
             update
@@ -604,9 +643,14 @@ mod tests {
                 .iter()
                 .map(|packet| packet.status)
                 .collect::<Vec<_>>(),
-            vec![DigStatus::Start, DigStatus::Stop]
+            vec![DigStatus::Start]
         );
-        assert_eq!(sequence.current(), 2);
+        assert_eq!(sequence.current(), 1);
+        assert_eq!(update.local_break, Some(pos()));
+        assert_eq!(update.progress, Some(1.0));
+        assert!(update.completed);
+        assert_eq!(mining.cooldown_ticks(), 0);
+        assert_eq!(mining.target(), None);
     }
 
     #[test]

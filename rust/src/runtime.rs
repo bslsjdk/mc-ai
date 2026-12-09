@@ -18,6 +18,10 @@ use crate::{
         correction::{
             CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags,
         },
+        interaction::{
+            BlockUse, DigPacket, EntityInteraction, ItemUse, MiningMode, MiningTracker,
+            MiningUpdate, PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
+        },
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{
             CraftingPredictionContext, InventoryActionEvent, InventoryRuntime,
@@ -133,6 +137,8 @@ pub enum ClientRuntimeError {
     Inventory(#[from] InventoryRuntimeError),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(u8),
+    #[error("selected hotbar slot has not synchronized yet")]
+    SelectedHotbarSlotUnavailable,
     #[error("Stonecutter recipe index {index} is outside the available range 0..{available}")]
     InvalidStonecutterRecipeIndex { index: usize, available: usize },
     #[error("Lectern page index {0} exceeds the protocol button range")]
@@ -310,6 +316,9 @@ pub struct ClientRuntime {
     state: ClientState,
     kinematics: PlayerKinematics,
     movement_tracker: MovementTracker,
+    interaction_sequence: PendingUpdateSequence,
+    mining_tracker: MiningTracker,
+    selected_slot_tracker: SelectedSlotTracker,
     has_authoritative_position: bool,
 }
 
@@ -321,6 +330,9 @@ impl ClientRuntime {
             state: ClientState::new(),
             kinematics: PlayerKinematics::default(),
             movement_tracker: MovementTracker::default(),
+            interaction_sequence: PendingUpdateSequence::new(),
+            mining_tracker: MiningTracker::default(),
+            selected_slot_tracker: SelectedSlotTracker::default(),
             has_authoritative_position: false,
         })
     }
@@ -741,13 +753,141 @@ impl ClientRuntime {
         if slot > 8 {
             return Err(ClientRuntimeError::InvalidHotbarSlot(slot));
         }
-        self.connection
-            .send_packet(
-                "held_item_slot",
-                &serde_json::json!({ "slotId": i16::from(slot) }),
-            )
-            .await?;
+        let current = self.state.player().selected_hotbar_slot();
+        if current != Some(slot) || self.selected_slot_tracker.last_sent() != Some(slot) {
+            self.connection
+                .send_packet(
+                    "held_item_slot",
+                    &serde_json::json!({ "slotId": i16::from(slot) }),
+                )
+                .await?;
+            let _ = self.selected_slot_tracker.update(slot);
+        }
         self.state.player_mut().set_selected_hotbar_slot(slot);
+        Ok(())
+    }
+
+    /// Synchronize the selected slot before an interaction, matching
+    /// ClientPlayerInteractionManager.syncSelectedSlot in Vanilla 1.21.1.
+    async fn sync_selected_hotbar_slot(&mut self) -> Result<(), ClientRuntimeError> {
+        let slot = self
+            .state
+            .player()
+            .selected_hotbar_slot()
+            .ok_or(ClientRuntimeError::SelectedHotbarSlotUnavailable)?;
+        if self.selected_slot_tracker.last_sent() != Some(slot) {
+            self.connection
+                .send_packet(
+                    "held_item_slot",
+                    &serde_json::json!({ "slotId": i16::from(slot) }),
+                )
+                .await?;
+            let _ = self.selected_slot_tracker.update(slot);
+        }
+        Ok(())
+    }
+
+    /// Begin a Vanilla block-breaking action. Reach, world-border, adventure
+    /// restrictions, and the block's real per-tick break delta are supplied by
+    /// the caller from the current world/player/tool snapshot.
+    pub async fn start_mining_block(
+        &mut self,
+        position: crate::player::interaction::BlockPos,
+        face: crate::player::interaction::Face,
+        mode: MiningMode,
+        is_air: bool,
+        break_delta: f32,
+    ) -> Result<MiningUpdate, ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let update = self.mining_tracker.start(
+            &mut self.interaction_sequence,
+            position,
+            face,
+            mode,
+            is_air,
+            break_delta,
+        );
+        self.send_mining_packets(&update.packets).await?;
+        Ok(update)
+    }
+
+    /// Advance one local mining tick. Vanilla sends no continue packet; only
+    /// the terminal STOP action is sent when accumulated progress reaches 1.
+    pub async fn tick_mining_block(
+        &mut self,
+        is_air: bool,
+        break_delta: f32,
+    ) -> Result<MiningUpdate, ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let update = self
+            .mining_tracker
+            .tick(&mut self.interaction_sequence, is_air, break_delta);
+        self.send_mining_packets(&update.packets).await?;
+        Ok(update)
+    }
+
+    /// Abort the active mining target. Vanilla's ABORT packet uses sequence 0
+    /// and the downward face, independently of the sequenced START/STOP actions.
+    pub async fn cancel_mining_block(&mut self) -> Result<MiningUpdate, ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let update = self.mining_tracker.cancel();
+        self.send_mining_packets(&update.packets).await?;
+        Ok(update)
+    }
+
+    async fn send_mining_packets(&self, packets: &[DigPacket]) -> Result<(), ClientRuntimeError> {
+        for packet in packets {
+            self.connection
+                .send_packet(packet.packet_name(), &packet.payload())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Send a sequenced block-use action after the caller has ray-targeted the
+    /// block and checked reach, border, game mode, and interaction constraints.
+    pub async fn interact_block(&mut self, action: BlockUse) -> Result<(), ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let payload = action.payload(&mut self.interaction_sequence);
+        self.connection
+            .send_packet(action.packet_name(), &payload)
+            .await?;
+        Ok(())
+    }
+
+    /// Send a sequenced item-use action. The caller supplies the hand and the
+    /// authoritative player rotation; item cooldown and local item prediction
+    /// remain separate state-layer responsibilities.
+    pub async fn use_item(&mut self, action: ItemUse) -> Result<(), ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let payload = action.payload(&mut self.interaction_sequence);
+        self.connection
+            .send_packet(action.packet_name(), &payload)
+            .await?;
+        Ok(())
+    }
+
+    /// Send an entity interaction/attack packet. Entity targeting and reach
+    /// validation are performed by the caller against ClientState.entities().
+    pub async fn interact_entity(
+        &mut self,
+        entity_id: i32,
+        action: EntityInteraction,
+        sneaking: bool,
+    ) -> Result<(), ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let payload = action.payload(entity_id, sneaking);
+        self.connection
+            .send_packet(action.packet_name(), &payload)
+            .await?;
+        Ok(())
+    }
+
+    /// Stop using the active item through Vanilla's RELEASE_USE_ITEM action.
+    pub async fn stop_using_item(&mut self) -> Result<(), ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let payload = PlayerAction::ReleaseUseItem.payload();
+        self.connection.send_packet("block_dig", &payload).await?;
         Ok(())
     }
 

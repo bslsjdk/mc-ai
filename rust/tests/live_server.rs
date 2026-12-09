@@ -6,6 +6,7 @@ use mcagent_core::{
     entity_runtime::EntityUpdate,
     net::{MinecraftConnection, TcpTransport},
     player::{
+        interaction::{BlockPos, Face, MiningMode},
         inventory::{SlotClickAction, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
@@ -7310,6 +7311,94 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             !clear_after_crafter.to_ascii_lowercase().contains("error"),
             "RCON failed to clear inventory after Crafter probe: {clear_after_crafter}"
         );
+
+        // Exercise Vanilla's survival instant-break path with a torch. A
+        // zero-hardness block breaks during attackBlock: the client sends only
+        // START_DESTROY_BLOCK, not a synthetic STOP packet.
+        client
+            .select_hotbar_slot(0)
+            .await
+            .expect("synchronize the selected hotbar slot before mining");
+
+        let set_mining_target = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:torch",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        let set_mining_target_lower = set_mining_target.to_ascii_lowercase();
+        assert!(
+            set_mining_target_lower.contains("changed the block")
+                || set_mining_target_lower.contains("block placed"),
+            "RCON did not confirm placing the mining target: {set_mining_target}"
+        );
+        let mining_position =
+            BlockPos::new(chest_position[0], chest_position[1], chest_position[2]);
+        let mining = client
+            .start_mining_block(
+                mining_position,
+                Face::West,
+                MiningMode::Survival,
+                false,
+                f32::INFINITY,
+            )
+            .await
+            .expect("send Vanilla survival instant-break action");
+        assert!(mining.completed);
+        assert_eq!(mining.local_break, Some(mining_position));
+        assert_eq!(mining.packets.len(), 1);
+        assert_eq!(
+            mining.packets[0].status,
+            mcagent_core::player::interaction::DigStatus::Start
+        );
+        assert_eq!(mining.packets[0].sequence, 1);
+
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard objectives add mcai_mining dummy",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard players set #state mcai_mining 0",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "execute if block {} {} {} minecraft:air run scoreboard players set #state mcai_mining 1",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        let mined_state = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard players get #state mcai_mining",
+        )
+        .await;
+        assert!(
+            mined_state.contains("has 1"),
+            "Vanilla server did not confirm survival mining changed the target to air: {mined_state}"
+        );
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard objectives remove mcai_mining",
+        )
+        .await;
 
     })
     .await
