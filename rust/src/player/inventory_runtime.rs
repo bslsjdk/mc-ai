@@ -5,8 +5,9 @@
 //! in that tail are mirrored into window 0 so observations stay consistent.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     sync::{Arc, OnceLock},
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
@@ -27,6 +28,9 @@ const PLAYER_TAIL_SLOTS: usize = 36;
 const PLAYER_MAIN_SLOTS: usize = 27;
 const PLAYER_MAIN_BASE: usize = 9;
 const PLAYER_HOTBAR_BASE: usize = 36;
+const MAX_PENDING_INVENTORY_ACTIONS: usize = 32;
+const MAX_INVENTORY_ACTION_EVENTS: usize = 64;
+const INVENTORY_ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 
 const VANILLA_SHULKER_BOX_ITEM_NAMES: [&str; 17] = [
     "shulker_box",
@@ -112,6 +116,57 @@ pub enum InventoryUpdate {
     WindowClosed { window_id: u8 },
 }
 
+/// Resolution of one locally predicted inventory action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventoryActionResolution {
+    Confirmed,
+    Corrected,
+    Invalidated,
+    TimedOut,
+}
+
+/// Why an optimistic inventory action could no longer be correlated safely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventoryActionInvalidation {
+    WindowReplaced,
+    WindowClosed,
+    RevisionJump,
+    Timeout,
+}
+
+/// A bounded event emitted when a prediction is reconciled with server state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryActionEvent {
+    pub action_id: u64,
+    pub sync_id: u8,
+    pub resolution: InventoryActionResolution,
+    pub revision: Option<i32>,
+    pub changed_slots: Vec<i16>,
+    pub mismatched_slots: Vec<i16>,
+    pub reason: Option<InventoryActionInvalidation>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingSlotChange {
+    before: ItemStack,
+    expected: ItemStack,
+    observed: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PendingInventoryAction {
+    id: u64,
+    sync_id: u8,
+    baseline_revision: i32,
+    expected_slots: BTreeMap<i16, PendingSlotChange>,
+    before_cursor: ItemStack,
+    expected_cursor: ItemStack,
+    cursor_changed: bool,
+    cursor_observed: bool,
+    observed_revision: Option<i32>,
+    deadline: Instant,
+}
+
 /// Inventory packet decoding or synchronization failure.
 #[derive(Debug, Error)]
 pub enum InventoryRuntimeError {
@@ -155,6 +210,8 @@ pub enum InventoryRuntimeError {
     },
     #[error("active inventory window {0} is missing from runtime state")]
     MissingActiveWindow(u8),
+    #[error("too many inventory actions are awaiting authoritative reconciliation")]
+    TooManyPendingActions,
     #[error(transparent)]
     Stack(#[from] InventoryError),
 }
@@ -172,6 +229,10 @@ pub struct InventoryRuntime {
     windows: BTreeMap<u8, InventoryWindow>,
     opened_window: Option<u8>,
     cursor: ItemStack,
+    next_action_id: u64,
+    pending_actions: VecDeque<PendingInventoryAction>,
+    action_events: VecDeque<InventoryActionEvent>,
+    resync_sync_id: Option<u8>,
 }
 
 impl Default for InventoryRuntime {
@@ -181,11 +242,360 @@ impl Default for InventoryRuntime {
             windows: BTreeMap::new(),
             opened_window: None,
             cursor: ItemStack::empty(),
+            next_action_id: 1,
+            pending_actions: VecDeque::new(),
+            action_events: VecDeque::new(),
+            resync_sync_id: None,
         }
     }
 }
 
 impl InventoryRuntime {
+    /// Register a prediction on the speculative copy after its packet has
+    /// been encoded, but before the copy is committed. A failed socket write
+    /// therefore discards both the prediction and its reconciliation record.
+    pub(crate) fn register_predicted_action(
+        &mut self,
+        before: &Self,
+        packet: &ClickPacket,
+    ) -> Result<Option<u64>, InventoryRuntimeError> {
+        if self.resync_sync_id.is_some() {
+            return Err(InventoryRuntimeError::TooManyPendingActions);
+        }
+        let before_cursor = before.cursor.clone();
+        let expected_cursor = packet.cursor.clone();
+        let cursor_changed = before_cursor != expected_cursor;
+        let mut expected_slots = BTreeMap::new();
+
+        for changed in &packet.changed_slots {
+            let Some(previous) = before.slot_for_sync(packet.sync_id, changed.slot) else {
+                continue;
+            };
+            if previous != changed.stack {
+                expected_slots.insert(
+                    changed.slot,
+                    PendingSlotChange {
+                        before: previous,
+                        expected: changed.stack.clone(),
+                        observed: false,
+                    },
+                );
+            }
+        }
+
+        if expected_slots.is_empty() && !cursor_changed {
+            // No observable state transition was predicted (e.g. a Quick
+            // Craft stage packet). The protocol has no per-click ack packet.
+            return Ok(None);
+        }
+        if self.pending_actions.len() >= MAX_PENDING_INVENTORY_ACTIONS {
+            return Err(InventoryRuntimeError::TooManyPendingActions);
+        }
+
+        let baseline_revision = before
+            .revision_for_sync(packet.sync_id)
+            .unwrap_or(packet.revision);
+        let id = self.next_action_id;
+        self.next_action_id = self.next_action_id.wrapping_add(1).max(1);
+        self.pending_actions.push_back(PendingInventoryAction {
+            id,
+            sync_id: packet.sync_id,
+            baseline_revision,
+            expected_slots,
+            before_cursor,
+            expected_cursor,
+            cursor_changed,
+            cursor_observed: false,
+            observed_revision: None,
+            deadline: Instant::now() + INVENTORY_ACTION_TIMEOUT,
+        });
+        Ok(Some(id))
+    }
+
+    /// IDs of speculative actions still waiting for server-side evidence.
+    pub fn pending_action_ids(&self) -> Vec<u64> {
+        self.pending_actions.iter().map(|action| action.id).collect()
+    }
+
+    /// Drain action resolutions generated by authoritative inventory packets.
+    pub fn take_action_events(&mut self) -> Vec<InventoryActionEvent> {
+        self.action_events.drain(..).collect()
+    }
+
+    /// True when a partial correction or timeout means a complete snapshot is
+    /// required before another inventory action can safely be predicted.
+    pub fn needs_authoritative_resync(&self) -> bool {
+        self.resync_sync_id.is_some()
+    }
+
+    /// Expire actions when the single network reader next makes progress.
+    /// There is no vanilla per-click acknowledgement packet, so timeout is
+    /// conservative: pending predictions are rolled back and further clicks
+    /// are blocked until a full Set Container Content snapshot arrives.
+    pub(crate) fn expire_pending_actions(&mut self, now: Instant) {
+        if self
+            .pending_actions
+            .front()
+            .is_some_and(|action| now >= action.deadline)
+        {
+            self.invalidate_pending_actions(
+                InventoryActionResolution::TimedOut,
+                Some(InventoryActionInvalidation::Timeout),
+                true,
+                true,
+            );
+        }
+    }
+
+    fn push_action_event(&mut self, event: InventoryActionEvent) {
+        if self.action_events.len() == MAX_INVENTORY_ACTION_EVENTS {
+            self.action_events.pop_front();
+        }
+        self.action_events.push_back(event);
+    }
+
+    fn slot_for_sync(&self, sync_id: u8, slot: i16) -> Option<ItemStack> {
+        let index = usize::try_from(slot).ok()?;
+        if sync_id == 0 {
+            self.player.slots.get(index).cloned()
+        } else {
+            self.windows
+                .get(&sync_id)?
+                .container
+                .slots
+                .get(index)
+                .cloned()
+        }
+    }
+
+    fn revision_for_sync(&self, sync_id: u8) -> Option<i32> {
+        if sync_id == 0 {
+            Some(self.player.revision)
+        } else {
+            self.windows
+                .get(&sync_id)
+                .map(|window| window.container.revision)
+        }
+    }
+
+    fn set_slot_for_sync(&mut self, sync_id: u8, slot: i16, stack: ItemStack) {
+        let Ok(index) = usize::try_from(slot) else {
+            return;
+        };
+        if sync_id == 0 {
+            if let Some(target) = self.player.slots.get_mut(index) {
+                *target = stack;
+            }
+            if (36..=44).contains(&index)
+                && let Some(active_window) = self.opened_window
+            {
+                self.sync_window_slot_from_player_slot(active_window, index);
+            }
+        } else if let Some(window) = self.windows.get_mut(&sync_id)
+            && let Some(target) = window.container.slots.get_mut(index)
+        {
+            *target = stack;
+            self.sync_player_slot_from_window(sync_id, index);
+        }
+    }
+
+    fn rollback_pending_actions(&mut self) {
+        let actions = std::mem::take(&mut self.pending_actions);
+        for action in actions.iter().rev() {
+            for (slot, change) in &action.expected_slots {
+                if !change.observed {
+                    self.set_slot_for_sync(action.sync_id, *slot, change.before.clone());
+                }
+            }
+            if action.cursor_changed && !action.cursor_observed {
+                self.cursor = action.before_cursor.clone();
+            }
+        }
+        self.sync_cursor_to_windows();
+    }
+
+    fn invalidate_pending_actions(
+        &mut self,
+        resolution: InventoryActionResolution,
+        reason: Option<InventoryActionInvalidation>,
+        rollback: bool,
+        needs_resync: bool,
+    ) {
+        if self.pending_actions.is_empty() {
+            return;
+        }
+        let sync_id = self.pending_actions.front().map(|action| action.sync_id);
+        if rollback {
+            self.rollback_pending_actions();
+        }
+        let actions = std::mem::take(&mut self.pending_actions);
+        for action in actions {
+            self.push_action_event(InventoryActionEvent {
+                action_id: action.id,
+                sync_id: action.sync_id,
+                resolution,
+                revision: action.observed_revision,
+                changed_slots: action.expected_slots.keys().copied().collect(),
+                mismatched_slots: Vec::new(),
+                reason,
+            });
+        }
+        self.resync_sync_id = if needs_resync { sync_id } else { None };
+    }
+
+    fn maybe_confirm_front_action(&mut self) {
+        let complete = self.pending_actions.front().is_some_and(|action| {
+            action.expected_slots.values().all(|change| change.observed)
+                && (!action.cursor_changed || action.cursor_observed)
+        });
+        if !complete {
+            return;
+        }
+        if let Some(action) = self.pending_actions.pop_front() {
+            self.push_action_event(InventoryActionEvent {
+                action_id: action.id,
+                sync_id: action.sync_id,
+                resolution: InventoryActionResolution::Confirmed,
+                revision: action.observed_revision,
+                changed_slots: action.expected_slots.keys().copied().collect(),
+                mismatched_slots: Vec::new(),
+                reason: None,
+            });
+        }
+    }
+
+    fn observe_server_slot(&mut self, sync_id: u8, revision: i32, slot: i16, stack: &ItemStack) {
+        let Some(front) = self.pending_actions.front() else {
+            return;
+        };
+        if front.sync_id != sync_id {
+            return;
+        }
+        let revision_delta = revision.wrapping_sub(front.baseline_revision);
+        if revision_delta <= 0 {
+            return;
+        }
+        if revision_delta > 1 {
+            self.invalidate_pending_actions(
+                InventoryActionResolution::Invalidated,
+                Some(InventoryActionInvalidation::RevisionJump),
+                true,
+                true,
+            );
+            return;
+        }
+
+        let Some(change) = self
+            .pending_actions
+            .front_mut()
+            .and_then(|action| action.expected_slots.get_mut(&slot))
+        else {
+            return;
+        };
+        change.observed = true;
+        let mismatch = change.expected != *stack;
+        if let Some(action) = self.pending_actions.front_mut() {
+            action.observed_revision = Some(revision);
+        }
+        if mismatch {
+            self.invalidate_pending_actions(
+                InventoryActionResolution::Corrected,
+                None,
+                true,
+                true,
+            );
+        } else {
+            self.maybe_confirm_front_action();
+        }
+    }
+
+    fn observe_server_cursor(&mut self, stack: &ItemStack) {
+        let Some(front) = self.pending_actions.front_mut() else {
+            return;
+        };
+        if !front.cursor_changed {
+            return;
+        }
+        front.cursor_observed = true;
+        let mismatch = front.expected_cursor != *stack;
+        if mismatch {
+            self.invalidate_pending_actions(
+                InventoryActionResolution::Corrected,
+                None,
+                true,
+                true,
+            );
+        } else {
+            self.maybe_confirm_front_action();
+        }
+    }
+
+    fn observe_full_sync(
+        &mut self,
+        sync_id: u8,
+        revision: i32,
+        stacks: &[ItemStack],
+        cursor: &ItemStack,
+    ) {
+        if self.pending_actions.is_empty()
+            || !self.pending_actions.iter().all(|action| {
+                action.sync_id == sync_id
+                    && revision.wrapping_sub(action.baseline_revision) > 0
+            })
+        {
+            if self.resync_sync_id == Some(sync_id) {
+                self.resync_sync_id = None;
+            }
+            return;
+        }
+
+        let mut expected_slots = BTreeMap::new();
+        let mut expected_cursor = self.cursor.clone();
+        for action in &self.pending_actions {
+            for (slot, change) in &action.expected_slots {
+                expected_slots.insert(*slot, change.expected.clone());
+            }
+            expected_cursor = action.expected_cursor.clone();
+        }
+        let mismatched_slots: Vec<i16> = expected_slots
+            .iter()
+            .filter_map(|(slot, expected)| {
+                let actual = usize::try_from(*slot)
+                    .ok()
+                    .and_then(|index| stacks.get(index));
+                (!actual.is_some_and(|actual| actual == expected)).then_some(*slot)
+            })
+            .collect();
+        let cursor_mismatch = expected_cursor != *cursor;
+        let resolution = if mismatched_slots.is_empty() && !cursor_mismatch {
+            InventoryActionResolution::Confirmed
+        } else {
+            InventoryActionResolution::Corrected
+        };
+        let actions = std::mem::take(&mut self.pending_actions);
+        for action in actions {
+            self.push_action_event(InventoryActionEvent {
+                action_id: action.id,
+                sync_id: action.sync_id,
+                resolution,
+                revision: Some(revision),
+                changed_slots: action.expected_slots.keys().copied().collect(),
+                mismatched_slots: mismatched_slots.clone(),
+                reason: None,
+            });
+        }
+        self.resync_sync_id = None;
+    }
+
+    fn invalidate_for_window_change(
+        &mut self,
+        resolution: InventoryActionResolution,
+        reason: InventoryActionInvalidation,
+    ) {
+        self.invalidate_pending_actions(resolution, Some(reason), true, false);
+        self.resync_sync_id = None;
+    }
+
     /// Apply the inventory-related clientbound Play packet subset.
     pub fn apply_packet(
         &mut self,
@@ -684,6 +1094,18 @@ impl InventoryRuntime {
         )?;
         let count = stacks.len();
 
+        let current_revision = if window_id == 0 {
+            Some(self.player.revision)
+        } else {
+            self.windows
+                .get(&window_id)
+                .map(|window| window.container.revision)
+        };
+        if current_revision.is_some_and(|current| revision_is_stale(revision, current)) {
+            return Ok(InventoryUpdate::Ignored);
+        }
+        self.observe_full_sync(window_id, revision, &stacks, &cursor);
+
         if window_id == 0 {
             self.player
                 .apply_full_sync(revision, stacks, cursor.clone());
@@ -728,6 +1150,7 @@ impl InventoryRuntime {
 
         if raw_window_id == CARRIED_ITEM_SYNC_ID {
             // Vanilla ignores stateId and slot for this special sync ID.
+            self.observe_server_cursor(&stack);
             self.cursor = stack;
             self.sync_cursor_to_windows();
             return Ok(InventoryUpdate::CursorChanged);
@@ -768,6 +1191,12 @@ impl InventoryRuntime {
                 return Ok(InventoryUpdate::Ignored);
             }
             debug_assert_eq!(slot_index, slot as usize);
+            if revision_is_stale(revision, self.player.revision) {
+                return Ok(InventoryUpdate::Ignored);
+            }
+            if self.opened_window.is_none() {
+                self.observe_server_slot(0, revision, slot, &stack);
+            }
             self.player.apply_server_slot(revision, slot, stack);
             if (36..=44).contains(&slot)
                 && let Some(active_window) = self.opened_window
@@ -783,6 +1212,9 @@ impl InventoryRuntime {
                 .get_mut(&window_id)
                 .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
             let slot_count = window.container.slots.len();
+            if revision_is_stale(revision, window.container.revision) {
+                return Ok(InventoryUpdate::Ignored);
+            }
             let slot_index = usize::try_from(slot)
                 .ok()
                 .filter(|index| *index < slot_count)
@@ -792,6 +1224,12 @@ impl InventoryRuntime {
                     slot_count,
                 })?;
             debug_assert_eq!(slot_index, slot as usize);
+            self.observe_server_slot(window_id, revision, slot, &stack);
+            // The reconciliation path may roll back unrelated speculative slots.
+            let window = self
+                .windows
+                .get_mut(&window_id)
+                .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
             window.container.apply_server_slot(revision, slot, stack);
             if let Ok(index) = usize::try_from(slot) {
                 self.sync_player_slot_from_window(window_id, index);
@@ -811,6 +1249,13 @@ impl InventoryRuntime {
         let window_id = read_u8(data, "windowId")?;
         let inventory_type = read_i32(data, "inventoryType")?;
         let title = data.get("windowTitle").cloned();
+        // Opening a replacement ScreenHandler invalidates outstanding actions
+        // from the previous menu. Restore unconfirmed predictions before
+        // dropping its slot view.
+        self.invalidate_for_window_change(
+            InventoryActionResolution::Invalidated,
+            InventoryActionInvalidation::WindowReplaced,
+        );
         // Vanilla has a single active screen handler. Do not retain old
         // containers after a replacement screen is opened.
         self.windows.clear();
@@ -834,6 +1279,10 @@ impl InventoryRuntime {
         let window_id = read_u8(data, "windowId")?;
         let horse_slots = read_usize(data, "nbSlots")?;
         let total_slots = horse_slots.saturating_add(PLAYER_TAIL_SLOTS);
+        self.invalidate_for_window_change(
+            InventoryActionResolution::Invalidated,
+            InventoryActionInvalidation::WindowReplaced,
+        );
         self.windows.clear();
         self.windows.insert(
             window_id,
@@ -854,6 +1303,12 @@ impl InventoryRuntime {
     ) -> Result<InventoryUpdate, InventoryRuntimeError> {
         let window_id = read_u8(data, "windowId")?;
         let closes_active_window = self.opened_window == Some(window_id);
+        if closes_active_window {
+            self.invalidate_for_window_change(
+                InventoryActionResolution::Invalidated,
+                InventoryActionInvalidation::WindowClosed,
+            );
+        }
         let had_window = if let Some(mut window) = self.windows.remove(&window_id) {
             window.container.close();
             true
@@ -1381,6 +1836,12 @@ impl InventoryRuntime {
     pub fn offhand(&self) -> Option<&ItemStack> {
         self.player.slots.get(45)
     }
+}
+
+/// ScreenHandler state IDs are signed VarInts incremented by Java int
+/// arithmetic. Wrapping subtraction preserves ordering across i32 rollover.
+fn revision_is_stale(candidate: i32, current: i32) -> bool {
+    candidate != current && candidate.wrapping_sub(current) < 0
 }
 
 /// Map vanilla PlayerInventory indices to window-0 screen slots.
