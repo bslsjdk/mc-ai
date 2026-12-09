@@ -73,7 +73,7 @@ pub(crate) fn is_vanilla_item_id(item_id: i32) -> bool {
     vanilla_item_max_stack_catalog().contains_key(&item_id)
 }
 
-fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
+pub(crate) fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
     // Unknown IDs are possible on modded servers. Until negotiated registries
     // are wired into inventory decoding, retain the vanilla common default.
     vanilla_item_max_stack_catalog()
