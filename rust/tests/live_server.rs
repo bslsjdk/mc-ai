@@ -4416,14 +4416,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         )
         .await;
 
-        let recipe_result_id = client
-            .state()
-            .stonecutter_recipe_candidates()
-            .expect("Stonecutter recipe snapshot and input are available")
-            .first()
-            .expect("Stone has at least one Stonecutter recipe")
-            .result
-            .item_id;
+        let (recipe_result_id, recipe_result_count) = {
+            let recipe = client
+                .state()
+                .stonecutter_recipe_candidates()
+                .expect("Stonecutter recipe snapshot and input are available")
+                .into_iter()
+                .next()
+                .expect("Stone has at least one Stonecutter recipe");
+            (recipe.result.item_id, recipe.result.count)
+        };
         client
             .select_stonecutter_recipe(0)
             .await
@@ -4434,7 +4436,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             None,
             &[
                 (0, vanilla_item_id("stone").unwrap(), 1),
-                (1, recipe_result_id, 1),
+                (1, recipe_result_id, recipe_result_count),
             ],
             &[29],
             "authoritative Stonecutter selected recipe result",
@@ -4453,7 +4455,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             &mut client,
             stonecutter_window_id,
             None,
-            &[(37, recipe_result_id, 1)],
+            &[(37, recipe_result_id, recipe_result_count)],
             &[0, 1],
             "authoritative Stonecutter output take and input consumption",
         )
