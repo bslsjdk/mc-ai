@@ -150,8 +150,6 @@ pub enum ClientRuntimeError {
     },
     #[error("Beacon secondary effect {0:?} is not available at this Beacon level")]
     InvalidBeaconSecondaryEffect(BeaconEffect),
-    #[error("Crafter properties have not synchronized yet")]
-    CrafterPropertiesUnavailable,
     #[error("Crafter slot index must be in 0..=8, got {0}")]
     InvalidCrafterSlot(u8),
     #[error("Crafter slot {0} contains an item and cannot be toggled")]

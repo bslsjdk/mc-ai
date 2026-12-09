@@ -1725,8 +1725,13 @@ impl InventoryRuntime {
             if value != 0 && value != 1 {
                 return Err(InventoryRuntimeError::InvalidField("crafter property value"));
             }
-            if (0..9).contains(&property) {
-                window.container.rules[property as usize].can_insert = value == 0;
+            if (0..9).contains(&property)
+                && let Some(rule) = window.container.rules.get_mut(property as usize)
+            {
+                // The server can send properties before Window Items. Cache the
+                // value regardless; configure_handler_slot_rules reapplies it
+                // after the 46-slot snapshot has established the layout.
+                rule.can_insert = value == 0;
             }
         }
         window.properties.insert(property, value);
@@ -7474,5 +7479,50 @@ mod crafter_tests {
             Err(InventoryRuntimeError::InvalidField("crafter property value"))
         ));
     }
+
+    #[test]
+    fn crafter_properties_may_arrive_before_window_items_without_indexing_uninitialized_slots() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 7,
+                    "windowTitle": { "text": "Crafter" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 0, "value": 1 }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 9, "value": 1 }),
+            )
+            .unwrap();
+
+        assert_eq!(inventory.window(4).unwrap().properties.get(&0), Some(&1));
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        let window = inventory.window(4).unwrap();
+        assert!(!window.container.rules[0].can_insert);
+        assert!(window.container.rules[1..9].iter().all(|rule| !rule.can_insert));
+    }
+
+
 }
 
