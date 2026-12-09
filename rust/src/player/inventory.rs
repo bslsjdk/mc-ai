@@ -951,10 +951,12 @@ mod tests {
 
     #[test]
     fn blocked_item_slot_rejects_only_the_configured_ids() {
-        let mut rule = SlotRule::default();
-        rule.blocked_item_ids = Some(std::sync::Arc::new(std::collections::HashSet::from([
-            12, 13,
-        ])));
+        let mut rule = SlotRule {
+            blocked_item_ids: Some(std::sync::Arc::new(std::collections::HashSet::from([
+                12, 13,
+            ]))),
+            ..SlotRule::default()
+        };
 
         assert!(!rule.can_insert_stack(&stack(12, 1)));
         assert!(!rule.can_insert_stack(&stack(13, 1)));
