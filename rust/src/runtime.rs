@@ -57,6 +57,8 @@ pub enum ClientRuntimeError {
     Inventory(#[from] InventoryRuntimeError),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(u8),
+    #[error("Stonecutter recipe index {index} is outside the available range 0..{available}")]
+    InvalidStonecutterRecipeIndex { index: usize, available: usize },
     #[error("movement cannot be sent before the local player has joined")]
     MissingPlayerEntityId,
     #[error("source inventory slot {0} does not exist in the active screen")]
@@ -405,6 +407,46 @@ impl ClientRuntime {
         let targets = self.state.quick_move_inventory_targets(source_slot)?;
         self.click_inventory(source_slot, 0, SlotClickAction::QuickMove, false, &targets)
             .await
+    }
+
+    /// Select a server-declared Stonecutter recipe by its button index.
+    ///
+    /// The 1.21.1 protocol reuses the legacy `enchant_item` packet shape
+    /// (windowId + enchantment varint) for ScreenHandler button clicks. This
+    /// method sends that button click without predicting the result slot;
+    /// the server's property/window updates remain authoritative.
+    pub async fn select_stonecutter_recipe(
+        &mut self,
+        recipe_index: usize,
+    ) -> Result<(), ClientRuntimeError> {
+        let window_id = self
+            .state
+            .inventory()
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let candidates = self.state.stonecutter_recipe_candidates()?;
+        if recipe_index >= candidates.len() {
+            return Err(ClientRuntimeError::InvalidStonecutterRecipeIndex {
+                index: recipe_index,
+                available: candidates.len(),
+            });
+        }
+        let button_id = i32::try_from(recipe_index).map_err(|_| {
+            ClientRuntimeError::InvalidStonecutterRecipeIndex {
+                index: recipe_index,
+                available: candidates.len(),
+            }
+        })?;
+        self.connection
+            .send_packet(
+                "enchant_item",
+                &serde_json::json!({
+                    "windowId": window_id,
+                    "enchantment": button_id
+                }),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Select one of the nine hotbar slots using the vanilla Set Carried Item packet.
