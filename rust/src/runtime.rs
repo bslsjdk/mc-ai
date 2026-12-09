@@ -925,12 +925,14 @@ impl ClientRuntime {
         self.state.inventory().pending_action_ids()
     }
 
-    /// Drain inventory action outcomes produced while processing inbound packets.
+    /// Drain inventory action outcomes from authoritative packets or timeout.
     ///
     /// Confirmed means every predicted slot/cursor field matched server state;
     /// Corrected means the server supplied a different authoritative value;
     /// Invalidated means the active window changed; Unconfirmed means the bounded
-    /// observation deadline elapsed without conclusive server evidence.
+    /// observation deadline elapsed without conclusive server evidence. Draining
+    /// also checks deadlines, so no further inbound packet is needed to observe
+    /// Unconfirmed when the server sends no slot echo for a predicted action.
     pub fn take_inventory_action_events(&mut self) -> Vec<InventoryActionEvent> {
         self.state.inventory_mut().take_action_events()
     }
