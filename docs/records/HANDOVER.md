@@ -1,3 +1,34 @@
+# 最新检查点 — 2026-12-09（Beacon 四级副效果 Core + Live 完整通过）
+
+## 当前分支
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`fd05f71748b7ce260342cbac8602aaf3796cdb3a`
+- 进度记录分支：`qoder/records`
+
+## Beacon 完成状态
+- 基础 level-1 Beacon：菜单 ID 9 / 37 槽，payment tag 白名单、QUICK_MOVE 路由、静态效果 ID 映射、属性同步及服务端支付消耗均已实服验证。
+- 四级金字塔：9×9、7×7、5×5、3×3 基座由 RCON 放置，并等待服务端 block entity `Levels=4`。
+- 四级效果升级：重新打开 Beacon、重新支付 Emerald，发送 Speed + Speed，确认服务端把 primary 与 secondary 都保存为 `minecraft:speed`，客户端属性同步为 level=4、primary raw ID 0、secondary raw ID 0。
+- 服务器状态经过双重验证：ScreenHandler property 0/1/2 与 block entity `primary_effect` / `secondary_effect` NBT；支付槽和玩家槽同步显示消费完成。
+- Beacon raw effect IDs 是 Vanilla 1.21.1 静态 registry 的 ID：Speed=0、Haste=2、Strength=4、Jump Boost=7、Regeneration=9、Resistance=10。它不经 Configuration `registry_data` 下发。
+
+## 通用本地玩家效果修复
+- Join Game 直接建立 PlayerState，不建立远程 EntityStore 本地玩家记录；此前 Beacon 的合法 `entity_effect` / `remove_entity_effect` 被误路由到 EntityStore，导致 `MissingEntity(2)`。
+- `PlayerState.effects` 现在保存本地玩家效果，分发层按本地 player entity ID 将效果包路由到 PlayerState，远程实体仍使用 EntityStore。
+- Join Game / Respawn 清理旧效果；PlayerState 和 ClientState 新增本地/远程分流、效果移除和重生清理测试。
+
+## 最新 CI（当前 HEAD）
+- Core run [48334307439](https://github.com/bslsjdk/mc-ai/actions/runs/48334307439)：**success**，Format、全部 Test、Clippy 全绿。
+- Live run [48334307486](https://github.com/bslsjdk/mc-ai/actions/runs/48334307486)：**success**，Rust disposable-server integration、Python reference-client probes、checkout cleanup、容器清理全部成功。
+- 因此 Beacon level-1 基础流程和 level-4 secondary effect 升级均有当前 HEAD 的 Core + Live 证据。
+
+## 下一步
+1. 继续检视尚未完全专项实服验证的原版普通菜单，优先选择不重复已有功能的下一个 ScreenHandler。
+2. 按固定链路推进：1.21.1 源码行为 → 槽位/属性数据模型 → 协议命令 → 单元测试 → disposable-server Live → Python reference-client probes。
+3. 每项菜单单独记录其 Core/Live 证据；通用 Live 回归不代表每个菜单都已专项通过。
+
+---
+
 # 最新检查点 — 2026-12-09（本地玩家效果分流修复，四级 Beacon Rust Live 已通过）
 
 ## 当前分支
