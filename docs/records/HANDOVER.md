@@ -1,3 +1,31 @@
+# 最新进度检查点 — 2026-12-09 10:34 UTC
+
+## 本轮新增：合成 QUICK_MOVE 部分插入实服探针
+
+Rust 主线 HEAD：46aea0c534b6d5a99daa5989f2ad60d82b3e1a45。
+本轮主要测试提交：46aea0c534b6d5a99daa5989f2ad60d82b3e1a45。
+
+### 实服测试建模与原版语义修正
+
+1. 为 crafting result QUICK_MOVE 增加 Vanilla 1.21.1 Live Server 场景：背包 36 个格子全满，其中两个木板兼容堆栈分别有 2 和 4 个空位；2 个橡木原木在 crafting grid 中，产出为每次 4 个木板。
+2. 第一次 craft 将 4 个木板合并到两个兼容堆栈；第二次 craft 只能再插入 2 个，剩余 2 个必须掉落。两根原木都被消耗，结果槽变空，两个木板堆栈都到 64，ItemEntity 为 oak_planks×2。
+3. 上一次错误测试只留一个 62/64 堆栈，期望一次 QUICK_MOVE 连续消耗两根原木并掉落 6 个。真实 Vanilla 语义是：第一轮插入 2 并掉落 2；下一轮由于完全没有可插入空间，insertItem 返回 false，循环停止，第二根原木保留、结果槽仍有 4 个。该失败是测试预期错误，不是实现 bug。新测试用两个兼容堆栈构造总容量 6，确保第一轮完整插入、第二轮部分插入后溢出 2。
+4. Live test 还检查客户端预测 drop 事件经 ItemEntity stack metadata 关联为 Observed，且 pending drop 数归零；服务端通过 RCON 验证两个满堆栈和世界实体数量。
+
+### 当前验证
+
+- 当前代码 SHA 46aea0c534b6d5a99daa5989f2ad60d82b3e1a45：Core run [48282087773](https://github.com/bslsjdk/mc-ai/actions/runs/48282087773) Format、Test、Clippy 全部成功。
+- 当前代码 SHA 46aea0c534b6d5a99daa5989f2ad60d82b3e1a45：Live run [48282088555](https://github.com/bslsjdk/mc-ai/actions/runs/48282088555) 尚在 Initialize containers 阶段；尚未执行 Rust Live Server integration，不得宣称实服验证通过。
+- 旧版单堆栈错误预期对应 Live run [48281545906](https://github.com/bslsjdk/mc-ai/actions/runs/48281545906)，Rust live test 失败在测试断言；诊断后的修正版已改用双堆栈总容量 6。
+
+### 下一条可执行任务
+
+1. 等待并检查 run 48282088555；若 RCON 或 ItemEntity 对账失败，按失败断言定位，不能跳过实服验证。
+2. 实服验证 water_bucket remainder：输入格有空间时返回原输入格；输入格被其他剩余输入占据时进入玩家库存；玩家库存满且不能合并时生成 Bucket ItemEntity。
+3. 为 ItemEntity destroy/pickup/merge 建立生命周期事件，清除已拾取/合并的实体观察状态，避免 Agent 将不存在的物品实体当作仍在地面。
+4. 继续补充 anvil/enchant/merchant/horse 等 ScreenHandler 的真实槽位策略和 Live probes。
+
+---
 # 最新进度检查点 — 2026-12-09 10:22 UTC
 
 ## 本轮完成：库存预测掉落与真实 ItemEntity 对账
