@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - "nav/**"
+      - "mc-ai"
     paths:
       - "rust/nav/**"
       - ".github/workflows/nav.yml"
