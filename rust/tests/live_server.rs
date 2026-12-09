@@ -2796,10 +2796,8 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        // Open a real crafting table and verify the 46-slot layout, player-to-grid
-        // quick-move, and server-side recipe result recomputation. The result
-        // slot remains deliberately non-interactive in the local predictor
-        // until CraftingResultSlot ingredient/remainder side effects are modeled.
+        // Open a real crafting table and verify its 46-slot layout, player-to-grid
+        // quick-move, and one normal result pickup against server-authoritative updates.
         let set_crafting_table = rcon_command(
             &rcon_host,
             rcon_port,
@@ -2964,9 +2962,57 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
+        client
+            .select_hotbar_slot(0)
+            .await
+            .expect("select hotbar slot 0 using the vanilla held-item packet");
+        assert_eq!(client.state().player().selected_hotbar_slot(), Some(0));
+
+        let crafting_pickup = client
+            .click_inventory(0, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("predict and send one normal crafting-result pickup");
+        assert_eq!(crafting_pickup.sync_id, crafting_window_id);
+        assert!(crafting_pickup.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == oak_log_id && entry.stack.count == 2
+        }));
+        assert_eq!(crafting_pickup.cursor.item_id, oak_planks_id);
+        assert_eq!(crafting_pickup.cursor.count, 4);
+
+        let crafting_pickup_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .is_some_and(|window| {
+                window.container.slots[0].item_id == oak_planks_id
+                    && window.container.slots[0].count == 4
+                    && window.container.slots[1].item_id == oak_log_id
+                    && window.container.slots[1].count == 2
+                    && client.state().inventory().cursor().item_id == oak_planks_id
+                    && client.state().inventory().cursor().count == 4
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < crafting_pickup_deadline,
+                "timed out waiting for authoritative crafting input and cursor updates"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode crafting result pickup update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after crafting-result pickup: {data}");
+            }
+        }
+
         assert!(
             client.quick_move_inventory_slot(0).await.is_err(),
-            "client must refuse to predict result-slot quick-move without recipe remainder semantics"
+            "Shift-click crafting output must remain disabled until repeated crafting and drop semantics are modeled"
         );
 
 

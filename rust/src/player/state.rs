@@ -304,6 +304,12 @@ impl PlayerState {
     pub const fn selected_hotbar_slot(&self) -> Option<u8> {
         self.selected_hotbar_slot
     }
+
+    /// Record a locally initiated held-item selection after its packet is sent.
+    pub(crate) fn set_selected_hotbar_slot(&mut self, slot: u8) {
+        debug_assert!(slot <= 8);
+        self.selected_hotbar_slot = Some(slot);
+    }
 }
 
 fn field_i8(data: &Value, field: &'static str) -> Result<i8, PlayerStateError> {

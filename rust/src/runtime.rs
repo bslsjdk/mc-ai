@@ -343,6 +343,25 @@ impl ClientRuntime {
             .await
     }
 
+    /// Select one of the nine hotbar slots using the vanilla Set Carried Item packet.
+    ///
+    /// The local selected-slot snapshot is updated only after the packet frame
+    /// has been written. A later server correction can still replace it through
+    /// the ordinary held_item_slot packet handler.
+    pub async fn select_hotbar_slot(&mut self, slot: u8) -> Result<(), ClientRuntimeError> {
+        if slot > 8 {
+            return Err(ClientRuntimeError::InvalidHotbarSlot(slot));
+        }
+        self.connection
+            .send_packet(
+                "held_item_slot",
+                &serde_json::json!({ "slotId": i16::from(slot) }),
+            )
+            .await?;
+        self.state.player_mut().set_selected_hotbar_slot(slot);
+        Ok(())
+    }
+
     /// Swap a visible container slot with a hotbar slot using one vanilla
     /// number-key inventory action. This is the semantic operation exposed to
     /// agents; it does not emulate mouse dragging or Quick Craft.
