@@ -196,7 +196,11 @@ impl RecipeRuntime {
     pub fn refresh_fuel_items(&mut self, registries: &RegistryStore) -> bool {
         let mut fuel_items = VANILLA_DIRECT_FUELS
             .iter()
-            .filter_map(|name| vanilla_item_id(name))
+            .map(|name| {
+                vanilla_item_id(name).unwrap_or_else(|| {
+                    panic!("Vanilla 1.21.1 direct fuel {name} is missing from items.json")
+                })
+            })
             .collect::<HashSet<_>>();
 
         let Some(non_flammable_wood) = registries.tag("minecraft:item", NON_FLAMMABLE_WOOD_TAG)
@@ -385,6 +389,15 @@ mod tests {
         assert_eq!(vanilla_item_id("lava_bucket"), Some(910));
         assert_eq!(vanilla_item_id("dried_kelp_block"), Some(923));
         assert_eq!(vanilla_item_id("bucket"), Some(908));
+    }
+
+    #[test]
+    fn vanilla_direct_fuel_manifest_resolves_all_names_to_unique_item_ids() {
+        let ids = super::VANILLA_DIRECT_FUELS
+            .iter()
+            .map(|name| vanilla_item_id(name).unwrap())
+            .collect::<HashSet<_>>();
+        assert_eq!(ids.len(), super::VANILLA_DIRECT_FUELS.len());
     }
 
     #[test]
