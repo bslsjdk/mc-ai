@@ -893,9 +893,9 @@ impl InventoryRuntime {
     /// Vanilla 1.21.1 CraftingScreenHandler.quickMove route.
     ///
     /// Slots: result 0, crafting input 1..=9, player main 10..=36,
-    /// hotbar 37..=45. Player stacks first target the crafting grid; only
-    /// when the grid accepts nothing does Vanilla fall back to the opposite
-    /// player-inventory section.
+    /// hotbar 37..=45. Input slots move to player inventory in forward order.
+    /// Player stacks first target the crafting grid; only when the grid accepts
+    /// nothing does Vanilla fall back to the opposite player-inventory section.
     pub fn crafting_quick_move_targets(
         &self,
         source_slot: i16,
@@ -934,7 +934,7 @@ impl InventoryRuntime {
 
         match source_index {
             0 => Err(InventoryRuntimeError::CraftingResultPredictionUnavailable),
-            1..=9 => Ok((10..46).rev().collect()),
+            1..=9 => Ok((10..46).collect()),
             10..=45 => {
                 let source = &window.container.slots[source_index];
                 let grid_accepts = (1..10).any(|index| {
@@ -2009,7 +2009,7 @@ mod tests {
 
         assert_eq!(
             inventory.quick_move_targets(1).unwrap(),
-            (10..46).rev().collect::<Vec<_>>()
+            (10..46).collect::<Vec<_>>()
         );
         assert_eq!(
             inventory.quick_move_targets(10).unwrap(),
