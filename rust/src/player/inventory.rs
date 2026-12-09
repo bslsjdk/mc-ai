@@ -521,10 +521,7 @@ impl ContainerState {
             }
             let target = &mut self.slots[destination];
             let rule = self.rules[destination];
-            if !rule.can_insert
-                || target.is_empty()
-                || !target.same_item_and_components(&moving)
-            {
+            if !rule.can_insert || target.is_empty() || !target.same_item_and_components(&moving) {
                 continue;
             }
 
@@ -999,10 +996,22 @@ mod tests {
             .click(0, 0, SlotClickAction::QuickMove, false, &mut [], &[1, 2, 3])
             .unwrap();
 
-        assert_eq!(container.slots[1].count, 64, "merge pass fills the matching stack first");
-        assert_eq!(container.slots[2].count, 64, "remainder fills the first empty slot");
-        assert!(container.slots[3].is_empty(), "vanilla does not fan out into later empty slots");
-        assert_eq!(container.slots[0].count, 31, "unmoved remainder stays in the source");
+        assert_eq!(
+            container.slots[1].count, 64,
+            "merge pass fills the matching stack first"
+        );
+        assert_eq!(
+            container.slots[2].count, 64,
+            "remainder fills the first empty slot"
+        );
+        assert!(
+            container.slots[3].is_empty(),
+            "vanilla does not fan out into later empty slots"
+        );
+        assert_eq!(
+            container.slots[0].count, 31,
+            "unmoved remainder stays in the source"
+        );
         assert_eq!(packet.changed_slots.len(), 3);
     }
 
@@ -1010,14 +1019,7 @@ mod tests {
     fn quick_move_rejects_invalid_route_before_mutating_slots() {
         let mut container = ContainerState::new(0, 1, 3);
         container.slots[0] = stack(1, 8);
-        let result = container.click(
-            0,
-            0,
-            SlotClickAction::QuickMove,
-            false,
-            &mut [],
-            &[1, 3],
-        );
+        let result = container.click(0, 0, SlotClickAction::QuickMove, false, &mut [], &[1, 3]);
 
         assert_eq!(
             result.unwrap_err(),
