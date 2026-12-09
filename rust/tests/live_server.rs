@@ -288,7 +288,9 @@ async fn wait_for_crafting_window_slots(
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         let update = tokio::time::timeout(remaining, client.next_update())
             .await
-            .expect("timed out waiting for crafting window synchronization")
+            .unwrap_or_else(|_| {
+                panic!("timed out waiting for crafting window synchronization: {description}")
+            })
             .expect("decode crafting window synchronization")
             .expect("server connection remains open during crafting probe");
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
@@ -3147,6 +3149,31 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "RCON failed to place Enchanting Table: {set_enchanting_table}"
         );
 
+        // Seed before opening so the initial authoritative window_items
+        // snapshot contains both player-tail stacks; RCON mutations while a
+        // non-player ScreenHandler is active are not assumed to emit updates.
+        let seed_enchantment_inputs = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:lapis_lazuli 5",
+        )
+        .await;
+        let seed_enchantment_item = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:stone 3",
+        )
+        .await;
+        for response in [&seed_enchantment_inputs, &seed_enchantment_item] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed Enchanting Table quick-move inputs: {response}"
+            );
+        }
+
+
         client
             .send_packet(
                 "block_place",
@@ -3218,27 +3245,6 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         );
         assert_eq!(enchantment_window.container.slots.len(), 38);
         assert_eq!(enchantment_window.container.rules[0].max_count, 1);
-
-        let seed_enchantment_inputs = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            "item replace entity mcai_click hotbar.0 with minecraft:lapis_lazuli 5",
-        )
-        .await;
-        let seed_enchantment_item = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            "item replace entity mcai_click hotbar.1 with minecraft:stone 3",
-        )
-        .await;
-        for response in [&seed_enchantment_inputs, &seed_enchantment_item] {
-            assert!(
-                !response.to_ascii_lowercase().contains("error"),
-                "RCON failed to seed Enchanting Table quick-move inputs: {response}"
-            );
-        }
 
         wait_for_crafting_window_slots(
             &mut client,
