@@ -166,6 +166,17 @@ impl ClientState {
                     data,
                     item_entity_type_id,
                 )?;
+                if name == "entity_destroy" {
+                    if let Some(entity_ids) = data.get("entityIds").and_then(Value::as_array) {
+                        for entity_id in entity_ids.iter().filter_map(|value| {
+                            value
+                                .as_i64()
+                                .and_then(|number| i32::try_from(number).ok())
+                        }) {
+                            self.inventory.observe_item_entity_removed(entity_id);
+                        }
+                    }
+                }
                 if entity_update != EntityUpdate::Ignored {
                     return Ok(ClientUpdate::Entity(entity_update));
                 }
