@@ -3204,6 +3204,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
+        let enchantment_enchantment_stone_id = vanilla_item_id("stone").unwrap();
         let enchantment_window_id =
             enchantment_window_id.expect("open_window supplied an Enchanting Table sync ID");
         let enchantment_window = client
@@ -3245,7 +3246,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             None,
             &[
                 (29, vanilla_item_id("lapis_lazuli").unwrap(), 5),
-                (30, stone_id, 3),
+                (30, enchantment_stone_id, 3),
             ],
             &[],
             "authoritative Enchanting Table player-tail inputs",
@@ -3280,7 +3281,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             Some(lapis_revision_before),
             &[
                 (1, vanilla_item_id("lapis_lazuli").unwrap(), 5),
-                (30, stone_id, 3),
+                (30, enchantment_stone_id, 3),
             ],
             &[29],
             "authoritative Lapis insertion",
@@ -3300,19 +3301,19 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .expect("quick-move one Stone into Enchanting Table slot 0");
         assert_eq!(item_to_enchantment.sync_id, enchantment_window_id);
         assert!(item_to_enchantment.changed_slots.iter().any(|entry| {
-            entry.slot == 0 && entry.stack.item_id == stone_id && entry.stack.count == 1
+            entry.slot == 0 && entry.stack.item_id == enchantment_stone_id && entry.stack.count == 1
         }));
         assert!(item_to_enchantment.changed_slots.iter().any(|entry| {
-            entry.slot == 30 && entry.stack.item_id == stone_id && entry.stack.count == 2
+            entry.slot == 30 && entry.stack.item_id == enchantment_stone_id && entry.stack.count == 2
         }));
         wait_for_crafting_window_slots(
             &mut client,
             enchantment_window_id,
             Some(item_revision_before),
             &[
-                (0, stone_id, 1),
+                (0, enchantment_stone_id, 1),
                 (1, vanilla_item_id("lapis_lazuli").unwrap(), 5),
-                (30, stone_id, 2),
+                (30, enchantment_stone_id, 2),
             ],
             &[29],
             "authoritative one-item Enchanting Table insertion",
