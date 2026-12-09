@@ -7534,4 +7534,3 @@ mod crafter_tests {
         );
     }
 }
-
