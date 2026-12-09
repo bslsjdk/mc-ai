@@ -750,7 +750,7 @@ impl RecipeRuntime {
         let taken_count = if cursor.is_empty() {
             match button {
                 CraftingTakeButton::Left => output.count,
-                CraftingTakeButton::Right => output.count.div_ceil(2),
+                CraftingTakeButton::Right => output.count / 2 + output.count % 2,
             }
         } else if cursor.same_item_and_components(output) {
             // CraftingResultSlot cannot be partially taken. With a non-empty
@@ -1458,7 +1458,7 @@ mod tests {
 
     #[test]
     fn result_pickup_with_nonempty_cursor_requires_the_entire_output_to_fit() {
-        use super::{CraftingTakeButton, CraftingTakeError};
+        use super::CraftingTakeButton;
 
         let oak_log = vanilla_item_id("oak_log").unwrap();
         let recipes = crafting_recipe_runtime(oak_log, 66, 4);
