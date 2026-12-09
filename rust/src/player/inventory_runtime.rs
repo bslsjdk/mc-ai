@@ -1911,8 +1911,7 @@ impl InventoryRuntime {
                     vanilla_item_id("glass_bottle")
                         .expect("Vanilla glass bottle item must be cataloged"),
                 ]));
-                let brewing_ingredients =
-                    Arc::new(vanilla_brewing_ingredient_item_ids().clone());
+                let brewing_ingredients = Arc::new(vanilla_brewing_ingredient_item_ids().clone());
                 let blaze_powder = vanilla_item_id("blaze_powder")
                     .expect("Vanilla blaze powder item must be cataloged");
 
@@ -1924,8 +1923,7 @@ impl InventoryRuntime {
                     rule.max_count = 1;
                     rule.allowed_item_ids = Some(Arc::clone(&potion_items));
                 }
-                window.container.rules[3].allowed_item_ids =
-                    Some(Arc::clone(&brewing_ingredients));
+                window.container.rules[3].allowed_item_ids = Some(Arc::clone(&brewing_ingredients));
                 window.container.rules[4].allowed_item_ids =
                     Some(Arc::new(HashSet::from([blaze_powder])));
             }
@@ -2227,8 +2225,8 @@ impl InventoryRuntime {
         }
 
         let source = &window.container.slots[source_index];
-        let blaze_powder = vanilla_item_id("blaze_powder")
-            .expect("Vanilla blaze powder item must be cataloged");
+        let blaze_powder =
+            vanilla_item_id("blaze_powder").expect("Vanilla blaze powder item must be cataloged");
         if source.item_id == blaze_powder {
             // Vanilla tries the FuelSlot first. Blaze Powder is also a valid
             // recipe ingredient, so IngredientSlot is the second candidate.
@@ -2240,12 +2238,10 @@ impl InventoryRuntime {
 
         let potion_or_bottle = [
             vanilla_item_id("potion").expect("Vanilla potion item must be cataloged"),
-            vanilla_item_id("splash_potion")
-                .expect("Vanilla splash potion item must be cataloged"),
+            vanilla_item_id("splash_potion").expect("Vanilla splash potion item must be cataloged"),
             vanilla_item_id("lingering_potion")
                 .expect("Vanilla lingering potion item must be cataloged"),
-            vanilla_item_id("glass_bottle")
-                .expect("Vanilla glass bottle item must be cataloged"),
+            vanilla_item_id("glass_bottle").expect("Vanilla glass bottle item must be cataloged"),
         ];
         if potion_or_bottle.contains(&source.item_id) {
             return Ok(vec![0, 1, 2]);
@@ -4443,8 +4439,7 @@ mod tests {
         let ingredients = super::vanilla_brewing_ingredient_item_ids();
         assert_eq!(ingredients.len(), 21);
         for item_id in ingredients {
-            assert!(window.container.rules[3]
-                .can_insert_stack(&ItemStack::new(*item_id, 1, 64)));
+            assert!(window.container.rules[3].can_insert_stack(&ItemStack::new(*item_id, 1, 64)));
         }
         assert!(!window.container.rules[3].can_insert_stack(&ItemStack::new(
             super::vanilla_item_id("cobblestone").unwrap(),
@@ -4453,8 +4448,7 @@ mod tests {
         )));
 
         let blaze_powder = super::vanilla_item_id("blaze_powder").unwrap();
-        assert!(window.container.rules[4]
-            .can_insert_stack(&ItemStack::new(blaze_powder, 1, 64)));
+        assert!(window.container.rules[4].can_insert_stack(&ItemStack::new(blaze_powder, 1, 64)));
         assert!(!window.container.rules[4].can_insert_stack(&ItemStack::new(
             super::vanilla_item_id("redstone").unwrap(),
             1,
@@ -4529,7 +4523,13 @@ mod tests {
         let fuel_fallback_targets = inventory.quick_move_targets(32).unwrap();
         assert_eq!(fuel_fallback_targets, vec![4, 3]);
         inventory
-            .click(32, 0, SlotClickAction::QuickMove, false, &fuel_fallback_targets)
+            .click(
+                32,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &fuel_fallback_targets,
+            )
             .unwrap();
         assert_eq!(
             inventory.window(4).unwrap().container.slots[3].item_id,
