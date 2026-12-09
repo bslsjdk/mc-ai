@@ -14,8 +14,7 @@ use thiserror::Error;
 
 use crate::{
     player::inventory::{
-        InventoryError, ItemStack, is_vanilla_item_id, vanilla_item_id,
-        vanilla_item_max_stack_size,
+        InventoryError, ItemStack, is_vanilla_item_id, vanilla_item_id, vanilla_item_max_stack_size,
     },
     world::registry::RegistryStore,
 };
@@ -594,10 +593,7 @@ impl RecipeRuntime {
     /// Empty stacks and Vanilla items without a registered remainder are
     /// known to leave nothing. Non-Vanilla IDs remain unknown until a server-
     /// negotiated modded item-behavior source is available.
-    pub fn crafting_remainder_for(
-        &self,
-        ingredient: &ItemStack,
-    ) -> CraftingRemainderKnowledge {
+    pub fn crafting_remainder_for(&self, ingredient: &ItemStack) -> CraftingRemainderKnowledge {
         if ingredient.is_empty() {
             return CraftingRemainderKnowledge::KnownNone;
         }
