@@ -690,9 +690,7 @@ impl InventoryRuntime {
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
         if !matches!(
             window.inventory_type_key.as_deref(),
-            Some("minecraft:furnace")
-                | Some("minecraft:blast_furnace")
-                | Some("minecraft:smoker")
+            Some("minecraft:furnace") | Some("minecraft:blast_furnace") | Some("minecraft:smoker")
         ) {
             return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
                 window.inventory_type,
@@ -751,9 +749,7 @@ impl InventoryRuntime {
                 "minecraft:generic_9x6" => 54,
                 "minecraft:generic_3x3" => 9,
                 "minecraft:hopper" => 5,
-                "minecraft:furnace"
-                | "minecraft:blast_furnace"
-                | "minecraft:smoker" => {
+                "minecraft:furnace" | "minecraft:blast_furnace" | "minecraft:smoker" => {
                     return Err(InventoryRuntimeError::FurnaceKnowledgeUnavailable);
                 }
                 _ => {
@@ -1833,31 +1829,45 @@ mod tests {
             assert_eq!(window.container.slots.len(), 39);
 
             assert_eq!(
-                inventory.furnace_quick_move_targets(0, false, false).unwrap(),
+                inventory
+                    .furnace_quick_move_targets(0, false, false)
+                    .unwrap(),
                 (3..39).collect::<Vec<_>>()
             );
             assert_eq!(
-                inventory.furnace_quick_move_targets(1, false, false).unwrap(),
+                inventory
+                    .furnace_quick_move_targets(1, false, false)
+                    .unwrap(),
                 (3..39).collect::<Vec<_>>()
             );
             assert_eq!(
-                inventory.furnace_quick_move_targets(2, false, false).unwrap(),
+                inventory
+                    .furnace_quick_move_targets(2, false, false)
+                    .unwrap(),
                 (3..39).rev().collect::<Vec<_>>()
             );
             assert_eq!(
-                inventory.furnace_quick_move_targets(3, true, false).unwrap(),
+                inventory
+                    .furnace_quick_move_targets(3, true, false)
+                    .unwrap(),
                 vec![0]
             );
             assert_eq!(
-                inventory.furnace_quick_move_targets(3, false, true).unwrap(),
+                inventory
+                    .furnace_quick_move_targets(3, false, true)
+                    .unwrap(),
                 vec![1]
             );
             assert_eq!(
-                inventory.furnace_quick_move_targets(3, false, false).unwrap(),
+                inventory
+                    .furnace_quick_move_targets(3, false, false)
+                    .unwrap(),
                 (30..39).collect::<Vec<_>>()
             );
             assert_eq!(
-                inventory.furnace_quick_move_targets(30, false, false).unwrap(),
+                inventory
+                    .furnace_quick_move_targets(30, false, false)
+                    .unwrap(),
                 (3..30).collect::<Vec<_>>()
             );
         }
