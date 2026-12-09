@@ -890,6 +890,7 @@ pub struct RecipeRuntime {
     smoking_inputs: HashSet<i32>,
     recipes_received: bool,
     crafting_recipes: Vec<CraftingRecipe>,
+    stonecutting_inputs: HashSet<i32>,
     special_crafting_recipe_types: HashSet<String>,
     unsupported_crafting_recipe_types: HashSet<String>,
     fuel_items: HashSet<i32>,
@@ -916,6 +917,7 @@ impl RecipeRuntime {
         let mut blasting = HashSet::new();
         let mut smoking = HashSet::new();
         let mut crafting = Vec::new();
+        let mut stonecutting_inputs = HashSet::new();
         let mut special_crafting = HashSet::new();
         let mut unsupported_crafting_types = HashSet::new();
         let mut cooking_recipe_count = 0;
@@ -955,6 +957,28 @@ impl RecipeRuntime {
                 continue;
             }
 
+            if recipe_type == "minecraft:stonecutting" {
+                let recipe_name = recipe
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("<unnamed>")
+                    .to_owned();
+                let ingredient = recipe
+                    .get("data")
+                    .and_then(|data| data.get("ingredient"))
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| RecipeRuntimeError::InvalidIngredient {
+                        recipe: recipe_name.clone(),
+                    })?;
+                for stack in ingredient {
+                    let stack = ItemStack::from_wire(stack)?;
+                    if !stack.is_empty() {
+                        stonecutting_inputs.insert(stack.item_id);
+                    }
+                }
+                continue;
+            }
+
             if matches!(
                 recipe_type,
                 "minecraft:crafting_shaped" | "minecraft:crafting_shapeless"
@@ -976,6 +1000,7 @@ impl RecipeRuntime {
         self.blasting_inputs = blasting;
         self.smoking_inputs = smoking;
         self.crafting_recipes = crafting;
+        self.stonecutting_inputs = stonecutting_inputs;
         self.special_crafting_recipe_types = special_crafting;
         self.unsupported_crafting_recipe_types = unsupported_crafting_types;
         self.recipes_received = true;
@@ -1372,6 +1397,17 @@ impl RecipeRuntime {
         &self.crafting_recipes
     }
 
+    /// Synchronized item inputs for StonecutterScreenHandler.quickMove.
+    /// None means the server recipe snapshot has not arrived yet.
+    pub fn stonecutting_inputs(&self) -> Option<&HashSet<i32>> {
+        self.recipes_received.then_some(&self.stonecutting_inputs)
+    }
+
+    pub fn is_stonecutting_input(&self, item_id: i32) -> Option<bool> {
+        self.stonecutting_inputs()
+            .map(|inputs| inputs.contains(&item_id))
+    }
+
     pub fn crafting_recipe_count(&self) -> usize {
         self.crafting_recipes.len()
     }
@@ -1489,6 +1525,40 @@ mod tests {
             }));
         }
         json!({ "tags": [{ "tagType": "minecraft:item", "tags": tags }] })
+    }
+
+    #[test]
+    fn declare_recipes_builds_stonecutting_input_set_and_tracks_readiness() {
+        let mut recipes = RecipeRuntime::new();
+        let stone_id = vanilla_item_id("stone").unwrap();
+        let cobblestone_id = vanilla_item_id("cobblestone").unwrap();
+        let dirt_id = vanilla_item_id("dirt").unwrap();
+
+        assert_eq!(recipes.is_stonecutting_input(stone_id), None);
+        let cooking_count = recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [
+                    {
+                        "name": "minecraft:stone_brick_slab_from_stone",
+                        "type": "minecraft:stonecutting",
+                        "data": {
+                            "ingredient": [stack(stone_id), stack(cobblestone_id)],
+                            "result": stack(vanilla_item_id("stone_brick_slab").unwrap())
+                        }
+                    },
+                    {
+                        "name": "minecraft:iron_from_iron_ore",
+                        "type": "minecraft:smelting",
+                        "data": { "ingredient": [stack(42)] }
+                    }
+                ]
+            }))
+            .unwrap();
+
+        assert_eq!(cooking_count, 1);
+        assert_eq!(recipes.is_stonecutting_input(stone_id), Some(true));
+        assert_eq!(recipes.is_stonecutting_input(cobblestone_id), Some(true));
+        assert_eq!(recipes.is_stonecutting_input(dirt_id), Some(false));
     }
 
     #[test]
