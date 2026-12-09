@@ -2184,6 +2184,40 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Close the chest screen through the normal serverbound packet before
+        // replacing its block entity with a hopper.
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": chest_window_id }),
+            )
+            .await
+            .expect("close the chest screen");
+
+        let close_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let update = client
+                .next_update()
+                .await
+                .expect("decode chest-close update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while closing chest: {data}");
+                if name == "close_window"
+                    && data["windowId"].as_i64() == Some(i64::from(chest_window_id))
+                {
+                    break;
+                }
+            }
+            assert!(
+                tokio::time::Instant::now() < close_deadline,
+                "timed out waiting for server to close chest window"
+            );
+        }
+
         let set_hopper = rcon_command(
             &rcon_host, rcon_port, &rcon_password,
             &format!(
@@ -2230,12 +2264,10 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .await
             .expect("interact with the live hopper block");
 
-        let expected_hopper_type = client
-            .state()
-            .world()
-            .registries()
-            .registry_id("minecraft:menu", "minecraft:hopper")
-            .expect("vanilla menu registry contains minecraft:hopper");
+        // ScreenHandlerType registration order in vanilla 1.21.1 assigns
+        // the hopper menu type raw ID 16. The menu registry is not synced by
+        // Registry Data packets, so do not look it up in ClientWorld registries.
+        let expected_hopper_type = 16_i64;
         let mut hopper_window_id = None;
         let mut hopper_content_synced = false;
         let hopper_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
