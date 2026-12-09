@@ -2423,7 +2423,7 @@ mod tests {
     }
 
     #[test]
-    fn crafting_input_quick_move_is_predicted_but_result_side_effects_are_rejected() {
+    fn crafting_input_quick_move_is_predicted_and_result_route_is_vanilla_ordered() {
         let mut inventory = open_generic_window(12, 10);
         let oak_log_id = super::vanilla_item_id("oak_log").unwrap();
         let oak_planks_id = super::vanilla_item_id("oak_planks").unwrap();
@@ -2457,10 +2457,10 @@ mod tests {
                 .any(|entry| { entry.slot == 37 && entry.stack.is_empty() })
         );
 
-        assert!(matches!(
-            inventory.quick_move_targets(0),
-            Err(super::InventoryRuntimeError::CraftingResultPredictionUnavailable)
-        ));
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            (10..46).rev().collect::<Vec<_>>()
+        );
         assert!(matches!(
             inventory.click(0, 0, SlotClickAction::Pickup, false, &[]),
             Err(super::InventoryRuntimeError::CraftingResultPredictionUnavailable)
@@ -2655,6 +2655,131 @@ mod tests {
         );
         assert_eq!(predicted.cursor().item_id, output_id);
         assert_eq!(glass_bottle, predicted.player().slots[9].item_id);
+    }
+
+    #[test]
+    fn crafting_result_quick_move_predicts_the_complete_repeated_vanilla_loop() {
+        let oak_log = super::vanilla_item_id("oak_log").unwrap();
+        let oak_planks = super::vanilla_item_id("oak_planks").unwrap();
+        let recipes = single_ingredient_recipe(oak_log, oak_planks, 4);
+        let mut items = vec![plain_stack(0, 0); 46];
+        items[0] = plain_stack(4, oak_planks);
+        items[1] = plain_stack(3, oak_log);
+        let inventory = open_crafting_window(items);
+        let targets = inventory.quick_move_targets(0).unwrap();
+
+        let (predicted, packet) = inventory
+            .predict_click_with_crafting(
+                0,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &targets,
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                },
+            )
+            .unwrap();
+
+        assert_eq!(packet.sync_id, 7);
+        assert_eq!(packet.revision, 19);
+        assert_eq!(packet.slot, 0);
+        assert_eq!(packet.action, SlotClickAction::QuickMove);
+        assert!(packet.cursor.is_empty());
+        assert!(packet.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.is_empty()
+        }));
+        assert!(packet.changed_slots.iter().any(|entry| {
+            entry.slot == 45 && entry.stack.item_id == oak_planks && entry.stack.count == 12
+        }));
+
+        let window = predicted.window(7).unwrap();
+        assert!(window.container.slots[0].is_empty());
+        assert!(window.container.slots[1].is_empty());
+        assert_eq!(window.container.slots[45].item_id, oak_planks);
+        assert_eq!(window.container.slots[45].count, 12);
+        assert_eq!(predicted.player().slots[44].count, 12);
+        assert!(window.container.pending_drops.is_empty());
+    }
+
+    #[test]
+    fn crafting_result_quick_move_tracks_partial_output_as_world_drop() {
+        let oak_log = super::vanilla_item_id("oak_log").unwrap();
+        let oak_planks = super::vanilla_item_id("oak_planks").unwrap();
+        let stone = super::vanilla_item_id("stone").unwrap();
+        let recipes = single_ingredient_recipe(oak_log, oak_planks, 4);
+        let mut items = vec![plain_stack(0, 0); 46];
+        for slot in items.iter_mut().skip(10) {
+            *slot = plain_stack(64, stone);
+        }
+        items[0] = plain_stack(4, oak_planks);
+        items[1] = plain_stack(2, oak_log);
+        items[45] = plain_stack(62, oak_planks);
+        let inventory = open_crafting_window(items);
+        let targets = inventory.quick_move_targets(0).unwrap();
+
+        let (predicted, packet) = inventory
+            .predict_click_with_crafting(
+                0,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &targets,
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                },
+            )
+            .unwrap();
+
+        let window = predicted.window(7).unwrap();
+        assert_eq!(window.container.slots[45].count, 64);
+        assert_eq!(window.container.slots[1].count, 1);
+        assert_eq!(window.container.slots[0].count, 4);
+        assert_eq!(window.container.pending_drops.len(), 1);
+        assert_eq!(window.container.pending_drops[0].item_id, oak_planks);
+        assert_eq!(window.container.pending_drops[0].count, 2);
+        assert_eq!(
+            packet.changed_slots.iter().find(|entry| entry.slot == 45).unwrap().stack.count,
+            64
+        );
+    }
+
+    #[test]
+    fn crafting_result_quick_move_does_not_consume_inputs_when_player_inventory_is_full() {
+        let oak_log = super::vanilla_item_id("oak_log").unwrap();
+        let oak_planks = super::vanilla_item_id("oak_planks").unwrap();
+        let stone = super::vanilla_item_id("stone").unwrap();
+        let recipes = single_ingredient_recipe(oak_log, oak_planks, 4);
+        let mut items = vec![plain_stack(0, 0); 46];
+        for slot in items.iter_mut().skip(10) {
+            *slot = plain_stack(64, stone);
+        }
+        items[0] = plain_stack(4, oak_planks);
+        items[1] = plain_stack(2, oak_log);
+        let inventory = open_crafting_window(items);
+        let targets = inventory.quick_move_targets(0).unwrap();
+
+        let (predicted, packet) = inventory
+            .predict_click_with_crafting(
+                0,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &targets,
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                },
+            )
+            .unwrap();
+
+        let window = predicted.window(7).unwrap();
+        assert_eq!(window.container.slots[0].count, 4);
+        assert_eq!(window.container.slots[1].count, 2);
+        assert!(window.container.pending_drops.is_empty());
+        assert!(packet.changed_slots.is_empty());
     }
 
     #[test]
