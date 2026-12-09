@@ -4381,7 +4381,7 @@ mod action_reconciliation_tests {
 
     use super::{
         InventoryActionInvalidation, InventoryActionResolution, InventoryRuntime, InventoryUpdate,
-        PredictedDropResolution,
+        ItemEntityRemovalCause, ItemEntityRemovedEvent, PredictedDropResolution,
     };
     use crate::player::inventory::{ItemStack, SlotClickAction};
 
