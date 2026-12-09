@@ -387,6 +387,19 @@ pub struct CraftingTakePlan {
     pub taken_output: ItemStack,
 }
 
+/// Complete client-side prediction for one vanilla crafting-result QUICK_MOVE.
+/// The outer ScreenHandler loop may execute several quickMove callbacks inside
+/// this single click; this plan models that whole loop before one packet is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CraftingQuickMovePlan {
+    pub crafting_grid: Vec<ItemStack>,
+    pub player_inventory: Vec<ItemStack>,
+    pub next_output: ItemStack,
+    pub world_drops: Vec<ItemStack>,
+    pub crafts_completed: usize,
+    pub output_inserted: i32,
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CraftingTakeError {
     #[error("crafting grid must contain exactly 9 slots")]
@@ -403,6 +416,8 @@ pub enum CraftingTakeError {
     UnknownRemainder { slot: usize },
     #[error("crafting remainder from input slot {slot} would be dropped by the server")]
     WorldDropRequired { slot: usize },
+    #[error("crafting-result QUICK_MOVE exceeded the safe iteration limit of {limit}")]
+    QuickMoveIterationLimit { limit: usize },
 }
 
 /// Insert an item into PlayerInventory using Vanilla 1.21.1's insertion order:
@@ -413,14 +428,17 @@ fn insert_crafting_remainder_into_player_inventory(
     inventory: &mut [ItemStack],
     selected_hotbar_slot: usize,
     incoming: &ItemStack,
-) -> bool {
+) -> Option<ItemStack> {
     const MAIN_SLOTS: usize = 36;
     const OFFHAND_SLOT: usize = 40;
     const INVENTORY_SLOTS: usize = 41;
     const INVENTORY_STACK_LIMIT: i32 = 64;
 
-    if inventory.len() != INVENTORY_SLOTS || selected_hotbar_slot >= 9 || incoming.is_empty() {
-        return false;
+    if incoming.is_empty() {
+        return None;
+    }
+    if inventory.len() != INVENTORY_SLOTS || selected_hotbar_slot >= 9 {
+        return Some(incoming.clone());
     }
 
     let mut remaining = incoming.count;
@@ -439,7 +457,9 @@ fn insert_crafting_remainder_into_player_inventory(
         let target =
             merge_target.or_else(|| inventory[..MAIN_SLOTS].iter().position(ItemStack::is_empty));
         let Some(target) = target else {
-            return false;
+            let mut leftover = incoming.clone();
+            leftover.count = remaining;
+            return Some(leftover);
         };
 
         let slot = &mut inventory[target];
@@ -451,7 +471,9 @@ fn insert_crafting_remainder_into_player_inventory(
         let room = (slot_limit - slot.count).max(0);
         let moved = remaining.min(room);
         if moved == 0 {
-            return false;
+            let mut leftover = incoming.clone();
+            leftover.count = remaining;
+            return Some(leftover);
         }
 
         if slot.is_empty() {
@@ -464,7 +486,60 @@ fn insert_crafting_remainder_into_player_inventory(
         remaining -= moved;
     }
 
-    true
+    None
+}
+
+/// Apply ScreenHandler.insertItem's reverse traversal to the crafting menu's
+/// visible 36 player slots. Existing stacks are merged first; any remainder
+/// then goes into only the first eligible empty slot.
+fn insert_crafting_quick_move_output(
+    inventory: &mut [ItemStack],
+    incoming: &ItemStack,
+) -> ItemStack {
+    const VISIBLE_PLAYER_SLOTS: usize = 36;
+    const SLOT_STACK_LIMIT: i32 = 64;
+
+    if incoming.is_empty() || inventory.len() != 41 {
+        return incoming.clone();
+    }
+
+    // Crafting screen slots 45..=37 map to hotbar 8..=0; slots 36..=10
+    // map to main inventory 35..=9.
+    let targets = (0..9)
+        .rev()
+        .chain((9..VISIBLE_PLAYER_SLOTS).rev())
+        .collect::<Vec<_>>();
+    let mut remaining = incoming.clone();
+
+    if incoming.max_count > 1 {
+        for &index in &targets {
+            let existing = &mut inventory[index];
+            if existing.is_empty() || !existing.same_item_and_components(&remaining) {
+                continue;
+            }
+            let limit = existing.max_count.min(remaining.max_count).min(SLOT_STACK_LIMIT);
+            let room = (limit - existing.count).max(0);
+            let moved = remaining.split_off(room);
+            if !moved.is_empty() {
+                existing.count += moved.count;
+            }
+            if remaining.is_empty() {
+                return remaining;
+            }
+        }
+    }
+
+    for index in targets {
+        if !inventory[index].is_empty() {
+            continue;
+        }
+        let limit = remaining.max_count.min(SLOT_STACK_LIMIT);
+        let placed = remaining.split_off(limit);
+        inventory[index] = placed;
+        break;
+    }
+
+    remaining
 }
 
 /// The complete set of fixed Item.Settings.recipeRemainder registrations in
@@ -1054,11 +1129,13 @@ impl RecipeRuntime {
                 } else if next_grid[slot].same_item_and_components(&remainder) {
                     remainder.count += next_grid[slot].count;
                     next_grid[slot] = remainder;
-                } else if !insert_crafting_remainder_into_player_inventory(
+                } else if insert_crafting_remainder_into_player_inventory(
                     &mut next_inventory,
                     selected_hotbar_slot,
                     &remainder,
-                ) {
+                )
+                .is_some()
+                {
                     return Err(CraftingTakeError::WorldDropRequired { slot });
                 }
             }
@@ -1070,6 +1147,193 @@ impl RecipeRuntime {
             cursor: next_cursor,
             taken_output,
         }))
+    }
+
+    /// Simulate Vanilla 1.21.1's complete crafting-result QUICK_MOVE action.
+    ///
+    /// ScreenHandler.onSlotClick repeats CraftingScreenHandler.quickMove while
+    /// the result slot still contains the same item type. Consequently one
+    /// network click can craft many times. This method predicts the whole
+    /// client-side loop as one transaction; the caller sends one packet and
+    /// then reconciles against the server's authoritative updates.
+    pub fn plan_crafting_result_quick_move(
+        &self,
+        crafting_grid: &[ItemStack],
+        output: &ItemStack,
+        player_inventory: &[ItemStack],
+        selected_hotbar_slot: usize,
+    ) -> Result<CraftingQuickMovePlan, CraftingTakeError> {
+        const CRAFTING_SLOTS: usize = 9;
+        const PLAYER_INVENTORY_SLOTS: usize = 41;
+        const MAX_QUICK_MOVE_ITERATIONS: usize = 1024;
+
+        if crafting_grid.len() != CRAFTING_SLOTS {
+            return Err(CraftingTakeError::InvalidCraftingGrid);
+        }
+        if player_inventory.len() != PLAYER_INVENTORY_SLOTS {
+            return Err(CraftingTakeError::InvalidPlayerInventory);
+        }
+        if selected_hotbar_slot >= 9 {
+            return Err(CraftingTakeError::InvalidSelectedHotbarSlot);
+        }
+
+        let mut next_grid = crafting_grid.to_vec();
+        let mut next_inventory = player_inventory.to_vec();
+        let mut next_output = output.clone();
+        let mut world_drops = Vec::new();
+        let mut crafts_completed = 0;
+        let mut output_inserted = 0;
+
+        if output.is_empty() {
+            return Ok(CraftingQuickMovePlan {
+                crafting_grid: next_grid,
+                player_inventory: next_inventory,
+                next_output,
+                world_drops,
+                crafts_completed,
+                output_inserted,
+            });
+        }
+
+        let initial_recipe = self
+            .unique_crafting_recipe(crafting_grid)
+            .ok_or(CraftingTakeError::RecipeMatchUnavailable)?;
+        if !initial_recipe.result.same_item_and_components(output)
+            || initial_recipe.result.count != output.count
+        {
+            return Err(CraftingTakeError::OutputMismatch);
+        }
+
+        for _ in 0..MAX_QUICK_MOVE_ITERATIONS {
+            if next_output.is_empty() {
+                break;
+            }
+
+            // Vanilla ScreenHandler.insertItem returns false only when no
+            // item moved. If it moved part of the result, Vanilla still takes
+            // one recipe and drops the uninserted output remainder.
+            let leftover_output =
+                insert_crafting_quick_move_output(&mut next_inventory, &next_output);
+            let moved_count = next_output.count - leftover_output.count;
+            if moved_count <= 0 {
+                break;
+            }
+            output_inserted += moved_count;
+            if !leftover_output.is_empty() {
+                world_drops.push(leftover_output);
+            }
+
+            self.consume_one_crafting_input(
+                &mut next_grid,
+                &mut next_inventory,
+                selected_hotbar_slot,
+                &mut world_drops,
+            )?;
+            crafts_completed += 1;
+
+            // CraftingScreenHandler.onContentChanged recomputes the result
+            // after the input removals. The enclosing ScreenHandler loop
+            // repeats only while the next result has the same item ID as the
+            // previous QUICK_MOVE source stack (components/count are ignored).
+            next_output = self.crafting_result_for_grid(&next_grid)?;
+            if next_output.is_empty() || next_output.item_id != output.item_id {
+                break;
+            }
+        }
+
+        if crafts_completed == MAX_QUICK_MOVE_ITERATIONS
+            && !next_output.is_empty()
+            && next_output.item_id == output.item_id
+        {
+            return Err(CraftingTakeError::QuickMoveIterationLimit {
+                limit: MAX_QUICK_MOVE_ITERATIONS,
+            });
+        }
+
+        Ok(CraftingQuickMovePlan {
+            crafting_grid: next_grid,
+            player_inventory: next_inventory,
+            next_output,
+            world_drops,
+            crafts_completed,
+            output_inserted,
+        })
+    }
+
+    fn crafting_result_for_grid(
+        &self,
+        grid: &[ItemStack],
+    ) -> Result<ItemStack, CraftingTakeError> {
+        if !self.crafting_grid_prediction_safe(grid) {
+            return Err(CraftingTakeError::RecipeMatchUnavailable);
+        }
+        match self.matching_crafting_recipes(grid).as_slice() {
+            [] => Ok(ItemStack::empty()),
+            [recipe] => Ok(recipe.result().clone()),
+            _ => Err(CraftingTakeError::RecipeMatchUnavailable),
+        }
+    }
+
+    fn consume_one_crafting_input(
+        &self,
+        grid: &mut [ItemStack],
+        player_inventory: &mut [ItemStack],
+        selected_hotbar_slot: usize,
+        world_drops: &mut Vec<ItemStack>,
+    ) -> Result<(), CraftingTakeError> {
+        // CraftingRecipeInput.createPositionedRecipeInput trims only empty
+        // outer rows/columns. Its remainder list is row-major within this box.
+        let mut min_x = 3;
+        let mut max_x = 0;
+        let mut min_y = 3;
+        let mut max_y = 0;
+        for (index, stack) in grid.iter().enumerate() {
+            if !stack.is_empty() {
+                min_x = min_x.min(index % 3);
+                max_x = max_x.max(index % 3);
+                min_y = min_y.min(index / 3);
+                max_y = max_y.max(index / 3);
+            }
+        }
+
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let slot = y * 3 + x;
+                let remainder = match self.crafting_remainder_for(&grid[slot]) {
+                    CraftingRemainderKnowledge::KnownNone => None,
+                    CraftingRemainderKnowledge::Known(stack) => Some(stack),
+                    CraftingRemainderKnowledge::Unknown => {
+                        return Err(CraftingTakeError::UnknownRemainder { slot });
+                    }
+                };
+
+                if !grid[slot].is_empty() {
+                    grid[slot].count -= 1;
+                    if grid[slot].count <= 0 {
+                        grid[slot] = ItemStack::empty();
+                    }
+                }
+
+                let Some(mut remainder) = remainder else {
+                    continue;
+                };
+                if grid[slot].is_empty() {
+                    grid[slot] = remainder;
+                } else if grid[slot].same_item_and_components(&remainder) {
+                    // Vanilla increments the recipe remainder stack by the
+                    // remaining input count without applying a slot cap here.
+                    remainder.count += grid[slot].count;
+                    grid[slot] = remainder;
+                } else if let Some(leftover) = insert_crafting_remainder_into_player_inventory(
+                    player_inventory,
+                    selected_hotbar_slot,
+                    &remainder,
+                ) {
+                    world_drops.push(leftover);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Resolve the fixed item-level remainder for one crafting ingredient.
