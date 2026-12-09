@@ -2687,9 +2687,12 @@ mod tests {
         assert_eq!(packet.slot, 0);
         assert_eq!(packet.action, SlotClickAction::QuickMove);
         assert!(packet.cursor.is_empty());
-        assert!(packet.changed_slots.iter().any(|entry| {
-            entry.slot == 1 && entry.stack.is_empty()
-        }));
+        assert!(
+            packet
+                .changed_slots
+                .iter()
+                .any(|entry| { entry.slot == 1 && entry.stack.is_empty() })
+        );
         assert!(packet.changed_slots.iter().any(|entry| {
             entry.slot == 45 && entry.stack.item_id == oak_planks && entry.stack.count == 12
         }));
@@ -2741,7 +2744,13 @@ mod tests {
         assert_eq!(window.container.pending_drops[0].item_id, oak_planks);
         assert_eq!(window.container.pending_drops[0].count, 2);
         assert_eq!(
-            packet.changed_slots.iter().find(|entry| entry.slot == 45).unwrap().stack.count,
+            packet
+                .changed_slots
+                .iter()
+                .find(|entry| entry.slot == 45)
+                .unwrap()
+                .stack
+                .count,
             64
         );
     }
