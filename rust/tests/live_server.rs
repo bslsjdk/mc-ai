@@ -4252,7 +4252,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             rcon_port,
             &rcon_password,
             &format!(
-                "setblock {} {} {} minecraft:stonecutter[face=floor,facing=north]",
+                "setblock {} {} {} minecraft:stonecutter[facing=north]",
                 chest_position[0], chest_position[1], chest_position[2]
             ),
         )
