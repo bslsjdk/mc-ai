@@ -6310,6 +6310,32 @@ mod action_reconciliation_tests {
     };
     use crate::player::inventory::{ItemStack, SlotClickAction};
 
+    fn open_lectern_window() -> InventoryRuntime {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 17,
+                    "windowTitle": { "text": "Lectern" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": [json!({ "itemCount": 0 })],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        inventory
+    }
+
     fn wire_stack(count: i64, item_id: i64) -> serde_json::Value {
         if count == 0 {
             json!({ "itemCount": 0 })
@@ -6909,7 +6935,7 @@ mod action_reconciliation_tests {
 
     #[test]
     fn lectern_menu_has_one_takeable_non_insertable_book_slot() {
-        let inventory = open_generic_window(17, 1);
+        let inventory = open_lectern_window();
         let window = inventory.window(4).unwrap();
         assert_eq!(
             window.inventory_type_key.as_deref(),
@@ -6935,7 +6961,7 @@ mod action_reconciliation_tests {
 
     #[test]
     fn lectern_page_property_is_server_synchronized_and_ignores_stale_windows() {
-        let mut inventory = open_generic_window(17, 1);
+        let mut inventory = open_lectern_window();
         assert_eq!(
             inventory
                 .apply_packet(
