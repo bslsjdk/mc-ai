@@ -2092,7 +2092,7 @@ impl InventoryRuntime {
                     vanilla_cartography_filled_map_item_id(),
                 ])));
                 window.container.rules[1].allowed_item_ids =
-                    Some(Arc::clone(vanilla_cartography_material_item_ids()));
+                    Some(Arc::new(vanilla_cartography_material_item_ids().clone()));
                 window.container.rules[2].can_take = false;
                 window.container.rules[2].can_insert = false;
             }
