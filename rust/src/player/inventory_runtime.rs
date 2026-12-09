@@ -2267,7 +2267,7 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        InventoryRuntime, InventoryUpdate, ItemEntityRemovedEvent, ItemEntityRemovalCause,
+        InventoryRuntime, InventoryUpdate, ItemEntityRemovalCause, ItemEntityRemovedEvent,
     };
     use crate::{
         player::inventory::{ItemStack, SlotClickAction},
