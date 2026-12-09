@@ -13,7 +13,7 @@ use crate::{
         state::{PlayerState, PlayerStateError, PlayerUpdate},
     },
     protocol::schema::ProtocolState,
-    recipe_runtime::{CookingKind, RecipeRuntime, RecipeRuntimeError},
+    recipe_runtime::{CookingKind, RecipeRuntime, RecipeRuntimeError, StonecuttingRecipe},
     world::runtime::{ClientWorld, ClientWorldError, WorldUpdate},
 };
 
@@ -321,6 +321,47 @@ impl ClientState {
         Ok(self
             .inventory
             .furnace_quick_move_targets(source_slot, is_smeltable, is_fuel)?)
+    }
+
+    /// Resolve the server-declared Stonecutter recipe list for the current
+    /// input stack. The returned order is the button ID order used by the
+    /// vanilla StonecutterScreen.
+    pub fn stonecutter_recipe_candidates(
+        &self,
+    ) -> Result<Vec<&StonecuttingRecipe>, ClientStateError> {
+        let window_id = self
+            .inventory
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:stonecutter") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            )
+            .into());
+        }
+
+        const STONECUTTER_MENU_SLOTS: usize = 38;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != STONECUTTER_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: STONECUTTER_MENU_SLOTS,
+                actual_slots,
+            }
+            .into());
+        }
+
+        let input = &window.container.slots[0];
+        if input.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.recipes
+            .stonecutting_recipes_for_item(input.item_id)
+            .ok_or(InventoryRuntimeError::StonecuttingKnowledgeUnavailable.into())
     }
 
     fn refresh_furnace_slot_rules(&mut self) {
