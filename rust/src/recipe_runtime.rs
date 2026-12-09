@@ -152,6 +152,104 @@ pub enum CraftingRemainderKnowledge {
     Unknown,
 }
 
+/// Mouse button used to take a crafting result from the output slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CraftingTakeButton {
+    Left,
+    Right,
+}
+
+/// Immutable prediction for one successful result-slot pickup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CraftingTakePlan {
+    /// Updated 3x3 crafting grid, in row-major slot order.
+    pub crafting_grid: Vec<ItemStack>,
+    /// Updated PlayerInventory layout: main 0..36, armor 36..40, offhand 40.
+    pub player_inventory: Vec<ItemStack>,
+    pub cursor: ItemStack,
+    /// Portion of the output stack actually moved to the cursor.
+    pub taken_output: ItemStack,
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum CraftingTakeError {
+    #[error("crafting grid must contain exactly 9 slots")]
+    InvalidCraftingGrid,
+    #[error("player inventory snapshot must contain exactly 41 slots")]
+    InvalidPlayerInventory,
+    #[error("selected hotbar slot must be in 0..9")]
+    InvalidSelectedHotbarSlot,
+    #[error("the current grid does not have exactly one known crafting recipe")]
+    RecipeMatchUnavailable,
+    #[error("the server output does not match the synchronized recipe result")]
+    OutputMismatch,
+    #[error("remainder behavior for crafting input slot {slot} is unknown")]
+    UnknownRemainder { slot: usize },
+    #[error("crafting remainder from input slot {slot} would be dropped by the server")]
+    WorldDropRequired { slot: usize },
+}
+
+/// Insert an item into PlayerInventory using Vanilla 1.21.1's insertion order:
+/// selected hotbar slot, offhand, then matching stacks in main-inventory order;
+/// if no matching stack exists, use the first empty main-inventory slot.
+/// Returns false if any part would be dropped into the world.
+fn insert_crafting_remainder_into_player_inventory(
+    inventory: &mut [ItemStack],
+    selected_hotbar_slot: usize,
+    incoming: &ItemStack,
+) -> bool {
+    const MAIN_SLOTS: usize = 36;
+    const OFFHAND_SLOT: usize = 40;
+    const INVENTORY_SLOTS: usize = 41;
+    const INVENTORY_STACK_LIMIT: i32 = 64;
+
+    if inventory.len() != INVENTORY_SLOTS || selected_hotbar_slot >= 9 || incoming.is_empty() {
+        return false;
+    }
+
+    let mut remaining = incoming.count;
+    while remaining > 0 {
+        let merge_target = std::iter::once(selected_hotbar_slot)
+            .chain(std::iter::once(OFFHAND_SLOT))
+            .chain(0..MAIN_SLOTS)
+            .find(|&index| {
+                let existing = &inventory[index];
+                !existing.is_empty()
+                    && existing.same_item_and_components(incoming)
+                    && existing.max_count > 1
+                    && existing.count < existing.max_count.min(INVENTORY_STACK_LIMIT)
+            });
+
+        let target = merge_target.or_else(|| inventory[..MAIN_SLOTS].iter().position(ItemStack::is_empty));
+        let Some(target) = target else {
+            return false;
+        };
+
+        let slot = &mut inventory[target];
+        let slot_limit = if slot.is_empty() {
+            incoming.max_count.min(INVENTORY_STACK_LIMIT)
+        } else {
+            slot.max_count.min(INVENTORY_STACK_LIMIT)
+        };
+        let room = (slot_limit - slot.count).max(0);
+        let moved = remaining.min(room);
+        if moved == 0 {
+            return false;
+        }
+
+        if slot.is_empty() {
+            let mut inserted = incoming.clone();
+            inserted.count = moved;
+            *slot = inserted;
+        } else {
+            slot.count += moved;
+        }
+        remaining -= moved;
+    }
+
+    true
+}
+
 /// The complete set of fixed Item.Settings.recipeRemainder registrations in
 /// Vanilla 1.21.1 Items.java. Recipe-specific/custom modded remainder logic is
 /// intentionally outside this table.
@@ -611,6 +709,137 @@ impl RecipeRuntime {
         self.recipes_received
     }
 
+    /// Plan one ordinary left/right pickup of the crafting result.
+    ///
+    /// This deliberately does not handle Quick Move, repeated crafting, drops,
+    /// creative inventory semantics or modded recipe hooks. It is a pure
+    /// transaction: errors never mutate any caller-owned inventory state.
+    pub fn plan_crafting_result_take(
+        &self,
+        crafting_grid: &[ItemStack],
+        output: &ItemStack,
+        cursor: &ItemStack,
+        player_inventory: &[ItemStack],
+        selected_hotbar_slot: usize,
+        button: CraftingTakeButton,
+    ) -> Result<Option<CraftingTakePlan>, CraftingTakeError> {
+        const CRAFTING_SLOTS: usize = 9;
+        const PLAYER_INVENTORY_SLOTS: usize = 41;
+
+        if crafting_grid.len() != CRAFTING_SLOTS {
+            return Err(CraftingTakeError::InvalidCraftingGrid);
+        }
+        if player_inventory.len() != PLAYER_INVENTORY_SLOTS {
+            return Err(CraftingTakeError::InvalidPlayerInventory);
+        }
+        if selected_hotbar_slot >= 9 {
+            return Err(CraftingTakeError::InvalidSelectedHotbarSlot);
+        }
+        if output.is_empty() {
+            return Ok(None);
+        }
+
+        let recipe = self
+            .unique_crafting_recipe(crafting_grid)
+            .ok_or(CraftingTakeError::RecipeMatchUnavailable)?;
+        if !recipe.result.same_item_and_components(output)
+            || recipe.result.count != output.count
+        {
+            return Err(CraftingTakeError::OutputMismatch);
+        }
+
+        let taken_count = if cursor.is_empty() {
+            match button {
+                CraftingTakeButton::Left => output.count,
+                CraftingTakeButton::Right => output.count.div_ceil(2),
+            }
+        } else if cursor.same_item_and_components(output) {
+            // CraftingResultSlot cannot be partially taken. With a non-empty
+            // cursor the entire output must fit, regardless of mouse button.
+            if output.count > cursor.max_count.saturating_sub(cursor.count) {
+                return Ok(None);
+            }
+            output.count
+        } else {
+            return Ok(None);
+        };
+
+        let mut next_grid = crafting_grid.to_vec();
+        let mut next_inventory = player_inventory.to_vec();
+        let mut next_cursor = cursor.clone();
+        let mut taken_output = output.clone();
+        taken_output.count = taken_count;
+
+        if next_cursor.is_empty() {
+            next_cursor = taken_output.clone();
+        } else {
+            next_cursor.count += taken_count;
+        }
+
+        // CraftingRecipeInput.createPositioned trims only the empty outer
+        // rows/columns. The matching grid has no occupied cells outside this
+        // bounding rectangle; iterating it row-major preserves remainder order.
+        let mut min_x = 3;
+        let mut max_x = 0;
+        let mut min_y = 3;
+        let mut max_y = 0;
+        for (index, stack) in crafting_grid.iter().enumerate() {
+            if !stack.is_empty() {
+                let x = index % 3;
+                let y = index / 3;
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let slot = y * 3 + x;
+                let remainder = match self.crafting_remainder_for(&next_grid[slot]) {
+                    CraftingRemainderKnowledge::KnownNone => None,
+                    CraftingRemainderKnowledge::Known(stack) => Some(stack),
+                    CraftingRemainderKnowledge::Unknown => {
+                        return Err(CraftingTakeError::UnknownRemainder { slot });
+                    }
+                };
+
+                if next_grid[slot].is_empty() {
+                    continue;
+                }
+
+                next_grid[slot].count -= 1;
+                if next_grid[slot].count <= 0 {
+                    next_grid[slot] = ItemStack::empty();
+                }
+
+                let Some(mut remainder) = remainder else {
+                    continue;
+                };
+                if next_grid[slot].is_empty() {
+                    next_grid[slot] = remainder;
+                } else if next_grid[slot].same_item_and_components(&remainder) {
+                    remainder.count += next_grid[slot].count;
+                    next_grid[slot] = remainder;
+                } else if !insert_crafting_remainder_into_player_inventory(
+                    &mut next_inventory,
+                    selected_hotbar_slot,
+                    &remainder,
+                ) {
+                    return Err(CraftingTakeError::WorldDropRequired { slot });
+                }
+            }
+        }
+
+        Ok(Some(CraftingTakePlan {
+            crafting_grid: next_grid,
+            player_inventory: next_inventory,
+            cursor: next_cursor,
+            taken_output,
+        }))
+    }
+
     /// Resolve the fixed item-level remainder for one crafting ingredient.
     ///
     /// Empty stacks and Vanilla items without a registered remainder are
@@ -1050,6 +1279,231 @@ mod tests {
         assert_eq!(
             recipes.crafting_remainder_for(&modded),
             CraftingRemainderKnowledge::Unknown
+        );
+    }
+
+    fn crafting_recipe_runtime(input_item: i32, output_item: i32, output_count: i32) -> RecipeRuntime {
+        let mut recipes = RecipeRuntime::new();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [{
+                    "name": "minecraft:test_single_ingredient",
+                    "type": "minecraft:crafting_shapeless",
+                    "data": {
+                        "group": "",
+                        "category": 0,
+                        "ingredients": [[stack(input_item)]],
+                        "result": {
+                            "itemCount": output_count,
+                            "itemId": output_item
+                        }
+                    }
+                }]
+            }))
+            .unwrap();
+        recipes
+    }
+
+    fn empty_player_inventory() -> Vec<ItemStack> {
+        vec![ItemStack::empty(); 41]
+    }
+
+    #[test]
+    fn result_pickup_left_and_right_consume_one_recipe_and_move_correct_output_count() {
+        use super::CraftingTakeButton;
+
+        let oak_log = vanilla_item_id("oak_log").unwrap();
+        let recipes = crafting_recipe_runtime(oak_log, 60, 4);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[4] = ItemStack::new(oak_log, 2, 64);
+        let inventory = empty_player_inventory();
+        let empty_cursor = ItemStack::empty();
+
+        let left = recipes
+            .plan_crafting_result_take(
+                &grid,
+                &ItemStack::new(60, 4, 64),
+                &empty_cursor,
+                &inventory,
+                0,
+                CraftingTakeButton::Left,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(left.taken_output.count, 4);
+        assert_eq!(left.cursor.count, 4);
+        assert_eq!(left.crafting_grid[4].count, 1);
+
+        let right = recipes
+            .plan_crafting_result_take(
+                &grid,
+                &ItemStack::new(60, 4, 64),
+                &empty_cursor,
+                &inventory,
+                0,
+                CraftingTakeButton::Right,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(right.taken_output.count, 2);
+        assert_eq!(right.cursor.count, 2);
+        assert_eq!(right.crafting_grid[4].count, 1);
+    }
+
+    #[test]
+    fn result_pickup_returns_bucket_to_emptied_input_slot() {
+        use super::CraftingTakeButton;
+
+        let water_bucket = vanilla_item_id("water_bucket").unwrap();
+        let recipes = crafting_recipe_runtime(water_bucket, 61, 1);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[2] = ItemStack::new(water_bucket, 1, 1);
+
+        let plan = recipes
+            .plan_crafting_result_take(
+                &grid,
+                &ItemStack::new(61, 1, 64),
+                &ItemStack::empty(),
+                &empty_player_inventory(),
+                0,
+                CraftingTakeButton::Left,
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(plan.crafting_grid[2].item_id, vanilla_item_id("bucket").unwrap());
+        assert_eq!(plan.crafting_grid[2].count, 1);
+        assert!(plan.player_inventory.iter().all(ItemStack::is_empty));
+    }
+
+    #[test]
+    fn result_pickup_inserts_honey_bottle_remainder_using_player_inventory_order() {
+        use super::CraftingTakeButton;
+
+        let honey_bottle = vanilla_item_id("honey_bottle").unwrap();
+        let glass_bottle = vanilla_item_id("glass_bottle").unwrap();
+        let recipes = crafting_recipe_runtime(honey_bottle, 62, 1);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[0] = ItemStack::new(honey_bottle, 2, 16);
+
+        let mut inventory = empty_player_inventory();
+        inventory[0] = ItemStack::new(glass_bottle, 63, 64);
+        inventory[40] = ItemStack::new(glass_bottle, 63, 64);
+
+        let plan = recipes
+            .plan_crafting_result_take(
+                &grid,
+                &ItemStack::new(62, 1, 64),
+                &ItemStack::empty(),
+                &inventory,
+                0,
+                CraftingTakeButton::Left,
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(plan.crafting_grid[0].count, 1);
+        assert_eq!(plan.player_inventory[0].count, 64);
+        assert_eq!(plan.player_inventory[40].count, 63);
+    }
+
+    #[test]
+    fn result_pickup_refuses_unknown_remainders_and_world_drops_without_mutation() {
+        use super::{CraftingTakeButton, CraftingTakeError};
+
+        let recipes = crafting_recipe_runtime(1_000_000, 63, 1);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[4] = ItemStack::new(1_000_000, 1, 64);
+        let inventory = empty_player_inventory();
+
+        assert_eq!(
+            recipes.plan_crafting_result_take(
+                &grid,
+                &ItemStack::new(63, 1, 64),
+                &ItemStack::empty(),
+                &inventory,
+                0,
+                CraftingTakeButton::Left,
+            ),
+            Err(CraftingTakeError::UnknownRemainder { slot: 4 })
+        );
+
+        let honey_bottle = vanilla_item_id("honey_bottle").unwrap();
+        let full_recipes = crafting_recipe_runtime(honey_bottle, 64, 1);
+        let mut honey_grid = vec![ItemStack::empty(); 9];
+        honey_grid[4] = ItemStack::new(honey_bottle, 2, 16);
+        let mut full_inventory = vec![ItemStack::new(65, 64, 64); 41];
+        full_inventory[36..40].fill(ItemStack::empty());
+
+        assert_eq!(
+            full_recipes.plan_crafting_result_take(
+                &honey_grid,
+                &ItemStack::new(64, 1, 64),
+                &ItemStack::empty(),
+                &full_inventory,
+                0,
+                CraftingTakeButton::Left,
+            ),
+            Err(CraftingTakeError::WorldDropRequired { slot: 4 })
+        );
+        assert_eq!(honey_grid[4].count, 2);
+        assert_eq!(full_inventory[0].count, 64);
+    }
+
+    #[test]
+    fn result_pickup_with_nonempty_cursor_requires_the_entire_output_to_fit() {
+        use super::{CraftingTakeButton, CraftingTakeError};
+
+        let oak_log = vanilla_item_id("oak_log").unwrap();
+        let recipes = crafting_recipe_runtime(oak_log, 66, 4);
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[0] = ItemStack::new(oak_log, 1, 64);
+        let inventory = empty_player_inventory();
+        let output = ItemStack::new(66, 4, 64);
+
+        let insufficient_cursor = ItemStack::new(66, 61, 64);
+        assert!(
+            recipes
+                .plan_crafting_result_take(
+                    &grid,
+                    &output,
+                    &insufficient_cursor,
+                    &inventory,
+                    0,
+                    CraftingTakeButton::Left,
+                )
+                .unwrap()
+                .is_none()
+        );
+
+        let sufficient_cursor = ItemStack::new(66, 60, 64);
+        let plan = recipes
+            .plan_crafting_result_take(
+                &grid,
+                &output,
+                &sufficient_cursor,
+                &inventory,
+                0,
+                CraftingTakeButton::Right,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(plan.cursor.count, 64);
+        assert_eq!(plan.taken_output.count, 4);
+
+        let other_cursor = ItemStack::new(67, 1, 64);
+        assert!(
+            recipes
+                .plan_crafting_result_take(
+                    &grid,
+                    &output,
+                    &other_cursor,
+                    &inventory,
+                    0,
+                    CraftingTakeButton::Left,
+                )
+                .unwrap()
+                .is_none()
         );
     }
 
