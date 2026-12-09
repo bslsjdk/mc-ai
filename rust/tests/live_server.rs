@@ -5,7 +5,7 @@ use mcagent_core::{
     net::{MinecraftConnection, TcpTransport},
     player::{
         inventory::{SlotClickAction, vanilla_item_id},
-        inventory_runtime::InventoryUpdate,
+        inventory_runtime::{InventoryUpdate, PredictedDropResolution},
     },
     protocol::{
         Reader, Writer,
@@ -204,6 +204,44 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     assert_eq!(response.0, 2, "RCON command response ID");
     assert_eq!(response.1, 0, "RCON command response type");
     response.2
+}
+
+async fn wait_for_observed_drop(
+    client: &mut ClientRuntime,
+    item_id: i32,
+    count: i32,
+) -> mcagent_core::player::inventory_runtime::PredictedDropEvent {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        for event in client.take_inventory_drop_events() {
+            if event.resolution == PredictedDropResolution::Observed
+                && event.stack.item_id == item_id
+                && event.stack.count == count
+                && event.entity_id.is_some()
+            {
+                return event;
+            }
+        }
+
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for authoritative ItemEntity stack {item_id}x{count}"
+        );
+        let update = client
+            .next_update()
+            .await
+            .expect("decode ItemEntity metadata update")
+            .expect("server connection remains open while waiting for dropped item entity");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play {
+            answer_play_control(client, name, &data).await;
+            assert_ne!(
+                name, "kick_disconnect",
+                "server disconnected while waiting for dropped item entity: {data}"
+            );
+        }
+    }
 }
 
 async fn answer_play_control(runtime: &ClientRuntime, name: &str, data: &serde_json::Value) {
@@ -1338,6 +1376,13 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .drop_one_inventory_item(33)
             .await
             .expect("send single-item throw");
+        assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
+        let observed_one = wait_for_observed_drop(&mut client, 1, 1).await;
+        assert_eq!(observed_one.stack.count, 1);
+        assert_eq!(
+            observed_one.resolution,
+            PredictedDropResolution::Observed
+        );
         assert!(
             throw_one
                 .changed_slots
@@ -1428,6 +1473,13 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .drop_inventory_stack(33)
             .await
             .expect("send full-stack throw");
+        assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
+        let observed_all = wait_for_observed_drop(&mut client, 28, 3).await;
+        assert_eq!(observed_all.stack.count, 3);
+        assert_eq!(
+            observed_all.resolution,
+            PredictedDropResolution::Observed
+        );
         assert!(
             throw_all
                 .changed_slots
