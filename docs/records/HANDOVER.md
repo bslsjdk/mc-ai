@@ -1,43 +1,38 @@
-# 最新检查点 — 2026-12-09 13:35 UTC（Vanilla 菜单注册表补全）
+# 最新检查点 — 2026-12-09 13:51 UTC（Stonecutter 菜单接入）
 
 ## 代码分支
 
 - 功能主线：`rust/core-bootstrap`
-- 最新代码 HEAD：`357c41a85c9499b07708ab2a7bfbec259501a640`
-- 前一功能提交：`d7c171ad73c1afd7610604919cb6f9ccec682677`（补全菜单映射与测试）
-- 本次后续提交：`357c41a` 仅按 rustfmt 修正测试格式。
+- 当前 HEAD：`dc20d855027dbabc04052b2b6a3683449a471a23`
 - 进度记录分支：`qoder/records`
+- 本轮范围：Stonecutter 的 recipe 输入同步、槽位规则、QUICK_MOVE 和真实服务器探针。
 
-## 本轮变更
+## 本轮实现
 
-- 对照固定版本 1.21.1 的 `ScreenHandlerType.java` 静态注册顺序，补齐此前漏掉的 raw menu ID：
-  - 7 `crafter_3x3`
-  - 9 `beacon`
-  - 15 `grindstone`
-  - 17 `lectern`
-  - 21 `smithing`
-  - 24 `stonecutter`
-- 新增完整 ID 0..24 映射单测，并验证 -1、25、77 等未知 ID 仍返回 None。
-- 重要边界：这次只补齐类型识别，不代表以上六种菜单的槽位规则或 QUICK_MOVE 已实现。未知/未实现 handler 继续 fail-closed，不猜测路由。
-- 依据：1.21.1 deobfuscated `ScreenHandlerType.java` 注册声明顺序（来源链接见代码开发记录）。
+- `RecipeRuntime` 从服务端 `declare_recipes` 中提取 `minecraft:stonecutting` 配方的 ingredient item IDs。
+- 未收到配方快照时，玩家来源物品的 Stonecutter QUICK_MOVE 返回 `StonecuttingKnowledgeUnavailable`，不猜测是否为配方输入。
+- 对齐 Vanilla 1.21.1 StonecutterScreenHandler：
+  - raw menu ID 24，38 槽。
+  - 输入 0、输出 1、主背包 2..28、快捷栏 29..37。
+  - 输入 0 → 玩家槽 2..37 正向；输出 1 → 玩家槽 2..37 逆向。
+  - 有石切配方的玩家物品只尝试输入槽 0；其他主背包物品转快捷栏，其他快捷栏物品转主背包。
+  - 输出槽的取出涉及 recipe unlock、输入消耗和结果刷新，本地 take/insert 预测禁用，等待服务端权威更新。
+- 增加 RecipeRuntime、InventoryRuntime、ClientState 的单测，覆盖配方同步 readiness、配方输入判断、槽位布局、输出槽约束和 QUICK_MOVE 目标顺序。
+- 增加独立 Live 探针：放置石切机，打开 raw menu ID 24，验证 38 槽布局；将 Stone 移入输入槽，将 Dirt 转入主背包，再将输入返还玩家背包。测试通过窗口权威同步验证，因为石切机输入是 ScreenHandler 私有库存，不是方块实体库存。
 
 ## 验证状态
 
-- 提交 `d7c171a` 的 Core run `48313742011`：失败原因仅为新测试的一行断言未通过 rustfmt；Format 阶段发现换行要求，Test/Clippy 被跳过。该失败不表示功能测试失败。
-- 提交 `d7c171a` 的 Live run `48313742235`：因后续 push 和 concurrency cancel，未执行服务器测试。
-- 修正格式后的 HEAD `357c41a`：
-  - Core run `48313829986`：**success**；Format、Test、Clippy 全部通过。
-  - Live run `48313829897`：仍 **in_progress**；容器已启动，Rust live protocol integration 正在运行；Python reference probes 尚未开始。
-- 当前提交只可标记 Core 通过，Live 仍待终态；不能把通用 Live 回归提前写成通过。
+- Core run [48316649129](https://github.com/bslsjdk/mc-ai/actions/runs/48316649129)，SHA `dc20d855`：**success**。Format、Test、Clippy 全部通过。
+- Live run [48316649166](https://github.com/bslsjdk/mc-ai/actions/runs/48316649166)，SHA `dc20d855`：**in_progress**。截至本检查点，容器、Checkout、Python/Rust 环境和 Game/RCON 等待已通过；Rust live protocol integration 正在运行；Python reference-client probes 尚未开始。
+- 当前只能标记 Core 通过；Live 必须等 Rust integration、Python probes 和 cleanup 全部结束后才能判定。
 
-## 下一项工程任务
+## 下一步
 
-优先推进 Grindstone（menu ID 15），但不能只用物品 ID 白名单近似输入规则。已核实的 1.21.1 源码行为：
-- 两个输入槽均接受 `stack.isDamageable() || EnchantmentHelper.hasEnchantments(stack)`。
-- 输出由服务端根据物品耐久、两件物品是否同类、附魔合并、诅咒保留、修复成本等计算；取出时清空两个输入并生成经验。
-- QUICK_MOVE：结果槽 2 逆序返回玩家槽 3..38；输入槽 0/1 正序返回玩家槽；玩家槽在两个输入均占用时只在主背包/快捷栏间互转，否则尝试放入输入槽 0..1。
-- 实现前先补齐 Rust ItemStack 的 damageable 判定所需数据（最大耐久组件/物品元数据）与附魔组件/注册表/curse tag 语义；本地不预测 grindstone 输出及经验副作用，仍以服务端同步为准。
-- 完整闭环：源码核对 → 数据模型 → Slot predicate → QUICK_MOVE → Core tests → 独立真实窗口 Live probe → 更新记录。
+1. 检查 Live run `48316649166` 终态与失败日志；特别确认 Stonecutter 私有输入库存通过 window sync 回传，Dirt 的非配方 fallback 路由进入主背包。
+2. 若 Live 通过，更新 `rust/src/runtime.rs` 支持清单与 `docs/vanilla-1.21.1-client-behavior.md` 的 Stonecutter 源码对账。
+3. 增加 Stonecutter output button/result 的专项验证；结果、recipe unlock、消耗与声音副作用仍由服务端负责，不做本地伪造。
+4. 每项菜单功能继续按源码 → 数据模型 → 槽位规则 → QUICK_MOVE → Core → 独立 Live → checkpoint 的闭环推进。
+
 
 ---
 
