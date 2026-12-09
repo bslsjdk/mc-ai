@@ -251,6 +251,40 @@ impl ClientState {
             .window(window_id)
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
 
+        if window.inventory_type_key.as_deref() == Some("minecraft:stonecutter") {
+            const STONECUTTER_MENU_SLOTS: usize = 38;
+            let actual_slots = window.container.slots.len();
+            if actual_slots != STONECUTTER_MENU_SLOTS {
+                return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                    inventory_type: window.inventory_type.unwrap_or(-1),
+                    expected_slots: STONECUTTER_MENU_SLOTS,
+                    actual_slots,
+                }
+                .into());
+            }
+            let source_index = usize::try_from(source_slot)
+                .ok()
+                .filter(|index| *index < actual_slots)
+                .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                    window_id: i32::from(window_id),
+                    slot: source_slot,
+                    slot_count: actual_slots,
+                })?;
+            let is_stonecutting_input = if source_index < 2
+                || window.container.slots[source_index].is_empty()
+            {
+                false
+            } else {
+                let item_id = window.container.slots[source_index].item_id;
+                self.recipes
+                    .is_stonecutting_input(item_id)
+                    .ok_or(InventoryRuntimeError::StonecuttingKnowledgeUnavailable)?
+            };
+            return Ok(self
+                .inventory
+                .stonecutter_quick_move_targets(source_slot, is_stonecutting_input)?);
+        }
+
         let cooking_kind = match window.inventory_type_key.as_deref() {
             Some("minecraft:furnace") => Some(CookingKind::Smelting),
             Some("minecraft:blast_furnace") => Some(CookingKind::Blasting),
@@ -328,7 +362,7 @@ mod tests {
         entity_runtime::EntityUpdate,
         net::InboundPacket,
         player::{
-            inventory_runtime::InventoryUpdate,
+            inventory_runtime::{InventoryRuntimeError, InventoryUpdate},
             state::{GameMode, PlayerUpdate},
         },
         protocol::schema::ProtocolState,
@@ -948,6 +982,86 @@ mod tests {
             tags.push(json!({ "tagName": name, "entries": [] }));
         }
         json!({ "tags": [{ "tagType": "minecraft:item", "tags": tags }] })
+    }
+
+    #[test]
+    fn stonecutter_quick_move_uses_synchronized_recipe_inputs() {
+        let mut state = ClientState::new();
+        let stone_id = crate::player::inventory::vanilla_item_id("stone").unwrap();
+        let dirt_id = crate::player::inventory::vanilla_item_id("dirt").unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 24,
+                    "windowTitle": { "text": "Stonecutter" }
+                }),
+            ))
+            .unwrap();
+        let mut items = vec![json!({ "itemCount": 0 }); 38];
+        items[0] = json!({ "itemCount": 1, "itemId": stone_id });
+        items[1] = json!({ "itemCount": 1, "itemId": stone_id });
+        items[2] = json!({ "itemCount": 1, "itemId": stone_id });
+        items[3] = json!({ "itemCount": 1, "itemId": dirt_id });
+        items[29] = json!({ "itemCount": 1, "itemId": stone_id });
+        items[30] = json!({ "itemCount": 1, "itemId": dirt_id });
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+
+        assert!(matches!(
+            state.quick_move_inventory_targets(2),
+            Err(super::ClientStateError::Inventory(
+                InventoryRuntimeError::StonecuttingKnowledgeUnavailable
+            ))
+        ));
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "declare_recipes",
+                json!({
+                    "recipes": [{
+                        "name": "minecraft:stone_slab_from_stone",
+                        "type": "minecraft:stonecutting",
+                        "data": { "ingredient": [{ "itemCount": 1, "itemId": stone_id }] }
+                    }]
+                }),
+            ))
+            .unwrap();
+
+        assert_eq!(
+            state.quick_move_inventory_targets(0).unwrap(),
+            (2..38).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            state.quick_move_inventory_targets(1).unwrap(),
+            (2..38).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(state.quick_move_inventory_targets(2).unwrap(), vec![0]);
+        assert_eq!(
+            state.quick_move_inventory_targets(3).unwrap(),
+            (29..38).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            state.quick_move_inventory_targets(29).unwrap(),
+            vec![0]
+        );
+        assert_eq!(
+            state.quick_move_inventory_targets(30).unwrap(),
+            (2..29).collect::<Vec<_>>()
+        );
     }
 
     #[test]
