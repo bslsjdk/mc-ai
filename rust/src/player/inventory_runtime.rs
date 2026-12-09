@@ -11,6 +11,7 @@ use thiserror::Error;
 
 use super::inventory::{
     ChangedSlot, ClickPacket, ContainerState, InventoryError, ItemStack, SlotClickAction,
+    vanilla_item_id,
 };
 
 const CARRIED_ITEM_SYNC_ID: i32 = -1;
@@ -35,7 +36,10 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         4 => Some("minecraft:generic_9x5"),
         5 => Some("minecraft:generic_9x6"),
         6 => Some("minecraft:generic_3x3"),
+        10 => Some("minecraft:blast_furnace"),
+        14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
+        22 => Some("minecraft:smoker"),
         _ => None,
     }
 }
@@ -87,6 +91,8 @@ pub enum InventoryRuntimeError {
     NoActiveWindow,
     #[error("quick-move routing is not defined for vanilla screen-handler type {0:?}")]
     UnsupportedQuickMoveHandler(Option<i32>),
+    #[error("furnace quick-move requires synchronized cooking recipes and item fuel tags")]
+    FurnaceKnowledgeUnavailable,
     #[error(
         "screen-handler type {inventory_type} expects {expected_slots} slots, but received {actual_slots}"
     )]
@@ -346,6 +352,7 @@ impl InventoryRuntime {
             window
                 .container
                 .apply_full_sync(revision, stacks, cursor.clone());
+            Self::configure_handler_slot_rules(window)?;
             self.cursor = cursor;
             self.sync_cursor_to_windows();
             self.sync_player_tail(window_id);
@@ -633,6 +640,93 @@ impl InventoryRuntime {
         }
     }
 
+    fn configure_handler_slot_rules(
+        window: &mut InventoryWindow,
+    ) -> Result<(), InventoryRuntimeError> {
+        match window.inventory_type_key.as_deref() {
+            Some("minecraft:furnace")
+            | Some("minecraft:blast_furnace")
+            | Some("minecraft:smoker") => {
+                let actual_slots = window.container.slots.len();
+                if actual_slots != 39 {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: 39,
+                        actual_slots,
+                    });
+                }
+                let bucket_id = vanilla_item_id("bucket").unwrap_or(908);
+                window.container.rules[1].max_count_by_item = Some((bucket_id, 1));
+                window.container.rules[2].can_insert = false;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Return the active window ID without exposing mutable window ownership.
+    pub fn opened_window_id(&self) -> Option<u8> {
+        self.opened_window
+    }
+
+    /// Furnace-family route matching AbstractFurnaceScreenHandler.quickMove.
+    ///
+    /// The caller supplies recipe/fuel classification from synchronized server
+    /// data. Input slot 0 and fuel slot 1 go to the player inventory in forward
+    /// order; output slot 2 goes in reverse order. Player sources prioritize
+    /// smeltable input, then fuel, then the opposite player-inventory section.
+    pub fn furnace_quick_move_targets(
+        &self,
+        source_slot: i16,
+        is_smeltable: bool,
+        is_fuel: bool,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if !matches!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:furnace")
+                | Some("minecraft:blast_furnace")
+                | Some("minecraft:smoker")
+        ) {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        let actual_slots = window.container.slots.len();
+        if actual_slots != 39 {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: 39,
+                actual_slots,
+            });
+        }
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+
+        match source_index {
+            0 | 1 => Ok((3..39).collect()),
+            2 => Ok((3..39).rev().collect()),
+            3..=38 if is_smeltable => Ok(vec![0]),
+            3..=38 if is_fuel => Ok(vec![1]),
+            3..=29 => Ok((30..39).collect()),
+            30..=38 => Ok((3..30).collect()),
+            _ => unreachable!("source index was already bounded to 0..38"),
+        }
+    }
+
     /// Select a quick-move route using the server-resolved screen-handler key.
     /// Unknown custom handlers are rejected rather than assigned generic rules.
     pub fn quick_move_targets(
@@ -657,6 +751,11 @@ impl InventoryRuntime {
                 "minecraft:generic_9x6" => 54,
                 "minecraft:generic_3x3" => 9,
                 "minecraft:hopper" => 5,
+                "minecraft:furnace"
+                | "minecraft:blast_furnace"
+                | "minecraft:smoker" => {
+                    return Err(InventoryRuntimeError::FurnaceKnowledgeUnavailable);
+                }
                 _ => {
                     return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
                         window.inventory_type,
@@ -1722,8 +1821,94 @@ mod tests {
     }
 
     #[test]
-    fn quick_move_does_not_guess_routes_for_specialized_handlers() {
+    fn furnace_family_routes_each_slot_class_in_vanilla_order() {
+        for (menu_id, menu_key) in [
+            (10, "minecraft:blast_furnace"),
+            (14, "minecraft:furnace"),
+            (22, "minecraft:smoker"),
+        ] {
+            let inventory = open_generic_window(menu_id, 3);
+            let window = inventory.window(4).unwrap();
+            assert_eq!(window.inventory_type_key.as_deref(), Some(menu_key));
+            assert_eq!(window.container.slots.len(), 39);
+
+            assert_eq!(
+                inventory.furnace_quick_move_targets(0, false, false).unwrap(),
+                (3..39).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                inventory.furnace_quick_move_targets(1, false, false).unwrap(),
+                (3..39).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                inventory.furnace_quick_move_targets(2, false, false).unwrap(),
+                (3..39).rev().collect::<Vec<_>>()
+            );
+            assert_eq!(
+                inventory.furnace_quick_move_targets(3, true, false).unwrap(),
+                vec![0]
+            );
+            assert_eq!(
+                inventory.furnace_quick_move_targets(3, false, true).unwrap(),
+                vec![1]
+            );
+            assert_eq!(
+                inventory.furnace_quick_move_targets(3, false, false).unwrap(),
+                (30..39).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                inventory.furnace_quick_move_targets(30, false, false).unwrap(),
+                (3..30).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn furnace_generic_quick_move_requires_recipe_and_fuel_context() {
         let inventory = open_generic_window(14, 3);
+        assert!(matches!(
+            inventory.quick_move_targets(3),
+            Err(super::InventoryRuntimeError::FurnaceKnowledgeUnavailable)
+        ));
+    }
+
+    #[test]
+    fn furnace_routes_reject_wrong_layout_and_out_of_range_source() {
+        let wrong_layout = open_generic_window(14, 2);
+        assert!(matches!(
+            wrong_layout.furnace_quick_move_targets(0, false, false),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 14,
+                expected_slots: 39,
+                actual_slots: 38
+            })
+        ));
+
+        let inventory = open_generic_window(14, 3);
+        assert!(matches!(
+            inventory.furnace_quick_move_targets(39, false, false),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 39,
+                slot_count: 39,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn furnace_slots_disable_output_insert_and_limit_empty_bucket() {
+        let inventory = open_generic_window(14, 3);
+        let window = inventory.window(4).unwrap();
+        assert!(!window.container.rules[2].can_insert);
+        assert_eq!(
+            window.container.rules[1].max_count_by_item,
+            Some((vanilla_item_id("bucket").unwrap(), 1))
+        );
+    }
+
+    #[test]
+    fn quick_move_does_not_guess_routes_for_specialized_handlers() {
+        let inventory = open_generic_window(25, 3);
         assert!(matches!(
             inventory.generic_container_quick_move_targets(0),
             Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(
