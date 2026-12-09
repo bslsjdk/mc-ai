@@ -52,6 +52,12 @@ actions with no observable predicted state transition. After each
 - `Unconfirmed`: the bounded observation deadline elapsed without conclusive
   evidence; this is not proof of rejection.
 
+Draining `take_inventory_action_events` also checks pending deadlines. This is
+important because a vanilla server can accept a predicted action without
+echoing the already-predicted slot state; the Agent can observe `Unconfirmed`
+by polling even when no further inbound packet arrives. It must not reinterpret
+that status as rejection or roll back the local prediction on silence alone.
+
 The tracked API never reads packets behind the caller's back. Keep the single
 ordered reader and continue handling keep-alives, cookies, resource-pack
 requests and other application-level control packets in the normal loop.
