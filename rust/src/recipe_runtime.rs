@@ -522,9 +522,13 @@ fn insert_crafting_quick_move_output(
                 .min(remaining.max_count)
                 .min(SLOT_STACK_LIMIT);
             let room = (limit - existing.count).max(0);
-            let moved = remaining.split_off(room);
-            if !moved.is_empty() {
-                existing.count += moved.count;
+            let moved_count = remaining.count.min(room);
+            if moved_count > 0 {
+                existing.count += moved_count;
+                remaining.count -= moved_count;
+                if remaining.count == 0 {
+                    remaining = ItemStack::empty();
+                }
             }
             if remaining.is_empty() {
                 return remaining;
@@ -537,7 +541,13 @@ fn insert_crafting_quick_move_output(
             continue;
         }
         let limit = remaining.max_count.min(SLOT_STACK_LIMIT);
-        let placed = remaining.split_off(limit);
+        let placed_count = remaining.count.min(limit);
+        let mut placed = remaining.clone();
+        placed.count = placed_count;
+        remaining.count -= placed_count;
+        if remaining.count == 0 {
+            remaining = ItemStack::empty();
+        }
         inventory[index] = placed;
         break;
     }
