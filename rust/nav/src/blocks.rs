@@ -1,15 +1,32 @@
 //! Vanilla 1.21.1 block semantics, compiled from the pinned block catalogue.
 //!
-//! The table is generated from `mcagent/data/pc/1.21.1/blocks.json` (the same
-//! file `mcagent-core` embeds) and reduced to what movement actually needs: the
-//! state-id range a block occupies, a collision/interaction flag mask, and
-//! hardness in tenths. Keeping it a separate generated artifact means this
-//! crate never has to parse 750 KiB of JSON at startup.
+//! Two generated tables live here, both derived from the same pinned 1.21.1
+//! data the rest of the agent uses:
 //!
-//! Ranges are sorted by `min_state`, so lookup is a binary search over 1060
-//! entries — four to five comparisons per query, no allocation.
+//! * **ranges** — state-id span, flag mask and hardness in tenths, from
+//!   `mcagent/data/pc/1.21.1/blocks.json`;
+//! * **shapes** — the collision boxes of every state, from minecraft-data's
+//!   `blockCollisionShapes.json`. `dataPaths.json` maps 1.21.1 to the 1.20.5
+//!   file because upstream considers the shapes unchanged between those
+//!   versions.
+//!
+//! Shapes matter because one cube per block is not vanilla. A bottom slab is
+//! half a block: a player walks onto it, and a planner that calls it a wall
+//! refuses routes a real player takes without thinking. A fence is three thin
+//! posts, so the gaps between fences are walkable. Doors, trapdoors, carpets,
+//! snow layers and hoppers are all *partially* solid, and a pathfinder that
+//! models them as cubes is simply wrong about the world.
+//!
+//! Boxes are stored as `i8` in 1/32-block units. 1/32 rather than 1/16 because
+//! bamboo, chains and lily pads sit on a 1/32 grid; `i8` because the tallest
+//! vanilla collider is a 1.5-block fence (48 units) and the lowest hangs 0.25
+//! below the floor (-8 units), both well inside `i8`. The whole game costs
+//! ~81 KiB this way versus ~650 KiB as `f64`.
+//!
+//! Ranges are sorted by `min_state`, so the flag lookup is a binary search over
+//! 1060 entries. The shape lookup is a single index into `state_shapes`.
 
-/// Occupies its full cube and stops movement.
+/// The state occupies volume: it has at least one collision box.
 pub const SOLID: u8 = 1 << 0;
 /// Water source or flowing water.
 pub const WATER: u8 = 1 << 1;
@@ -22,6 +39,58 @@ pub const CLIMB: u8 = 1 << 4;
 
 /// Hardness is stored in tenths; this value means "not breakable".
 pub const UNBREAKABLE: i16 = -1;
+
+/// Sub-block units per block. Vanilla's finest collision grid is 1/32.
+pub const UNITS: f64 = 32.0;
+
+/// One collision box of one block state, in 1/32-block units relative to the
+/// block's own minimum corner.
+///
+/// Boxes are allowed to leave the block: a fence is 1.5 tall and a few plants
+/// hang below the floor. Callers must not assume `0..=32`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShapeBox {
+    pub min_x: i8,
+    pub min_y: i8,
+    pub min_z: i8,
+    pub max_x: i8,
+    pub max_y: i8,
+    pub max_z: i8,
+}
+
+impl ShapeBox {
+    /// Lower bound of one axis, in blocks relative to the block corner.
+    #[inline]
+    pub fn min(self, axis: usize) -> f64 {
+        f64::from(match axis {
+            0 => self.min_x,
+            1 => self.min_y,
+            _ => self.min_z,
+        }) / UNITS
+    }
+
+    /// Upper bound of one axis, in blocks relative to the block corner.
+    #[inline]
+    pub fn max(self, axis: usize) -> f64 {
+        f64::from(match axis {
+            0 => self.max_x,
+            1 => self.max_y,
+            _ => self.max_z,
+        }) / UNITS
+    }
+
+    /// True when the box is the whole block, which is the common case and has a
+    /// cheaper collision test.
+    #[inline]
+    pub fn is_full_cube(self) -> bool {
+        self.min_x == 0
+            && self.min_y == 0
+            && self.min_z == 0
+            && self.max_x == 32
+            && self.max_y == 32
+            && self.max_z == 32
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Range {
@@ -78,6 +147,12 @@ impl BlockInfo {
 pub struct BlockTable {
     max_state: u16,
     ranges: Vec<Range>,
+    /// All boxes of all shapes, concatenated; `shape_starts` slices them.
+    boxes: Vec<ShapeBox>,
+    /// `shape_starts[i]..shape_starts[i + 1]` is shape `i`.
+    shape_starts: Vec<u32>,
+    /// Shape id per state id, indexed directly by state id.
+    state_shapes: Vec<u16>,
 }
 
 /// The table shipped with the crate: generated from the pinned 1.21.1 catalogue.
@@ -149,7 +224,75 @@ impl BlockTable {
                 ));
             }
         }
-        Ok(Self { max_state, ranges })
+
+        let shapes = value
+            .get("shapes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| "block table is missing shapes".to_owned())?;
+        let mut boxes = Vec::new();
+        let mut shape_starts = Vec::with_capacity(shapes.len() + 1);
+        shape_starts.push(0);
+        for shape in shapes {
+            let flat = shape
+                .as_array()
+                .ok_or_else(|| "block table shape must be an array".to_owned())?;
+            if flat.len() % 6 != 0 {
+                return Err("block table shape is not a multiple of six".to_owned());
+            }
+            for chunk in flat.chunks(6) {
+                let mut values = [0i8; 6];
+                for (slot, raw) in values.iter_mut().zip(chunk) {
+                    let number = raw
+                        .as_i64()
+                        .ok_or_else(|| "block table box coordinate is not an integer".to_owned())?;
+                    *slot = i8::try_from(number)
+                        .map_err(|_| format!("box coordinate {number} exceeds i8"))?;
+                }
+                boxes.push(ShapeBox {
+                    min_x: values[0],
+                    min_y: values[1],
+                    min_z: values[2],
+                    max_x: values[3],
+                    max_y: values[4],
+                    max_z: values[5],
+                });
+            }
+            shape_starts.push(
+                u32::try_from(boxes.len()).map_err(|_| "block table is too large".to_owned())?,
+            );
+        }
+
+        let state_shapes = value
+            .get("stateShapes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| "block table is missing stateShapes".to_owned())?;
+        if state_shapes.len() != usize::from(max_state) + 1 {
+            return Err(format!(
+                "block table has {} state shapes for {} states",
+                state_shapes.len(),
+                usize::from(max_state) + 1
+            ));
+        }
+        let mut compiled = Vec::with_capacity(state_shapes.len());
+        for entry in state_shapes {
+            let number = entry
+                .as_u64()
+                .ok_or_else(|| "block table shape id is not an integer".to_owned())?;
+            let shape_id = u16::try_from(number)
+                .map_err(|_| format!("shape id {number} exceeds u16"))?;
+            if usize::from(shape_id) + 1 >= shape_starts.len() {
+                return Err(format!("state refers to unknown shape id {shape_id}"));
+            }
+            compiled.push(shape_id);
+        }
+
+        Ok(Self {
+            max_state,
+            ranges,
+            boxes,
+            shape_starts,
+            state_shapes: compiled,
+        })
     }
 
     /// Highest state id the table describes.
@@ -162,6 +305,18 @@ impl BlockTable {
     #[inline]
     pub fn range_count(&self) -> usize {
         self.ranges.len()
+    }
+
+    /// Number of distinct collision shapes.
+    #[inline]
+    pub fn shape_count(&self) -> usize {
+        self.shape_starts.len() - 1
+    }
+
+    /// Total collision boxes across every shape, for diagnostics and tests.
+    #[inline]
+    pub fn box_count(&self) -> usize {
+        self.boxes.len()
     }
 
     /// Semantics for a state id.
@@ -194,6 +349,24 @@ impl BlockTable {
         }
     }
 
+    /// Collision boxes of a state id, in 1/32-block units.
+    ///
+    /// An unknown id has no boxes, matching [`Self::info`] reporting it as air.
+    #[inline]
+    pub fn shape(&self, state_id: i32) -> &[ShapeBox] {
+        let Ok(state) = u16::try_from(state_id) else {
+            return &[];
+        };
+        let Some(&shape_id) = self.state_shapes.get(usize::from(state)) else {
+            return &[];
+        };
+        let index = usize::from(shape_id);
+        let start = self.shape_starts[index] as usize;
+        let end = self.shape_starts[index + 1] as usize;
+        &self.boxes[start..end]
+    }
+
+    /// True when the state has any collision volume at all.
     #[inline]
     pub fn is_solid(&self, state_id: i32) -> bool {
         self.info(state_id).is_solid()

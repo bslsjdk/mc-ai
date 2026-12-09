@@ -45,13 +45,14 @@ impl Node {
         Self { x, y, z }
     }
 
-    /// Centre of the feet block, which is where simulation starts.
-    pub fn feet_center(self) -> [f64; 3] {
-        [
-            f64::from(self.x) + 0.5,
-            f64::from(self.y),
-            f64::from(self.z) + 0.5,
-        ]
+    /// Centre of the feet block on the horizontal plane.
+    ///
+    /// The height is **not** included: the feet of a player standing on a slab
+    /// are half a block above `y`, and on a fence half a block above `y + 1`. Only
+    /// the shape table knows, so callers use
+    /// [`Navigator::feet_position`](crate::astar::Navigator::feet_position).
+    pub fn block_center(self) -> (f64, f64) {
+        (f64::from(self.x) + 0.5, f64::from(self.z) + 0.5)
     }
 
     pub fn distance_to(self, other: Self) -> f64 {
@@ -276,9 +277,34 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         &self.options
     }
 
-    /// True when the player box at the node's feet centre overlaps no geometry.
+    /// True when the player box standing in this node overlaps no geometry.
+    ///
+    /// The feet height is read from the shape table, so a node whose floor is a
+    /// slab is tested with the body half a block up, where it actually is.
     pub fn is_clear(&self, node: Node) -> bool {
-        self.physics.free(node.feet_center())
+        self.physics.free(self.start_position(node))
+    }
+
+    /// Feet position for a node, or `None` when the node has no floor.
+    ///
+    /// `None` is the honest answer for a liquid cell: a swimmer has no surface to
+    /// stand on, they float at whatever height buoyancy puts them at. Use
+    /// [`Self::start_position`] when a position is needed regardless.
+    pub fn feet_position(&self, node: Node) -> Option<[f64; 3]> {
+        self.physics.feet_position(node.x, node.y, node.z)
+    }
+
+    /// Where a simulation of this node starts.
+    ///
+    /// On solid ground this is the shape-derived feet height. In liquid it is the
+    /// bottom of the cell, because a swimmer's height is not a property of the
+    /// block: the physics settles them onto the surface on the first tick.
+    pub fn start_position(&self, node: Node) -> [f64; 3] {
+        self.feet_position(node).unwrap_or([
+            f64::from(node.x) + 0.5,
+            f64::from(node.y),
+            f64::from(node.z) + 0.5,
+        ])
     }
 
     /// True when the player can stand here: both body blocks free, something
@@ -293,36 +319,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     }
 
     fn compute_standable(&self, node: Node) -> bool {
+        // Everything the question needs is shape-aware and lives in `Physics`:
+        // is there a surface under the footprint inside this cell, is the body
+        // free once the feet are on it, and is the head cell loaded and safe.
+        //
         // Unloaded terrain is never standable: the server has not said what is
-        // there, so assuming air would route the bot into the void.
-        let info = |x: i32, y: i32, z: i32| {
-            self.view
-                .block_state(x, y, z)
-                .map(|state| self.table.info(state))
-        };
-        let Some(feet) = info(node.x, node.y, node.z) else {
-            return false;
-        };
-        let Some(head) = info(node.x, node.y + 1, node.z) else {
-            return false;
-        };
-        if feet.is_solid() || head.is_solid() {
-            return false;
-        }
-        if feet.is_hazard() || head.is_hazard() {
-            return false;
-        }
-        // A player in liquid floats at the surface: feet in water, nothing solid
-        // underneath, and they can hold that height and swim out sideways. Without
-        // this a channel is uncrossable, because the surface node has no support
-        // and every swim edge is rejected as "not a standing position".
-        if feet.is_liquid() {
-            return true;
-        }
-        match info(node.x, node.y - 1, node.z) {
-            Some(below) => below.is_solid(),
-            None => false,
-        }
+        // there, so assuming air would route the bot into the void. A liquid cell
+        // is standable without a floor, because a swimmer holds a height at the
+        // surface; without that rule a channel is uncrossable, since every
+        // intermediate swim position has nothing solid underneath.
+        self.physics.standable(node.x, node.y, node.z)
     }
 
     /// Nearest standable node to `target`, searched outward within `radius`.
@@ -366,13 +372,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // A player can legitimately be mid-air (falling). Settle first and
             // plan from wherever they come to rest. `settle` needs `&mut self` on
             // the physics, so it runs before any `&mut self` navigator borrow.
+            let from = self.start_position(start);
             let (settled, _) = {
                 let physics = &mut self.physics;
-                physics.settle(start.feet_center(), 40)
+                physics.settle(from, 40)
             };
+            // `floor`, not `round`: the feet of a player on a slab are at y+0.5
+            // and rounding that would invent the node above the slab.
             let node = Node::new(
                 settled[0].floor() as i32,
-                settled[1].round() as i32,
+                settled[1].floor() as i32,
                 settled[2].floor() as i32,
             );
             if self.is_standable(node) {
@@ -532,7 +541,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         direction: (i32, i32),
         strategy: Strategy,
     ) -> Option<Edge> {
-        let start = from.feet_center();
+        let start = self.start_position(from);
         if !self.physics.free(start) {
             return None;
         }

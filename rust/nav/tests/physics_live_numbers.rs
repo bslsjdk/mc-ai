@@ -10,6 +10,20 @@ use mcagent_nav::physics::{DRAG_GROUND_XZ, EPSILON, GRAVITY, JUMP_VELOCITY, Phys
 use mcagent_nav::world::GridWorld;
 
 const STONE: i32 = 1;
+/// `oak_slab[type=bottom, waterlogged=false]`. Vanilla orders properties so the
+/// last one varies fastest, which puts `type` first: top, top, bottom, bottom,
+/// double, double. The first guess of 11162 was the *top* slab.
+const SLAB: i32 = 11_164;
+/// `oak_slab[type=top, waterlogged=false]`.
+const SLAB_TOP: i32 = 11_162;
+/// `oak_stairs[facing=east, half=bottom, shape=straight, waterlogged=false]`.
+/// The upper step of this one is on the +X side, so walking east climbs it.
+const STAIRS: i32 = 2_944;
+/// `oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]`.
+const FENCE: i32 = 5_817;
+/// `oak_door[facing=east, half=lower, hinge=left, open=false, powered=false]`.
+/// Closed, so it is a 3/16 panel on the -Z face of its cell.
+const DOOR: i32 = 4_646;
 
 fn table() -> BlockTable {
     BlockTable::builtin().expect("embedded block table compiles")
@@ -301,22 +315,32 @@ fn a_full_block_is_a_wall_and_a_jump_gets_past_it() {
 }
 
 #[test]
-fn colliders_are_full_cubes_so_slabs_and_stairs_are_not_modelled() {
-    // Honest limitation, asserted so it cannot be forgotten: the block table
-    // records `boundingBox` per block type, but `collect()` builds one full cube
-    // per solid cell. Slabs, stairs, fences and walls therefore collide as if
-    // they were full blocks, which makes a slab look like a wall to the planner.
+fn a_bottom_slab_is_half_a_block_and_is_walked_onto() {
+    // The shape table says an oak bottom slab occupies 0..0.5 of its cell. So the
+    // surface is half a block up, the step budget (0.6) covers it, and a walking
+    // player ends up standing on the slab instead of stopping dead in front of it.
     //
-    // This is safe (it under-estimates passable space rather than inventing it)
-    // but it is wrong for stairs-heavy terrain. Fixing it means a per-state
-    // collision shape table; until then the planner prefers jumps over stairs,
-    // which is slower but never walks the bot into geometry.
+    // This used to be asserted the other way round, as a documented limitation:
+    // every solid state collided as a full cube, so a slab was a wall. That was
+    // safe but wrong, and stairs-heavy terrain is where it hurt most.
     let table = table();
     let mut world = GridWorld::new(-64, 384);
     world.flat(0, STONE);
-    // An oak slab at y=0 (state 11162 is a bottom slab).
-    world.set(2, 0, 0, 11162);
+    // 11162 is `oak_slab[type=bottom, waterlogged=false]`.
+    world.set(2, 0, 0, SLAB);
     let mut physics = Physics::new(&world, &table);
+
+    assert_eq!(
+        physics.surface_height(2, 0, 0),
+        Some(0.5),
+        "a bottom slab's floor is half a block up"
+    );
+    assert_eq!(
+        physics.feet_position(2, 0, 0),
+        Some([2.5, 0.5, 0.5]),
+        "feet on a slab sit at 0.5, not at 0.0"
+    );
+
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0, 0.0, 0.0];
     for _ in 0..40 {
@@ -333,9 +357,126 @@ fn colliders_are_full_cubes_so_slabs_and_stairs_are_not_modelled() {
         velocity = tick.velocity;
     }
     assert!(
-        position[0] < 2.0,
-        "a slab currently blocks like a full cube (documented limitation), x = {}",
+        position[0] > 2.0,
+        "the player walks onto the slab instead of being blocked, x = {}",
         position[0]
+    );
+    assert!(
+        (position[1] - 0.5).abs() < 0.01,
+        "the player ends up standing on the slab surface, y = {}",
+        position[1]
+    );
+}
+
+#[test]
+fn a_top_slab_is_a_ceiling_and_not_a_floor() {
+    // The mirror case: `type=top` is 0.5..1.0 of the cell. Its floor is the *bottom*
+    // of the cell, i.e. the cell below is the floor, and the slab itself is an
+    // obstruction at head height. Modelling both slab types the same way would let
+    // the planner walk through a top slab.
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.flat(0, STONE);
+    world.set(2, 0, 0, SLAB_TOP);
+    let physics = Physics::new(&world, &table);
+    assert_eq!(
+        physics.surface_height(2, 0, 0),
+        None,
+        "a top slab has no floor inside its own cell"
+    );
+    assert!(
+        !physics.free([2.5, 0.0, 0.5]),
+        "the body would occupy the space the top slab fills"
+    );
+}
+
+#[test]
+fn a_stair_is_climbed_in_two_steps_inside_one_cell() {
+    // A stair is two boxes: 0..0.5 over the whole footprint, 0.5..1.0 over one
+    // side. Walking up it is two steps, and the second one happens inside the same
+    // cell as the first. Any model that derives the landing height from the cell
+    // alone gets this wrong; the lift-then-drop step-up does not.
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.flat(0, STONE);
+    for x in 2..6 {
+        world.set(x, 0, 0, STAIRS);
+    }
+    let mut physics = Physics::new(&world, &table);
+    assert_eq!(
+        physics.surface_height(2, 0, 0),
+        Some(0.5),
+        "the lower half of the stair is the floor"
+    );
+
+    let mut position = [0.5, 0.0, 0.5];
+    let mut velocity = [0.0, 0.0, 0.0];
+    let mut highest: f64 = 0.0;
+    for _ in 0..60 {
+        let tick = physics.tick(
+            position,
+            velocity,
+            TickInput {
+                forward: 1.0,
+                yaw: -90.0,
+                ..TickInput::default()
+            },
+        );
+        position = tick.position;
+        velocity = tick.velocity;
+        highest = highest.max(position[1]);
+    }
+    assert!(
+        position[0] > 2.0,
+        "the player advances into the stair column, x = {}",
+        position[0]
+    );
+    assert!(
+        highest >= 0.5,
+        "the player climbs at least the first half of the stair, highest y = {highest}"
+    );
+}
+
+#[test]
+fn a_fence_is_thin_so_the_player_can_stand_between_posts() {
+    // A fence is three posts, not a cube: the middle is solid and the corners are
+    // open. This is the difference between a pathfinder that can walk a fenced
+    // field and one that treats every fence as a wall.
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.flat(0, STONE);
+    // 5817 is `oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]`.
+    world.set(2, 0, 0, FENCE);
+    let physics = Physics::new(&world, &table);
+    let shape = table.shape(FENCE);
+    assert_eq!(shape.len(), 3, "an unconnected fence is three posts");
+    assert!(
+        !physics.free([2.5, 0.0, 0.5]),
+        "the post itself blocks the centre of the cell"
+    );
+    assert!(
+        physics.free([2.5, 0.0, 0.1]),
+        "a body at the open side of the cell does not touch the posts"
+    );
+}
+
+#[test]
+fn a_door_is_a_panel_so_a_closed_door_does_not_fill_its_cell() {
+    // A closed door is 3/16 thick. The planner still refuses to route through it
+    // because the panel crosses the cell, but the collision model must know it is
+    // thin: a 0.6-wide body can occupy the rest of the cell.
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.flat(0, STONE);
+    world.set(2, 0, 0, DOOR);
+    let physics = Physics::new(&world, &table);
+    assert!(
+        !physics.free([2.5, 0.0, 0.1]),
+        "the door panel blocks the face of the cell it occupies"
+    );
+    assert!(
+        physics.free([2.5, 0.0, 0.8]),
+        "the rest of the door cell is empty, so a body fits beside the panel"
     );
 }
 

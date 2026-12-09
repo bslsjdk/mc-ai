@@ -14,9 +14,9 @@
 //! * horizontal drag 0.98 airborne, 0.6 * 0.91 = 0.546 on the ground;
 //! * ground acceleration 0.1 * speed ratio, air 0.02, sprint x1.3, sneak x0.3;
 //! * jump sets `vy = 0.42`, apex 1.23 blocks;
-//! * collisions resolve **Y, then X, then Z**. There is no step-up assist:
-//!   every solid state collides as a full cube, so a 0.6 step clears
-//!   nothing and higher ground needs a jump.
+//! * collisions resolve **Y, then X, then Z**, then a step-up retry;
+//! * step height 0.6, so a slab or a stair is walked onto without a jump and a
+//!   full block still needs one.
 //!
 //! Terminal speeds fall out of `accel / (1 - drag)`: walk 0.22, sprint 0.286.
 //!
@@ -24,6 +24,12 @@
 //! they apply: airborne horizontal speed is capped (see [`AIR_SPEED_LIMIT`]), and
 //! swimming holds the jump input for as long as the player is in liquid instead
 //! of for a single tick, because one tick of `+0.06` cannot lift a sinking box.
+//!
+//! Collision uses the real per-state shape table (see [`crate::blocks`]), not one
+//! cube per block. That changes what "standing" even means: a bottom slab is half
+//! a block, so the feet of a player on one are at `y + 0.5` inside the slab's own
+//! cell. [`Physics::surface_height`] answers "what is the floor of this cell",
+//! which is the only question that has one answer no matter how odd the shape is.
 
 use crate::blocks::BlockTable;
 use crate::world::BlockView;
@@ -45,11 +51,10 @@ pub const JUMP_VELOCITY: f64 = 0.42;
 /// Vanilla's `generic.step_height`: 0.6 blocks, which is exactly one slab or one
 /// stair and *not* a full block.
 ///
-/// This model collides every solid state as a full cube, so a 0.6 step can never
-/// clear anything and there is no step-up assist. Higher ground is reached with a
-/// jump edge, which is what a vanilla player does against a full block. The
-/// constant is kept because it is the number an executor has to match, and
-/// because the slab/stair case is the next thing to model properly.
+/// Now that slabs and stairs have their real shapes, this constant is what makes
+/// them walkable instead of walls: a 0.5-high surface is inside the step budget,
+/// so [`Physics::try_step_up`] lifts the player onto it. A full block is not, so
+/// it still needs a jump — which is exactly what a vanilla player does.
 pub const STEP_HEIGHT: f64 = 0.6;
 pub const FLY_DRAG: f64 = 0.98;
 pub const FLY_ACCELERATION: f64 = 0.1;
@@ -58,6 +63,13 @@ pub const SWIM_GRAVITY: f64 = 0.04;
 pub const WATER_DRAG_XZ: f64 = 0.8;
 pub const WATER_DRAG_Y: f64 = 0.8;
 pub const EPSILON: f64 = 1.0e-7;
+
+/// Tolerance for "the feet are resting on this surface", in blocks.
+///
+/// Not [`EPSILON`]: after a clip the feet land on the surface through a chain of
+/// float subtractions, so a few ulps of drift are normal. 1 mm is far smaller
+/// than any real gap and far larger than any drift.
+pub const GROUND_TOLERANCE: f64 = 1.0e-3;
 
 /// Upper bound on horizontal speed while airborne, in blocks per tick.
 ///
@@ -150,7 +162,13 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
+fn integrate(
+    velocity: [f64; 3],
+    ax: f64,
+    az: f64,
+    grounded: bool,
+    input: &TickInput,
+) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
@@ -208,10 +226,10 @@ pub struct TickInput {
 
 /// Steps a player-shaped box through a world.
 ///
-/// Collision candidates are collected into reusable buffers rather than fresh
-/// `Vec`s. A single A* expansion simulates up to 24 candidate moves of up to 40
-/// ticks each, and allocating a box list per tick made a 9000-node search take
-/// minutes; the buffers bring that back to seconds without changing behaviour.
+/// Cell queries walk the shape table and test boxes directly instead of building
+/// a `Vec` of colliders. That matters: `supported` runs every simulated tick, an
+/// A* expansion simulates up to 24 moves of up to 40 ticks each, and a `Vec` per
+/// query turned a 9000-node search from seconds into minutes.
 pub struct Physics<'a, V: BlockView + ?Sized> {
     world: &'a V,
     table: &'a BlockTable,
@@ -252,7 +270,49 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         )
     }
 
-    /// Collect full-block boxes for every solid cell overlapping `area`.
+    /// Visit every collider of one cell, in world coordinates.
+    ///
+    /// An unloaded cell yields one full cube: the client does not know what is
+    /// there, and "unknown" has to behave like a wall rather than like air.
+    /// Returning `true` from `visit` stops the walk early.
+    #[inline]
+    fn for_each_cell_box<F>(&self, x: i32, y: i32, z: i32, mut visit: F) -> bool
+    where
+        F: FnMut(&Aabb) -> bool,
+    {
+        let (state, shape) = match self.world.block_state(x, y, z) {
+            None => {
+                let wall = Aabb {
+                    min_x: f64::from(x),
+                    min_y: f64::from(y),
+                    min_z: f64::from(z),
+                    max_x: f64::from(x + 1),
+                    max_y: f64::from(y + 1),
+                    max_z: f64::from(z + 1),
+                };
+                return visit(&wall);
+            }
+            Some(state) => (state, self.table.shape(state)),
+        };
+        let _ = state;
+        let (base_x, base_y, base_z) = (f64::from(x), f64::from(y), f64::from(z));
+        for piece in shape {
+            let piece = Aabb {
+                min_x: base_x + piece.min(0),
+                min_y: base_y + piece.min(1),
+                min_z: base_z + piece.min(2),
+                max_x: base_x + piece.max(0),
+                max_y: base_y + piece.max(1),
+                max_z: base_z + piece.max(2),
+            };
+            if visit(&piece) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Collect every collider overlapping `area` into `out`.
     ///
     /// The area is clipped to the movement envelope vanilla needs: the box plus
     /// one block of slack in each direction, never more. Growing the query with
@@ -270,47 +330,27 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         for x in x0..x1 {
             for z in z0..z1 {
                 for y in y0..y1 {
-                    let solid = match self.world.block_state(x, y, z) {
-                        // Unloaded geometry blocks, exactly like a wall.
-                        None => true,
-                        Some(state) => self.table.is_solid(state),
-                    };
-                    if solid {
-                        out.push(Aabb {
-                            min_x: f64::from(x),
-                            min_y: f64::from(y),
-                            min_z: f64::from(z),
-                            max_x: f64::from(x + 1),
-                            max_y: f64::from(y + 1),
-                            max_z: f64::from(z + 1),
-                        });
-                    }
+                    self.for_each_cell_box(x, y, z, |piece| {
+                        out.push(*piece);
+                        false
+                    });
                 }
             }
         }
     }
 
-    /// True when the box at `position` overlaps no solid geometry.
-    ///
-    /// This is a direct cell test rather than a box test: every collider in the
-    /// model is a full cube, so "the body cells are all non-solid" is equivalent
-    /// and costs four to eight lookups instead of an allocation.
-    pub fn free(&self, position: [f64; 3]) -> bool {
-        let area = self.box_at(position);
-        let x0 = area.min_x.floor() as i32;
-        let x1 = (area.max_x - EPSILON).floor() as i32;
-        let z0 = area.min_z.floor() as i32;
-        let z1 = (area.max_z - EPSILON).floor() as i32;
-        let y0 = area.min_y.floor() as i32;
-        let y1 = (area.max_y - EPSILON).floor() as i32;
+    /// True when `body` overlaps no collider.
+    fn free_box(&self, body: Aabb) -> bool {
+        let x0 = body.min_x.floor() as i32;
+        let x1 = (body.max_x - EPSILON).floor() as i32;
+        let z0 = body.min_z.floor() as i32;
+        let z1 = (body.max_z - EPSILON).floor() as i32;
+        let y0 = body.min_y.floor() as i32;
+        let y1 = (body.max_y - EPSILON).floor() as i32;
         for x in x0..=x1 {
             for z in z0..=z1 {
                 for y in y0..=y1 {
-                    let solid = match self.world.block_state(x, y, z) {
-                        None => true,
-                        Some(state) => self.table.is_solid(state),
-                    };
-                    if solid {
+                    if self.for_each_cell_box(x, y, z, |piece| piece.intersects(&body)) {
                         return false;
                     }
                 }
@@ -319,34 +359,111 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         true
     }
 
-    /// True when solid geometry holds the feet up.
+    /// True when the player box at `position` overlaps no geometry.
+    pub fn free(&self, position: [f64; 3]) -> bool {
+        self.free_box(self.box_at(position))
+    }
+
+    /// Highest collider top that belongs to the cell `(x, y, z)`, in world y.
     ///
-    /// Vanilla tests colliders whose top sits within 0.031 of the box bottom, so
-    /// for full cubes this is "the cell just under the feet is solid". A 0.6-wide
-    /// box can straddle two columns, so both are checked.
+    /// The answer is the surface a player whose feet are in this cell is standing
+    /// on. Boxes are scanned in the cell itself and in the cell below, because a
+    /// fence reaches 1.5 blocks and therefore pokes up into the cell above.
     ///
-    /// Unloaded terrain reports **false**, the same way [`Self::free`] reports it
-    /// as blocked: an unknown cell must not be assumed solid, because that would
-    /// let a planner treat the edge of loaded chunks as a floor and walk into the
-    /// void. Callers that need "is this safe to stand on" use
-    /// [`crate::astar::Navigator::is_standable`], which requires *both* free body
-    /// space and real support.
-    pub fn supported(&self, position: [f64; 3]) -> bool {
-        let probe_y = position[1] - 0.03;
-        let cell_y = probe_y.floor() as i32;
-        let x0 = (position[0] - self.width / 2.0).floor() as i32;
-        let x1 = (position[0] + self.width / 2.0 - EPSILON).floor() as i32;
-        let z0 = (position[2] - self.width / 2.0).floor() as i32;
-        let z1 = (position[2] + self.width / 2.0 - EPSILON).floor() as i32;
-        for x in x0..=x1 {
-            for z in z0..=z1 {
-                match self.world.block_state(x, cell_y, z) {
-                    Some(state) if self.table.is_solid(state) => return true,
-                    _ => {}
-                }
-            }
+    /// The valid window is `[y, y + 1)`: a top at exactly `y` is the floor of this
+    /// cell (normal flat ground), and a top at exactly `y + 1` belongs to the cell
+    /// above, which is why it is excluded — otherwise every full block would be
+    /// both "the ground under node y+1" and "the ground under node y".
+    ///
+    /// Returns `None` when the cell is unloaded (unknown terrain is never a floor)
+    /// or when nothing is under the footprint at all.
+    pub fn surface_height(&self, x: i32, y: i32, z: i32) -> Option<f64> {
+        if self.world.block_state(x, y, z).is_none() {
+            return None;
         }
-        false
+        let foot_min_x = f64::from(x) + 0.5 - self.width / 2.0;
+        let foot_max_x = f64::from(x) + 0.5 + self.width / 2.0;
+        let foot_min_z = f64::from(z) + 0.5 - self.width / 2.0;
+        let foot_max_z = f64::from(z) + 0.5 + self.width / 2.0;
+        let low = f64::from(y) - EPSILON;
+        let high = f64::from(y) + 1.0 - EPSILON;
+
+        let mut best: Option<f64> = None;
+        for cell_y in [y - 1, y] {
+            self.for_each_cell_box(x, cell_y, z, |piece| {
+                if piece.max_x <= foot_min_x || piece.min_x >= foot_max_x {
+                    return false;
+                }
+                if piece.max_z <= foot_min_z || piece.min_z >= foot_max_z {
+                    return false;
+                }
+                let top = piece.max_y;
+                if top < low || top >= high {
+                    return false;
+                }
+                best = Some(match best {
+                    Some(current) => current.max(top),
+                    None => top,
+                });
+                false
+            });
+        }
+        best
+    }
+
+    /// Feet position of a player standing in cell `(x, y, z)`.
+    ///
+    /// Centred on x/z, at whatever height the shapes say the floor is. This is
+    /// the only correct way to start a simulation: a slab floor is not at `y`.
+    pub fn feet_position(&self, x: i32, y: i32, z: i32) -> Option<[f64; 3]> {
+        let surface = self.surface_height(x, y, z)?;
+        Some([f64::from(x) + 0.5, surface, f64::from(z) + 0.5])
+    }
+
+    /// True when solid geometry holds the feet up at `position`.
+    ///
+    /// This is "the surface under the feet is within a millimetre of the feet",
+    /// which is the question [`Physics::tick`] needs for friction and for the
+    /// `on_ground` flag. Standing on a fence counts; hovering 0.4 above a slab
+    /// does not, and the next tick will drop the player onto it.
+    pub fn supported(&self, position: [f64; 3]) -> bool {
+        let x = position[0].floor() as i32;
+        let z = position[2].floor() as i32;
+        let y = (position[1] + EPSILON).floor() as i32;
+        match self.surface_height(x, y, z) {
+            Some(surface) => (position[1] - surface).abs() <= GROUND_TOLERANCE,
+            None => false,
+        }
+    }
+
+    /// True when the player can stand in this cell: a floor under the feet, free
+    /// body space, and nothing that hurts.
+    ///
+    /// A liquid cell is standable even without a floor, because a swimmer holds a
+    /// height at the surface and can move on from there; without that rule a
+    /// channel is uncrossable, since every intermediate swim position has nothing
+    /// solid underneath.
+    pub fn standable(&self, x: i32, y: i32, z: i32) -> bool {
+        let Some(feet_state) = self.world.block_state(x, y, z) else {
+            return false;
+        };
+        let feet_info = self.table.info(feet_state);
+        if feet_info.is_hazard() {
+            return false;
+        }
+        if feet_info.is_liquid() {
+            return true;
+        }
+        let Some(feet) = self.feet_position(x, y, z) else {
+            return false;
+        };
+        if !self.free(feet) {
+            return false;
+        }
+        match self.world.block_state(x, y + 1, z) {
+            Some(head_state) => !self.table.info(head_state).is_hazard(),
+            None => false,
+        }
     }
 
     /// True when any of the cells the player's body occupies is liquid.
@@ -410,8 +527,77 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         (moved, clipped)
     }
 
-    /// Resolve a displacement along Y, then X, then Z, with step-up assist.
-    fn move_box(&mut self, position: [f64; 3], velocity: [f64; 3]) -> ([f64; 3], [f64; 3], bool) {
+    /// Walk up onto a surface at most [`STEP_HEIGHT`] above the feet.
+    ///
+    /// This is vanilla's own algorithm, not an approximation of it: lift the box by
+    /// the step height, retry the *same* horizontal displacement from up there, and
+    /// if that travels further than the blocked move did, keep it and drop back
+    /// down until something stops the fall. The result is feet resting on the new
+    /// surface, still at the player's own x/z — no snapping to a cell centre.
+    ///
+    /// The lift-then-drop ordering is what makes stairs work. A stair is two
+    /// boxes: the lower half (0..0.5) over the whole footprint and the upper half
+    /// (0.5..1.0) over one side. Walking up it is two separate steps inside the
+    /// *same* cell, so any model that decides the landing position from the cell
+    /// alone either teleports the player to the centre (and into the upper half) or
+    /// calls the stair a wall.
+    ///
+    /// `blocked` is how far the plain horizontal move got; a step is only taken
+    /// when the raised move genuinely goes further, which is vanilla's condition
+    /// for accepting it.
+    fn try_step_up(
+        &mut self,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        blocked: (f64, f64),
+        sweep: (f64, f64),
+    ) -> Option<([f64; 3], [f64; 3])> {
+        let [vx, _, vz] = velocity;
+        let lift = self.step_height;
+        if lift <= 0.0 {
+            return None;
+        }
+        let raised = [position[0], position[1] + lift, position[2]];
+        // No headroom to stand up into: this is a ceiling, not a step.
+        if !self.free(raised) {
+            return None;
+        }
+
+        let area = self.box_at(raised).inflated(sweep.0, 0.0, sweep.1);
+        let mut boxes = std::mem::take(&mut self.buffer_horizontal);
+        self.collect(area, &mut boxes);
+        let (raised, dx) = self.move_axis(raised, [vx, 0.0, vz], 0, &boxes);
+        let (raised, dz) = self.move_axis(raised, [0.0, 0.0, vz], 2, &boxes);
+        self.buffer_horizontal = boxes;
+
+        // Vanilla accepts the step only if it actually got further horizontally.
+        // Without this test a player pressed against a two-block wall would be
+        // lifted 0.6 and dropped again every tick, which reads as jitter.
+        if dx.abs() + dz.abs() <= blocked.0.abs() + blocked.1.abs() + EPSILON {
+            return None;
+        }
+
+        let area = self.box_at(raised).inflated(sweep.0, lift, sweep.1);
+        let mut boxes = std::mem::take(&mut self.buffer_vertical);
+        self.collect(area, &mut boxes);
+        let (dropped, dy) = self.move_axis(raised, [0.0, -lift, 0.0], 1, &boxes);
+        self.buffer_vertical = boxes;
+
+        // A step that ends in mid-air is a fall, and the caller already handles
+        // falls; report it as a step only when something caught the box.
+        if (dy + lift).abs() <= EPSILON {
+            return None;
+        }
+        Some((dropped, [dx, dy, dz]))
+    }
+
+    /// Resolve a displacement along Y, then X, then Z, then retry with a step.
+    fn move_box(
+        &mut self,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        allow_step: bool,
+    ) -> ([f64; 3], [f64; 3], bool) {
         let [vx, vy, vz] = velocity;
 
         // Query window: the swept box, exactly as vanilla computes it. The `+ 1`
@@ -438,9 +624,19 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         let (moved, dz) = self.move_axis(moved, [0.0, 0.0, vz], 2, &boxes);
         self.buffer_horizontal = boxes;
 
-        // No step-up assist: see the note on STEP_HEIGHT. A blocked horizontal
-        // move stays blocked, and the planner reaches higher ground with a jump
-        // edge, which is what a player does.
+        let blocked_x = (dx - vx).abs() > EPSILON;
+        let blocked_z = (dz - vz).abs() > EPSILON;
+        if allow_step && (blocked_x || blocked_z) {
+            // The move was cut short, so the player is walking into something. If
+            // that something is a slab or a stair, vanilla lifts them onto it
+            // instead of stopping; anything taller needs a jump.
+            if let Some((stepped, stepped_velocity)) =
+                self.try_step_up(position, [vx, 0.0, vz], (dx, dz), (sweep_x, sweep_z))
+            {
+                return (stepped, stepped_velocity, true);
+            }
+        }
+
         (moved, [dx, clipped_y, dz], landed)
     }
 
@@ -462,7 +658,7 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
             vx = (vx + ax * FLY_ACCELERATION) * FLY_DRAG;
             vz = (vz + az * FLY_ACCELERATION) * FLY_DRAG;
             vy = 0.0;
-            let (moved, resolved, _) = self.move_box(position, [vx, vy, vz]);
+            let (moved, resolved, _) = self.move_box(position, [vx, vy, vz], false);
             return Tick {
                 position: moved,
                 velocity: resolved,
@@ -476,7 +672,7 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
             vz += az * SWIM_ACCELERATION;
             vy = vy - SWIM_GRAVITY + if input.jump { 0.06 } else { 0.0 };
             // Water drag is applied after the move, as in the reference.
-            let (moved, resolved, landed) = self.move_box(position, [vx, vy, vz]);
+            let (moved, resolved, landed) = self.move_box(position, [vx, vy, vz], false);
             return Tick {
                 position: moved,
                 velocity: [
@@ -505,7 +701,7 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         let velocity = integrate([vx, vy, vz], ax, az, grounded, &input);
         let [vx, vy, vz] = velocity;
 
-        let (moved, resolved, landed) = self.move_box(position, [vx, vy, vz]);
+        let (moved, resolved, landed) = self.move_box(position, [vx, vy, vz], grounded);
         // `landed` is vanilla's own vertical-collision test. The second clause
         // covers standing still: gravity is clipped away every tick, so the box
         // never "lands" but is still on the ground. A jump is *not* on the
