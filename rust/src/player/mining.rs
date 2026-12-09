@@ -110,7 +110,9 @@ impl MiningBreakContext {
 pub enum MiningAdapterError {
     #[error("unknown Vanilla 1.21.1 block state id {0}")]
     UnknownBlockState(i32),
-    #[error("held item has no explicit tool component; its default item components are not resolved")]
+    #[error(
+        "held item has no explicit tool component; its default item components are not resolved"
+    )]
     UnknownDefaultToolComponent,
     #[error("invalid tool component field {0}")]
     InvalidToolComponent(&'static str),
@@ -237,7 +239,9 @@ impl MiningToolComponent {
             .and_then(Value::as_f64)
             .map(|value| value as f32)
             .filter(|value| value.is_finite() && *value > 0.0)
-            .ok_or(MiningAdapterError::InvalidToolComponent("defaultMiningSpeed"))?;
+            .ok_or(MiningAdapterError::InvalidToolComponent(
+                "defaultMiningSpeed",
+            ))?;
 
         let damage_per_block = value
             .get("damagePerBlock")
@@ -264,9 +268,11 @@ impl MiningToolComponent {
                 .or_else(|| rule.get("correctForDrops"))
                 .filter(|value| !value.is_null())
                 .map(|value| {
-                    value.as_bool().ok_or(MiningAdapterError::InvalidToolComponent(
-                        "rules[].correctDropForBlocks",
-                    ))
+                    value
+                        .as_bool()
+                        .ok_or(MiningAdapterError::InvalidToolComponent(
+                            "rules[].correctDropForBlocks",
+                        ))
                 })
                 .transpose()?;
             rules.push(MiningToolRule {
@@ -346,10 +352,9 @@ struct VanillaBlockMiningRange {
 fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
     static RANGES: OnceLock<Vec<VanillaBlockMiningRange>> = OnceLock::new();
     RANGES.get_or_init(|| {
-        let blocks: Value = serde_json::from_str(include_str!(
-            "../../../mcagent/data/pc/1.21.1/blocks.json"
-        ))
-        .expect("pinned Minecraft 1.21.1 block catalogue must be valid JSON");
+        let blocks: Value =
+            serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/blocks.json"))
+                .expect("pinned Minecraft 1.21.1 block catalogue must be valid JSON");
         let mut ranges = blocks
             .as_array()
             .expect("pinned Minecraft 1.21.1 block catalogue must be an array")
@@ -408,8 +413,11 @@ impl PlayerMiningModifiers {
             player_attribute(player, registries, "minecraft:player.mining_efficiency")?;
         let block_break_speed =
             player_attribute(player, registries, "minecraft:player.block_break_speed")?;
-        let submerged_mining_speed =
-            player_attribute(player, registries, "minecraft:player.submerged_mining_speed")?;
+        let submerged_mining_speed = player_attribute(
+            player,
+            registries,
+            "minecraft:player.submerged_mining_speed",
+        )?;
         let haste_amplifier = player_effect_amplifier(player, registries, "minecraft:haste")?;
         let fatigue_amplifier =
             player_effect_amplifier(player, registries, "minecraft:mining_fatigue")?;
