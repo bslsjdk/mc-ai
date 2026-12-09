@@ -162,7 +162,13 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
+fn integrate(
+    velocity: [f64; 3],
+    ax: f64,
+    az: f64,
+    grounded: bool,
+    input: &TickInput,
+) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
@@ -384,6 +390,13 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
 
         let mut best: Option<f64> = None;
         for cell_y in [y - 1, y] {
+            // An unloaded cell blocks movement (see `for_each_cell_box`) but it is
+            // not a *floor*: standing on the top of unknown terrain is exactly the
+            // "walk off the edge of the loaded world" failure this crate exists to
+            // prevent, so it is skipped rather than treated as solid ground.
+            if self.world.block_state(x, cell_y, z).is_none() {
+                continue;
+            }
             self.for_each_cell_box(x, cell_y, z, |piece| {
                 if piece.max_x <= foot_min_x || piece.min_x >= foot_max_x {
                     return false;

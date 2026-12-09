@@ -343,6 +343,8 @@ fn a_bottom_slab_is_half_a_block_and_is_walked_onto() {
 
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0, 0.0, 0.0];
+    let mut highest: f64 = 0.0;
+    let mut crossed = false;
     for _ in 0..40 {
         let tick = physics.tick(
             position,
@@ -355,16 +357,24 @@ fn a_bottom_slab_is_half_a_block_and_is_walked_onto() {
         );
         position = tick.position;
         velocity = tick.velocity;
+        highest = highest.max(position[1]);
+        if position[0] > 2.0 && position[0] < 3.0 {
+            crossed = true;
+        }
     }
     assert!(
-        position[0] > 2.0,
+        crossed,
         "the player walks onto the slab instead of being blocked, x = {}",
         position[0]
     );
     assert!(
-        (position[1] - 0.5).abs() < 0.01,
-        "the player ends up standing on the slab surface, y = {}",
-        position[1]
+        (highest - 0.5).abs() < 0.01,
+        "the player's feet reach the slab surface while crossing it, peak y = {highest}"
+    );
+    assert!(
+        position[0] > 3.0,
+        "and they keep walking off the far side, x = {}",
+        position[0]
     );
 }
 
@@ -381,12 +391,16 @@ fn a_top_slab_is_a_ceiling_and_not_a_floor() {
     let physics = Physics::new(&world, &table);
     assert_eq!(
         physics.surface_height(2, 0, 0),
-        None,
-        "a top slab has no floor inside its own cell"
+        Some(0.0),
+        "the floor of a top-slab cell is the ground, not the slab's own top"
     );
     assert!(
         !physics.free([2.5, 0.0, 0.5]),
         "the body would occupy the space the top slab fills"
+    );
+    assert!(
+        !physics.standable(2, 0, 0),
+        "so a player cannot stand in a top-slab cell"
     );
 }
 
@@ -438,25 +452,53 @@ fn a_stair_is_climbed_in_two_steps_inside_one_cell() {
 }
 
 #[test]
-fn a_fence_is_thin_so_the_player_can_stand_between_posts() {
-    // A fence is three posts, not a cube: the middle is solid and the corners are
-    // open. This is the difference between a pathfinder that can walk a fenced
-    // field and one that treats every fence as a wall.
+fn a_fence_is_taller_than_a_jump_so_it_cannot_be_crossed() {
+    // Fences collide at 1.5 blocks, and a vanilla jump only reaches 1.23. So a
+    // fence line is a wall for a walking bot, which is exactly the fact a planner
+    // needs: no amount of jumping gets a player over a fence.
     let table = table();
     let mut world = GridWorld::new(-64, 384);
     world.flat(0, STONE);
-    // 5817 is `oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]`.
-    world.set(2, 0, 0, FENCE);
-    let physics = Physics::new(&world, &table);
-    let shape = table.shape(FENCE);
-    assert_eq!(shape.len(), 3, "an unconnected fence is three posts");
-    assert!(
-        !physics.free([2.5, 0.0, 0.5]),
-        "the post itself blocks the centre of the cell"
+    for z in -8..=8 {
+        world.set(2, 0, z, FENCE);
+    }
+    let mut physics = Physics::new(&world, &table);
+    assert_eq!(
+        physics.surface_height(2, 0, 0),
+        Some(0.0),
+        "the fence's 1.5-block top is above the cell, so the floor stays the ground"
     );
     assert!(
-        physics.free([2.5, 0.0, 0.1]),
-        "a body at the open side of the cell does not touch the posts"
+        !physics.free([2.5, 0.0, 0.5]),
+        "the post blocks the centre of the cell"
+    );
+
+    let mut position = [0.5, 0.0, 0.5];
+    let mut velocity = [0.0, 0.0, 0.0];
+    let mut highest: f64 = 0.0;
+    for _ in 0..60 {
+        let tick = physics.tick(
+            position,
+            velocity,
+            TickInput {
+                forward: 1.0,
+                yaw: -90.0,
+                jump: true,
+                ..TickInput::default()
+            },
+        );
+        position = tick.position;
+        velocity = tick.velocity;
+        highest = highest.max(position[1]);
+    }
+    assert!(
+        position[0] < 2.0,
+        "the player never gets past the fence, x = {}",
+        position[0]
+    );
+    assert!(
+        highest > 1.0,
+        "but they do jump, so the block is the fence and not a failed jump, peak y = {highest}"
     );
 }
 
