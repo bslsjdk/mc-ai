@@ -428,7 +428,7 @@ impl InventoryRuntime {
             }
             let next_count = aggregate_count.saturating_add(prediction.stack.count);
             if next_count > actual_stack.count {
-                break;
+                continue;
             }
             aggregate_count = next_count;
             matched_indices.push(index);
@@ -4822,6 +4822,56 @@ mod action_reconciliation_tests {
         assert!(events.iter().all(|event| {
             event.entity_id == Some(80) && event.resolution == PredictedDropResolution::Observed
         }));
+    }
+
+    #[test]
+    fn smaller_later_drop_prediction_matches_before_larger_earlier_prediction() {
+        let mut before = player_inventory(1);
+        before.player.slots[37] = ItemStack::new(1, 1, 64);
+
+        let (mut first_prediction, first_packet) = before
+            .predict_click(36, 1, SlotClickAction::Throw, false, &[])
+            .unwrap();
+        let first_action = first_prediction
+            .register_predicted_action(&before, &first_packet)
+            .unwrap()
+            .unwrap();
+        let (mut predicted, second_packet) = first_prediction
+            .predict_click(37, 1, SlotClickAction::Throw, false, &[])
+            .unwrap();
+        let second_action = predicted
+            .register_predicted_action(&first_prediction, &second_packet)
+            .unwrap()
+            .unwrap();
+
+        // A one-item entity cannot satisfy the earlier five-item prediction,
+        // but it can satisfy the later one-item prediction.
+        predicted.observe_item_entity_stack(
+            81,
+            &ItemStack::new(1, 1, 64),
+            [0.5, 64.0, 0.5],
+            [0.0, 64.0, 0.0],
+            Instant::now(),
+        );
+        assert_eq!(predicted.pending_drop_prediction_count(), 1);
+        let events = predicted.take_drop_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, second_action);
+        assert_eq!(events[0].stack.count, 1);
+        assert_eq!(events[0].resolution, PredictedDropResolution::Observed);
+
+        predicted.observe_item_entity_stack(
+            82,
+            &ItemStack::new(1, 5, 64),
+            [0.5, 64.0, 0.5],
+            [0.0, 64.0, 0.0],
+            Instant::now(),
+        );
+        assert_eq!(predicted.pending_drop_prediction_count(), 0);
+        let events = predicted.take_drop_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, first_action);
+        assert_eq!(events[0].stack.count, 5);
     }
 
     #[test]
