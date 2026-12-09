@@ -1,5 +1,37 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 02:18 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`8c0e78779e82bf97d10cb0411eb5ad611303120d`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 02:18 UTC+5）
+
+### 本轮完成：增加物品特定堆叠上限的真实服务器验证
+
+- `7e998ae`：扩展 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state`，利用临时原版 1.21.1 服务器和 RCON 验证：
+  - 桶（bucket）从 15 + 4 合并时只能到 16，剩余 3 留在 cursor；
+  - 水桶（water_bucket）最大堆叠数为 1，拿着一个再点另一个时不得合并或覆盖；
+  - 测试检查 Rust 解码得到的 `max_count`，本地预测结果，以及服务端实际 chest slot / player cursor 状态。
+- `8c0e787`：修正 Clippy 的 `get_first` lint，将首槽位读取改为 `.first()`。初次 CI 中 Format 和 138 项测试通过，但 Clippy 因该 lint 失败；修正后 Rust Core CI 已重新通过。
+- 之前的实现 `c787330` 已从固定 64 改为使用锁定的 1.21.1 item catalog（一次解析、HashMap 平均 O(1) 查询），并支持 `minecraft:max_stack_size` 组件覆盖；`c3dd04a` / `12df02d` 已覆盖桶、组件覆盖和 quick-craft 单元测试。本轮补的是原版服务端权威状态证据，不把单元测试冒充真实服验证。
+
+### 当前验证（HEAD `8c0e787`）
+
+- Rust Core [48211785120](https://github.com/bslsjdk/mc-ai/actions/runs/48211785120)：**success**。Format、Test、Clippy 全通过；138 passed，0 failed。
+- Live Server [48211785115](https://github.com/bslsjdk/mc-ai/actions/runs/48211785115)：**in_progress**。临时 vanilla 1.21.1 容器仍在初始化；尚未运行新的 Rust live inventory test，因此桶 / 水桶服务端断言目前不能标记为通过。
+- 最近完整通过基线仍是 [48147710023](https://github.com/bslsjdk/mc-ai/actions/runs/48147710023)：Rust live integration 与 Python reference probes 10/10 均通过；但该基线不包含本轮新增的堆叠上限实服断言。
+
+### 当前边界与下一步
+
+1. 等待并检查 [48211785115](https://github.com/bslsjdk/mc-ai/actions/runs/48211785115) 的 Rust live protocol integration；若失败，读取失败日志，修复根因后重跑，不能降低断言。
+2. Live 全通过后，将该结果写入本记录；确认 bucket=16、cursor=3、water_bucket=1 的服务器权威状态均成立。
+3. 下一项按依赖推进 specialized ScreenHandler adapters：先核对 1.21.1 hopper / furnace 的槽位布局、canInsert/canTake、物品上限和 quick-move 顺序，再分别做单测与真实服务器验证。
+4. 继续补 inventory reconciliation（服务端拒绝/修正、迟到 Set Slot、revision mismatch、窗口关闭竞态）以及 block/entity semantic interaction。
+5. 功能代码只进入 `rust/core-bootstrap`；长期进度只进入 `qoder/records`。每个独立功能完成后立即同步记录 SHA、测试证据、边界和下一任务。
+
+---
 > **恢复/开发检查点：2026-12-09 01:08 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`34b1378d7a2a0407e52ad7212e00df1a5599a20a`**
