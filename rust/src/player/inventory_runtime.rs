@@ -288,6 +288,8 @@ pub struct InventoryWindow {
     /// Registry key resolved from the pinned vanilla 1.21.1 menu ID table.
     pub inventory_type_key: Option<String>,
     pub title: Option<Value>,
+    /// Server-synchronized handler properties (for example, Lectern current page).
+    pub properties: BTreeMap<i16, i16>,
     pub container: ContainerState,
 }
 
@@ -301,6 +303,7 @@ pub enum InventoryUpdate {
     CursorChanged,
     WindowOpened { window_id: u8 },
     WindowClosed { window_id: u8 },
+    WindowPropertyChanged { window_id: u8, property: i16, value: i16 },
 }
 
 /// Resolution of one locally predicted inventory action.
@@ -1108,6 +1111,7 @@ impl InventoryRuntime {
             "set_slot" => self.apply_set_slot(data),
             "open_window" => self.apply_open_window(data),
             "open_horse_window" => self.apply_open_horse_window(data),
+            "craft_progress_bar" => self.apply_window_property(data),
             "close_window" => self.apply_close_window(data),
             _ => Ok(InventoryUpdate::Ignored),
         }
@@ -1663,6 +1667,7 @@ impl InventoryRuntime {
                     inventory_type: None,
                     inventory_type_key: None,
                     title: None,
+                    properties: BTreeMap::new(),
                     container: ContainerState::new(window_id, revision, count),
                 });
             window
@@ -1677,6 +1682,28 @@ impl InventoryRuntime {
                 slots: count,
             })
         }
+    }
+
+    fn apply_window_property(
+        &mut self,
+        data: &Value,
+    ) -> Result<InventoryUpdate, InventoryRuntimeError> {
+        let window_id = read_u8(data, "windowId")?;
+        if self.opened_window != Some(window_id) {
+            return Ok(InventoryUpdate::Ignored);
+        }
+        let property = read_i16(data, "property")?;
+        let value = read_i16(data, "value")?;
+        let window = self
+            .windows
+            .get_mut(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        window.properties.insert(property, value);
+        Ok(InventoryUpdate::WindowPropertyChanged {
+            window_id,
+            property,
+            value,
+        })
     }
 
     fn apply_set_slot(&mut self, data: &Value) -> Result<InventoryUpdate, InventoryRuntimeError> {
@@ -1806,6 +1833,7 @@ impl InventoryRuntime {
                 inventory_type: Some(inventory_type),
                 inventory_type_key: vanilla_1_21_1_menu_key(inventory_type).map(str::to_owned),
                 title,
+                properties: BTreeMap::new(),
                 container: ContainerState::new(window_id, 0, 0),
             },
         );
@@ -1831,6 +1859,7 @@ impl InventoryRuntime {
                 inventory_type: None,
                 inventory_type_key: None,
                 title: None,
+                properties: BTreeMap::new(),
                 container: ContainerState::new(window_id, 0, total_slots),
             },
         );
@@ -2027,6 +2056,22 @@ impl InventoryRuntime {
                 window.container.rules[1].can_insert = false;
                 window.container.rules[1].max_count_by_item = Some((bucket_id, 1));
                 window.container.rules[2].can_insert = false;
+            }
+            Some("minecraft:lectern") => {
+                const LECTERN_MENU_SLOTS: usize = 1;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != LECTERN_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: LECTERN_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+                // LecternInventory.isValid is always false and its backing
+                // slot is server-owned. The book can be taken by a normal click,
+                // but cannot be inserted through the screen handler.
+                window.container.rules[0].can_insert = false;
+                window.container.rules[0].max_count = 1;
             }
             Some("minecraft:enchantment") => {
                 const ENCHANTMENT_MENU_SLOTS: usize = 38;
@@ -2337,6 +2382,9 @@ impl InventoryRuntime {
             if key == "minecraft:cartography_table" {
                 return self.cartography_quick_move_targets(source_slot);
             }
+            if key == "minecraft:lectern" {
+                return self.lectern_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2366,6 +2414,49 @@ impl InventoryRuntime {
         Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
             window.inventory_type,
         ))
+    }
+
+    /// Vanilla 1.21.1 LecternScreenHandler.quickMove route.
+    ///
+    /// The lectern handler owns exactly one book slot and its quickMove
+    /// implementation always returns ItemStack.EMPTY. Validate the one-slot
+    /// layout and source index, then intentionally return no destinations.
+    pub fn lectern_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:lectern") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const LECTERN_MENU_SLOTS: usize = 1;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != LECTERN_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: LECTERN_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        debug_assert_eq!(source_index, 0);
+        Ok(Vec::new())
     }
 
     /// Vanilla 1.21.1 StonecutterScreenHandler.quickMove route.
@@ -6798,6 +6889,60 @@ mod action_reconciliation_tests {
 
         assert!(inventory.take_item_entity_removed_events().is_empty());
         assert_eq!(inventory.tracked_item_entity_count(), 0);
+    }
+
+
+    #[test]
+    fn lectern_menu_has_one_takeable_non_insertable_book_slot() {
+        let inventory = open_generic_window(17, 1);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:lectern")
+        );
+        assert_eq!(window.container.slots.len(), 1);
+        assert!(!window.container.rules[0].can_insert);
+        assert!(window.container.rules[0].can_take);
+        assert_eq!(window.container.rules[0].max_count, 1);
+        assert_eq!(inventory.quick_move_targets(0).unwrap(), Vec::<usize>::new());
+        assert!(matches!(
+            inventory.quick_move_targets(1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 1,
+                slot_count: 1,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn lectern_page_property_is_server_synchronized_and_ignores_stale_windows() {
+        let mut inventory = open_generic_window(17, 1);
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "craft_progress_bar",
+                    &json!({ "windowId": 4, "property": 0, "value": 2 })
+                )
+                .unwrap(),
+            super::InventoryUpdate::WindowPropertyChanged {
+                window_id: 4,
+                property: 0,
+                value: 2
+            }
+        );
+        assert_eq!(inventory.window(4).unwrap().properties.get(&0), Some(&2));
+
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "craft_progress_bar",
+                    &json!({ "windowId": 3, "property": 0, "value": 7 })
+                )
+                .unwrap(),
+            super::InventoryUpdate::Ignored
+        );
+        assert_eq!(inventory.window(4).unwrap().properties.get(&0), Some(&2));
     }
 
     #[test]

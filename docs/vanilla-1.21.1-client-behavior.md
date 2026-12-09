@@ -235,6 +235,18 @@ Primary source inspection: [CartographyTableScreenHandler.java](https://github.c
 - Live run [48312094522](https://github.com/bslsjdk/mc-ai/actions/runs/48312094522) on the same code SHA: Rust live protocol integration, Python reference-client probes, and container cleanup all passed.
 - The Live workflows above exercise the existing end-to-end client/server suite; they are not dedicated click-through probes for every newly modeled menu. Brewing has its own server-side menu probe; Merchant, Loom, and Cartography still need individual open-window/slot-action probes before their menu-specific server behavior can be called live-verified.
 
+#### LecternScreenHandler slot, page property, and button behavior
+
+Vanilla 1.21.1 registers Lectern as raw ScreenHandler type ID **17**. Unlike most container menus, the handler has exactly **one** slot: the lectern's book slot 0. It does not append the player's main inventory or hotbar. The backing Lectern inventory rejects insertion (isValid is always false), limits the book stack to one, and allows taking the existing book with an ordinary slot click.
+
+LecternScreenHandler.quickMove always returns an empty stack. Therefore QUICK_MOVE from its only slot has no destination and must not be approximated as a generic inventory transfer. The adapter validates the one-slot layout, disables local insertion prediction, preserves normal take prediction for slot 0, and returns an empty QUICK_MOVE target list.
+
+The screen handler has one synchronized property: property **0** is the current zero-based page. The client receives it through the 1.21.1 craft_progress_bar / Set Container Property packet. The adapter stores property updates per active window and exposes the page only after it has been synchronized. Old-window property packets are ignored.
+
+Lectern button IDs are **1** = previous page, **2** = next page, **3** = take book, and **100 + pageIndex** = jump to a zero-based page. Taking the book removes it from the lectern and inserts it into the player's inventory, or drops it when inventory insertion fails. Page changes are clamped by LecternBlockEntity to the book's actual page range and update the lectern's powered/redstone state. The Rust runtime sends the vanilla enchant_item button-click packet and does not locally guess page count or predict the take-book side effects.
+
+Primary source inspection: [LecternScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/LecternScreenHandler.java), [LecternBlockEntity.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/entity/LecternBlockEntity.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+
 #### StonecutterScreenHandler slot rules and QUICK_MOVE
 
 Vanilla 1.21.1 registers Stonecutter as raw ScreenHandler type ID **24**. Its 38 slots are input 0, result 1, player main inventory 2..28, and hotbar 29..37.

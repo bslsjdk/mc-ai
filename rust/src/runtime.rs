@@ -41,6 +41,30 @@ pub struct ClientPacketUpdate {
     pub position_correction: Option<CorrectionResponse>,
 }
 
+/// A server-authoritative Lectern screen action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LecternButton {
+    PreviousPage,
+    NextPage,
+    TakeBook,
+    /// Jump to a zero-based page index. The server clamps it to the book's page range.
+    JumpToPage(u32),
+}
+
+impl LecternButton {
+    fn protocol_button_id(self) -> Result<i32, ClientRuntimeError> {
+        match self {
+            Self::PreviousPage => Ok(1),
+            Self::NextPage => Ok(2),
+            Self::TakeBook => Ok(3),
+            Self::JumpToPage(page) => i32::try_from(page)
+                .ok()
+                .and_then(|page| page.checked_add(100))
+                .ok_or(ClientRuntimeError::InvalidLecternPage(page)),
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ClientRuntimeError {
     #[error(transparent)]
@@ -59,6 +83,8 @@ pub enum ClientRuntimeError {
     InvalidHotbarSlot(u8),
     #[error("Stonecutter recipe index {index} is outside the available range 0..{available}")]
     InvalidStonecutterRecipeIndex { index: usize, available: usize },
+    #[error("Lectern page index {0} exceeds the protocol button range")]
+    InvalidLecternPage(u32),
     #[error("movement cannot be sent before the local player has joined")]
     MissingPlayerEntityId,
     #[error("source inventory slot {0} does not exist in the active screen")]
@@ -447,6 +473,40 @@ impl ClientRuntime {
             )
             .await?;
         Ok(())
+    }
+
+    /// Send a Lectern page/book action through Vanilla's ScreenHandler button packet.
+    /// The page property and book slot remain server-authoritative; this method
+    /// deliberately performs no local page-count or item-removal prediction.
+    pub async fn click_lectern_button(
+        &mut self,
+        button: LecternButton,
+    ) -> Result<(), ClientRuntimeError> {
+        // Validate that the active handler is the expected one-slot Lectern.
+        // A missing page property is acceptable: the authoritative update may
+        // arrive after the open-screen packet.
+        let _ = self.state.lectern_page()?;
+        let window_id = self
+            .state
+            .inventory()
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let button_id = button.protocol_button_id()?;
+        self.connection
+            .send_packet(
+                "enchant_item",
+                &serde_json::json!({
+                    "windowId": window_id,
+                    "enchantment": button_id
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Return the active Lectern's authoritative zero-based page, if synchronized.
+    pub fn lectern_page(&self) -> Result<Option<i16>, ClientRuntimeError> {
+        Ok(self.state.lectern_page()?)
     }
 
     /// Select one of the nine hotbar slots using the vanilla Set Carried Item packet.
@@ -1088,4 +1148,15 @@ mod tests {
 
         server.await.unwrap();
     }
+
+    #[test]
+    fn lectern_button_ids_match_vanilla_screen_handler_contract() {
+        assert_eq!(super::LecternButton::PreviousPage.protocol_button_id().unwrap(), 1);
+        assert_eq!(super::LecternButton::NextPage.protocol_button_id().unwrap(), 2);
+        assert_eq!(super::LecternButton::TakeBook.protocol_button_id().unwrap(), 3);
+        assert_eq!(super::LecternButton::JumpToPage(0).protocol_button_id().unwrap(), 100);
+        assert_eq!(super::LecternButton::JumpToPage(17).protocol_button_id().unwrap(), 117);
+        assert!(super::LecternButton::JumpToPage(u32::MAX).protocol_button_id().is_err());
+    }
+
 }

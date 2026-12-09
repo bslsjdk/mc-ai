@@ -363,6 +363,35 @@ impl ClientState {
             .ok_or(InventoryRuntimeError::StonecuttingKnowledgeUnavailable.into())
     }
 
+    /// Return the active Lectern's server-synchronized zero-based page index.
+    /// None means the handler has opened but its page property has not arrived yet.
+    pub fn lectern_page(&self) -> Result<Option<i16>, ClientStateError> {
+        let window_id = self
+            .inventory
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:lectern") {
+            return Err(
+                InventoryRuntimeError::UnsupportedQuickMoveHandler(window.inventory_type).into(),
+            );
+        }
+        const LECTERN_MENU_SLOTS: usize = 1;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != LECTERN_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: LECTERN_MENU_SLOTS,
+                actual_slots,
+            }
+            .into());
+        }
+        Ok(window.properties.get(&0).copied())
+    }
+
     fn refresh_furnace_slot_rules(&mut self) {
         let Some(window_id) = self.inventory.opened_window_id() else {
             return;
@@ -1298,4 +1327,50 @@ mod tests {
             ))
         ));
     }
+
+    #[test]
+    fn lectern_page_tracks_server_property_updates() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 17,
+                    "windowTitle": { "text": "Lectern" }
+                }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": [json!({ "itemCount": 1, "itemId": 1 })],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+        assert_eq!(state.lectern_page().unwrap(), None);
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "craft_progress_bar",
+                    json!({ "windowId": 4, "property": 0, "value": 3 }),
+                ))
+                .unwrap(),
+            ClientUpdate::Inventory(InventoryUpdate::WindowPropertyChanged {
+                window_id: 4,
+                property: 0,
+                value: 3,
+            })
+        );
+        assert_eq!(state.lectern_page().unwrap(), Some(3));
+    }
+
 }
