@@ -11,6 +11,7 @@ pub mod entity_runtime;
 pub mod net;
 pub mod player;
 pub mod protocol;
+pub mod recipe_runtime;
 pub mod runtime;
 pub mod session;
 pub mod world;
