@@ -1444,10 +1444,7 @@ impl RecipeRuntime {
 
     /// Recipe candidates in the order received from the server. The order is
     /// the button index order consumed by StonecutterScreenHandler.onButtonClick.
-    pub fn stonecutting_recipes_for_item(
-        &self,
-        item_id: i32,
-    ) -> Option<Vec<&StonecuttingRecipe>> {
+    pub fn stonecutting_recipes_for_item(&self, item_id: i32) -> Option<Vec<&StonecuttingRecipe>> {
         self.recipes_received.then(|| {
             self.stonecutting_recipes
                 .iter()
@@ -1620,10 +1617,12 @@ mod tests {
             stone_candidates[0].result.item_id,
             vanilla_item_id("stone_brick_slab").unwrap()
         );
-        assert!(recipes
-            .stonecutting_recipes_for_item(dirt_id)
-            .unwrap()
-            .is_empty());
+        assert!(
+            recipes
+                .stonecutting_recipes_for_item(dirt_id)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
