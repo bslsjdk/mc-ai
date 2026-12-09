@@ -4596,13 +4596,14 @@ mod tests {
         let return_packet = inventory
             .click(0, 0, SlotClickAction::QuickMove, false, &return_targets)
             .unwrap();
+        assert!(
+            return_packet
+                .changed_slots
+                .iter()
+                .any(|entry| { entry.slot == 0 && entry.stack.is_empty() })
+        );
         assert!(return_packet.changed_slots.iter().any(|entry| {
-            entry.slot == 0 && entry.stack.is_empty()
-        }));
-        assert!(return_packet.changed_slots.iter().any(|entry| {
-            entry.slot == 40
-                && entry.stack.item_id == glass_bottle
-                && entry.stack.count == 1
+            entry.slot == 40 && entry.stack.item_id == glass_bottle && entry.stack.count == 1
         }));
         let returned_window = inventory.window(4).unwrap();
         assert!(returned_window.container.slots[0].is_empty());
