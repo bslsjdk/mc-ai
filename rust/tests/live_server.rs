@@ -2,6 +2,8 @@ use std::{env, time::Duration};
 
 use bytes::Bytes;
 use mcagent_core::{
+    client::ClientUpdate,
+    entity_runtime::EntityUpdate,
     net::{MinecraftConnection, TcpTransport},
     player::{
         inventory::{SlotClickAction, vanilla_item_id},
@@ -4424,6 +4426,160 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "full-inventory remainder drop mismatch: observed={observed_glass_bottle_drops}, server_total={server_glass_bottle_drops:?}, pending={}, window_drops={}",
             client.state().inventory().pending_drop_prediction_count(),
             client.state().inventory().window(crafting_window_id).unwrap().container.pending_drops.len()
+        );
+
+        // Verify the ItemEntity lifecycle against the live server. First
+        // remove the previous recipe-drop entities, then summon one isolated
+        // stone stack so the server's entity_destroy packet has an unambiguous
+        // entity ID and last-known stack.
+        let clear_items_before_lifecycle = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "kill @e[type=minecraft:item]",
+        )
+        .await;
+        assert!(
+            !clear_items_before_lifecycle.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear item entities before lifecycle probe: {clear_items_before_lifecycle}"
+        );
+        let summon_lifecycle_item = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "execute at mcai_click run summon minecraft:item ~2 ~1 ~2 {Item:{id:\"minecraft:stone\",count:2}}",
+        )
+        .await;
+        assert!(
+            !summon_lifecycle_item.to_ascii_lowercase().contains("error"),
+            "RCON failed to summon ItemEntity for lifecycle probe: {summon_lifecycle_item}"
+        );
+
+        let stone_id = vanilla_item_id("stone").unwrap();
+        let lifecycle_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut lifecycle_entity_id = None;
+        loop {
+            if let Some(entity_id) = lifecycle_entity_id
+                && let Some(entity) = client.state().entities().store().get(entity_id)
+                && let Some(stack) = entity.item_stack.as_ref()
+            {
+                assert_eq!(stack.item_id, stone_id);
+                assert_eq!(stack.count, 2);
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < lifecycle_deadline,
+                "timed out waiting for summoned ItemEntity stack metadata"
+            );
+            let remaining = lifecycle_deadline
+                .saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, client.next_update())
+                .await
+                .expect("timed out waiting for summoned ItemEntity metadata")
+                .expect("decode summoned ItemEntity packet")
+                .expect("server connection remains open during ItemEntity lifecycle probe");
+            if let ClientUpdate::Entity(EntityUpdate::Spawned { entity_id }) = update.update {
+                lifecycle_entity_id = Some(entity_id);
+            }
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while waiting for summoned ItemEntity: {data}"
+                );
+            }
+        }
+
+        let lifecycle_entity_id = lifecycle_entity_id.expect("ItemEntity spawn was observed");
+        assert_eq!(
+            rcon_item_entity_total_count(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "minecraft:stone",
+            )
+            .await,
+            Some(2),
+            "RCON must confirm the live ItemEntity stack before destruction"
+        );
+        let destroy_lifecycle_item = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "kill @e[type=minecraft:item,limit=1,sort=nearest]",
+        )
+        .await;
+        assert!(
+            !destroy_lifecycle_item.to_ascii_lowercase().contains("error"),
+            "RCON failed to destroy the summoned ItemEntity: {destroy_lifecycle_item}"
+        );
+
+        let removal_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut removal_event = None;
+        loop {
+            for event in client
+                .state_mut()
+                .inventory_mut()
+                .take_item_entity_removed_events()
+            {
+                if event.entity_id == lifecycle_entity_id {
+                    removal_event = Some(event);
+                }
+            }
+            if removal_event.is_some() {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < removal_deadline,
+                "timed out waiting for ItemEntity removal event for entity {lifecycle_entity_id}"
+            );
+            let remaining =
+                removal_deadline.saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, client.next_update())
+                .await
+                .expect("timed out waiting for ItemEntity destroy packet")
+                .expect("decode ItemEntity destroy packet")
+                .expect("server connection remains open during ItemEntity destroy probe");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while waiting for ItemEntity destroy: {data}"
+                );
+            }
+        }
+
+        let removal_event = removal_event.expect("matching ItemEntity removal event was observed");
+        assert_eq!(removal_event.entity_id, lifecycle_entity_id);
+        assert_eq!(removal_event.stack.item_id, stone_id);
+        assert_eq!(removal_event.stack.count, 2);
+        assert_eq!(
+            removal_event.cause,
+            mcagent_core::player::inventory_runtime::ItemEntityRemovalCause::Undetermined
+        );
+        assert!(
+            client
+                .state()
+                .entities()
+                .store()
+                .get(lifecycle_entity_id)
+                .is_none(),
+            "destroyed ItemEntity must not remain in the live entity snapshot"
+        );
+        assert_eq!(
+            rcon_item_entity_total_count(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "minecraft:stone",
+            )
+            .await,
+            Some(0),
+            "RCON must confirm the destroyed ItemEntity no longer exists"
         );
     })
     .await
