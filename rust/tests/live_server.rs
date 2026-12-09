@@ -3643,6 +3643,350 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "server must retain the third stack when both Anvil input slots are occupied"
         );
 
+        // Replace the Anvil with a Brewing Stand and exercise its five
+        // specialized slots against the real Vanilla 1.21.1 server.
+        let set_brewing_stand = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:brewing_stand",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_brewing_stand.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Brewing Stand: {set_brewing_stand}"
+        );
+
+        let seed_brewing_fuel = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:blaze_powder 64",
+        )
+        .await;
+        let seed_brewing_fuel_fallback = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:blaze_powder 3",
+        )
+        .await;
+        let seed_brewing_bottles = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.2 with minecraft:glass_bottle 3",
+        )
+        .await;
+        for response in [
+            &seed_brewing_fuel,
+            &seed_brewing_fuel_fallback,
+            &seed_brewing_bottles,
+        ] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed Brewing Stand inputs: {response}"
+            );
+        }
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 7
+                }),
+            )
+            .await
+            .expect("interact with the live Brewing Stand");
+
+        let mut brewing_window_id = None;
+        let mut brewing_content_synced = false;
+        let brewing_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while brewing_window_id.is_none() || !brewing_content_synced {
+            assert!(
+                tokio::time::Instant::now() < brewing_open_deadline,
+                "timed out waiting for server-opened Brewing Stand: window={brewing_window_id:?}, synced={brewing_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Brewing Stand-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening Brewing Stand: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(11),
+                        "Vanilla 1.21.1 BrewingStandScreenHandler uses raw menu ID 11"
+                    );
+                    brewing_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && brewing_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    brewing_content_synced = true;
+                }
+            }
+        }
+
+        let brewing_window_id =
+            brewing_window_id.expect("open_window supplied a Brewing Stand sync ID");
+        let brewing_window = client
+            .state()
+            .inventory()
+            .window(brewing_window_id)
+            .expect("opened Brewing Stand is present in InventoryRuntime");
+        assert_eq!(
+            brewing_window.inventory_type_key.as_deref(),
+            Some("minecraft:brewing_stand")
+        );
+        assert_eq!(brewing_window.container.slots.len(), 41);
+        assert_eq!(
+            brewing_window.container.rules[0].max_count, 1,
+            "each potion/bottle slot holds one item"
+        );
+        assert!(brewing_window.container.rules[3].can_insert_stack(
+            &mcagent_core::player::inventory::ItemStack::new(
+                vanilla_item_id("blaze_powder").unwrap(),
+                1,
+                64
+            )
+        ));
+        assert!(brewing_window.container.rules[4].can_insert_stack(
+            &mcagent_core::player::inventory::ItemStack::new(
+                vanilla_item_id("blaze_powder").unwrap(),
+                1,
+                64
+            )
+        ));
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            brewing_window_id,
+            None,
+            &[
+                (32, vanilla_item_id("blaze_powder").unwrap(), 64),
+                (33, vanilla_item_id("blaze_powder").unwrap(), 3),
+                (34, vanilla_item_id("glass_bottle").unwrap(), 3),
+            ],
+            &[],
+            "authoritative Brewing Stand player-tail inputs",
+        )
+        .await;
+
+        let first_blaze_to_fuel = client
+            .quick_move_inventory_slot(32)
+            .await
+            .expect("quick-move first Blaze Powder stack into Brewing Stand fuel");
+        assert_eq!(first_blaze_to_fuel.sync_id, brewing_window_id);
+        assert!(first_blaze_to_fuel.changed_slots.iter().any(|entry| {
+            entry.slot == 4
+                && entry.stack.item_id == vanilla_item_id("blaze_powder").unwrap()
+                && entry.stack.count == 64
+        }));
+        assert!(first_blaze_to_fuel
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 32 && entry.stack.is_empty()));
+        let first_fuel_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let fuel_confirmed = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_first_fuel",
+                chest_position,
+                "container.4",
+                "minecraft:blaze_powder[count=64]",
+            )
+            .await;
+            let player_source_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_first_fuel_source",
+                "hotbar.0",
+                "minecraft:blaze_powder",
+            )
+            .await;
+            if fuel_confirmed && player_source_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < first_fuel_deadline,
+                "Vanilla did not confirm the first Blaze Powder stack in fuel slot 4"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let second_blaze_to_ingredient = client
+            .quick_move_inventory_slot(33)
+            .await
+            .expect("quick-move Blaze Powder into ingredient after fuel slot fills");
+        assert_eq!(second_blaze_to_ingredient.sync_id, brewing_window_id);
+        assert!(second_blaze_to_ingredient.changed_slots.iter().any(|entry| {
+            entry.slot == 3
+                && entry.stack.item_id == vanilla_item_id("blaze_powder").unwrap()
+                && entry.stack.count == 3
+        }));
+        let ingredient_fallback_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let ingredient_confirmed = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_blaze_fallback",
+                chest_position,
+                "container.3",
+                "minecraft:blaze_powder[count=3]",
+            )
+            .await;
+            let player_source_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_blaze_fallback_source",
+                "hotbar.1",
+                "minecraft:blaze_powder",
+            )
+            .await;
+            if ingredient_confirmed && player_source_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < ingredient_fallback_deadline,
+                "Vanilla did not route Blaze Powder to ingredient slot 3 after fuel slot filled"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // BrewingStandScreenHandler uses ScreenHandler.insertItem: it places
+        // into the first eligible empty one-item PotionSlot, then stops. A
+        // stack of three bottles therefore requires three separate QUICK_MOVE
+        // actions instead of being spread across all three slots in one click.
+        for (target_slot, expected_source_count) in [(0_i16, 2_i32), (1, 1), (2, 0)] {
+            let bottle_move = client
+                .quick_move_inventory_slot(34)
+                .await
+                .expect("quick-move one glass bottle into the next Brewing Stand slot");
+            assert_eq!(bottle_move.sync_id, brewing_window_id);
+            assert!(bottle_move.changed_slots.iter().any(|entry| {
+                entry.slot == target_slot
+                    && entry.stack.item_id == vanilla_item_id("glass_bottle").unwrap()
+                    && entry.stack.count == 1
+            }));
+            let source_after = client
+                .state()
+                .inventory()
+                .window(brewing_window_id)
+                .expect("Brewing Stand remains open after bottle QUICK_MOVE")
+                .container
+                .slots[34]
+                .count;
+            assert_eq!(
+                source_after,
+                expected_source_count,
+                "one QUICK_MOVE must fill exactly one empty PotionSlot"
+            );
+
+            let block_confirmed = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                &format!("mcai_brewing_bottle_slot_{target_slot}"),
+                chest_position,
+                &format!("container.{target_slot}"),
+                "minecraft:glass_bottle[count=1]",
+            )
+            .await;
+            if expected_source_count == 0 {
+                assert!(block_confirmed, "Vanilla did not fill final bottle slot {target_slot}");
+                assert!(
+                    !rcon_item_slot_matches(
+                        &rcon_host,
+                        rcon_port,
+                        &rcon_password,
+                        "mcai_brewing_bottle_source_empty",
+                        "hotbar.2",
+                        "minecraft:glass_bottle",
+                    )
+                    .await,
+                    "Vanilla must consume the bottle source after filling all three slots"
+                );
+            } else {
+                assert!(block_confirmed, "Vanilla did not fill bottle slot {target_slot}");
+                assert!(
+                    rcon_item_slot_matches(
+                        &rcon_host,
+                        rcon_port,
+                        &rcon_password,
+                        "mcai_brewing_bottle_source_remaining",
+                        "hotbar.2",
+                        &format!("minecraft:glass_bottle[count={expected_source_count}]"),
+                    )
+                    .await,
+                    "Vanilla must leave the remaining glass bottles in the player source"
+                );
+            }
+        }
+
+        let bottle_back_to_player = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move Brewing Stand bottle input back to player inventory");
+        assert_eq!(bottle_back_to_player.sync_id, brewing_window_id);
+        assert!(bottle_back_to_player
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 0 && entry.stack.is_empty()));
+        assert!(bottle_back_to_player.changed_slots.iter().any(|entry| {
+            entry.slot == 40
+                && entry.stack.item_id == vanilla_item_id("glass_bottle").unwrap()
+                && entry.stack.count == 1
+        }));
+        assert!(
+            !rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_bottle_return_source",
+                chest_position,
+                "container.0",
+                "minecraft:glass_bottle",
+            )
+            .await,
+            "Vanilla must clear PotionSlot 0 after QUICK_MOVE to player inventory"
+        );
+        assert!(
+            rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_bottle_return_target",
+                "hotbar.8",
+                "minecraft:glass_bottle[count=1]",
+            )
+            .await,
+            "Vanilla must prefer the last hotbar slot for menu-to-player QUICK_MOVE"
+        );
+
         let set_crafting_table = rcon_command(
             &rcon_host,
             rcon_port,
@@ -3673,7 +4017,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     "cursorY": 0.5,
                     "cursorZ": 0.5,
                     "insideBlock": false,
-                    "sequence": 7
+                    "sequence": 8
                 }),
             )
             .await
