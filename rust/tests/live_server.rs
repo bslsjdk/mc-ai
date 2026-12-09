@@ -3481,7 +3481,18 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         .await;
         assert!(
             !seed_plank_capacity.to_ascii_lowercase().contains("error"),
-            "RCON failed to seed the 62/64 plank stack: {seed_plank_capacity}"
+            "RCON failed to seed the hotbar 62/64 plank stack: {seed_plank_capacity}"
+        );
+        let seed_second_plank_capacity = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click inventory.26 with minecraft:oak_planks 60",
+        )
+        .await;
+        assert!(
+            !seed_second_plank_capacity.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed the main-inventory 60/64 plank stack: {seed_second_plank_capacity}"
         );
 
         let full_inventory_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -3493,7 +3504,15 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 .is_some_and(|window| {
                     window.container.slots[10..45]
                         .iter()
-                        .all(|stack| stack.item_id == vanilla_item_id("stone").unwrap() && stack.count == 64)
+                        .enumerate()
+                        .all(|(offset, stack)| {
+                            if offset + 10 == 36 {
+                                stack.item_id == oak_planks_id && stack.count == 60
+                            } else {
+                                stack.item_id == vanilla_item_id("stone").unwrap()
+                                    && stack.count == 64
+                            }
+                        })
                         && window.container.slots[45].item_id == oak_planks_id
                         && window.container.slots[45].count == 62
                 });
@@ -3533,30 +3552,42 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             entry.slot == 45 && entry.stack.item_id == oak_planks_id && entry.stack.count == 64
         }));
         assert!(partial_shift.changed_slots.iter().any(|entry| {
-            entry.slot == 1 && entry.stack.item_id == oak_log_id && entry.stack.count == 1
+            entry.slot == 1 && entry.stack.is_empty()
         }));
         assert!(partial_shift.changed_slots.iter().any(|entry| {
-            entry.slot == 0 && entry.stack.item_id == oak_planks_id && entry.stack.count == 4
+            entry.slot == 0 && entry.stack.is_empty()
+        }));
+        assert!(partial_shift.changed_slots.iter().any(|entry| {
+            entry.slot == 36 && entry.stack.item_id == oak_planks_id && entry.stack.count == 64
         }));
         assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
 
-        let observed_overflow = wait_for_observed_drop(&mut client, oak_planks_id, 6).await;
-        assert_eq!(observed_overflow.stack.count, 6);
+        let observed_overflow = wait_for_observed_drop(&mut client, oak_planks_id, 2).await;
+        assert_eq!(observed_overflow.stack.count, 2);
         assert_eq!(observed_overflow.resolution, PredictedDropResolution::Observed);
 
-        let server_has_full_plank_stack = rcon_item_slot_matches(
+        let server_has_full_hotbar_plank_stack = rcon_item_slot_matches(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "mcai_partial_output_stack",
+            "mcai_partial_output_hotbar",
             "hotbar.8",
             "minecraft:oak_planks[count=64]",
         )
         .await;
-        let server_has_six_dropped_planks =
+        let server_has_full_inventory_plank_stack = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_partial_output_inventory",
+            "inventory.26",
+            "minecraft:oak_planks[count=64]",
+        )
+        .await;
+        let server_has_two_dropped_planks =
             rcon_item_entity_stack_count(&rcon_host, rcon_port, &rcon_password, "minecraft:oak_planks")
                 .await
-                == Some(6);
+                == Some(2);
         let authoritative_partial_state = client
             .state()
             .inventory()
@@ -3565,16 +3596,19 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 window.container.revision > partial_revision_before
                     && window.container.slots[0].is_empty()
                     && window.container.slots[1].is_empty()
+                    && window.container.slots[36].item_id == oak_planks_id
+                    && window.container.slots[36].count == 64
                     && window.container.slots[45].item_id == oak_planks_id
                     && window.container.slots[45].count == 64
                     && client.state().inventory().cursor().is_empty()
             });
         assert!(
-            server_has_full_plank_stack
-                && server_has_six_dropped_planks
+            server_has_full_hotbar_plank_stack
+                && server_has_full_inventory_plank_stack
+                && server_has_two_dropped_planks
                 && authoritative_partial_state
                 && client.state().inventory().pending_drop_prediction_count() == 0,
-            "partial-output live mismatch: server_stack={server_has_full_plank_stack}, server_drop6={server_has_six_dropped_planks}, authoritative_state={authoritative_partial_state}, pending_drops={}",
+            "partial-output live mismatch: hotbar_stack={server_has_full_hotbar_plank_stack}, inventory_stack={server_has_full_inventory_plank_stack}, server_drop2={server_has_two_dropped_planks}, authoritative_state={authoritative_partial_state}, pending_drops={}",
             client.state().inventory().pending_drop_prediction_count()
         );
     })
