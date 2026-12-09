@@ -603,16 +603,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 if ticks >= 4 && !strategy.jumps() {
                     return None;
                 }
-            } else if in_water {
-                // A player crossing water is not on the ground, but the edge still
-                // ends at the first block boundary. Without this the loop ran the
-                // full water budget and the resulting landing was several blocks
-                // away, so every water edge was discarded and swimming looked
-                // impossible.
-                let landed = node_at(position);
-                if landed != from && ticks >= 4 {
-                    break;
-                }
             }
         }
 
