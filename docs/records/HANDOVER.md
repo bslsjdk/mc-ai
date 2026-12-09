@@ -1,3 +1,40 @@
+# 最新检查点 — 2026-12-09（本地玩家 entity_effect 路由修复，四级 Beacon Live 重跑中）
+
+## 当前分支
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`fd05f71748b7ce260342cbac8602aaf3796cdb3a`
+- 进度记录分支：`qoder/records`
+
+## 当前根因
+- 四级 Beacon Live run [48333114820](https://github.com/bslsjdk/mc-ai/actions/runs/48333114820) 失败于 `rust/tests/live_server.rs:6659`：服务器发出 `entity_effect`，entityId 为本地玩家 ID 2；ClientState 把它送进远程 `EntityStore`，返回 `MissingEntity(2)`。
+- 根因：Join Game 会直接建立 PlayerState，不会建立远程 EntityStore 记录；既有分发层只把本地玩家的 `entity_metadata` 与 `entity_update_attributes` 特殊路由到 PlayerState，漏了 `entity_effect` 和 `remove_entity_effect`。
+
+## 修复内容
+- `PlayerState` 新增 `effects: BTreeMap<i32, EntityEffect>`，作为本地玩家权威效果快照。
+- 新增 `apply_entity_effect` / `remove_entity_effect`，按实体 ID 校验后解码 effect ID、amplifier、duration 和 flags。
+- Join Game / Respawn 清空旧本地效果。
+- `ClientState::apply_inbound` 在通用 EntityRuntime 之前将目标为本地玩家实体 ID 的效果包路由到 PlayerState；非本地远程实体仍使用 EntityStore。
+- 新增 PlayerState 效果解码/移除/重生清理测试，以及 ClientState 本地与远程实体分流回归测试。
+
+## 四级 Beacon 专项
+- Live 新测试已按 9×9、7×7、5×5、3×3 层搭建 4 级 Beacon，RCON 确认 server block entity Levels=4 后重新打开 raw menu ID 9。
+- 重新插入 Emerald payment，再调用 Speed + Speed 选择 level-II secondary；验证 property 0/1/2、支付消耗、primary_effect 和 secondary_effect NBT。
+- 上一轮 Live 的四级流程已成功搭建三个新增层（服务器日志确认填充 81/49/25 个 block），失败发生在重新开菜单等待包时处理本地玩家 entity_effect；这部分已定位并修复。
+
+## 当前验证
+- 前一提交的四级 Beacon Core run [48333114986](https://github.com/bslsjdk/mc-ai/actions/runs/48333114986)：**success**；Live [48333114820](https://github.com/bslsjdk/mc-ai/actions/runs/48333114820)：**failure**，具体根因如上。
+- 当前 HEAD 的 Core run [48334307439](https://github.com/bslsjdk/mc-ai/actions/runs/48334307439)：Format、Test、Clippy 均 success；workflow 正在完成 checkout cleanup。
+- 当前 HEAD 的 Live run [48334307486](https://github.com/bslsjdk/mc-ai/actions/runs/48334307486)：目前 Docker container initialization；Rust Live integration 与 Python probes 尚未开始。
+- 当前提交尚无四级 Beacon Live 成功证据，不得标记为已验证。
+
+## 下一步
+1. 轮询 Core `48334307439` 与 Live `48334307486` 的最终状态。
+2. Live 的 Rust 实服集成应验证本地 entity_effect 能正确写入 PlayerState；随后四级 Beacon 流程继续验证双效果 NBT 与支付消耗。
+3. 若再失败，检查最早 panic 和其对应 packet；不要在测试中吞掉合法服务端包。
+4. Live 完整通过（Rust + Python + cleanup）后，更新此检查点并标记四级 Beacon 完成。
+
+---
+
 # 最新检查点 — 2026-12-09（Beacon Core + Live 全绿，转入 Crafter）
 
 ## 仓库状态
