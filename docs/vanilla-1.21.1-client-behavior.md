@@ -57,6 +57,22 @@ A container is not just a map of slot IDs. Vanilla maintains a screen sync ID, r
 
 The Rust inventory model must preserve item components, count, damage, custom data, cursor state, container type, slot layout, revision, and sync ID. It must model the action types (pickup, quick move, swap, clone, throw, quick craft, and pickup-all), not just left/right click.
 
+#### Crafting-result QUICK_MOVE call chain
+
+A shift-click on crafting result slot 0 is one Click Container action with the QUICK_MOVE mode, not a sequence of client-generated clicks. Vanilla's `ScreenHandler.internalOnSlotClick` calls the handler's `quickMove`, then repeats internally while the returned source stack is non-empty and the result slot still contains the same item type. Item identity, rather than count or components, controls this repeat condition.
+
+For `CraftingScreenHandler.quickMove` on result slot 0:
+
+1. Copy the current result stack and attempt `insertItem(result, 10, 46, true)`. The reverse traversal is screen slots 45 down to 10: hotbar first, then main inventory. Existing compatible stacks are merged before the first eligible empty slot is used.
+2. If no item moved, return without consuming ingredients. If some but not all output moved, the crafting still succeeds for that recipe; the remaining output is dropped into the world.
+3. The result-slot callbacks run, then `CraftingResultSlot.onTakeItem` consumes one item from each non-empty cell of the positioned/cropped crafting input.
+4. Each recipe remainder is placed into its now-empty original input slot; if the input remains and has the same item and components, the remainder is merged into it. Otherwise the remainder is inserted into PlayerInventory. Its insertion order is selected hotbar slot, offhand, then compatible main-inventory stacks, then the first empty main-inventory slot. Any remainder that still cannot fit is dropped.
+5. The screen handler recalculates the next result. The enclosing click loop repeats while the next result has the same item type as the original result.
+
+The Rust planner models the whole loop as one local transaction and sends one vanilla QUICK_MOVE packet. It uses a bounded iteration guard, refuses unknown recipe serializers and unknown remainder behavior, records predicted output/remainder drops separately, and waits for server updates to establish the authoritative result. A successful socket write is not evidence that the server accepted the click.
+
+Primary source inspection: [CraftingScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/CraftingScreenHandler.java), [ScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandler.java), [CraftingResultSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/CraftingResultSlot.java), and [PlayerInventory.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/entity/player/PlayerInventory.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+
 ## Capability target
 
 “Everything a normal player can do” means all protocol-visible gameplay capabilities exposed by a headless client, not reproducing the graphical renderer, audio engine, keyboard UI, or the game's visual screens. The AI-facing API should expose the same underlying operations and authoritative state.
