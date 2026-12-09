@@ -1,3 +1,38 @@
+# 最新检查点 — 2026-12-09（Cartography Live 完成，行为文档同步）
+
+## 代码分支状态
+
+- 主开发分支：`rust/core-bootstrap`
+- 最新 HEAD：`6cbeaef1a7c8766f5cd648a6f74bf83b60171969`
+- `6cbeaef` 是纯文档/支持清单更新，基于已通过验证的功能代码 SHA `d8cdb3ba716f5ae2daf3f46ad4fbe8ad51c07ce3`，没有改变库存算法。
+- 进度记录分支：`qoder/records`
+
+## 已验证功能代码
+
+- Core run [48312094445](https://github.com/bslsjdk/mc-ai/actions/runs/48312094445)：SHA `d8cdb3b`，Format、242 library tests、3 integration tests、Clippy 全成功。
+- Live run [48312094522](https://github.com/bslsjdk/mc-ai/actions/runs/48312094522)：同一 SHA `d8cdb3b`，Rust 1.21.1 live protocol integration、Python reference-client probes、容器清理全成功。
+- Brewing 的玻璃瓶 QUICK_MOVE 多空槽填充、热栏第9格返还槽确定性以及既有酿造台实服探针均已通过上述 Live 流水线。60 Blaze Powder 最终剩59是服务器激活燃料时消费1个的预期行为。
+- Merchant、Loom、Cartography 都已完成菜单 ID/槽位布局/专用 QUICK_MOVE 分支/Core 单测；其中 Merchant 有四项专项测试，Loom 三项，Cartography 三项。它们尚无各自独立的真实 UI 点击探针，因此不得写成“各菜单 Live 专项通过”。
+
+## 本轮实现细节
+
+- Merchant ID19 / 39 槽：输入0/1正向返还、结果2逆向返还、玩家主背包/快捷栏分区互转；玩家 QUICK_MOVE 不填充交易输入；Quick Craft 被原版全局禁止；TradeOutputSlot 的扣料、交易次数和商人经验由服务端负责。
+- Loom ID18 / 40 槽：BannerItem/DyeItem/BannerPatternItem 三种输入类别白名单；输入正序返还、输出逆序返还；特殊物品目标槽被占用时不回退到通用库存；BannerPatterns 结果和输入消耗交给服务端。
+- Cartography ID23 / 39 槽：Filled Map 输入0；Paper/Map/Glass Pane 输入1；输出2不做本地 take/insert；Filled Map 与三种材料只进入对应输入槽；地图缩放/锁定/复制依赖服务器 MapState 与组件。
+- `rust/src/runtime.rs` 支持清单现已包括 Loom、Cartography Table；`docs/vanilla-1.21.1-client-behavior.md` 已补充这两个 ScreenHandler 的源码行为与引用。
+
+## 纯文档提交的待验证 CI
+
+- 最新 HEAD `6cbeaef` 触发 Core [48312861719](https://github.com/bslsjdk/mc-ai/actions/runs/48312861719) 和 Live [48312861729](https://github.com/bslsjdk/mc-ai/actions/runs/48312861729)。截至本检查点，两者均为 queued/in_progress；它们验证文档提交后的完整分支状态，但不改变已经通过的功能代码 SHA `d8cdb3b` 的验证证据。
+
+## 下一步
+
+1. 检查 `48312861719` / `48312861729` 最终状态；若失败先判断是否与文档提交有关，不要覆盖既有功能验证证据。
+2. 为 Merchant、Loom、Cartography 分别补独立服务端窗口 probe。Merchant 需生成带职业的村民并验证 open_window/raw menu ID19、交易输入同步及主背包/快捷栏 QUICK_MOVE；不要在本地预测 TradeOutputSlot 副作用。Loom 与 Cartography 则用 RCON 放置方块并交互，验证真实菜单打开、输入路由和服务器回传。
+3. 下一菜单优先评估 Grindstone。它的输入谓词是 damageable 或带附魔物品，结果会移除非诅咒附魔、调整 repair cost、消费输入并生成经验；必须先找到足够完整的物品/组件能力模型，不能用 max stack=1 近似 damageable。
+4. 保持模型闭环：读取 1.21.1 实现 → 划分槽规则和路由状态 → 明确本地预测边界 → Core tests → 独立 Live probe → 更新 checkpoint。
+
+---
 # 最新进度检查点 — 2026-12-09（Brewing / Merchant / Loom / Cartography）
 
 ## 代码分支与当前 HEAD
