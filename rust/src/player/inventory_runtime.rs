@@ -502,18 +502,22 @@ impl InventoryRuntime {
         stack: &ItemStack,
     ) {
         let is_newer = |action: &PendingInventoryAction| {
-            revision.is_none_or(|revision| {
-                revision.wrapping_sub(action.baseline_revision) > 0
-            })
+            revision.is_none_or(|revision| revision.wrapping_sub(action.baseline_revision) > 0)
         };
-        let candidate = self.pending_actions.iter().enumerate().find_map(|(index, action)| {
-            if action.sync_id != sync_id || !is_newer(action) {
-                return None;
-            }
-            action.expected_slots.get(&slot)
-                .filter(|change| change.expected == *stack)
-                .map(|_| index)
-        });
+        let candidate = self
+            .pending_actions
+            .iter()
+            .enumerate()
+            .find_map(|(index, action)| {
+                if action.sync_id != sync_id || !is_newer(action) {
+                    return None;
+                }
+                action
+                    .expected_slots
+                    .get(&slot)
+                    .filter(|change| change.expected == *stack)
+                    .map(|_| index)
+            });
         if let Some(index) = candidate {
             if let Some(action) = self.pending_actions.get_mut(index) {
                 if let Some(change) = action.expected_slots.get_mut(&slot) {
@@ -534,19 +538,15 @@ impl InventoryRuntime {
                 && action.expected_slots.contains_key(&slot)
         });
         if contradicted {
-            self.invalidate_pending_actions(
-                InventoryActionResolution::Corrected,
-                None,
-                true,
-                true,
-            );
+            self.invalidate_pending_actions(InventoryActionResolution::Corrected, None, true, true);
         }
     }
 
     fn observe_server_cursor(&mut self, stack: &ItemStack) {
-        let candidate = self.pending_actions.iter().rposition(|action| {
-            action.cursor_changed && action.expected_cursor == *stack
-        });
+        let candidate = self
+            .pending_actions
+            .iter()
+            .rposition(|action| action.cursor_changed && action.expected_cursor == *stack);
         if let Some(index) = candidate {
             if let Some(action) = self.pending_actions.get_mut(index) {
                 action.cursor_observed = true;
@@ -555,13 +555,12 @@ impl InventoryRuntime {
             return;
         }
 
-        if self.pending_actions.iter().any(|action| action.cursor_changed) {
-            self.invalidate_pending_actions(
-                InventoryActionResolution::Corrected,
-                None,
-                true,
-                true,
-            );
+        if self
+            .pending_actions
+            .iter()
+            .any(|action| action.cursor_changed)
+        {
+            self.invalidate_pending_actions(InventoryActionResolution::Corrected, None, true, true);
         }
     }
 
@@ -574,8 +573,7 @@ impl InventoryRuntime {
     ) {
         if self.pending_actions.is_empty()
             || !self.pending_actions.iter().all(|action| {
-                action.sync_id == sync_id
-                    && revision.wrapping_sub(action.baseline_revision) > 0
+                action.sync_id == sync_id && revision.wrapping_sub(action.baseline_revision) > 0
             })
         {
             if self.resync_sync_id == Some(sync_id) {
@@ -4039,7 +4037,6 @@ mod tests {
         assert_eq!(inventory.player().cursor.item_id, 14);
         assert_eq!(inventory.window(7).unwrap().container.cursor.item_id, 14);
     }
-
 }
 
 #[cfg(test)]
@@ -4049,8 +4046,7 @@ mod action_reconciliation_tests {
     use serde_json::json;
 
     use super::{
-        InventoryActionInvalidation, InventoryActionResolution, InventoryRuntime,
-        InventoryUpdate,
+        InventoryActionInvalidation, InventoryActionResolution, InventoryRuntime, InventoryUpdate,
     };
     use crate::player::inventory::SlotClickAction;
 
@@ -4346,6 +4342,21 @@ mod action_reconciliation_tests {
             .unwrap();
 
         assert!(!predicted.needs_authoritative_resync());
+        assert!(predicted.pending_action_ids().contains(&first_action_id));
+        assert!(predicted.pending_action_ids().contains(&second_action_id));
+        assert!(predicted.take_action_events().is_empty());
+
+        predicted
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 2,
+                    "slot": 35,
+                    "item": wire_stack(5, 1)
+                }),
+            )
+            .unwrap();
         assert!(predicted.pending_action_ids().contains(&first_action_id));
         assert!(!predicted.pending_action_ids().contains(&second_action_id));
         let events = predicted.take_action_events();
