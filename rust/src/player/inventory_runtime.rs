@@ -2815,8 +2815,8 @@ mod tests {
             ),
             Err(super::InventoryRuntimeError::MissingSelectedHotbarSlot)
         ));
-        assert!(matches!(
-            inventory.predict_click_with_crafting(
+        let (predicted, packet) = inventory
+            .predict_click_with_crafting(
                 0,
                 0,
                 SlotClickAction::QuickMove,
@@ -2826,9 +2826,18 @@ mod tests {
                     recipes: &recipes,
                     selected_hotbar_slot: Some(0),
                 },
-            ),
-            Err(super::InventoryRuntimeError::CraftingResultPredictionUnavailable)
-        ));
+            )
+            .unwrap();
+        assert_eq!(packet.action, SlotClickAction::QuickMove);
+        assert!(packet.cursor.is_empty());
+        assert!(predicted.window(7).unwrap().container.slots[0].is_empty());
+        assert!(predicted.window(7).unwrap().container.slots[1].is_empty());
+        assert_eq!(
+            predicted.window(7).unwrap().container.slots[45].item_id,
+            oak_planks
+        );
+        assert_eq!(predicted.window(7).unwrap().container.slots[45].count, 4);
+        // Prediction is isolated: no caller-owned authoritative snapshot changed.
         assert_eq!(inventory.window(7).unwrap().container.slots[1].count, 1);
         assert!(inventory.cursor().is_empty());
     }
