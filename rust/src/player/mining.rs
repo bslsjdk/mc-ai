@@ -904,9 +904,8 @@ mod tests {
             }))
             .unwrap();
 
-        let context = super::build_mining_break_context(
+        let context = super::build_vanilla_mining_break_context(
             1,
-            true,
             &super::ItemStack::empty(),
             &player,
             &registries,
@@ -919,6 +918,190 @@ mod tests {
         assert_eq!(context.haste_amplifier, Some(1));
         assert_eq!(context.fatigue_amplifier, None);
         assert!((context.calculate_delta().unwrap() - (1.4 / 1.5 / 100.0)).abs() < 1.0e-7);
+    }
+
+    fn synthetic_tool_registry() -> crate::world::registry::RegistryStore {
+        use crate::world::registry::RegistryStore;
+        use serde_json::json;
+
+        let mut registries = RegistryStore::new();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:item",
+                "entries": [
+                    { "key": "minecraft:diamond_pickaxe" },
+                    { "key": "minecraft:wooden_sword" },
+                    { "key": "minecraft:shears" },
+                    { "key": "minecraft:mace" },
+                    { "key": "minecraft:stick" },
+                    { "key": "example:custom_pickaxe" }
+                ]
+            }))
+            .unwrap();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:block",
+                "entries": [
+                    { "key": "minecraft:cobweb" },
+                    { "key": "minecraft:stone" },
+                    { "key": "minecraft:oak_leaves" },
+                    { "key": "minecraft:white_wool" },
+                    { "key": "minecraft:vine" },
+                    { "key": "minecraft:glow_lichen" }
+                ]
+            }))
+            .unwrap();
+        registries
+            .apply_tags(&json!({
+                "tags": [{
+                    "tagType": "minecraft:block",
+                    "tags": [
+                        {
+                            "tagName": "minecraft:incorrect_for_diamond_tool",
+                            "entries": [2]
+                        },
+                        {
+                            "tagName": "minecraft:mineable/pickaxe",
+                            "entries": [1]
+                        },
+                        {
+                            "tagName": "minecraft:sword_efficient",
+                            "entries": [1]
+                        },
+                        {
+                            "tagName": "minecraft:leaves",
+                            "entries": [2]
+                        },
+                        {
+                            "tagName": "minecraft:wool",
+                            "entries": [3]
+                        }
+                    ]
+                }]
+            }))
+            .unwrap();
+        registries
+    }
+
+    #[test]
+    fn vanilla_tool_material_defaults_match_1_21_1_tool_materials() {
+        use super::MiningToolComponent;
+        use super::ItemStack;
+
+        let registries = synthetic_tool_registry();
+        let pickaxe = ItemStack::new(0, 1, 1);
+        let tool =
+            MiningToolComponent::from_item_stack_with_registry(&pickaxe, &registries).unwrap();
+
+        assert_eq!(tool.default_mining_speed, 1.0);
+        assert_eq!(tool.damage_per_block, 1);
+        assert_eq!(tool.mining_speed(1, &registries).unwrap(), 8.0);
+        assert!(tool.is_correct_for_drops(1, &registries).unwrap());
+        assert_eq!(tool.mining_speed(2, &registries).unwrap(), 1.0);
+        assert!(!tool.is_correct_for_drops(2, &registries).unwrap());
+    }
+
+    #[test]
+    fn vanilla_sword_and_shears_defaults_match_their_ordered_rules() {
+        use super::MiningToolComponent;
+        use super::ItemStack;
+
+        let registries = synthetic_tool_registry();
+        let sword = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(1, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(sword.mining_speed(0, &registries).unwrap(), 15.0);
+        assert!(sword.is_correct_for_drops(0, &registries).unwrap());
+        assert_eq!(sword.mining_speed(1, &registries).unwrap(), 1.5);
+        assert!(!sword.is_correct_for_drops(1, &registries).unwrap());
+        assert_eq!(sword.damage_per_block, 2);
+
+        let shears = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(2, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(shears.mining_speed(0, &registries).unwrap(), 15.0);
+        assert!(shears.is_correct_for_drops(0, &registries).unwrap());
+        assert_eq!(shears.mining_speed(2, &registries).unwrap(), 15.0);
+        assert!(!shears.is_correct_for_drops(2, &registries).unwrap());
+        assert_eq!(shears.mining_speed(3, &registries).unwrap(), 5.0);
+        assert_eq!(shears.mining_speed(4, &registries).unwrap(), 2.0);
+        assert_eq!(shears.mining_speed(5, &registries).unwrap(), 2.0);
+        assert_eq!(shears.damage_per_block, 1);
+    }
+
+    #[test]
+    fn vanilla_non_tool_items_use_hand_defaults_and_modded_defaults_fail_closed() {
+        use super::{MiningAdapterError, MiningToolComponent};
+        use super::ItemStack;
+
+        let registries = synthetic_tool_registry();
+        let mace = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(3, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(mace.default_mining_speed, 1.0);
+        assert_eq!(mace.damage_per_block, 2);
+
+        let stick = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(4, 1, 64),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(stick.default_mining_speed, 1.0);
+        assert_eq!(stick.damage_per_block, 1);
+
+        assert_eq!(
+            MiningToolComponent::from_item_stack_with_registry(
+                &ItemStack::new(5, 1, 1),
+                &registries,
+            ),
+            Err(MiningAdapterError::UnknownDefaultToolComponent)
+        );
+        assert_eq!(
+            MiningToolComponent::from_item_stack_with_registry(
+                &ItemStack::new(99, 1, 1),
+                &registries,
+            ),
+            Err(MiningAdapterError::MissingItemRegistryEntry(99))
+        );
+    }
+
+    #[test]
+    fn explicit_tool_component_overrides_the_vanilla_item_default() {
+        use super::MiningToolComponent;
+        use super::ItemStack;
+        use serde_json::json;
+
+        let registries = synthetic_tool_registry();
+        let mut pickaxe = ItemStack::new(0, 1, 1);
+        pickaxe.added_components.insert(
+            "tool".to_owned(),
+            json!({
+                "rules": [{
+                    "blocks": { "single": 1 },
+                    "speed": 7.0
+                }],
+                "defaultMiningSpeed": 1.0,
+                "damagePerBlock": 1
+            }),
+        );
+        let tool =
+            MiningToolComponent::from_item_stack_with_registry(&pickaxe, &registries).unwrap();
+        assert_eq!(tool.mining_speed(1, &registries).unwrap(), 7.0);
+    }
+
+    #[test]
+    fn vanilla_requires_tool_metadata_matches_1_21_1_block_settings() {
+        assert_eq!(super::vanilla_block_requires_tool(1), Some(true)); // stone
+        assert_eq!(super::vanilla_block_requires_tool(10), Some(false)); // dirt
+        assert_eq!(super::vanilla_block_requires_tool(15), Some(false)); // oak planks
+        assert_eq!(super::vanilla_block_requires_tool(2004), Some(true)); // cobweb
+        assert_eq!(super::vanilla_block_requires_tool(26_684), None);
     }
 
     #[test]
