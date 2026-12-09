@@ -162,7 +162,13 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
+fn integrate(
+    velocity: [f64; 3],
+    ax: f64,
+    az: f64,
+    grounded: bool,
+    input: &TickInput,
+) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
@@ -315,12 +321,17 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
     /// moves, so the cost multiplies into minutes.
     fn collect(&self, area: Aabb, out: &mut Vec<Aabb>) {
         out.clear();
-        let x0 = area.min_x.floor() as i32;
-        let x1 = area.max_x.ceil() as i32;
-        let y0 = area.min_y.floor() as i32;
-        let y1 = area.max_y.ceil() as i32;
-        let z0 = area.min_z.floor() as i32;
-        let z1 = area.max_z.ceil() as i32;
+        // Expand by one cell on every axis. A collider is *not* confined to its own
+        // cell: a fence reaches 1.5 blocks, so the box owned by the cell below pokes
+        // up into the cell above, and a few plants (bamboo, chains, lily pads) sit
+        // on a 1/32 grid that spills sideways. Scanning only the cells the swept box
+        // touches misses those boxes, and a missed box is a wall that does not exist.
+        let x0 = area.min_x.floor() as i32 - 1;
+        let x1 = area.max_x.ceil() as i32 + 1;
+        let y0 = area.min_y.floor() as i32 - 1;
+        let y1 = area.max_y.ceil() as i32 + 1;
+        let z0 = area.min_z.floor() as i32 - 1;
+        let z1 = area.max_z.ceil() as i32 + 1;
         for x in x0..x1 {
             for z in z0..z1 {
                 for y in y0..y1 {
@@ -335,12 +346,15 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
 
     /// True when `body` overlaps no collider.
     fn free_box(&self, body: Aabb) -> bool {
-        let x0 = body.min_x.floor() as i32;
-        let x1 = (body.max_x - EPSILON).floor() as i32;
-        let z0 = body.min_z.floor() as i32;
-        let z1 = (body.max_z - EPSILON).floor() as i32;
-        let y0 = body.min_y.floor() as i32;
-        let y1 = (body.max_y - EPSILON).floor() as i32;
+        // Same one-cell expansion as `collect`: a tall collider (fence, wall, chain)
+        // belongs to the cell below the body but reaches into it, and only the cell
+        // that owns it can report it.
+        let x0 = body.min_x.floor() as i32 - 1;
+        let x1 = (body.max_x - EPSILON).floor() as i32 + 1;
+        let z0 = body.min_z.floor() as i32 - 1;
+        let z1 = (body.max_z - EPSILON).floor() as i32 + 1;
+        let y0 = body.min_y.floor() as i32 - 1;
+        let y1 = (body.max_y - EPSILON).floor() as i32 + 1;
         for x in x0..=x1 {
             for z in z0..=z1 {
                 for y in y0..=y1 {
