@@ -2629,6 +2629,109 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Direct pickup must obey the synchronized Furnace fuel predicate,
+        // not merely the generic slot's empty/stack-compatible rules.
+        let cobblestone_id = vanilla_item_id("cobblestone")
+            .expect("pinned item catalog contains cobblestone");
+        let seed_invalid_fuel = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.2 with minecraft:cobblestone 1",
+        )
+        .await;
+        assert!(
+            !seed_invalid_fuel.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed invalid Furnace fuel item: {seed_invalid_fuel}"
+        );
+
+        let invalid_fuel_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client.state().inventory().window(furnace_window_id).is_some_and(|window| {
+            window.container.slots.get(32).is_some_and(|stack| {
+                stack.item_id == cobblestone_id && stack.count == 1
+            })
+        }) {
+            assert!(
+                tokio::time::Instant::now() < invalid_fuel_seed_deadline,
+                "timed out waiting for invalid fuel test item in hotbar.2"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode invalid Furnace fuel seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during invalid fuel seed: {data}");
+            }
+        }
+
+        let take_invalid_fuel = client
+            .click_inventory(32, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("pick up the invalid fuel test item");
+        assert!(take_invalid_fuel.changed_slots.iter().any(|entry| {
+            entry.slot == 32 && entry.stack.is_empty()
+        }));
+        assert_eq!(take_invalid_fuel.cursor.item_id, cobblestone_id);
+        assert_eq!(take_invalid_fuel.cursor.count, 1);
+
+        let reject_invalid_fuel = client
+            .click_inventory(1, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("send the vanilla no-op click for an invalid Furnace fuel item");
+        assert!(
+            reject_invalid_fuel.changed_slots.is_empty(),
+            "Furnace fuel slot prediction must reject cobblestone"
+        );
+        assert_eq!(reject_invalid_fuel.cursor.item_id, cobblestone_id);
+        assert_eq!(reject_invalid_fuel.cursor.count, 1);
+        assert_eq!(
+            client.state().inventory().window(furnace_window_id).unwrap().container.slots[1].item_id,
+            coal_id,
+            "invalid direct pickup must not replace synchronized coal fuel"
+        );
+
+        let return_invalid_fuel = client
+            .click_inventory(32, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("return the rejected item to its original hotbar slot");
+        assert!(return_invalid_fuel.cursor.is_empty());
+        assert_eq!(return_invalid_fuel.changed_slots.iter().find(|entry| entry.slot == 32).unwrap().stack.item_id, cobblestone_id);
+
+        let invalid_fuel_server_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let furnace_kept_coal = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_invalid_fuel_furnace",
+                chest_position,
+                "container.1",
+                "minecraft:coal[count=3]",
+            )
+            .await;
+            let player_kept_cobblestone = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_invalid_fuel_player",
+                "hotbar.2",
+                "minecraft:cobblestone[count=1]",
+            )
+            .await;
+            if furnace_kept_coal && player_kept_cobblestone {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < invalid_fuel_server_deadline,
+                "server accepted invalid Furnace fuel: furnace_kept_coal={furnace_kept_coal}, player_kept_cobblestone={player_kept_cobblestone}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
         // Shulker boxes use a dedicated 27 + 36 screen handler. Their storage
         // slots reject all ShulkerBoxBlock items; this is checked both in the
         // client prediction and against the authoritative live server.
