@@ -266,15 +266,17 @@ fn a_full_block_is_a_wall_and_a_jump_clears_it() {
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0, 0.0, 0.0];
     let mut peak_y: f64 = position[1];
+    let mut jumped = false;
     for _ in 0..60 {
         let tick = physics.tick(
             position,
             velocity,
             TickInput {
-                jump: true,
+                jump: !jumped,
                 ..walk
             },
         );
+        jumped = true;
         position = tick.position;
         velocity = tick.velocity;
         peak_y = peak_y.max(position[1]);
