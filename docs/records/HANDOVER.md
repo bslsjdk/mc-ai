@@ -1,3 +1,48 @@
+# 最新进度检查点 — 2026-12-09 12:14 UTC
+
+## 本轮完成：AnvilScreenHandler 槽位策略、QUICK_MOVE 与 Vanilla 实服验证
+
+Rust 功能主线：`rust/core-bootstrap`
+当前代码 HEAD：`9d7216d9fb0190103f484358e4c9207596e8074c`
+进度记录分支：`qoder/records`
+
+### 实现内容
+
+1. 根据 Vanilla 1.21.1 的 `ScreenHandlerType` 注册顺序，将 raw menu ID 8 映射为 `minecraft:anvil`。
+2. Anvil 固定 39 格：输入槽 0/1、结果槽 2、玩家主背包 3..29、快捷栏 30..38。
+3. 接入 ForgingScreenHandler 的 QUICK_MOVE 源码顺序：
+   - 输入槽 0 或 1 → 玩家槽 3..38 正向遍历；
+   - 结果槽 2 → 玩家槽 38..3 逆向遍历；
+   - 玩家槽 3..38 → 输入槽 [0, 1] 正向尝试，第一格不接受时再尝试第二格。
+4. 输入槽保留普通物品放入规则；结果槽本地预测禁用取出/插入，防止在客户端伪造铁砧结果、经验消耗、修复材料扣除或铁砧损坏副作用。原版点击包仍会发送；是否成功由服务器权威窗口更新决定。无预测变化不等于服务器拒绝。
+5. 新增 3 个单测：`anvil_menu_applies_forging_slots_and_defers_output_prediction`、`anvil_quick_move_routes_match_forging_handler_source_logic`、`anvil_routes_reject_wrong_layout_and_out_of_range_source`。
+6. 更新 `rust/src/runtime.rs` 支持 handler 文档，并在 `docs/vanilla-1.21.1-client-behavior.md` 记录源码调用链和验证边界。引用的是 1.21.1 社区反混淆源码，不宣称为 Mojang 官方源码。
+
+### 实服验证证据
+
+新增 Vanilla 1.21.1 Live 场景，以 RCON 在打开 Anvil 前写入 hotbar.0 Stone×5、hotbar.1 Dirt×7、hotbar.2 Cobblestone×11：
+- 服务端打开 raw menu ID 8，窗口 39 格；
+- RCON seed 检查全部为 true；客户端同步快照为 slot 30=(Stone ID 1,count 5)、slot 31=(Dirt ID 28,count 7)、slot 32=(Cobblestone ID 35,count 11)；
+- QUICK_MOVE hotbar.0 与 hotbar.1 后，服务端源槽均被消费，分别进入 Anvil 输入槽 0、1；
+- 两个输入槽占满后，对 hotbar.2 的 QUICK_MOVE 不改变窗口，本地无预测槽变化，RCON 确认 Cobblestone×11 仍留在原槽。
+
+首次 Live 尝试曾在等待初始 Anvil 热栏快照时超时（菜单 ID/槽数断言已通过）。后续加入 RCON seed 与客户端槽快照联合诊断，第二次运行得到三项 RCON=true、客户端槽位与物品数量完全匹配，并通过完整 Live。未把第一次失败隐藏，也未据此错误修改槽位索引。
+
+### 当前 CI（HEAD 9d7216d）
+
+- Core run [48298831083](https://github.com/bslsjdk/mc-ai/actions/runs/48298831083)：**success**。Format、Test、Clippy 全部成功；228 个单元测试 + 3 个集成测试通过，3 个 Anvil 测试均为 ok。
+- Live run [48298839975](https://github.com/bslsjdk/mc-ai/actions/runs/48298839975)：**success**。Rust live_server 3/3 通过；Python reference probes 10/10 通过；容器 cleanup 成功。
+
+### 当前状态与下一任务
+
+Anvil 的菜单识别、输入槽放置、玩家背包 QUICK_MOVE 方向以及双输入槽占用保护，已由单测和 Vanilla 实服验证。铁砧结果计算/重命名/附魔兼容性/XP cost/消耗材料/铁砧耐久损坏等完整语义仍由服务器负责，客户端当前不做本地结果预测。
+
+下一项按菜单覆盖计划推进 Brewing Stand（raw menu ID 11，待再次对照 1.21.1 注册表和源码核验）：5 个专用槽 + 36 个玩家槽，共 41 格。先精确建模药水槽（Potion/Splash/Lingering/Glass Bottle、单格上限 1）、动态配料槽、Blaze Powder 燃料槽，再核对 BrewingStandScreenHandler 的每个 QUICK_MOVE 分支和原版 `insertItem` 返回值语义。配料合法性依赖 BrewingRecipeRegistry，不能拿静态猜测代替服务端知识；未知/未同步时必须 fail-closed。随后再推进 Merchant、Horse/Donkey 等 handler。
+
+继续遵守：未知菜单不猜路由；菜单布局先校验总格数和源索引；本地预测与服务器权威状态分开；没有 RCON/服务端可见证据时明确注明验证边界；每个里程碑写入本分支再继续。
+
+---
+
 # 最新进度检查点 — 2026-12-09 11:41 UTC
 
 ## 本轮新增：EnchantingScreenHandler 槽位策略与 QUICK_MOVE
