@@ -6785,14 +6785,6 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .expect("close level-4 Beacon after secondary effect selection");
         settle_live_screen_updates(&mut client, "level-4 Beacon closed after Speed II selection").await;
 
-        client
-            .send_packet(
-                "close_window",
-                &serde_json::json!({ "windowId": beacon_window_id }),
-            )
-            .await
-            .expect("close Beacon after effect selection");
-        settle_live_screen_updates(&mut client, "Beacon closed after effect selection").await;
         let clear_after_beacon = rcon_command(
             &rcon_host,
             rcon_port,
@@ -6802,7 +6794,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         .await;
         assert!(
             !clear_after_beacon.to_ascii_lowercase().contains("error"),
-            "RCON failed to clear inventory after Beacon probe: {clear_after_beacon}"
+            "RCON failed to clear inventory after level-4 Beacon probe: {clear_after_beacon}"
         );
 
     })
