@@ -3990,10 +3990,10 @@ mod tests {
         );
         assert_eq!(window.container.slots.len(), 38);
         assert_eq!(window.container.rules[0].max_count, 1);
-        assert!(window.container.rules[1]
-            .can_insert_stack(&super::ItemStack::new(lapis_id, 1, 64)));
-        assert!(!window.container.rules[1]
-            .can_insert_stack(&super::ItemStack::new(1, 1, 64)));
+        assert!(
+            window.container.rules[1].can_insert_stack(&super::ItemStack::new(lapis_id, 1, 64))
+        );
+        assert!(!window.container.rules[1].can_insert_stack(&super::ItemStack::new(1, 1, 64)));
     }
 
     #[test]
