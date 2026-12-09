@@ -3892,7 +3892,11 @@ mod tests {
         ];
 
         for (id, key) in expected {
-            assert_eq!(super::vanilla_1_21_1_menu_key(id), Some(key), "menu id {id}");
+            assert_eq!(
+                super::vanilla_1_21_1_menu_key(id),
+                Some(key),
+                "menu id {id}"
+            );
         }
         assert_eq!(super::vanilla_1_21_1_menu_key(-1), None);
         assert_eq!(super::vanilla_1_21_1_menu_key(25), None);
