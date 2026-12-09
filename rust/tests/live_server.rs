@@ -4236,6 +4236,240 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "Vanilla must prefer the last hotbar slot for menu-to-player QUICK_MOVE"
         );
 
+        // Exercise the Grindstone's component-aware input predicate and
+        // source-specific QUICK_MOVE against the real Vanilla 1.21.1 server.
+        let set_grindstone = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:grindstone",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_grindstone.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Grindstone: {set_grindstone}"
+        );
+
+        let seed_grindstone_sword = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:diamond_sword 1",
+        )
+        .await;
+        let seed_grindstone_invalid = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:stone 1",
+        )
+        .await;
+        for response in [&seed_grindstone_sword, &seed_grindstone_invalid] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed Grindstone probe items: {response}"
+            );
+        }
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 8
+                }),
+            )
+            .await
+            .expect("interact with the live Grindstone block");
+
+        let mut grindstone_window_id = None;
+        let mut grindstone_content_synced = false;
+        let grindstone_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while grindstone_window_id.is_none() || !grindstone_content_synced {
+            assert!(
+                tokio::time::Instant::now() < grindstone_open_deadline,
+                "timed out waiting for server-opened Grindstone: window={grindstone_window_id:?}, synced={grindstone_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Grindstone-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening Grindstone: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(15),
+                        "Vanilla 1.21.1 GrindstoneScreenHandler uses raw menu ID 15"
+                    );
+                    grindstone_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && grindstone_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    grindstone_content_synced = true;
+                }
+            }
+        }
+
+        let grindstone_window_id =
+            grindstone_window_id.expect("open_window supplied a Grindstone sync ID");
+        let grindstone_window = client
+            .state()
+            .inventory()
+            .window(grindstone_window_id)
+            .expect("opened Grindstone is present in InventoryRuntime");
+        assert_eq!(
+            grindstone_window.inventory_type_key.as_deref(),
+            Some("minecraft:grindstone")
+        );
+        assert_eq!(grindstone_window.container.slots.len(), 39);
+        assert!(grindstone_window.container.rules[0].can_insert_stack(
+            &mcagent_core::player::inventory::ItemStack::new(
+                vanilla_item_id("diamond_sword").unwrap(),
+                1,
+                1
+            )
+        ));
+        assert!(!grindstone_window.container.rules[0].can_insert_stack(
+            &mcagent_core::player::inventory::ItemStack::new(
+                vanilla_item_id("stone").unwrap(),
+                1,
+                64
+            )
+        ));
+        assert!(!grindstone_window.container.rules[2].can_take);
+        assert!(!grindstone_window.container.rules[2].can_insert);
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            grindstone_window_id,
+            None,
+            &[
+                (30, vanilla_item_id("diamond_sword").unwrap(), 1),
+                (31, vanilla_item_id("stone").unwrap(), 1),
+            ],
+            &[],
+            "authoritative Grindstone hotbar seed items",
+        )
+        .await;
+
+        let sword_to_grindstone = client
+            .quick_move_inventory_slot(30)
+            .await
+            .expect("quick-move damageable sword into Grindstone");
+        assert_eq!(sword_to_grindstone.sync_id, grindstone_window_id);
+        assert!(sword_to_grindstone.changed_slots.iter().any(|entry| {
+            entry.slot == 0
+                && entry.stack.item_id == vanilla_item_id("diamond_sword").unwrap()
+                && entry.stack.count == 1
+        }));
+        assert!(sword_to_grindstone
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 30 && entry.stack.is_empty()));
+        settle_live_screen_updates(&mut client, "Grindstone after damageable input move").await;
+        let sword_move_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let sword_in_input = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_grindstone_sword_input",
+                chest_position,
+                "container.0",
+                "minecraft:diamond_sword[count=1]",
+            )
+            .await;
+            let source_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_grindstone_sword_source",
+                "hotbar.0",
+                "minecraft:diamond_sword",
+            )
+            .await;
+            if sword_in_input && source_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < sword_move_deadline,
+                "Vanilla did not accept the damageable sword into Grindstone input 0"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let rejected_stone = client
+            .quick_move_inventory_slot(31)
+            .await
+            .expect("attempt to quick-move non-damageable, unenchanted Stone into Grindstone");
+        assert!(
+            rejected_stone.changed_slots.is_empty(),
+            "GrindstoneInputSlot must reject ordinary Stone without predicting a transfer"
+        );
+        assert!(
+            rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_grindstone_rejected_stone",
+                "hotbar.1",
+                "minecraft:stone[count=1]",
+            )
+            .await,
+            "Vanilla must retain Stone in the player inventory when GrindstoneInputSlot rejects it"
+        );
+
+        let return_target = (3..39)
+            .find(|slot| {
+                client
+                    .state()
+                    .inventory()
+                    .window(grindstone_window_id)
+                    .is_some_and(|window| window.container.slots[*slot].is_empty())
+            })
+            .expect("Grindstone return route has an empty player slot");
+        let sword_back_to_player = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move Grindstone input back to player inventory");
+        assert_eq!(sword_back_to_player.sync_id, grindstone_window_id);
+        assert!(sword_back_to_player
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 0 && entry.stack.is_empty()));
+        assert!(sword_back_to_player.changed_slots.iter().any(|entry| {
+            usize::try_from(entry.slot).ok() == Some(return_target)
+                && entry.stack.item_id == vanilla_item_id("diamond_sword").unwrap()
+                && entry.stack.count == 1
+        }));
+        wait_for_crafting_window_slots(
+            &mut client,
+            grindstone_window_id,
+            None,
+            &[(return_target, vanilla_item_id("diamond_sword").unwrap(), 1)],
+            &[0],
+            "authoritative Grindstone input return to player inventory",
+        )
+        .await;
+
         let set_crafting_table = rcon_command(
             &rcon_host,
             rcon_port,
@@ -4266,7 +4500,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     "cursorY": 0.5,
                     "cursorZ": 0.5,
                     "insideBlock": false,
-                    "sequence": 8
+                    "sequence": 9
                 }),
             )
             .await
