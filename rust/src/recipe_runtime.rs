@@ -1607,6 +1607,23 @@ mod tests {
         assert_eq!(recipes.is_stonecutting_input(stone_id), Some(true));
         assert_eq!(recipes.is_stonecutting_input(cobblestone_id), Some(true));
         assert_eq!(recipes.is_stonecutting_input(dirt_id), Some(false));
+
+        let stone_candidates = recipes
+            .stonecutting_recipes_for_item(stone_id)
+            .expect("recipe snapshot is available");
+        assert_eq!(stone_candidates.len(), 1);
+        assert_eq!(
+            stone_candidates[0].name,
+            "minecraft:stone_brick_slab_from_stone"
+        );
+        assert_eq!(
+            stone_candidates[0].result.item_id,
+            vanilla_item_id("stone_brick_slab").unwrap()
+        );
+        assert!(recipes
+            .stonecutting_recipes_for_item(dirt_id)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
