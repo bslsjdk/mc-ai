@@ -611,7 +611,7 @@ impl RecipeRuntime {
 mod tests {
     use serde_json::json;
 
-    use super::{CookingKind, RecipeRuntime};
+    use super::{CookingKind, ItemStack, RecipeRuntime};
     use crate::player::inventory::vanilla_item_id;
     use crate::world::registry::RegistryStore;
 
