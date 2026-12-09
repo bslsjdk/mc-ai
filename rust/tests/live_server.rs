@@ -1955,7 +1955,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .inventory()
             .window(chest_window_id)
             .is_some_and(|window| {
-                window.container.slots.get(0).is_some_and(|stack| {
+                window.container.slots.first().is_some_and(|stack| {
                     stack.item_id == 908 && stack.count == 15 && stack.max_count == 16
                 }) && window.container.slots.get(1).is_some_and(|stack| {
                     stack.item_id == 908 && stack.count == 4 && stack.max_count == 16
