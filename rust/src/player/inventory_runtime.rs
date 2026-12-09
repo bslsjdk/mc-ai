@@ -2949,6 +2949,94 @@ mod tests {
             fuel_rule.max_count_by_item,
             Some((super::vanilla_item_id("bucket").unwrap(), 1))
         );
+
+        // Exercise the actual click predictor, not just the exposed rule flags.
+        let mut invalid_input = inventory.clone();
+        invalid_input
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 4,
+                    "slot": -1,
+                    "item": plain_stack(1, stone)
+                }),
+            )
+            .unwrap();
+        let (input_rejected, input_packet) = invalid_input
+            .predict_click(0, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        assert!(input_packet.changed_slots.is_empty());
+        assert_eq!(input_packet.cursor.item_id, stone);
+        assert_eq!(input_rejected.cursor().item_id, stone);
+        assert!(input_rejected.window(4).unwrap().container.slots[0].is_empty());
+
+        let (fuel_rejected, fuel_packet) = invalid_input
+            .predict_click(1, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        assert!(fuel_packet.changed_slots.is_empty());
+        assert_eq!(fuel_packet.cursor.item_id, stone);
+        assert!(fuel_rejected.window(4).unwrap().container.slots[1].is_empty());
+
+        let mut valid_input = inventory.clone();
+        valid_input
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 4,
+                    "slot": -1,
+                    "item": plain_stack(2, iron_ore)
+                }),
+            )
+            .unwrap();
+        let (input_accepted, input_packet) = valid_input
+            .predict_click(0, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        assert_eq!(input_packet.changed_slots.len(), 1);
+        assert_eq!(input_packet.changed_slots[0].slot, 0);
+        assert_eq!(input_packet.changed_slots[0].stack.count, 2);
+        assert!(input_packet.cursor.is_empty());
+        assert_eq!(input_accepted.window(4).unwrap().container.slots[0].count, 2);
+        assert!(valid_input.window(4).unwrap().container.slots[0].is_empty());
+
+        let mut valid_fuel = inventory.clone();
+        valid_fuel
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 4,
+                    "slot": -1,
+                    "item": plain_stack(3, coal)
+                }),
+            )
+            .unwrap();
+        let (fuel_accepted, fuel_packet) = valid_fuel
+            .predict_click(1, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        assert_eq!(fuel_packet.changed_slots.len(), 1);
+        assert_eq!(fuel_packet.changed_slots[0].slot, 1);
+        assert_eq!(fuel_accepted.window(4).unwrap().container.slots[1].count, 3);
+        assert!(fuel_packet.cursor.is_empty());
+
+        let mut bucket_cursor = inventory.clone();
+        bucket_cursor
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 4,
+                    "slot": -1,
+                    "item": plain_stack(2, super::vanilla_item_id("bucket").unwrap())
+                }),
+            )
+            .unwrap();
+        let (bucket_fuel, bucket_packet) = bucket_cursor
+            .predict_click(1, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        assert_eq!(bucket_fuel.window(4).unwrap().container.slots[1].count, 1);
+        assert_eq!(bucket_packet.cursor.count, 1);
     }
 
     #[test]
