@@ -11,8 +11,8 @@
 - 其他 Agent 已把 overhang fix 推进默认分支：commit `d3b07daa77c381eed67e84d876a21fd728cff832`；Navigation run `48380745827` success。
 - 随后将 `collision_shapes` 纳入 Navigation workflow。首次新 suite run `48381595460` 发现 snow layer test 的预期有误；依据 1.21.1 SnowBlock 源码，layer 1 的 collision shape 确实为空，layers 2..8 高度依次为 4,8,12,16,20,24,28 个 1/32 单位。
 - 当前 PR #15：[fix(nav): restore snow layer collision state mappings](https://github.com/bslsjdk/mc-ai/pull/15)。
-- source branch：`fix/nav-snow-collision-shapes`，head `4f813f9d3783dded3f53508277610632133af804`；创建时 base `f2a44acc28a7683095dba8bfbbd58cbab521f651`，当前默认分支已因 PR #13 合并推进到 `79bc6d62`，合并前需重查 mergeability。
-- PR #15 Core run `48382860886` success；Navigation run `48382861005` 与 Live run `48382861115` 正在运行。
+- source branch：`fix/nav-snow-collision-shapes`，head `18cb10fc974110775bfc9b07c73728b429a1e489`；base `79bc6d627ef3e66993995c8a270b794f7e629328`，当前默认分支已因 PR #13 合并推进到 `79bc6d62`，合并前需重查 mergeability。
+- PR #15 Core run `48383362879` success；Navigation run `48383363616` 与 Live run `48383362949` 正在运行。
 - 修复状态表：state 5772（1 layer）保持 empty；state 5778（7 layers）从错误的 inset cube 改为 24/32 高度的完整 footprint box；state 5779（8 layers）保持 28/32 高度。shape320 是 flat six-coordinate box，不是嵌套数组。
 - 原始 fence jump test 未放宽、未删除。PR #14 因默认分支先行包含 overhang fix 已关闭为 superseded，分支保留。
 
