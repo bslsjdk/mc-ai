@@ -347,7 +347,26 @@ mod tests {
             "tagName": "minecraft:non_flammable_wood",
             "entries": [999]
         })];
-        for name in crate::recipe_runtime::VANILLA_FUEL_TAGS_FOR_TEST {
+        for name in [
+            "minecraft:logs",
+            "minecraft:bamboo_blocks",
+            "minecraft:planks",
+            "minecraft:wooden_stairs",
+            "minecraft:wooden_slabs",
+            "minecraft:wooden_trapdoors",
+            "minecraft:wooden_pressure_plates",
+            "minecraft:wooden_fences",
+            "minecraft:fence_gates",
+            "minecraft:banners",
+            "minecraft:signs",
+            "minecraft:hanging_signs",
+            "minecraft:wooden_doors",
+            "minecraft:boats",
+            "minecraft:wool",
+            "minecraft:wooden_buttons",
+            "minecraft:saplings",
+            "minecraft:wool_carpets",
+        ] {
             item_tags.push(json!({ "tagName": name, "entries": [803] }));
         }
 
