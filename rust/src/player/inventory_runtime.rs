@@ -4587,6 +4587,27 @@ mod tests {
             assert_eq!(stack.count, 1);
         }
         assert!(window.container.slots[33].is_empty());
+
+        // Brewing Stand inputs return to PlayerInventory in reverse menu-slot
+        // order: hotbar.8 (window slot 40) is considered before every other
+        // player slot. This verifies the insertion result, not just the route.
+        let return_targets = inventory.quick_move_targets(0).unwrap();
+        assert_eq!(return_targets, (5..41).rev().collect::<Vec<_>>());
+        let return_packet = inventory
+            .click(0, 0, SlotClickAction::QuickMove, false, &return_targets)
+            .unwrap();
+        assert!(return_packet.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.is_empty()
+        }));
+        assert!(return_packet.changed_slots.iter().any(|entry| {
+            entry.slot == 40
+                && entry.stack.item_id == glass_bottle
+                && entry.stack.count == 1
+        }));
+        let returned_window = inventory.window(4).unwrap();
+        assert!(returned_window.container.slots[0].is_empty());
+        assert_eq!(returned_window.container.slots[40].item_id, glass_bottle);
+        assert_eq!(returned_window.container.slots[40].count, 1);
     }
 
     #[test]
