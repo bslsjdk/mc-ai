@@ -2962,6 +2962,29 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
+        let synchronized_crafting_grid = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .expect("crafting window remains open")
+            .container
+            .slots[1..10]
+            .to_vec();
+        let recipe_state = client.state().recipes();
+        eprintln!(
+            "MCAI crafting recipe diagnostics: received={}, parsed={}, special={:?}, unsupported={:?}, safe={}, matches={:?}",
+            recipe_state.recipes_received(),
+            recipe_state.crafting_recipe_count(),
+            recipe_state.special_crafting_recipe_types(),
+            recipe_state.unsupported_crafting_recipe_types(),
+            recipe_state.crafting_grid_prediction_safe(&synchronized_crafting_grid),
+            recipe_state
+                .matching_crafting_recipes(&synchronized_crafting_grid)
+                .iter()
+                .map(|recipe| recipe.id())
+                .collect::<Vec<_>>()
+        );
+
         client
             .select_hotbar_slot(0)
             .await
