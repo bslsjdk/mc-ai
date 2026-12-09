@@ -6,8 +6,8 @@
 //! concrete screen-handler adapter instead of being guessed here.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    sync::OnceLock,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::{Arc, OnceLock},
 };
 
 use serde_json::{Value, json};
@@ -227,16 +227,26 @@ impl ItemStack {
 }
 
 /// Per-slot policy supplied by the concrete vanilla screen-handler adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotRule {
     pub can_take: bool,
     pub can_insert: bool,
     pub max_count: i32,
     /// Optional per-item limit used by special slots such as FurnaceFuelSlot.
     pub max_count_by_item: Option<(i32, i32)>,
+    /// Optional item allowlist for slots whose canInsert predicate is dynamic.
+    pub allowed_item_ids: Option<Arc<HashSet<i32>>>,
 }
 
 impl SlotRule {
+    pub fn can_insert_stack(&self, stack: &ItemStack) -> bool {
+        self.can_insert
+            && self
+                .allowed_item_ids
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(&stack.item_id))
+    }
+
     pub fn max_count_for(&self, stack: &ItemStack) -> i32 {
         let limit = self
             .max_count_by_item
@@ -255,6 +265,7 @@ impl Default for SlotRule {
             can_insert: true,
             max_count: 64,
             max_count_by_item: None,
+            allowed_item_ids: None,
         }
     }
 }
@@ -484,12 +495,12 @@ impl ContainerState {
             return Ok(());
         }
         let index = self.checked_slot(slot)?;
-        let rule = self.rules[index];
+        let rule = self.rules[index].clone();
         let target = &mut self.slots[index];
         let left = button == 0;
 
         if target.is_empty() {
-            if !self.cursor.is_empty() && rule.can_insert {
+            if !self.cursor.is_empty() && rule.can_insert_stack(&self.cursor) {
                 let amount = if left { self.cursor.count } else { 1 };
                 let amount = amount.min(rule.max_count_for(&self.cursor));
                 if amount > 0 {
@@ -506,7 +517,7 @@ impl ContainerState {
                 };
                 self.cursor = target.split_off(amount);
             }
-        } else if rule.can_insert {
+        } else if rule.can_insert_stack(&self.cursor) {
             if target.same_item_and_components(&self.cursor) {
                 let amount = if left { self.cursor.count } else { 1 };
                 let amount = amount.min(target.room(rule.max_count_for(target)));
@@ -559,7 +570,7 @@ impl ContainerState {
                 continue;
             }
             let target = &mut self.slots[destination];
-            let rule = self.rules[destination];
+            let rule = self.rules[destination].clone();
             if target.is_empty() || !target.same_item_and_components(&moving) {
                 continue;
             }
@@ -584,7 +595,7 @@ impl ContainerState {
                 }
                 let target = &mut self.slots[destination];
                 let rule = self.rules[destination];
-                if target.is_empty() && rule.can_insert {
+                if target.is_empty() && rule.can_insert_stack(&moving) {
                     let slot_limit = rule.max_count_for(&moving);
                     let amount = moving.count.min(slot_limit);
                     if amount > 0 {
@@ -631,7 +642,7 @@ impl ContainerState {
                 }
                 None
             } else if target.is_empty() && !player_stack.is_empty() {
-                if rule.can_insert {
+                if rule.can_insert_stack(player_stack) {
                     let amount = player_stack.count.min(rule.max_count_for(player_stack));
                     *target = player_stack.split_off(amount);
                 }
@@ -639,7 +650,7 @@ impl ContainerState {
             } else if !player_stack.is_empty()
                 && !target.is_empty()
                 && rule.can_take
-                && rule.can_insert
+                && rule.can_insert_stack(player_stack)
             {
                 if player_stack.count > rule.max_count_for(player_stack) {
                     let moved = player_stack.split_off(rule.max_count_for(player_stack));
@@ -766,9 +777,9 @@ impl ContainerState {
                     return Ok(());
                 };
                 let index = self.checked_slot(slot)?;
-                let rule = self.rules[index];
+                let rule = self.rules[index].clone();
                 let target = &self.slots[index];
-                if !rule.can_insert
+                if !rule.can_insert_stack(&self.cursor)
                     || (!target.is_empty() && !target.same_item_and_components(&self.cursor))
                 {
                     return Ok(());
@@ -932,6 +943,28 @@ mod tests {
     }
 
     #[test]
+    fn furnace_fuel_slot_rejects_items_outside_the_synced_fuel_allowlist() {
+        let fuel_id = 803;
+        let mut container = ContainerState::new(2, 1, 3);
+        container.rules[1].allowed_item_ids = Some(Arc::new(HashSet::from([fuel_id])));
+        container.cursor = stack(1, 3);
+
+        container
+            .click(1, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+
+        assert!(container.slots[1].is_empty());
+        assert_eq!(container.cursor.count, 3);
+
+        container.cursor = stack(fuel_id, 3);
+        container
+            .click(1, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+        assert_eq!(container.slots[1].count, 3);
+        assert!(container.cursor.is_empty());
+    }
+
+    #[test]
     fn furnace_fuel_slot_caps_empty_buckets_at_one() {
         let bucket_id = super::vanilla_item_id("bucket").unwrap();
         let mut container = ContainerState::new(2, 1, 3);
@@ -956,6 +989,7 @@ mod tests {
             can_insert: true,
             max_count: 64,
             max_count_by_item: None,
+            allowed_item_ids: None,
         };
         container
             .click(0, 0, SlotClickAction::Pickup, false, &mut [], &[])
