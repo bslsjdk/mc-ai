@@ -270,16 +270,15 @@ impl ClientState {
                     slot: source_slot,
                     slot_count: actual_slots,
                 })?;
-            let is_stonecutting_input = if source_index < 2
-                || window.container.slots[source_index].is_empty()
-            {
-                false
-            } else {
-                let item_id = window.container.slots[source_index].item_id;
-                self.recipes
-                    .is_stonecutting_input(item_id)
-                    .ok_or(InventoryRuntimeError::StonecuttingKnowledgeUnavailable)?
-            };
+            let is_stonecutting_input =
+                if source_index < 2 || window.container.slots[source_index].is_empty() {
+                    false
+                } else {
+                    let item_id = window.container.slots[source_index].item_id;
+                    self.recipes
+                        .is_stonecutting_input(item_id)
+                        .ok_or(InventoryRuntimeError::StonecuttingKnowledgeUnavailable)?
+                };
             return Ok(self
                 .inventory
                 .stonecutter_quick_move_targets(source_slot, is_stonecutting_input)?);
@@ -1054,10 +1053,7 @@ mod tests {
             state.quick_move_inventory_targets(3).unwrap(),
             (29..38).collect::<Vec<_>>()
         );
-        assert_eq!(
-            state.quick_move_inventory_targets(29).unwrap(),
-            vec![0]
-        );
+        assert_eq!(state.quick_move_inventory_targets(29).unwrap(), vec![0]);
         assert_eq!(
             state.quick_move_inventory_targets(30).unwrap(),
             (2..29).collect::<Vec<_>>()
