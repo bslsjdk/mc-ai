@@ -17,6 +17,31 @@ use thiserror::Error;
 // Parse it once, then keep the inventory hot path to one average-O(1) lookup
 // per decoded stack instead of scanning the JSON array for every slot packet.
 static ITEM_MAX_STACK_SIZES: OnceLock<HashMap<i32, i32>> = OnceLock::new();
+static ITEM_IDS_BY_NAME: OnceLock<HashMap<String, i32>> = OnceLock::new();
+
+/// Resolve a Vanilla 1.21.1 item registry ID from its namespaced path.
+pub fn vanilla_item_id(name: &str) -> Option<i32> {
+    let item_ids = ITEM_IDS_BY_NAME.get_or_init(|| {
+        let items: Value =
+            serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/items.json"))
+                .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
+        items
+            .as_array()
+            .expect("Minecraft 1.21.1 item catalog must be an array")
+            .iter()
+            .filter_map(|item| {
+                let name = item.get("name").and_then(Value::as_str)?.to_owned();
+                let id = item
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .and_then(|value| i32::try_from(value).ok())?;
+                Some((name, id))
+            })
+            .collect()
+    });
+    item_ids.get(name).copied()
+}
+
 
 fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
     let catalog = ITEM_MAX_STACK_SIZES.get_or_init(|| {
@@ -208,6 +233,18 @@ pub struct SlotRule {
     pub can_take: bool,
     pub can_insert: bool,
     pub max_count: i32,
+    /// Optional per-item limit used by special slots such as FurnaceFuelSlot.
+    pub max_count_by_item: Option<(i32, i32)>,
+}
+
+impl SlotRule {
+    pub fn max_count_for(&self, stack: &ItemStack) -> i32 {
+        let limit = self
+            .max_count_by_item
+            .filter(|(item_id, _)| *item_id == stack.item_id)
+            .map_or(self.max_count, |(_, max_count)| self.max_count.min(max_count));
+        limit.min(stack.max_count).max(0)
+    }
 }
 
 impl Default for SlotRule {
@@ -216,6 +253,7 @@ impl Default for SlotRule {
             can_take: true,
             can_insert: true,
             max_count: 64,
+            max_count_by_item: None,
         }
     }
 }
@@ -452,7 +490,7 @@ impl ContainerState {
         if target.is_empty() {
             if !self.cursor.is_empty() && rule.can_insert {
                 let amount = if left { self.cursor.count } else { 1 };
-                let amount = amount.min(rule.max_count.min(self.cursor.max_count));
+                let amount = amount.min(rule.max_count_for(&self.cursor));
                 if amount > 0 {
                     let placed = self.cursor.split_off(amount);
                     *target = placed;
@@ -470,12 +508,12 @@ impl ContainerState {
         } else if rule.can_insert {
             if target.same_item_and_components(&self.cursor) {
                 let amount = if left { self.cursor.count } else { 1 };
-                let amount = amount.min(target.room(rule.max_count));
+                let amount = amount.min(target.room(rule.max_count_for(target)));
                 if amount > 0 {
                     let moved = self.cursor.split_off(amount);
                     target.count += moved.count;
                 }
-            } else if rule.can_take && self.cursor.count <= rule.max_count {
+            } else if rule.can_take && self.cursor.count <= rule.max_count_for(&self.cursor) {
                 std::mem::swap(target, &mut self.cursor);
             }
         } else if target.same_item_and_components(&self.cursor) && rule.can_take {
@@ -525,7 +563,7 @@ impl ContainerState {
                 continue;
             }
 
-            let amount = target.room(rule.max_count).min(moving.count);
+            let amount = target.room(rule.max_count_for(target)).min(moving.count);
             if amount > 0 {
                 let inserted = moving.split_off(amount);
                 target.count += inserted.count;
@@ -546,7 +584,7 @@ impl ContainerState {
                 let target = &mut self.slots[destination];
                 let rule = self.rules[destination];
                 if target.is_empty() && rule.can_insert {
-                    let slot_limit = rule.max_count.min(moving.max_count).max(0);
+                    let slot_limit = rule.max_count_for(&moving);
                     let amount = moving.count.min(slot_limit);
                     if amount > 0 {
                         *target = moving.split_off(amount);
@@ -593,7 +631,7 @@ impl ContainerState {
                 None
             } else if target.is_empty() && !player_stack.is_empty() {
                 if rule.can_insert {
-                    let amount = player_stack.count.min(rule.max_count);
+                    let amount = player_stack.count.min(rule.max_count_for(player_stack));
                     *target = player_stack.split_off(amount);
                 }
                 None
@@ -602,8 +640,8 @@ impl ContainerState {
                 && rule.can_take
                 && rule.can_insert
             {
-                if player_stack.count > rule.max_count {
-                    let moved = player_stack.split_off(rule.max_count);
+                if player_stack.count > rule.max_count_for(player_stack) {
+                    let moved = player_stack.split_off(rule.max_count_for(player_stack));
                     Some(std::mem::replace(target, moved))
                 } else {
                     std::mem::swap(player_stack, target);
@@ -760,7 +798,7 @@ impl ContainerState {
                         2 => self.cursor.max_count,
                         _ => 0,
                     };
-                    let target_max = rule.max_count.min(self.cursor.max_count);
+                    let target_max = rule.max_count_for(&self.cursor);
                     let add = (desired + existing).min(target_max) - existing;
                     if add <= 0 {
                         continue;
@@ -893,6 +931,21 @@ mod tests {
     }
 
     #[test]
+    fn furnace_fuel_slot_caps_empty_buckets_at_one() {
+        let bucket_id = super::vanilla_item_id("bucket").unwrap();
+        let mut container = ContainerState::new(2, 1, 3);
+        container.rules[1].max_count_by_item = Some((bucket_id, 1));
+        container.cursor = stack(bucket_id, 3);
+
+        container
+            .click(1, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+
+        assert_eq!(container.slots[1].count, 1);
+        assert_eq!(container.cursor.count, 2);
+    }
+
+    #[test]
     fn matching_stack_merges_only_up_to_slot_limit() {
         let mut container = ContainerState::new(0, 8, 2);
         container.slots[0] = stack(7, 60);
@@ -901,6 +954,7 @@ mod tests {
             can_take: true,
             can_insert: true,
             max_count: 64,
+            max_count_by_item: None,
         };
         container
             .click(0, 0, SlotClickAction::Pickup, false, &mut [], &[])
