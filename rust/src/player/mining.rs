@@ -54,15 +54,11 @@ impl MiningBreakContext {
             return Err(MiningBreakError::InvalidInput("block hardness"));
         }
         validate_non_negative(self.tool_speed, "tool mining speed")?;
-        validate_non_negative(self.mining_efficiency, "mining efficiency")?;
         validate_non_negative(self.block_break_speed, "block break speed attribute")?;
-        validate_non_negative(
-            self.submerged_mining_speed,
-            "submerged mining speed attribute",
-        )?;
 
         let mut speed = self.tool_speed;
         if speed > 1.0 {
+            validate_non_negative(self.mining_efficiency, "mining efficiency")?;
             speed += self.mining_efficiency;
         }
 
@@ -81,6 +77,10 @@ impl MiningBreakContext {
 
         speed *= self.block_break_speed;
         if self.submerged {
+            validate_non_negative(
+                self.submerged_mining_speed,
+                "submerged mining speed attribute",
+            )?;
             speed *= self.submerged_mining_speed;
         }
         if !self.on_ground {
@@ -151,6 +151,16 @@ mod tests {
         let context = MiningBreakContext {
             tool_speed: 1.0,
             mining_efficiency: 100.0,
+            ..context()
+        };
+        assert!((context.calculate_delta().unwrap() - (1.0 / 150.0)).abs() < 1.0e-7);
+    }
+
+    #[test]
+    fn unused_conditional_attributes_are_not_read() {
+        let context = MiningBreakContext {
+            mining_efficiency: f32::NAN,
+            submerged_mining_speed: f32::NAN,
             ..context()
         };
         assert!((context.calculate_delta().unwrap() - (1.0 / 150.0)).abs() < 1.0e-7);
