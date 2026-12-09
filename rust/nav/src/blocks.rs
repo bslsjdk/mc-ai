@@ -278,8 +278,8 @@ impl BlockTable {
             let number = entry
                 .as_u64()
                 .ok_or_else(|| "block table shape id is not an integer".to_owned())?;
-            let shape_id = u16::try_from(number)
-                .map_err(|_| format!("shape id {number} exceeds u16"))?;
+            let shape_id =
+                u16::try_from(number).map_err(|_| format!("shape id {number} exceeds u16"))?;
             if usize::from(shape_id) + 1 >= shape_starts.len() {
                 return Err(format!("state refers to unknown shape id {shape_id}"));
             }
