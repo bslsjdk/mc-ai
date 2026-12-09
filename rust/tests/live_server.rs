@@ -4416,6 +4416,49 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         )
         .await;
 
+        let recipe_result_id = client
+            .state()
+            .stonecutter_recipe_candidates()
+            .expect("Stonecutter recipe snapshot and input are available")
+            .first()
+            .expect("Stone has at least one Stonecutter recipe")
+            .result
+            .item_id;
+        client
+            .select_stonecutter_recipe(0)
+            .await
+            .expect("send the first Stonecutter recipe button click");
+        wait_for_crafting_window_slots(
+            &mut client,
+            stonecutter_window_id,
+            None,
+            &[
+                (0, vanilla_item_id("stone").unwrap(), 1),
+                (1, recipe_result_id, 1),
+            ],
+            &[29],
+            "authoritative Stonecutter selected recipe result",
+        )
+        .await;
+
+        // Output take has server-side recipe unlock, input consumption, and
+        // result refresh callbacks; the local adapter intentionally does not
+        // predict these effects.
+        let take_stonecutter_result = client
+            .quick_move_inventory_slot(1)
+            .await
+            .expect("quick-move the selected Stonecutter result");
+        assert_eq!(take_stonecutter_result.sync_id, stonecutter_window_id);
+        wait_for_crafting_window_slots(
+            &mut client,
+            stonecutter_window_id,
+            None,
+            &[(37, recipe_result_id, 1)],
+            &[0, 1],
+            "authoritative Stonecutter output take and input consumption",
+        )
+        .await;
+
         let dirt_to_main_inventory = client
             .quick_move_inventory_slot(30)
             .await
@@ -4435,47 +4478,11 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             stonecutter_window_id,
             None,
             &[
-                (0, vanilla_item_id("stone").unwrap(), 1),
                 (2, vanilla_item_id("dirt").unwrap(), 1),
+                (37, recipe_result_id, 1),
             ],
-            &[30],
+            &[0, 1, 30],
             "authoritative Stonecutter non-recipe inventory fallback",
-        )
-        .await;
-
-        let stone_return_target = (2..38)
-            .find(|slot| {
-                client
-                    .state()
-                    .inventory()
-                    .window(stonecutter_window_id)
-                    .is_some_and(|window| window.container.slots[*slot].is_empty())
-            })
-            .expect("Stonecutter input return route has an empty player slot");
-        let stone_back_to_player = client
-            .quick_move_inventory_slot(0)
-            .await
-            .expect("quick-move Stonecutter input back to player inventory");
-        assert_eq!(stone_back_to_player.sync_id, stonecutter_window_id);
-        assert!(stone_back_to_player
-            .changed_slots
-            .iter()
-            .any(|entry| entry.slot == 0 && entry.stack.is_empty()));
-        assert!(stone_back_to_player.changed_slots.iter().any(|entry| {
-            usize::try_from(entry.slot).ok() == Some(stone_return_target)
-                && entry.stack.item_id == vanilla_item_id("stone").unwrap()
-                && entry.stack.count == 1
-        }));
-        wait_for_crafting_window_slots(
-            &mut client,
-            stonecutter_window_id,
-            None,
-            &[
-                (2, vanilla_item_id("dirt").unwrap(), 1),
-                (stone_return_target, vanilla_item_id("stone").unwrap(), 1),
-            ],
-            &[0],
-            "authoritative Stonecutter input return",
         )
         .await;
 
