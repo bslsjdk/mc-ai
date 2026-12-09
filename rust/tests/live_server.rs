@@ -4236,6 +4236,237 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "Vanilla must prefer the last hotbar slot for menu-to-player QUICK_MOVE"
         );
 
+        // Exercise Stonecutter recipe-aware QUICK_MOVE against Vanilla 1.21.1.
+        let set_stonecutter = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:stonecutter[face=floor,facing=north]",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_stonecutter.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Stonecutter: {set_stonecutter}"
+        );
+
+        let clear_stonecutter_inventory = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_stonecutter_inventory.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear player inventory before Stonecutter probe: {clear_stonecutter_inventory}"
+        );
+        let seed_stonecutter_input = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:stone 1",
+        )
+        .await;
+        let seed_stonecutter_fallback = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:dirt 1",
+        )
+        .await;
+        for response in [&seed_stonecutter_input, &seed_stonecutter_fallback] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed Stonecutter probe items: {response}"
+            );
+        }
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 8
+                }),
+            )
+            .await
+            .expect("interact with the live Stonecutter block");
+
+        let mut stonecutter_window_id = None;
+        let mut stonecutter_content_synced = false;
+        let stonecutter_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while stonecutter_window_id.is_none() || !stonecutter_content_synced {
+            assert!(
+                tokio::time::Instant::now() < stonecutter_open_deadline,
+                "timed out waiting for server-opened Stonecutter: window={stonecutter_window_id:?}, synced={stonecutter_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Stonecutter-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening Stonecutter: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(24),
+                        "Vanilla 1.21.1 StonecutterScreenHandler uses raw menu ID 24"
+                    );
+                    stonecutter_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && stonecutter_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    stonecutter_content_synced = true;
+                }
+            }
+        }
+
+        let stonecutter_window_id =
+            stonecutter_window_id.expect("open_window supplied a Stonecutter sync ID");
+        let stonecutter_window = client
+            .state()
+            .inventory()
+            .window(stonecutter_window_id)
+            .expect("opened Stonecutter is present in InventoryRuntime");
+        assert_eq!(
+            stonecutter_window.inventory_type_key.as_deref(),
+            Some("minecraft:stonecutter")
+        );
+        assert_eq!(stonecutter_window.container.slots.len(), 38);
+        assert!(stonecutter_window.container.rules[0].can_insert);
+        assert!(!stonecutter_window.container.rules[1].can_take);
+        assert!(!stonecutter_window.container.rules[1].can_insert);
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            stonecutter_window_id,
+            None,
+            &[
+                (29, vanilla_item_id("stone").unwrap(), 1),
+                (30, vanilla_item_id("dirt").unwrap(), 1),
+            ],
+            &[],
+            "authoritative Stonecutter hotbar seed items",
+        )
+        .await;
+
+        let stone_to_stonecutter = client
+            .quick_move_inventory_slot(29)
+            .await
+            .expect("quick-move recipe input into Stonecutter");
+        assert_eq!(stone_to_stonecutter.sync_id, stonecutter_window_id);
+        assert!(stone_to_stonecutter.changed_slots.iter().any(|entry| {
+            entry.slot == 0
+                && entry.stack.item_id == vanilla_item_id("stone").unwrap()
+                && entry.stack.count == 1
+        }));
+        assert!(stone_to_stonecutter
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 29 && entry.stack.is_empty()));
+        wait_for_crafting_window_slots(
+            &mut client,
+            stonecutter_window_id,
+            None,
+            &[(0, vanilla_item_id("stone").unwrap(), 1)],
+            &[29],
+            "authoritative Stonecutter recipe input",
+        )
+        .await;
+
+        let dirt_to_main_inventory = client
+            .quick_move_inventory_slot(30)
+            .await
+            .expect("quick-move non-recipe item to main inventory");
+        assert_eq!(dirt_to_main_inventory.sync_id, stonecutter_window_id);
+        assert!(dirt_to_main_inventory.changed_slots.iter().any(|entry| {
+            entry.slot == 2
+                && entry.stack.item_id == vanilla_item_id("dirt").unwrap()
+                && entry.stack.count == 1
+        }));
+        assert!(dirt_to_main_inventory
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 30 && entry.stack.is_empty()));
+        wait_for_crafting_window_slots(
+            &mut client,
+            stonecutter_window_id,
+            None,
+            &[
+                (0, vanilla_item_id("stone").unwrap(), 1),
+                (2, vanilla_item_id("dirt").unwrap(), 1),
+            ],
+            &[30],
+            "authoritative Stonecutter non-recipe inventory fallback",
+        )
+        .await;
+
+        let stone_return_target = (2..38)
+            .find(|slot| {
+                client
+                    .state()
+                    .inventory()
+                    .window(stonecutter_window_id)
+                    .is_some_and(|window| window.container.slots[*slot].is_empty())
+            })
+            .expect("Stonecutter input return route has an empty player slot");
+        let stone_back_to_player = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move Stonecutter input back to player inventory");
+        assert_eq!(stone_back_to_player.sync_id, stonecutter_window_id);
+        assert!(stone_back_to_player
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 0 && entry.stack.is_empty()));
+        assert!(stone_back_to_player.changed_slots.iter().any(|entry| {
+            usize::try_from(entry.slot).ok() == Some(stone_return_target)
+                && entry.stack.item_id == vanilla_item_id("stone").unwrap()
+                && entry.stack.count == 1
+        }));
+        wait_for_crafting_window_slots(
+            &mut client,
+            stonecutter_window_id,
+            None,
+            &[
+                (2, vanilla_item_id("dirt").unwrap(), 1),
+                (stone_return_target, vanilla_item_id("stone").unwrap(), 1),
+            ],
+            &[0],
+            "authoritative Stonecutter input return",
+        )
+        .await;
+
+        let clear_after_stonecutter = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_after_stonecutter.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear player inventory after Stonecutter probe: {clear_after_stonecutter}"
+        );
+        settle_live_screen_updates(&mut client, "Stonecutter after cleanup").await;
+
         let set_crafting_table = rcon_command(
             &rcon_host,
             rcon_port,
@@ -4266,7 +4497,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     "cursorY": 0.5,
                     "cursorZ": 0.5,
                     "insideBlock": false,
-                    "sequence": 8
+                    "sequence": 9
                 }),
             )
             .await
