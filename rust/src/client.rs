@@ -566,7 +566,9 @@ mod tests {
     #[test]
     fn local_player_effect_packets_bypass_remote_entity_store() {
         let mut state = ClientState::new();
-        state.player_mut().apply_join(2, &json!({ "gamemode": "survival" }));
+        state
+            .player_mut()
+            .apply_join(2, &json!({ "gamemode": "survival" }));
 
         assert_eq!(
             state
@@ -603,11 +605,7 @@ mod tests {
         assert!(state.player().effects().is_empty());
 
         state
-            .apply_inbound(&packet(
-                ProtocolState::Play,
-                "spawn_entity",
-                spawn_entity(),
-            ))
+            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", spawn_entity()))
             .unwrap();
         assert_eq!(
             state

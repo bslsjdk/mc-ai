@@ -491,15 +491,13 @@ mod tests {
 
         assert_eq!(
             player
-                .apply_entity_effect(
-                    &json!({
-                        "entityId": 42,
-                        "effectId": 1,
-                        "amplifier": 2,
-                        "duration": 600,
-                        "flags": 7
-                    })
-                )
+                .apply_entity_effect(&json!({
+                    "entityId": 42,
+                    "effectId": 1,
+                    "amplifier": 2,
+                    "duration": 600,
+                    "flags": 7
+                }))
                 .unwrap(),
             PlayerUpdate::EffectChanged { effect_id: 1 }
         );
@@ -527,15 +525,13 @@ mod tests {
         assert!(player.effects().is_empty());
 
         player
-            .apply_entity_effect(
-                &json!({
-                    "entityId": 42,
-                    "effectId": 1,
-                    "amplifier": 0,
-                    "duration": 120,
-                    "flags": 0
-                })
-            )
+            .apply_entity_effect(&json!({
+                "entityId": 42,
+                "effectId": 1,
+                "amplifier": 0,
+                "duration": 120,
+                "flags": 0
+            }))
             .unwrap();
         player.apply_respawn(&json!({ "gamemode": "adventure" }));
         assert!(player.effects().is_empty());
