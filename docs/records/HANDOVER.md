@@ -1,3 +1,15 @@
+# 最终状态更新 — 2026-12-09（文档提交 CI）
+
+主代码分支 `rust/core-bootstrap` 当前 HEAD：`6cbeaef1a7c8766f5cd648a6f74bf83b60171969`。
+
+- Core run [48312861719](https://github.com/bslsjdk/mc-ai/actions/runs/48312861719)：**success**。文档/支持列表提交后 Format、Test、Clippy 全部通过。
+- Live run [48312861729](https://github.com/bslsjdk/mc-ai/actions/runs/48312861729)：截至本更新仍 **in_progress**；Rust live protocol integration 已 success，Python reference-client probes 正在执行，cleanup 尚待完成。
+- 功能代码 SHA `d8cdb3b` 的 Core 和 Live 两条完整工作流已双绿（Core `48312094445`、Live `48312094522`）；后者包含 Rust 实服、Python reference-client probes 和 cleanup 全成功。
+- `6cbeaef` 仅同步 `rust/src/runtime.rs` 支持清单和 `docs/vanilla-1.21.1-client-behavior.md` 的 Loom/Cartography 细节，不改功能实现。上述 `d8cdb3b` 验证证据仍然有效。
+
+当前未解决的工程任务仍是为 Merchant、Loom、Cartography 各自建立独立真实窗口交互 probe；目前只完成源码建模、Core 测试和通用 Live 回归。不要将通用 Live 回归误报为三个菜单均完成菜单级实测。
+
+---
 # 最新检查点 — 2026-12-09（Cartography Live 完成，行为文档同步）
 
 ## 代码分支状态
