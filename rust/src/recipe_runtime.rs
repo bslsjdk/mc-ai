@@ -234,6 +234,10 @@ impl RecipeRuntime {
         self.fuel_tags_ready
     }
 
+    pub fn fuel_items(&self) -> Option<&HashSet<i32>> {
+        self.fuel_tags_ready.then_some(&self.fuel_items)
+    }
+
     pub fn is_smeltable(&self, kind: CookingKind, item_id: i32) -> bool {
         match kind {
             CookingKind::Smelting => self.smelting_inputs.contains(&item_id),
