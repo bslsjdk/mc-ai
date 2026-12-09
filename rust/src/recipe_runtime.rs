@@ -102,6 +102,7 @@ const NON_CRAFTING_RECIPE_TYPES: &[&str] = &[
 const SPECIAL_CRAFTING_RECIPE_TYPES: &[&str] = &[
     "minecraft:crafting_special_armordye",
     "minecraft:crafting_special_bannerduplicate",
+    "minecraft:crafting_special_banneraddpattern",
     "minecraft:crafting_special_bookcloning",
     "minecraft:crafting_special_firework_rocket",
     "minecraft:crafting_special_firework_star",
@@ -248,6 +249,7 @@ fn special_crafting_recipe_may_match(recipe_type: &str, grid: &[ItemStack]) -> b
                 && grid_has_any_named_item(grid, DYE_ITEMS)
         }
         "minecraft:crafting_special_bannerduplicate" => grid_has_any_named_item(grid, BANNER_ITEMS),
+        "minecraft:crafting_special_banneraddpattern" => grid_has_any_named_item(grid, BANNER_ITEMS),
         "minecraft:crafting_special_bookcloning" => {
             grid_has_named_item(grid, "written_book") || grid_has_named_item(grid, "book")
         }
@@ -1279,6 +1281,10 @@ mod tests {
                     {
                         "name": "minecraft:banner_duplicate",
                         "type": "minecraft:crafting_special_bannerduplicate"
+                    },
+                    {
+                        "name": "minecraft:banner_add_pattern",
+                        "type": "minecraft:crafting_special_banneraddpattern"
                     },
                     {
                         "name": "minecraft:decorated_pot",
