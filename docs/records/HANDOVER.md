@@ -1,3 +1,43 @@
+# 最新进度检查点 — 2026-12-09 10:22 UTC
+
+## 本轮完成：库存预测掉落与真实 ItemEntity 对账
+
+当前 Rust 功能主线：rust/core-bootstrap，HEAD=9a1d0ff266a37de1108430065965a33b26a72938。
+本轮代码清理提交：8dc9110426bec90ede053ff5b8ab2f3b7e3a07b9；协议行为笔记提交：9a1d0ff266a37de1108430065965a33b26a72938。
+
+### 关键根因与修复
+
+1. Vanilla 1.21.1 的 ItemEntity 静态实体类型 ID 是 58。当前服务端未向客户端发送 minecraft:entity_type Configuration registry，因此运行时现在优先读取动态 registry；若无映射，则使用 pinned 1.21.1 的静态回退 ID 58。
+2. Entity 的基础 tracked-data 字段占索引 0..7，ItemEntity 的 STACK 是索引 8。真实 entity_metadata 条目的结构是同级字段 key、type、value；type=item_stack，value 为完整 Slot。原先实现错误地从 value 内部读取 type/value，导致 live server 解析失败。现在已按真实解码结构读取。
+3. 实体 ItemStack 的默认 max_count 改用与库存相同的 1.21.1 item catalogue；自定义 max_stack_size component 仍覆盖目录默认值。避免钻石剑等 intrinsic max_count=1 的物品被实体解码成 64。
+4. InventoryRuntime 现在从普通 Throw 点击的源槽数量差计算掉落数量；合成溢出和 remainder drop 仍从 pending_drops 记录。实际 ItemEntity stack 更新按物品及组件身份、数量和 8 格方块半径匹配，并在 10 秒后将未匹配预测标为 Unobserved。这个匹配是邻近与堆栈一致性启发式，并非服务器提供的点击事务 ID；不得描述成绝对因果证明。
+5. ClientRuntime 仅在已知玩家权威位置后才执行邻近对账；实体/堆栈快照复制后才可变借用库存。临时 DROP TRACE 输出已在清理提交移除，live assertions 保留。
+
+### 当前验证证据
+
+- 先前包含诊断输出的完整验证 SHA e7c4a9fd7b095ce1e4095fbac3068c185750aef3：
+  - Core run [48279418858](https://github.com/bslsjdk/mc-ai/actions/runs/48279418858)：Format、Clippy 成功；218 个库测试 + 3 个集成测试全部通过。
+  - Live run [48279419057](https://github.com/bslsjdk/mc-ai/actions/runs/48279419057)：Rust Live Server integration 成功；Python Reference probes 10/10；cleanup 成功。实服测试确认 Stone×1 与 Dirt×3 的 ItemEntity metadata 都被客户端观察并关联。
+- 移除临时诊断输出后的当前代码 SHA 8dc9110426bec90ede053ff5b8ab2f3b7e3a07b9：
+  - Core run [48280105233](https://github.com/bslsjdk/mc-ai/actions/runs/48280105233)：Format、Clippy 成功；218 个库测试 + 3 个集成测试全部通过。
+  - Live run [48280105063](https://github.com/bslsjdk/mc-ai/actions/runs/48280105063)：在本检查点更新时间，服务器初始化、Checkout、Python/Rust setup、RCON 连通性均成功；Rust live integration 正在执行，尚未记录终态。9a1d0ff 为其后的文档提交，不改变代码。
+
+### 当前代码限制
+
+- 丢弃实体关联依赖 8 格空间邻近与 item/components/max-count 匹配；若同一地点存在同种物品的自然掉落、其他玩家掉落或服务端合并实体，协议没有提供 owner/action token 供严格归因。事件语义因此是 Observed/Unobserved，而不是 ServerAccepted(action_id)。
+- 当前 live server 已实测 Throw 单件与整堆；合成部分输出溢出和桶类 remainder 的实际实体/槽位路线仍只有 Rust 规则测试，尚待 RCON live probe。
+- Inventory action timeout 只记 Unconfirmed，不回滚可能已被服务器接受的预测；没有 vanilla 每点击 ACK。完整快照和对应槽/cursor 更新仍负责状态对账。
+- pending drop 与 action/event 队列都有限容量；超时可清理未观察记录，但仍需进一步完善实体 despawn/pickup 后的生命周期事件。
+- minecraft:entity_type 的静态回退 58 只适用于本项目固定的 Vanilla 1.21.1 / protocol 767；其他版本必须用各自映射。
+
+### 下一条可执行任务
+
+1. 等待并核验 run 48280105063 的 Rust live integration、Python Oracle 和 cleanup 最终状态。
+2. 将 crafting partial-output overflow 与 water-bucket remainder（回到输入格、进背包、背包满后掉落）补成真实 Vanilla 1.21.1 RCON live tests。
+3. 为 ItemEntity destroy/pickup/merge 建立独立生命周期事件，防止已观察实体消失后 Agent 仍将该预测视为世界中存在。
+4. 扩展准确 ScreenHandler slot policy（anvil/enchant/merchant/horse 等），每种 handler 都以服务器实际窗口和 live probe 作为验收依据。
+
+---
 # MC-AI 长期交接记录（当前状态）
 
 > **最新检查点：2026-12-09 09:02 UTC（14:02 UTC+5）**
