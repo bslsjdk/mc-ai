@@ -7107,6 +7107,75 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "enabled input property must reopen the local insertion rule"
         );
 
+        // A single Oak Planks recipe produces an Oak Button preview. Vanilla
+        // QUICK_MOVE from result slot 45 is permitted even though normal pickup
+        // is forbidden; the preview stack is routed back into the input grid.
+        let oak_planks_id = vanilla_item_id("oak_planks").unwrap();
+        let oak_button_id = vanilla_item_id("oak_button").unwrap();
+        let seed_crafter_recipe = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.8 with minecraft:oak_planks 1",
+        )
+        .await;
+        assert!(
+            !seed_crafter_recipe.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed Crafter recipe input: {seed_crafter_recipe}"
+        );
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafter_window_id,
+            None,
+            &[(44, oak_planks_id, 1)],
+            &[],
+            "authoritative Oak Planks recipe input seed",
+        )
+        .await;
+
+        let oak_planks_move = client
+            .quick_move_inventory_slot(44)
+            .await
+            .expect("quick-move Oak Planks into Crafter input slot zero");
+        assert_eq!(oak_planks_move.sync_id, crafter_window_id);
+        assert!(oak_planks_move.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.item_id == oak_planks_id && entry.stack.count == 1
+        }));
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafter_window_id,
+            None,
+            &[(0, oak_planks_id, 1), (45, oak_button_id, 1)],
+            &[44],
+            "server-generated Oak Button result preview",
+        )
+        .await;
+
+        let preview_quick_move = client
+            .quick_move_inventory_slot(45)
+            .await
+            .expect("quick-move non-takeable Crafter preview into input grid");
+        assert_eq!(preview_quick_move.sync_id, crafter_window_id);
+        assert!(preview_quick_move.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == oak_button_id && entry.stack.count == 1
+        }));
+        assert!(
+            preview_quick_move
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 45 && entry.stack.is_empty()),
+            "the preview source must be consumed by vanilla QUICK_MOVE"
+        );
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafter_window_id,
+            None,
+            &[(0, oak_planks_id, 1), (1, oak_button_id, 1)],
+            &[45],
+            "authoritative Crafter preview QUICK_MOVE into input slot one",
+        )
+        .await;
+
         client
             .send_packet(
                 "close_window",
