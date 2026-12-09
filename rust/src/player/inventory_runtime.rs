@@ -12,7 +12,7 @@ use std::{
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::recipe_runtime::{CraftingTakeError, CraftingTakeButton, RecipeRuntime};
+use crate::recipe_runtime::{CraftingTakeButton, CraftingTakeError, RecipeRuntime};
 
 use super::inventory::{
     ChangedSlot, ClickPacket, ContainerState, InventoryError, ItemStack, SlotClickAction,
@@ -244,13 +244,7 @@ impl InventoryRuntime {
             });
 
         if !is_result_slot {
-            return self.predict_click(
-                slot,
-                button,
-                action,
-                creative,
-                quick_move_targets,
-            );
+            return self.predict_click(slot, button, action, creative, quick_move_targets);
         }
 
         // CraftingResultSlot has specialized vanilla semantics. Do not route
@@ -258,13 +252,15 @@ impl InventoryRuntime {
         if action != SlotClickAction::Pickup || !matches!(button, 0 | 1) || creative {
             return Err(InventoryRuntimeError::CraftingResultPredictionUnavailable);
         }
-        let selected_hotbar_slot = selected_hotbar_slot
-            .ok_or(InventoryRuntimeError::MissingSelectedHotbarSlot)?;
+        let selected_hotbar_slot =
+            selected_hotbar_slot.ok_or(InventoryRuntimeError::MissingSelectedHotbarSlot)?;
         if selected_hotbar_slot > 8 {
             return Err(CraftingTakeError::InvalidSelectedHotbarSlot.into());
         }
 
-        let window_id = self.opened_window.ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
         let window = self
             .windows
             .get(&window_id)
@@ -2366,6 +2362,73 @@ mod tests {
     }
 
     #[test]
+    fn crafting_result_right_pickup_takes_half_but_consumes_one_recipe() {
+        let oak_log = super::vanilla_item_id("oak_log").unwrap();
+        let oak_planks = super::vanilla_item_id("oak_planks").unwrap();
+        let recipes = single_ingredient_recipe(oak_log, oak_planks, 4);
+        let mut items = vec![plain_stack(0, 0); 46];
+        items[0] = plain_stack(4, oak_planks);
+        items[1] = plain_stack(3, oak_log);
+        let inventory = open_crafting_window(items);
+
+        let (predicted, packet) = inventory
+            .predict_click_with_crafting(
+                0,
+                1,
+                SlotClickAction::Pickup,
+                false,
+                &[],
+                &recipes,
+                Some(0),
+            )
+            .unwrap();
+
+        assert_eq!(packet.cursor.item_id, oak_planks);
+        assert_eq!(packet.cursor.count, 2);
+        assert_eq!(predicted.window(7).unwrap().container.slots[1].count, 2);
+        assert_eq!(predicted.window(7).unwrap().container.slots[0].count, 4);
+    }
+
+    #[test]
+    fn crafting_result_pickup_is_a_noop_when_cursor_cannot_fit_the_full_output() {
+        let oak_log = super::vanilla_item_id("oak_log").unwrap();
+        let oak_planks = super::vanilla_item_id("oak_planks").unwrap();
+        let recipes = single_ingredient_recipe(oak_log, oak_planks, 4);
+        let mut items = vec![plain_stack(0, 0); 46];
+        items[0] = plain_stack(4, oak_planks);
+        items[1] = plain_stack(2, oak_log);
+        let mut inventory = open_crafting_window(items);
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 20,
+                    "slot": -1,
+                    "item": plain_stack(62, oak_planks)
+                }),
+            )
+            .unwrap();
+
+        let (predicted, packet) = inventory
+            .predict_click_with_crafting(
+                0,
+                1,
+                SlotClickAction::Pickup,
+                false,
+                &[],
+                &recipes,
+                Some(0),
+            )
+            .unwrap();
+
+        assert!(packet.changed_slots.is_empty());
+        assert_eq!(packet.cursor.count, 62);
+        assert_eq!(predicted.window(7).unwrap().container.slots[1].count, 2);
+        assert_eq!(predicted.cursor().count, 62);
+    }
+
+    #[test]
     fn crafting_result_pickup_clears_result_when_last_ingredient_is_consumed() {
         let oak_log = super::vanilla_item_id("oak_log").unwrap();
         let oak_planks = super::vanilla_item_id("oak_planks").unwrap();
@@ -2389,7 +2452,14 @@ mod tests {
 
         assert!(predicted.window(7).unwrap().container.slots[0].is_empty());
         assert!(predicted.window(7).unwrap().container.slots[1].is_empty());
-        assert_eq!(packet.changed_slots.iter().map(|slot| slot.slot).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(
+            packet
+                .changed_slots
+                .iter()
+                .map(|slot| slot.slot)
+                .collect::<Vec<_>>(),
+            vec![0, 1]
+        );
         assert_eq!(packet.cursor.count, 4);
     }
 
@@ -2421,8 +2491,16 @@ mod tests {
         assert_eq!(predicted.window(7).unwrap().container.slots[1].count, 1);
         assert_eq!(predicted.window(7).unwrap().container.slots[10].count, 64);
         assert_eq!(predicted.player().slots[9].count, 64);
-        assert!(packet.changed_slots.iter().any(|slot| slot.slot == 10 && slot.stack.count == 64));
-        assert_eq!(predicted.window(7).unwrap().container.slots[0].item_id, output_id);
+        assert!(
+            packet
+                .changed_slots
+                .iter()
+                .any(|slot| slot.slot == 10 && slot.stack.count == 64)
+        );
+        assert_eq!(
+            predicted.window(7).unwrap().container.slots[0].item_id,
+            output_id
+        );
         assert_eq!(predicted.cursor().item_id, output_id);
         assert_eq!(glass_bottle, predicted.player().slots[9].item_id);
     }
@@ -2439,13 +2517,25 @@ mod tests {
 
         assert!(matches!(
             inventory.predict_click_with_crafting(
-                0, 0, SlotClickAction::Pickup, false, &[], &recipes, None
+                0,
+                0,
+                SlotClickAction::Pickup,
+                false,
+                &[],
+                &recipes,
+                None
             ),
             Err(super::InventoryRuntimeError::MissingSelectedHotbarSlot)
         ));
         assert!(matches!(
             inventory.predict_click_with_crafting(
-                0, 0, SlotClickAction::QuickMove, false, &[], &recipes, Some(0)
+                0,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &[],
+                &recipes,
+                Some(0)
             ),
             Err(super::InventoryRuntimeError::CraftingResultPredictionUnavailable)
         ));
