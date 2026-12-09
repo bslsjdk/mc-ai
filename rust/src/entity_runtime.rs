@@ -677,7 +677,14 @@ mod tests {
                 Some(501),
             )
             .unwrap();
-        assert!(non_item_runtime.store().get(42).unwrap().item_stack.is_none());
+        assert!(
+            non_item_runtime
+                .store()
+                .get(42)
+                .unwrap()
+                .item_stack
+                .is_none()
+        );
     }
 
     #[test]
