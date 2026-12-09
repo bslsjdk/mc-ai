@@ -155,6 +155,14 @@ impl ClientState {
                             let player_update = self.player.apply_entity_metadata(data)?;
                             return Ok(ClientUpdate::Player(player_update));
                         }
+                        "entity_effect" => {
+                            let player_update = self.player.apply_entity_effect(data)?;
+                            return Ok(ClientUpdate::Player(player_update));
+                        }
+                        "remove_entity_effect" => {
+                            let player_update = self.player.remove_entity_effect(data)?;
+                            return Ok(ClientUpdate::Player(player_update));
+                        }
                         "entity_update_attributes" => {
                             let (entity_id, updates) =
                                 EntityRuntime::decode_attribute_updates(data)?;
@@ -553,6 +561,77 @@ mod tests {
             "objectData": 0,
             "velocity": { "x": 0, "y": 0, "z": 0 }
         })
+    }
+
+    #[test]
+    fn local_player_effect_packets_bypass_remote_entity_store() {
+        let mut state = ClientState::new();
+        state.player_mut().apply_join(2, &json!({ "gamemode": "survival" }));
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "entity_effect",
+                    json!({
+                        "entityId": 2,
+                        "effectId": 1,
+                        "amplifier": 0,
+                        "duration": 200,
+                        "flags": 3
+                    }),
+                ))
+                .unwrap(),
+            ClientUpdate::Player(PlayerUpdate::EffectChanged { effect_id: 1 })
+        );
+        assert_eq!(state.player().effects()[&1].duration_ticks, 200);
+        assert!(state.entities().store().get(2).is_none());
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "remove_entity_effect",
+                    json!({ "entityId": 2, "effectId": 1 }),
+                ))
+                .unwrap(),
+            ClientUpdate::Player(PlayerUpdate::EffectRemoved {
+                effect_id: 1,
+                existed: true
+            })
+        );
+        assert!(state.player().effects().is_empty());
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "spawn_entity",
+                spawn_entity(),
+            ))
+            .unwrap();
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "entity_effect",
+                    json!({
+                        "entityId": 99,
+                        "effectId": 1,
+                        "amplifier": 1,
+                        "duration": 100,
+                        "flags": 0
+                    }),
+                ))
+                .unwrap(),
+            ClientUpdate::Entity(EntityUpdate::EffectChanged {
+                entity_id: 99,
+                effect_id: 1
+            })
+        );
+        assert_eq!(
+            state.entities().store().get(99).unwrap().effects[&1].amplifier,
+            1
+        );
     }
 
     #[test]

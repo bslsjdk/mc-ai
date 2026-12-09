@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::entity::{AttributeState, AttributeUpdate};
+use crate::entity::{AttributeState, AttributeUpdate, EntityEffect};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -88,6 +88,8 @@ pub enum PlayerUpdate {
     HotbarSlotChanged(u8),
     MetadataChanged { entries: usize },
     AttributesChanged { attributes: usize },
+    EffectChanged { effect_id: i32 },
+    EffectRemoved { effect_id: i32, existed: bool },
 }
 
 #[derive(Debug, Error)]
@@ -116,6 +118,7 @@ pub struct PlayerState {
     selected_hotbar_slot: Option<u8>,
     entity_metadata: BTreeMap<u8, Value>,
     attributes: BTreeMap<i32, AttributeState>,
+    effects: BTreeMap<i32, EntityEffect>,
 }
 
 impl PlayerState {
@@ -124,6 +127,7 @@ impl PlayerState {
         self.entity_id = Some(entity_id);
         self.entity_metadata.clear();
         self.attributes.clear();
+        self.effects.clear();
         self.apply_spawn_info(spawn_info);
     }
 
@@ -135,6 +139,7 @@ impl PlayerState {
         self.food_saturation = None;
         self.entity_metadata.clear();
         self.attributes.clear();
+        self.effects.clear();
         self.apply_spawn_info(spawn_info);
     }
 
@@ -178,6 +183,43 @@ impl PlayerState {
             self.entity_metadata.insert(key, value);
         }
         Ok(PlayerUpdate::MetadataChanged { entries: count })
+    }
+
+    /// Apply an Entity Effect packet targeting the locally controlled player.
+    pub fn apply_entity_effect(&mut self, data: &Value) -> Result<PlayerUpdate, PlayerStateError> {
+        let entity_id = field_i32(data, "entityId")?;
+        if self.entity_id != Some(entity_id) {
+            return Err(PlayerStateError::InvalidValue {
+                field: "entityId",
+                value: entity_id.to_string(),
+            });
+        }
+        let flags = field_u8(data, "flags")?;
+        let effect = EntityEffect {
+            effect_id: field_i32(data, "effectId")?,
+            amplifier: field_i32(data, "amplifier")?,
+            duration_ticks: field_i32(data, "duration")?,
+            ambient: flags & 0x01 != 0,
+            show_particles: flags & 0x02 != 0,
+            show_icon: flags & 0x04 != 0,
+        };
+        let effect_id = effect.effect_id;
+        self.effects.insert(effect_id, effect);
+        Ok(PlayerUpdate::EffectChanged { effect_id })
+    }
+
+    /// Apply a Remove Entity Effect packet targeting the locally controlled player.
+    pub fn remove_entity_effect(&mut self, data: &Value) -> Result<PlayerUpdate, PlayerStateError> {
+        let entity_id = field_i32(data, "entityId")?;
+        if self.entity_id != Some(entity_id) {
+            return Err(PlayerStateError::InvalidValue {
+                field: "entityId",
+                value: entity_id.to_string(),
+            });
+        }
+        let effect_id = field_i32(data, "effectId")?;
+        let existed = self.effects.remove(&effect_id).is_some();
+        Ok(PlayerUpdate::EffectRemoved { effect_id, existed })
     }
 
     /// Apply decoded entity attribute entries belonging to the local player.
@@ -256,6 +298,11 @@ impl PlayerState {
     }
 
     #[inline]
+    pub fn effects(&self) -> &BTreeMap<i32, EntityEffect> {
+        &self.effects
+    }
+
+    #[inline]
     pub const fn entity_id(&self) -> Option<i32> {
         self.entity_id
     }
@@ -319,6 +366,13 @@ fn field_i8(data: &Value, field: &'static str) -> Result<i8, PlayerStateError> {
         .ok_or(PlayerStateError::InvalidField(field))
 }
 
+fn field_u8(data: &Value, field: &'static str) -> Result<u8, PlayerStateError> {
+    data.get(field)
+        .and_then(Value::as_u64)
+        .and_then(|value| u8::try_from(value).ok())
+        .ok_or(PlayerStateError::InvalidField(field))
+}
+
 fn field_i32(data: &Value, field: &'static str) -> Result<i32, PlayerStateError> {
     data.get(field)
         .and_then(Value::as_i64)
@@ -338,7 +392,7 @@ fn field_f32(data: &Value, field: &'static str) -> Result<f32, PlayerStateError>
 mod tests {
     use serde_json::json;
 
-    use super::{GameMode, PlayerAbilities, PlayerState, PlayerUpdate};
+    use super::{EntityEffect, GameMode, PlayerAbilities, PlayerState, PlayerUpdate};
 
     #[test]
     fn join_and_vitals_packets_build_authoritative_player_snapshot() {
@@ -428,6 +482,63 @@ mod tests {
             PlayerUpdate::GameModeChanged(GameMode::Creative)
         );
         assert_eq!(player.game_mode(), Some(GameMode::Creative));
+    }
+
+    #[test]
+    fn local_player_entity_effects_are_authoritative_and_reset_on_respawn() {
+        let mut player = PlayerState::default();
+        player.apply_join(42, &json!({ "gamemode": "survival" }));
+
+        assert_eq!(
+            player
+                .apply_entity_effect(
+                    &json!({
+                        "entityId": 42,
+                        "effectId": 1,
+                        "amplifier": 2,
+                        "duration": 600,
+                        "flags": 7
+                    })
+                )
+                .unwrap(),
+            PlayerUpdate::EffectChanged { effect_id: 1 }
+        );
+        assert_eq!(
+            player.effects().get(&1),
+            Some(&EntityEffect {
+                effect_id: 1,
+                amplifier: 2,
+                duration_ticks: 600,
+                ambient: true,
+                show_particles: true,
+                show_icon: true
+            })
+        );
+
+        assert_eq!(
+            player
+                .remove_entity_effect(&json!({ "entityId": 42, "effectId": 1 }))
+                .unwrap(),
+            PlayerUpdate::EffectRemoved {
+                effect_id: 1,
+                existed: true
+            }
+        );
+        assert!(player.effects().is_empty());
+
+        player
+            .apply_entity_effect(
+                &json!({
+                    "entityId": 42,
+                    "effectId": 1,
+                    "amplifier": 0,
+                    "duration": 120,
+                    "flags": 0
+                })
+            )
+            .unwrap();
+        player.apply_respawn(&json!({ "gamemode": "adventure" }));
+        assert!(player.effects().is_empty());
     }
 
     #[test]
