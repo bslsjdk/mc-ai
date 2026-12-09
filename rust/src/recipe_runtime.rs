@@ -2288,11 +2288,15 @@ mod tests {
         // fit and becomes a world drop; the final one returns to its now-empty
         // crafting input slot, exactly as CraftingResultSlot.onTakeItem does.
         let dropped_buckets: i32 = plan.world_drops.iter().map(|drop| drop.count).sum();
-        let grid_buckets: i32 = plan.crafting_grid.iter()
+        let grid_buckets: i32 = plan
+            .crafting_grid
+            .iter()
             .filter(|stack| stack.item_id == bucket)
             .map(|stack| stack.count)
             .sum();
-        let stored_buckets: i32 = plan.player_inventory.iter()
+        let stored_buckets: i32 = plan
+            .player_inventory
+            .iter()
             .filter(|stack| stack.item_id == bucket)
             .map(|stack| stack.count)
             .sum();
