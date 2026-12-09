@@ -2473,13 +2473,15 @@ impl InventoryRuntime {
         match source_index {
             0 | 1 => Ok((3..39).collect()),
             2 => Ok((3..39).rev().collect()),
-            3..=29 if !window.container.slots[0].is_empty()
-                && !window.container.slots[1].is_empty() =>
+            3..=29
+                if !window.container.slots[0].is_empty()
+                    && !window.container.slots[1].is_empty() =>
             {
                 Ok((30..39).collect())
             }
-            30..=38 if !window.container.slots[0].is_empty()
-                && !window.container.slots[1].is_empty() =>
+            30..=38
+                if !window.container.slots[0].is_empty()
+                    && !window.container.slots[1].is_empty() =>
             {
                 Ok((3..30).collect())
             }
@@ -4047,14 +4049,12 @@ mod tests {
         // One input is still free, so player QUICK_MOVE tries both inputs.
         assert_eq!(inventory.quick_move_targets(3).unwrap(), vec![0, 1]);
 
-        inventory.windows.get_mut(&4).unwrap().container.slots[1] =
-            ItemStack::new(4, 1, 64);
+        inventory.windows.get_mut(&4).unwrap().container.slots[1] = ItemStack::new(4, 1, 64);
         assert_eq!(
             inventory.quick_move_targets(3).unwrap(),
             (30..39).collect::<Vec<_>>()
         );
-        inventory.windows.get_mut(&4).unwrap().container.slots[30] =
-            ItemStack::new(5, 1, 64);
+        inventory.windows.get_mut(&4).unwrap().container.slots[30] = ItemStack::new(5, 1, 64);
         assert_eq!(
             inventory.quick_move_targets(30).unwrap(),
             (3..30).collect::<Vec<_>>()
