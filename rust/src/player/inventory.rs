@@ -42,8 +42,8 @@ pub fn vanilla_item_id(name: &str) -> Option<i32> {
     item_ids.get(name).copied()
 }
 
-fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
-    let catalog = ITEM_MAX_STACK_SIZES.get_or_init(|| {
+fn vanilla_item_max_stack_catalog() -> &'static HashMap<i32, i32> {
+    ITEM_MAX_STACK_SIZES.get_or_init(|| {
         let items: Value =
             serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/items.json"))
                 .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
@@ -63,11 +63,23 @@ fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
                 (1..=99).contains(&max_count).then_some((id, max_count))
             })
             .collect()
-    });
+    })
+}
 
+/// Whether an item ID belongs to the pinned Vanilla 1.21.1 item catalogue.
+/// This distinguishes known Vanilla items without a remainder from modded
+/// items whose remainder behavior is not represented by the local catalogue.
+pub(crate) fn is_vanilla_item_id(item_id: i32) -> bool {
+    vanilla_item_max_stack_catalog().contains_key(&item_id)
+}
+
+fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
     // Unknown IDs are possible on modded servers. Until negotiated registries
     // are wired into inventory decoding, retain the vanilla common default.
-    catalog.get(&item_id).copied().unwrap_or(64)
+    vanilla_item_max_stack_catalog()
+        .get(&item_id)
+        .copied()
+        .unwrap_or(64)
 }
 
 fn max_stack_size_component(value: &Value) -> Option<i32> {
