@@ -162,7 +162,13 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
+fn integrate(
+    velocity: [f64; 3],
+    ax: f64,
+    az: f64,
+    grounded: bool,
+    input: &TickInput,
+) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
@@ -372,9 +378,9 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
     /// Returns `None` when the cell is unloaded (unknown terrain is never a floor)
     /// or when nothing is under the footprint at all.
     pub fn surface_height(&self, x: i32, y: i32, z: i32) -> Option<f64> {
-        if self.world.block_state(x, y, z).is_none() {
-            return None;
-        }
+        // Unknown terrain is never a floor. `?` on the state lookup says exactly
+        // that and keeps the "unloaded" decision in one place.
+        self.world.block_state(x, y, z)?;
         let foot_min_x = f64::from(x) + 0.5 - self.width / 2.0;
         let foot_max_x = f64::from(x) + 0.5 + self.width / 2.0;
         let foot_min_z = f64::from(z) + 0.5 - self.width / 2.0;
