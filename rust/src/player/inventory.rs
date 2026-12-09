@@ -1062,14 +1062,7 @@ mod tests {
 
     #[test]
     fn vanilla_damageability_is_not_inferred_from_stack_size() {
-        for name in [
-            "wooden_sword",
-            "diamond_sword",
-            "netherite_pickaxe",
-            "elytra",
-            "wolf_armor",
-            "mace",
-        ] {
+        for name in super::VANILLA_DAMAGEABLE_ITEM_NAMES {
             let item_id = super::vanilla_item_id(name).unwrap();
             let decoded = ItemStack::from_wire(&serde_json::json!({
                 "itemCount": 1,
