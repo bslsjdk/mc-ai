@@ -40,8 +40,7 @@ const DROP_OBSERVATION_RADIUS_SQUARED: f64 = 64.0;
 fn vanilla_cartography_filled_map_item_id() -> i32 {
     static ITEM_ID: OnceLock<i32> = OnceLock::new();
     *ITEM_ID.get_or_init(|| {
-        vanilla_item_id("filled_map")
-            .expect("Vanilla 1.21.1 item catalog must contain filled map")
+        vanilla_item_id("filled_map").expect("Vanilla 1.21.1 item catalog must contain filled map")
     })
 }
 
