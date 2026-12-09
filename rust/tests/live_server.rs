@@ -3574,7 +3574,8 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "partial-output live mismatch: server_stack={server_has_full_plank_stack}, server_drop6={server_has_six_dropped_planks}, authoritative_state={authoritative_partial_state}, pending_drops={}",
             client.state().inventory().pending_drop_prediction_count()
         );
-\n    })\n    .await
+    })
+    .await
     .expect("live inventory click test timed out");
 }
 
