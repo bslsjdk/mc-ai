@@ -1900,6 +1900,260 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Validate item-specific stack limits against the authoritative vanilla
+        // 1.21.1 server, not only against the local prediction model.
+        let seed_bucket_15 = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "item replace block {} {} {} container.0 with minecraft:bucket 15",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        let seed_bucket_4 = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "item replace block {} {} {} container.1 with minecraft:bucket 4",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        let seed_water_a = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "item replace block {} {} {} container.2 with minecraft:water_bucket 1",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        let seed_water_b = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "item replace block {} {} {} container.3 with minecraft:water_bucket 1",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        for response in [&seed_bucket_15, &seed_bucket_4, &seed_water_a, &seed_water_b] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed stack-limit fixtures: {response}"
+            );
+        }
+
+        let stack_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while !client
+            .state()
+            .inventory()
+            .window(chest_window_id)
+            .is_some_and(|window| {
+                window.container.slots.get(0).is_some_and(|stack| {
+                    stack.item_id == 908 && stack.count == 15 && stack.max_count == 16
+                }) && window.container.slots.get(1).is_some_and(|stack| {
+                    stack.item_id == 908 && stack.count == 4 && stack.max_count == 16
+                }) && window.container.slots.get(2).is_some_and(|stack| {
+                    stack.item_id == 909 && stack.count == 1 && stack.max_count == 1
+                }) && window.container.slots.get(3).is_some_and(|stack| {
+                    stack.item_id == 909 && stack.count == 1 && stack.max_count == 1
+                })
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < stack_seed_deadline,
+                "timed out waiting for server-seeded bucket and water-bucket stacks"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode item stack-limit seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during stack-limit seed: {data}");
+            }
+        }
+
+        // A bucket has a vanilla maximum of 16. Merging 4 into 15 must stop
+        // at 16 and leave 3 on the cursor.
+        let bucket_pickup = client
+            .click_inventory(1, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("pick up four buckets from chest slot 1");
+        assert_eq!(bucket_pickup.cursor.count, 4);
+        let bucket_merge = client
+            .click_inventory(0, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("merge buckets into the partially filled stack");
+        assert_eq!(bucket_merge.changed_slots.iter().find(|entry| entry.slot == 0).unwrap().stack.count, 16);
+        assert_eq!(bucket_merge.cursor.count, 3);
+        assert_eq!(
+            client
+                .state()
+                .inventory()
+                .window(chest_window_id)
+                .unwrap()
+                .container
+                .slots[0]
+                .max_count,
+            16
+        );
+
+        let bucket_merge_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let target_full = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_bucket_limit_target",
+                chest_position,
+                "container.0",
+                "minecraft:bucket[count=16]",
+            )
+            .await;
+            let source_empty = !rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_bucket_limit_source",
+                chest_position,
+                "container.1",
+                "minecraft:bucket",
+            )
+            .await;
+            let cursor_has_three = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_bucket_limit_cursor",
+                "player.cursor",
+                "minecraft:bucket[count=3]",
+            )
+            .await;
+            if target_full && source_empty && cursor_has_three {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < bucket_merge_deadline,
+                "server bucket stack-limit mismatch: target_full={target_full}, source_empty={source_empty}, cursor_has_three={cursor_has_three}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Deposit the remainder before checking a max-count-one item.
+        let bucket_deposit = client
+            .click_inventory(4, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("deposit remaining three buckets into an empty chest slot");
+        assert!(bucket_deposit.cursor.is_empty());
+        assert_eq!(bucket_deposit.changed_slots.iter().find(|entry| entry.slot == 4).unwrap().stack.count, 3);
+
+        let bucket_deposit_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let deposited = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_bucket_limit_deposit",
+                chest_position,
+                "container.4",
+                "minecraft:bucket[count=3]",
+            )
+            .await;
+            let cursor_empty = !rcon_item_slot_contains(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_bucket_limit_cursor_empty",
+                "player.cursor",
+            )
+            .await;
+            if deposited && cursor_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < bucket_deposit_deadline,
+                "server did not confirm bucket remainder deposit"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // A water bucket has a maximum of one. Clicking another water bucket
+        // while carrying one must not merge or replace either stack.
+        let water_pickup = client
+            .click_inventory(2, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("pick up water bucket from chest slot 2");
+        assert_eq!(water_pickup.cursor.count, 1);
+        let water_merge = client
+            .click_inventory(3, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("attempt to merge into another water bucket");
+        assert_eq!(water_merge.cursor.count, 1);
+        assert!(
+            water_merge.changed_slots.iter().all(|entry| entry.slot != 3),
+            "max-count-one water bucket must not merge into a full stack"
+        );
+        let water_window = client
+            .state()
+            .inventory()
+            .window(chest_window_id)
+            .expect("chest remains open");
+        assert!(water_window.container.slots[2].is_empty());
+        assert_eq!(water_window.container.slots[3].count, 1);
+        assert_eq!(water_window.container.slots[3].max_count, 1);
+
+        let water_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_empty = !rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_water_bucket_source",
+                chest_position,
+                "container.2",
+                "minecraft:water_bucket",
+            )
+            .await;
+            let target_unchanged = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_water_bucket_target",
+                chest_position,
+                "container.3",
+                "minecraft:water_bucket[count=1]",
+            )
+            .await;
+            let cursor_has_one = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_water_bucket_cursor",
+                "player.cursor",
+                "minecraft:water_bucket[count=1]",
+            )
+            .await;
+            if source_empty && target_unchanged && cursor_has_one {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < water_deadline,
+                "server water-bucket stack-limit mismatch: source_empty={source_empty}, target_unchanged={target_unchanged}, cursor_has_one={cursor_has_one}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+
     })
     .await
     .expect("live inventory click test timed out");
