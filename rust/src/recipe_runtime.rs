@@ -219,6 +219,12 @@ impl CraftingRecipe {
                 height,
                 ingredients,
             } => {
+                if ingredients
+                    .iter()
+                    .all(|row| row.iter().all(CraftingIngredient::is_empty))
+                {
+                    return false;
+                }
                 for offset_y in 0..=(3 - height) {
                     for offset_x in 0..=(3 - width) {
                         for mirrored in [false, true] {
@@ -847,6 +853,31 @@ mod tests {
         grid[0] = ItemStack::new(99, 1, 64);
         assert!(!recipe.matches_grid(&grid));
         assert!(!recipe.matches_grid(&grid[..8]));
+    }
+
+    #[test]
+    fn shaped_recipe_with_no_nonempty_ingredients_never_matches() {
+        let mut recipes = RecipeRuntime::new();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [{
+                    "name": "minecraft:test_empty_shaped",
+                    "type": "minecraft:crafting_shaped",
+                    "data": {
+                        "group": "",
+                        "category": 0,
+                        "gridWidth": 1,
+                        "gridHeight": 1,
+                        "ingredients": [[[]]],
+                        "result": stack(55),
+                        "showNotification": false
+                    }
+                }]
+            }))
+            .unwrap();
+
+        let grid = vec![ItemStack::empty(); 9];
+        assert!(!recipes.crafting_recipes()[0].matches_grid(&grid));
     }
 
     #[test]
