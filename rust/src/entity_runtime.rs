@@ -13,6 +13,10 @@ use crate::{
     player::inventory::ItemStack,
 };
 
+/// ItemEntity inherits eight Entity tracked-data fields; its STACK field is
+/// the first subclass field in the Vanilla 1.21.1 metadata table.
+pub const ITEM_ENTITY_STACK_METADATA_INDEX: u8 = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityUpdate {
     Ignored,
@@ -85,6 +89,18 @@ impl EntityRuntime {
         name: &str,
         data: &Value,
     ) -> Result<EntityUpdate, EntityRuntimeError> {
+        self.apply_packet_with_item_entity_type(name, data, None)
+    }
+
+    /// Apply one entity packet with the ItemEntity type ID from the
+    /// server-synchronized entity_type registry. Unknown registries remain
+    /// fail-closed: metadata is preserved but not interpreted as an item stack.
+    pub fn apply_packet_with_item_entity_type(
+        &mut self,
+        name: &str,
+        data: &Value,
+        item_entity_type_id: Option<i32>,
+    ) -> Result<EntityUpdate, EntityRuntimeError> {
         match name {
             "spawn_entity" => self.spawn(data),
             "rel_entity_move" => self.move_relative(data, None, None),
@@ -112,7 +128,7 @@ impl EntityRuntime {
             "entity_velocity" => self.velocity(data),
             "entity_head_rotation" => self.head_rotation(data),
             "entity_destroy" => self.destroy(data),
-            "entity_metadata" => self.metadata(data),
+            "entity_metadata" => self.metadata(data, item_entity_type_id),
             "entity_equipment" => self.equipment(data),
             "entity_update_attributes" => self.attributes(data),
             "entity_effect" => self.effect(data),
@@ -235,7 +251,11 @@ impl EntityRuntime {
         Ok(EntityUpdate::Removed { count: removed })
     }
 
-    fn metadata(&mut self, data: &Value) -> Result<EntityUpdate, EntityRuntimeError> {
+    fn metadata(
+        &mut self,
+        data: &Value,
+        item_entity_type_id: Option<i32>,
+    ) -> Result<EntityUpdate, EntityRuntimeError> {
         let entity_id = field_i32(data, "entityId")?;
         let metadata = data
             .get("metadata")
@@ -257,7 +277,28 @@ impl EntityRuntime {
             })
             .collect::<Result<Vec<_>, EntityRuntimeError>>()?;
         let entries = updates.len();
+        let tracked_item_stack = if item_entity_type_id.is_some_and(|item_type_id| {
+            self.store
+                .get(entity_id)
+                .is_some_and(|entity| entity.entity_type == item_type_id)
+        }) {
+            updates
+                .iter()
+                .find(|(key, _)| *key == ITEM_ENTITY_STACK_METADATA_INDEX)
+                .and_then(|(_, value)| {
+                    (value.get("type").and_then(Value::as_str) == Some("item_stack"))
+                        .then(|| value.get("value"))
+                        .flatten()
+                })
+                .map(parse_item_stack)
+                .transpose()?
+        } else {
+            None
+        };
         self.store.apply_metadata(entity_id, updates)?;
+        if let Some(stack) = tracked_item_stack {
+            self.store.set_item_stack(entity_id, stack)?;
+        }
         Ok(EntityUpdate::MetadataChanged { entity_id, entries })
     }
 
