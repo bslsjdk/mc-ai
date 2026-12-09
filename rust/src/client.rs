@@ -463,6 +463,41 @@ impl ClientState {
         }))
     }
 
+    /// Read one Crafter input slot's enabled state as soon as its property arrives.
+    /// This avoids waiting for unrelated grid properties before acting on a known slot.
+    pub fn crafter_slot_enabled(&self, slot: u8) -> Result<Option<bool>, ClientStateError> {
+        if slot >= 9 {
+            return Err(InventoryRuntimeError::InvalidField("crafter slot index").into());
+        }
+        let window_id = self
+            .inventory
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:crafter_3x3") {
+            return Err(
+                InventoryRuntimeError::UnsupportedQuickMoveHandler(window.inventory_type).into(),
+            );
+        }
+        if window.container.slots.len() != 46 {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: 46,
+                actual_slots: window.container.slots.len(),
+            }
+            .into());
+        }
+        match window.properties.get(&i16::from(slot)).copied() {
+            None => Ok(None),
+            Some(0) => Ok(Some(true)),
+            Some(1) => Ok(Some(false)),
+            Some(_) => Err(InventoryRuntimeError::InvalidField("crafter slot state").into()),
+        }
+    }
+
     /// Return the active Lectern's server-synchronized zero-based page index.
     /// None means the handler has opened but its page property has not arrived yet.
     pub fn lectern_page(&self) -> Result<Option<i16>, ClientStateError> {
@@ -1626,6 +1661,17 @@ mod tests {
                 }),
             ))
             .unwrap();
+        assert_eq!(state.crafter_properties().unwrap(), None);
+        assert_eq!(state.crafter_slot_enabled(2).unwrap(), None);
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "craft_progress_bar",
+                json!({ "windowId": 4, "property": 2, "value": 1 }),
+            ))
+            .unwrap();
+        assert_eq!(state.crafter_slot_enabled(2).unwrap(), Some(false));
+        assert_eq!(state.crafter_slot_enabled(1).unwrap(), None);
         assert_eq!(state.crafter_properties().unwrap(), None);
 
         for property in 0..10 {

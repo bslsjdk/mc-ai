@@ -141,6 +141,8 @@ pub enum ClientRuntimeError {
     BeaconPropertiesUnavailable,
     #[error("Crafter properties have not synchronized yet")]
     CrafterPropertiesUnavailable,
+    #[error("Crafter input slot {0} has not synchronized its enabled state yet")]
+    CrafterSlotStateUnavailable(u8),
     #[error("Crafter input slot must be in 0..=8, got {0}")]
     InvalidCrafterSlot(u8),
     #[error("Crafter input slot {0} is occupied and cannot change enabled state")]
@@ -656,10 +658,10 @@ impl ClientRuntime {
         if slot >= 9 {
             return Err(ClientRuntimeError::InvalidCrafterSlot(slot));
         }
-        let properties = self
+        let current_enabled = self
             .state
-            .crafter_properties()?
-            .ok_or(ClientRuntimeError::CrafterPropertiesUnavailable)?;
+            .crafter_slot_enabled(slot)?
+            .ok_or(ClientRuntimeError::CrafterSlotStateUnavailable(slot))?;
         let window_id = self
             .state
             .inventory()
@@ -673,7 +675,7 @@ impl ClientRuntime {
         if !window.container.slots[usize::from(slot)].is_empty() {
             return Err(ClientRuntimeError::CrafterSlotOccupied(slot));
         }
-        if properties.enabled_slots[usize::from(slot)] == enabled {
+        if current_enabled == enabled {
             return Ok(());
         }
         self.connection
