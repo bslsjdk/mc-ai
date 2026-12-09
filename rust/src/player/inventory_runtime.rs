@@ -5,7 +5,7 @@
 //! in that tail are mirrored into window 0 so observations stay consistent.
 
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -164,6 +164,8 @@ struct PendingInventoryAction {
     cursor_changed: bool,
     cursor_observed: bool,
     observed_revision: Option<i32>,
+    mismatched_slots: BTreeSet<i16>,
+    cursor_mismatch: bool,
     deadline: Instant,
 }
 
@@ -310,6 +312,8 @@ impl InventoryRuntime {
             cursor_changed,
             cursor_observed: false,
             observed_revision: None,
+            mismatched_slots: BTreeSet::new(),
+            cursor_mismatch: false,
             deadline: Instant::now() + INVENTORY_ACTION_TIMEOUT,
         });
         Ok(Some(id))
@@ -457,8 +461,6 @@ impl InventoryRuntime {
         &mut self,
         resolution: InventoryActionResolution,
         reason: Option<InventoryActionInvalidation>,
-        mismatched_slots: Vec<i16>,
-        cursor_mismatch: bool,
         rollback: bool,
         needs_resync: bool,
     ) {
@@ -477,15 +479,15 @@ impl InventoryRuntime {
                 resolution,
                 revision: action.observed_revision,
                 changed_slots: action.expected_slots.keys().copied().collect(),
-                mismatched_slots: mismatched_slots.clone(),
-                cursor_mismatch,
+                mismatched_slots: action.mismatched_slots.iter().copied().collect(),
+                cursor_mismatch: action.cursor_mismatch,
                 reason,
             });
         }
         self.resync_sync_id = if needs_resync { sync_id } else { None };
     }
 
-    fn maybe_confirm_action_at(&mut self, index: usize) {
+        fn maybe_confirm_action_at(&mut self, index: usize) {
         let complete = self.pending_actions.get(index).is_some_and(|action| {
             action.expected_slots.values().all(|change| change.observed)
                 && (!action.cursor_changed || action.cursor_observed)
@@ -494,20 +496,25 @@ impl InventoryRuntime {
             return;
         }
         if let Some(action) = self.pending_actions.remove(index) {
+            let resolution = if action.mismatched_slots.is_empty() && !action.cursor_mismatch {
+                InventoryActionResolution::Confirmed
+            } else {
+                InventoryActionResolution::Corrected
+            };
             self.push_action_event(InventoryActionEvent {
                 action_id: action.id,
                 sync_id: action.sync_id,
-                resolution: InventoryActionResolution::Confirmed,
+                resolution,
                 revision: action.observed_revision,
                 changed_slots: action.expected_slots.keys().copied().collect(),
-                mismatched_slots: Vec::new(),
-                cursor_mismatch: false,
+                mismatched_slots: action.mismatched_slots.into_iter().collect(),
+                cursor_mismatch: action.cursor_mismatch,
                 reason: None,
             });
         }
     }
 
-    fn observe_server_slot(&mut self, sync_id: u8, revision: i32, slot: i16, stack: &ItemStack) {
+        fn observe_server_slot(&mut self, sync_id: u8, revision: i32, slot: i16, stack: &ItemStack) {
         self.observe_server_slot_inner(sync_id, Some(revision), slot, stack);
     }
 
@@ -532,7 +539,7 @@ impl InventoryRuntime {
         let is_newer = |action: &PendingInventoryAction| {
             revision.is_none_or(|revision| revision.wrapping_sub(action.baseline_revision) > 0)
         };
-        let candidate = self
+        let matching_action = self
             .pending_actions
             .iter()
             .enumerate()
@@ -546,67 +553,63 @@ impl InventoryRuntime {
                     .filter(|change| change.expected == *stack)
                     .map(|_| index)
             });
-        if let Some(index) = candidate {
-            if let Some(action) = self.pending_actions.get_mut(index) {
-                if let Some(change) = action.expected_slots.get_mut(&slot) {
-                    change.observed = true;
-                }
-                action.observed_revision = revision;
-            }
-            self.maybe_confirm_action_at(index);
-            return;
-        }
-
-        // An exact value expected by a later click is a valid intermediate
-        // state in the ordered action stream. Only values that match no
-        // pending prediction are evidence of a correction/rejection.
-        let contradicted = self.pending_actions.iter().any(|action| {
-            action.sync_id == sync_id
-                && is_newer(action)
-                && action.expected_slots.contains_key(&slot)
-        });
-        if contradicted {
-            self.invalidate_pending_actions(
-                InventoryActionResolution::Corrected,
-                None,
-                vec![slot],
-                false,
-                true,
-                true,
+        let (index, mismatch) = if let Some(index) = matching_action {
+            (index, false)
+        } else {
+            let corrected_action = self.pending_actions.iter().enumerate().find_map(
+                |(index, action)| {
+                    (action.sync_id == sync_id
+                        && is_newer(action)
+                        && action.expected_slots.contains_key(&slot))
+                    .then_some(index)
+                },
             );
+            let Some(index) = corrected_action else {
+                return;
+            };
+            (index, true)
+        };
+
+        if let Some(action) = self.pending_actions.get_mut(index) {
+            if let Some(change) = action.expected_slots.get_mut(&slot) {
+                change.observed = true;
+            }
+            action.observed_revision = revision;
+            if mismatch {
+                action.mismatched_slots.insert(slot);
+            }
         }
+        // A slot update is authoritative only for that slot. Do not roll back
+        // predictions for unrelated slots/cursor or block the next action.
+        self.maybe_confirm_action_at(index);
     }
 
-    fn observe_server_cursor(&mut self, stack: &ItemStack) {
-        let candidate = self
+        fn observe_server_cursor(&mut self, stack: &ItemStack) {
+        let matching_action = self
             .pending_actions
             .iter()
             .rposition(|action| action.cursor_changed && action.expected_cursor == *stack);
-        if let Some(index) = candidate {
-            if let Some(action) = self.pending_actions.get_mut(index) {
-                action.cursor_observed = true;
-            }
-            self.maybe_confirm_action_at(index);
-            return;
-        }
+        let (index, mismatch) = if let Some(index) = matching_action {
+            (index, false)
+        } else {
+            let corrected_action = self
+                .pending_actions
+                .iter()
+                .rposition(|action| action.cursor_changed);
+            let Some(index) = corrected_action else {
+                return;
+            };
+            (index, true)
+        };
 
-        if self
-            .pending_actions
-            .iter()
-            .any(|action| action.cursor_changed)
-        {
-            self.invalidate_pending_actions(
-                InventoryActionResolution::Corrected,
-                None,
-                Vec::new(),
-                true,
-                true,
-                true,
-            );
+        if let Some(action) = self.pending_actions.get_mut(index) {
+            action.cursor_observed = true;
+            action.cursor_mismatch |= mismatch;
         }
+        self.maybe_confirm_action_at(index);
     }
 
-    fn observe_full_sync(
+        fn observe_full_sync(
         &mut self,
         sync_id: u8,
         revision: i32,
@@ -672,7 +675,7 @@ impl InventoryRuntime {
         resolution: InventoryActionResolution,
         reason: InventoryActionInvalidation,
     ) {
-        self.invalidate_pending_actions(resolution, Some(reason), Vec::new(), false, true, false);
+        self.invalidate_pending_actions(resolution, Some(reason), true, false);
         self.resync_sync_id = None;
     }
 
@@ -4182,7 +4185,7 @@ mod action_reconciliation_tests {
     }
 
     #[test]
-    fn mismatching_slot_rolls_back_unobserved_cursor_and_requires_full_sync() {
+    fn mismatching_slot_and_cursor_updates_correct_only_observed_fields() {
         let inventory = player_inventory(1);
         let (mut predicted, action_id) = predicted_pickup(&inventory);
 
@@ -4198,8 +4201,26 @@ mod action_reconciliation_tests {
             )
             .unwrap();
 
+        assert_eq!(predicted.pending_action_ids(), vec![action_id]);
+        assert!(!predicted.needs_authoritative_resync());
+        assert_eq!(predicted.hotbar_slot(0).unwrap().count, 5);
+        assert_eq!(predicted.cursor().count, 5);
+        assert!(predicted.take_action_events().is_empty());
+
+        predicted
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 0,
+                    "slot": -1,
+                    "item": wire_stack(0, 0)
+                }),
+            )
+            .unwrap();
+
         assert!(predicted.pending_action_ids().is_empty());
-        assert!(predicted.needs_authoritative_resync());
+        assert!(!predicted.needs_authoritative_resync());
         assert_eq!(predicted.hotbar_slot(0).unwrap().count, 5);
         assert!(predicted.cursor().is_empty());
         let events = predicted.take_action_events();
@@ -4207,24 +4228,7 @@ mod action_reconciliation_tests {
         assert_eq!(events[0].action_id, action_id);
         assert_eq!(events[0].resolution, InventoryActionResolution::Corrected);
         assert_eq!(events[0].mismatched_slots, vec![36]);
-
-        let mut items = vec![wire_stack(0, 0); 46];
-        items[36] = wire_stack(5, 1);
-        assert_eq!(
-            predicted
-                .apply_packet(
-                    "window_items",
-                    &json!({
-                        "windowId": 0,
-                        "stateId": 3,
-                        "items": items,
-                        "carriedItem": wire_stack(0, 0)
-                    }),
-                )
-                .unwrap(),
-            InventoryUpdate::PlayerInventorySynced { slots: 46 }
-        );
-        assert!(!predicted.needs_authoritative_resync());
+        assert!(events[0].cursor_mismatch);
     }
 
     #[test]
