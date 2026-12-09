@@ -3204,7 +3204,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
-        let enchantment_enchantment_stone_id = vanilla_item_id("stone").unwrap();
+        let enchantment_stone_id = vanilla_item_id("stone").unwrap();
         let enchantment_window_id =
             enchantment_window_id.expect("open_window supplied an Enchanting Table sync ID");
         let enchantment_window = client
