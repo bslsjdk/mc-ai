@@ -308,7 +308,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn open_window_resolves_dynamic_menu_registry_key() {
         let mut state = ClientState::new();
         let registry = packet(
