@@ -1,3 +1,46 @@
+# 最新检查点 — 2026-12-09 13:35 UTC（Vanilla 菜单注册表补全）
+
+## 代码分支
+
+- 功能主线：`rust/core-bootstrap`
+- 最新代码 HEAD：`357c41a85c9499b07708ab2a7bfbec259501a640`
+- 前一功能提交：`d7c171ad73c1afd7610604919cb6f9ccec682677`（补全菜单映射与测试）
+- 本次后续提交：`357c41a` 仅按 rustfmt 修正测试格式。
+- 进度记录分支：`qoder/records`
+
+## 本轮变更
+
+- 对照固定版本 1.21.1 的 `ScreenHandlerType.java` 静态注册顺序，补齐此前漏掉的 raw menu ID：
+  - 7 `crafter_3x3`
+  - 9 `beacon`
+  - 15 `grindstone`
+  - 17 `lectern`
+  - 21 `smithing`
+  - 24 `stonecutter`
+- 新增完整 ID 0..24 映射单测，并验证 -1、25、77 等未知 ID 仍返回 None。
+- 重要边界：这次只补齐类型识别，不代表以上六种菜单的槽位规则或 QUICK_MOVE 已实现。未知/未实现 handler 继续 fail-closed，不猜测路由。
+- 依据：1.21.1 deobfuscated `ScreenHandlerType.java` 注册声明顺序（来源链接见代码开发记录）。
+
+## 验证状态
+
+- 提交 `d7c171a` 的 Core run `48313742011`：失败原因仅为新测试的一行断言未通过 rustfmt；Format 阶段发现换行要求，Test/Clippy 被跳过。该失败不表示功能测试失败。
+- 提交 `d7c171a` 的 Live run `48313742235`：因后续 push 和 concurrency cancel，未执行服务器测试。
+- 修正格式后的 HEAD `357c41a`：
+  - Core run `48313829986`：进行中；Format 已成功，Test 正在运行，Clippy 尚未开始。
+  - Live run `48313829897`：进行中；容器初始化阶段，尚未进入 Rust live integration / Python probes。
+- 不能将当前提交标记为 Core 或 Live 通过，等待以上两个 run 终态后再更新。
+
+## 下一项工程任务
+
+优先推进 Grindstone（menu ID 15），但不能只用物品 ID 白名单近似输入规则。已核实的 1.21.1 源码行为：
+- 两个输入槽均接受 `stack.isDamageable() || EnchantmentHelper.hasEnchantments(stack)`。
+- 输出由服务端根据物品耐久、两件物品是否同类、附魔合并、诅咒保留、修复成本等计算；取出时清空两个输入并生成经验。
+- QUICK_MOVE：结果槽 2 逆序返回玩家槽 3..38；输入槽 0/1 正序返回玩家槽；玩家槽在两个输入均占用时只在主背包/快捷栏间互转，否则尝试放入输入槽 0..1。
+- 实现前先补齐 Rust ItemStack 的 damageable 判定所需数据（最大耐久组件/物品元数据）与附魔组件/注册表/curse tag 语义；本地不预测 grindstone 输出及经验副作用，仍以服务端同步为准。
+- 完整闭环：源码核对 → 数据模型 → Slot predicate → QUICK_MOVE → Core tests → 独立真实窗口 Live probe → 更新记录。
+
+---
+
 # 最终状态更新 — 2026-12-09（文档提交 CI）
 
 主代码分支 `rust/core-bootstrap` 当前 HEAD：`6cbeaef1a7c8766f5cd648a6f74bf83b60171969`。
