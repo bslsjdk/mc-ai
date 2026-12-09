@@ -416,23 +416,44 @@ impl InventoryRuntime {
     }
 
     fn rollback_pending_actions(&mut self) {
-        // Keep the queue intact until invalidate_pending_actions has emitted
-        // one resolution event for every action in the chain.
+        // Roll back each field once, to the state before the first pending
+        // action that touched it. If any later update for that field has been
+        // observed, preserve the newer authoritative value.
         let actions: Vec<_> = self.pending_actions.iter().cloned().collect();
-        for action in actions.iter().rev() {
+        let mut initial_slots = BTreeMap::new();
+        let mut observed_slots = HashSet::new();
+        let mut initial_cursor = None;
+        let mut cursor_observed = false;
+
+        for action in &actions {
             for (slot, change) in &action.expected_slots {
-                if !change.observed {
-                    self.set_slot_for_sync(action.sync_id, *slot, change.before.clone());
+                initial_slots
+                    .entry((action.sync_id, *slot))
+                    .or_insert_with(|| change.before.clone());
+                if change.observed {
+                    observed_slots.insert((action.sync_id, *slot));
                 }
             }
-            if action.cursor_changed && !action.cursor_observed {
-                self.cursor = action.before_cursor.clone();
+            if action.cursor_changed {
+                initial_cursor.get_or_insert_with(|| action.before_cursor.clone());
+                cursor_observed |= action.cursor_observed;
             }
+        }
+
+        for ((sync_id, slot), stack) in initial_slots {
+            if !observed_slots.contains(&(sync_id, slot)) {
+                self.set_slot_for_sync(sync_id, slot, stack);
+            }
+        }
+        if !cursor_observed
+            && let Some(cursor) = initial_cursor
+        {
+            self.cursor = cursor;
         }
         self.sync_cursor_to_windows();
     }
 
-    fn invalidate_pending_actions(
+        fn invalidate_pending_actions(
         &mut self,
         resolution: InventoryActionResolution,
         reason: Option<InventoryActionInvalidation>,
