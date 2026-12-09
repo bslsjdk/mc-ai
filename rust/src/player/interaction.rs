@@ -249,18 +249,13 @@ impl MiningTracker {
             return update;
         }
 
-        if break_delta >= 1.0 {
-            let stop_sequence = sequence.allocate();
-            update.packets.push(DigPacket {
-                status: DigStatus::Stop,
-                position,
-                face,
-                sequence: stop_sequence,
-            });
+        if break_delta.is_finite() && break_delta >= 1.0 {
+            // Vanilla's attackBlock fast path breaks immediately but still
+            // sends only START_DESTROY_BLOCK; STOP is reserved for a later
+            // updateBlockBreakingProgress completion.
             update.local_break = Some(position);
             update.progress = Some(1.0);
             update.completed = true;
-            self.cooldown_ticks = 5;
             return update;
         }
 
@@ -588,6 +583,29 @@ mod tests {
         assert_eq!(update.packets[0].sequence, 0);
         assert_eq!(update.packets[1].status, DigStatus::Start);
         assert_eq!(update.packets[1].sequence, 2);
+    }
+
+    #[test]
+    fn survival_instant_break_uses_start_without_stop_or_cooldown() {
+        let mut sequence = PendingUpdateSequence::new();
+        let mut mining = MiningTracker::default();
+        let update = mining.start(
+            &mut sequence,
+            pos(),
+            Face::North,
+            MiningMode::Survival,
+            false,
+            1.0,
+        );
+
+        assert_eq!(update.packets.len(), 1);
+        assert_eq!(update.packets[0].status, DigStatus::Start);
+        assert_eq!(update.packets[0].sequence, 1);
+        assert_eq!(sequence.current(), 1);
+        assert_eq!(update.local_break, Some(pos()));
+        assert!(update.completed);
+        assert_eq!(mining.cooldown_ticks(), 0);
+        assert_eq!(mining.target(), None);
     }
 
     #[test]
