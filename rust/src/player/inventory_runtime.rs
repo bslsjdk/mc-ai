@@ -225,7 +225,11 @@ impl InventoryRuntime {
             && let Some(window) = self.windows.get(&window_id)
             && window.inventory_type_key.as_deref() == Some("minecraft:crafting")
             && slot == 0
-            && window.container.slots.first().is_some_and(|stack| !stack.is_empty())
+            && window
+                .container
+                .slots
+                .first()
+                .is_some_and(|stack| !stack.is_empty())
         {
             return Err(InventoryRuntimeError::CraftingResultPredictionUnavailable);
         }
@@ -2076,9 +2080,12 @@ mod tests {
         assert!(predicted.changed_slots.iter().any(|entry| {
             entry.slot == 1 && entry.stack.item_id == oak_log_id && entry.stack.count == 3
         }));
-        assert!(predicted.changed_slots.iter().any(|entry| {
-            entry.slot == 37 && entry.stack.is_empty()
-        }));
+        assert!(
+            predicted
+                .changed_slots
+                .iter()
+                .any(|entry| { entry.slot == 37 && entry.stack.is_empty() })
+        );
 
         assert!(matches!(
             inventory.quick_move_targets(0),
