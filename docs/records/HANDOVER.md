@@ -1,3 +1,40 @@
+# 最新检查点 — 2026-12-09（Beacon 静态效果注册表修复，CI 验证中）
+
+## 仓库状态
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`e50441fdbdddba934e5a3a31be2d6f6b779d02e2`
+- 进度记录分支：`qoder/records`
+- 前一项 Lectern：Core [48324612951](https://github.com/bslsjdk/mc-ai/actions/runs/48324612951) 与 Live [48324613578](https://github.com/bslsjdk/mc-ai/actions/runs/48324613578) 均通过，已完成 Core + Live 验证。
+
+## Beacon 当前实现
+- Vanilla 1.21.1 Beacon raw ScreenHandler type ID 9，37 槽：payment 0、玩家主背包 1..27、hotbar 28..36。
+- Payment slot 限制为单件，仅允许同步 tag `minecraft:item / minecraft:beacon_payment_items` 中的物品；tag 不可用时关闭插入并拒绝猜测 QUICK_MOVE。
+- Beacon QUICK_MOVE 分支对齐 `BeaconScreenHandler.quickMove`：payment 槽返还 hotbar 优先的反向玩家槽；玩家仅在支付槽为空、源堆叠数量恰为 1 且物品在 payment tag 时进入支付槽；其余主背包/快捷栏互转。
+- 同步属性 0=金字塔等级、1=primary raw effect ID + 1、2=secondary raw effect ID + 1；客户端解码后暴露 zero-based raw effect IDs。
+- `BeaconEffect` 覆盖 Speed、Haste、Resistance、Jump Boost、Strength、Regeneration，并校验金字塔等级和 level-4 secondary 只能选择与 primary 相同的效果。
+- `ClientRuntime::set_beacon_effects` 使用独立 `set_beacon_effect` 数据包；支付消耗与属性变化仍由服务端处理。
+- 已补 Beacon 槽位/QUICK_MOVE/属性同步单测、效果 ID 与 tier 规则单测、数据包 schema 编解码单测，以及 Live 实服流程（搭建 level-1 Beacon、放入 emerald、选择 Speed、验证服务端效果和支付消耗）。
+
+## 本轮根因与修复
+- 旧 Live run [48329192751](https://github.com/bslsjdk/mc-ai/actions/runs/48329192751)，SHA `eec9786`：Core success，Live failure。失败发生在 Beacon 菜单和支付物品插入成功之后，Live 测试尝试从动态 RegistryStore 查询 `minecraft:mob_effect/minecraft:speed`，结果为 None。
+- 1.21.1 源码确认 `Registries.STATUS_EFFECT` 由 `StatusEffects::registerAndGetDefault` 初始化，是内建静态 registry，不属于 Configuration `registry_data` 下发内容。
+- 已按 `StatusEffects.java` 声明/注册顺序核对 raw IDs：Speed=0、Haste=2、Strength=4、Jump Boost=7、Regeneration=9、Resistance=10。ScreenHandler 属性编码为 raw ID+1；`set_beacon_effect` 包发送 raw ID。
+- 新实现使用明确的 Vanilla 1.21.1 静态 ID 映射，并在单测中锁定六个 ID；Live 探针不再依赖不存在的动态注册表。
+- 新提交后 Format 已通过、260 项单测通过；此前 Clippy 报告 `registry_key` 私有方法变成 dead code，现已将其设为公开查询 API。当前 HEAD 的 Clippy 尚未取得最终结果。
+
+## 当前 CI（当前 HEAD）
+- Core run [48331885982](https://github.com/bslsjdk/mc-ai/actions/runs/48331885982)，SHA `e50441f`：最近一次观察为 in_progress；Format success、Test success、Clippy in_progress。
+- Live run [48331885959](https://github.com/bslsjdk/mc-ai/actions/runs/48331885959)，SHA `e50441f`：最近一次观察为 in_progress；Docker 容器初始化中，游戏端口等待和 Rust Live integration 尚未开始。
+- 不得把 Beacon 标记为 Live 通过，直到当前 HEAD 的 Live workflow 完整 success（Rust disposable-server integration、Python reference-client probes、cleanup 全成功）。
+
+## 下一步
+1. 先轮询 Core `48331885982` 和 Live `48331885959`。
+2. 若 Clippy 失败，按日志修复并重跑；若 Live 失败，读取最早 panic 和服务器日志，重点看效果 raw ID、set_beacon_effect、服务端 property 更新、payment 消耗。
+3. 当前 Live 通过后，再扩展 level-4 Beacon secondary effect 实服验证（当前 Live 只覆盖 level-1 primary Speed）。
+4. Beacon Core + Live 完整通过后，再进入下一种普通非战斗交互菜单；源码、模型、协议、Core、Live 必须闭环验证。
+
+---
+
 # 最新检查点 — 2026-12-09（Lectern 专项 Core + Live 全绿）
 
 ## 仓库状态
