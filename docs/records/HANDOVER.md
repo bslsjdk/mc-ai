@@ -1,3 +1,35 @@
+# 最新检查点 — 2026-12-09（Beacon 静态效果 ID 修复，Core 全绿，Live Python 探针中）
+
+## 当前分支
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`e50441fdbdddba934e5a3a31be2d6f6b779d02e2`
+- 进度记录分支：`qoder/records`
+
+## Beacon 实现
+- 1.21.1 raw menu ID 9，37 槽：payment 0、玩家 main 1..27、hotbar 28..36。
+- Payment slot 只接受同步 `minecraft:item / minecraft:beacon_payment_items` tag，容量 1；tag 缺失时失败关闭。
+- QUICK_MOVE 精确对应原版 PaymentSlot 和玩家槽位路由。
+- 属性 0=Beacon pyramid level，属性1/2=primary/secondary registry raw ID + 1；客户端按属性协议偏移解码。
+- `BeaconEffect` 有六种原版效果；`ClientRuntime::set_beacon_effects` 发送专用 `set_beacon_effect` 包，服务端消费支付物品并回传结果。
+- 静态效果 ID 已基于 1.21.1 `StatusEffects.java` 注册顺序核对：Speed=0、Haste=2、Strength=4、Jump Boost=7、Regeneration=9、Resistance=10。注意这是静态 `Registries.STATUS_EFFECT`，不在 Configuration `registry_data` 包内；不能从动态 RegistryStore 查询。
+- 原版界面源码显示 level 4 的 secondary button 将当前 primary effect 提升为 II，所以 secondary 只能与 primary 相同。
+- 行为说明写入 `docs/vanilla-1.21.1-client-behavior.md`。
+
+## 验证
+- Core run [48331885982](https://github.com/bslsjdk/mc-ai/actions/runs/48331885982)，SHA `e50441f`：**success**，Format、260 tests、Clippy 均通过。
+- Live run [48331885959](https://github.com/bslsjdk/mc-ai/actions/runs/48331885959)，SHA `e50441f`：截至本检查点 **in_progress**；Docker/RCON/Rust 环境与端口等待通过；Rust disposable-server integration **success**；Python reference-client probes 正在执行；cleanup 未结束。
+- 较早 Live run [48329192751](https://github.com/bslsjdk/mc-ai/actions/runs/48329192751)，SHA `eec9786` 曾失败于错误地查询动态 `minecraft:mob_effect` registry。已改为正确的静态 1.21.1 raw ID 映射。
+- `dfab6dc` 的 Core：Format、260 tests success，但 Clippy 报 `registry_key` 私有方法 dead_code；在 `e50441f` 将其公开后 Core 全绿。
+- Beacon 不能标记为 Live 全验证，直到当前 Live workflow 的 Python reference-client probes 和 cleanup 都成功。
+
+## 下一步
+1. 继续轮询 Live run `48331885959`，查看 Python reference-client probes 与 cleanup 终态。
+2. 若失败，检查该 workflow 的最早错误日志；如果 Rust 集成已通过，重点判断 Python probe 是否和本轮 Beacon 改动相关。
+3. 当前 Live 通过后，为四级 Beacon 补实服测试：完整 9x9/7x7/5x5/3x3 金字塔，放入支付物品，选择 primary=Speed、secondary=Speed，确认两个属性和 block entity NBT 均为 Speed。
+4. 完成四级验证后才标记 Beacon Core + Live 全覆盖，再继续下一个普通非战斗菜单。
+
+---
+
 # 最新检查点 — 2026-12-09（Beacon 静态效果注册表修复，CI 验证中）
 
 ## 仓库状态
