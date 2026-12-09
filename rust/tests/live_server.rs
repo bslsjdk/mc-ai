@@ -305,6 +305,27 @@ async fn wait_for_crafting_window_slots(
     }
 }
 
+async fn settle_live_screen_updates(client: &mut ClientRuntime, context: &str) {
+    loop {
+        match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
+            Err(_) => break,
+            Ok(Ok(Some(update))) => {
+                let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+                let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                if update.packet.state == ProtocolState::Play {
+                    answer_play_control(client, name, &data).await;
+                    assert_ne!(
+                        name, "kick_disconnect",
+                        "server disconnected while settling {context}: {data}"
+                    );
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(error)) => panic!("failed to drain {context} updates: {error}"),
+        }
+    }
+}
+
 async fn wait_for_observed_drop_total(
     client: &mut ClientRuntime,
     item_id: i32,
@@ -3978,6 +3999,10 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Drain any final authoritative slot/revision updates from the three
+        // Blaze Powder operations before issuing the first bottle click.
+        settle_live_screen_updates(&mut client, "Brewing Stand after Blaze Powder moves").await;
+
         // BrewingStandScreenHandler uses ScreenHandler.insertItem: it places
         // into the first eligible empty one-item PotionSlot, then stops. A
         // stack of three bottles therefore requires three separate QUICK_MOVE
@@ -4043,12 +4068,31 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 if block_confirmed && source_confirmed {
                     break;
                 }
-                assert!(
-                    tokio::time::Instant::now() < bottle_deadline,
-                    "Vanilla did not confirm Bottle QUICK_MOVE at slot {target_slot} with source count {expected_source_count}"
-                );
+                if tokio::time::Instant::now() >= bottle_deadline {
+                    let player_slot_detail = rcon_command(
+                        &rcon_host,
+                        rcon_port,
+                        &rcon_password,
+                        "data get entity mcai_click Inventory[{Slot:2b}]",
+                    )
+                    .await;
+                    let block_items_detail = rcon_command(
+                        &rcon_host,
+                        rcon_port,
+                        &rcon_password,
+                        &format!(
+                            "data get block {} {} {} Items",
+                            chest_position[0], chest_position[1], chest_position[2]
+                        ),
+                    )
+                    .await;
+                    panic!(
+                        "Vanilla did not confirm Bottle QUICK_MOVE at slot {target_slot} with source count {expected_source_count}; block_ok={block_confirmed}, source_ok={source_confirmed}, player_slot={player_slot_detail}, block_items={block_items_detail}"
+                    );
+                }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
+            settle_live_screen_updates(&mut client, "Brewing Stand after bottle QUICK_MOVE").await;
         }
 
         let bottle_back_to_player = client

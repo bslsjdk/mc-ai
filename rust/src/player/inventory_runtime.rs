@@ -4499,8 +4499,8 @@ mod tests {
         );
         assert_eq!(
             inventory.brewing_stand_quick_move_targets(5).unwrap(),
-            vec![4, 3],
-            "Blaze Powder tries fuel before ingredient"
+            vec![4],
+            "a partially empty FuelSlot accepts Blaze Powder and short-circuits ingredient fallback"
         );
         assert_eq!(
             inventory.brewing_stand_quick_move_targets(6).unwrap(),
