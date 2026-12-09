@@ -301,6 +301,101 @@ async fn wait_for_crafting_window_slots(
     }
 }
 
+async fn wait_for_observed_drop_total(
+    client: &mut ClientRuntime,
+    item_id: i32,
+    expected_count: i32,
+) -> i32 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut observed_count = 0;
+    loop {
+        for event in client.take_inventory_drop_events() {
+            if event.resolution == PredictedDropResolution::Observed
+                && event.stack.item_id == item_id
+            {
+                observed_count += event.stack.count;
+            }
+        }
+
+        if observed_count == expected_count
+            && client.state().inventory().pending_drop_prediction_count() == 0
+        {
+            return observed_count;
+        }
+
+        assert!(
+            observed_count <= expected_count,
+            "observed more dropped items than predicted: item={item_id}, expected={expected_count}, observed={observed_count}"
+        );
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for observed ItemEntity total {item_id}x{expected_count}; observed={observed_count}, pending={}",
+            client.state().inventory().pending_drop_prediction_count()
+        );
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let update = tokio::time::timeout(remaining, client.next_update())
+            .await
+            .expect("timed out waiting for dropped ItemEntity updates")
+            .expect("decode dropped ItemEntity update")
+            .expect("server connection remains open while waiting for dropped items");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play {
+            answer_play_control(client, name, &data).await;
+            assert_ne!(
+                name, "kick_disconnect",
+                "server disconnected while waiting for dropped ItemEntities: {data}"
+            );
+        }
+    }
+}
+
+async fn rcon_item_entity_total_count(
+    host: &str,
+    port: u16,
+    password: &str,
+    item_id: &str,
+) -> Option<i32> {
+    let selector = format!(
+        "@e[type=minecraft:item,nbt={{Item:{{id:\"{item_id}\"}}}}]"
+    );
+    rcon_command(
+        host,
+        port,
+        password,
+        "scoreboard players set #mcai_item_total mcai_probe 0",
+    )
+    .await;
+    rcon_command(
+        host,
+        port,
+        password,
+        &format!(
+            "execute as {selector} store result score @s mcai_probe run data get entity @s Item.count"
+        ),
+    )
+    .await;
+    rcon_command(
+        host,
+        port,
+        password,
+        &format!(
+            "execute as {selector} run scoreboard players operation #mcai_item_total mcai_probe += @s mcai_probe"
+        ),
+    )
+    .await;
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        "scoreboard players get #mcai_item_total mcai_probe",
+    )
+    .await;
+    output
+        .split_whitespace()
+        .find_map(|value| value.parse::<i32>().ok())
+}
+
 async fn answer_play_control(runtime: &ClientRuntime, name: &str, data: &serde_json::Value) {
     match name {
         "keep_alive" => {
@@ -3853,6 +3948,482 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     .window(crafting_window_id)
                     .is_some_and(|window| window.container.pending_drops.is_empty()),
             "honey-block remainder live mismatch: server_output={server_has_honey_block}, pending_drops={}, window_drops={}",
+            client.state().inventory().pending_drop_prediction_count(),
+            client.state().inventory().window(crafting_window_id).unwrap().container.pending_drops.len()
+        );
+
+        // A second honey bottle remains in every input stack after one craft.
+        // Vanilla must divert each glass-bottle remainder into the player
+        // inventory instead of overwriting the still-occupied crafting slot.
+        for source_slot in [1_i16, 2, 4, 5] {
+            let revision_before_move = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .unwrap()
+                .container
+                .revision;
+            client
+                .quick_move_inventory_slot(source_slot)
+                .await
+                .expect("quick-move the previous glass-bottle remainder out of the crafting grid");
+            wait_for_crafting_window_slots(
+                &mut client,
+                crafting_window_id,
+                Some(revision_before_move),
+                &[],
+                &[source_slot as usize],
+                "clearing the previous crafting input slot",
+            )
+            .await;
+        }
+
+        let clear_before_inventory_remainder = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_before_inventory_remainder.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory before occupied-input remainder probe: {clear_before_inventory_remainder}"
+        );
+        let empty_player_slots = (10..46).collect::<Vec<_>>();
+        let clear_inventory_revision = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .revision;
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            Some(clear_inventory_revision),
+            &[],
+            &empty_player_slots,
+            "authoritative player-inventory clear before occupied-input probe",
+        )
+        .await;
+
+        for hotbar_slot in 0..4 {
+            let command = format!(
+                "item replace entity mcai_click hotbar.{hotbar_slot} with minecraft:honey_bottle 2"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed two honey bottles in hotbar.{hotbar_slot}: {response}"
+            );
+        }
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            None,
+            &[
+                (37, honey_bottle_id, 2),
+                (38, honey_bottle_id, 2),
+                (39, honey_bottle_id, 2),
+                (40, honey_bottle_id, 2),
+            ],
+            &[],
+            "server-seeded stacked honey bottles",
+        )
+        .await;
+
+        for (crafting_slot, hotbar_slot) in [(1_i16, 0_i8), (2, 1), (4, 2), (5, 3)] {
+            let revision_before_swap = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .unwrap()
+                .container
+                .revision;
+            client
+                .click_inventory(
+                    crafting_slot,
+                    hotbar_slot,
+                    SlotClickAction::Swap,
+                    false,
+                    &[],
+                )
+                .await
+                .expect("swap stacked honey bottles into the 2x2 crafting recipe");
+            wait_for_crafting_window_slots(
+                &mut client,
+                crafting_window_id,
+                Some(revision_before_swap),
+                &[(crafting_slot as usize, honey_bottle_id, 2)],
+                &[(37 + hotbar_slot as usize)],
+                "authoritative stacked honey-bottle input swap",
+            )
+            .await;
+        }
+
+        // Fill every player slot. The selected hotbar slot has four spaces
+        // for glass bottles, and hotbar.8 has one space for the honey-block
+        // output. Those exact capacities force one craft and no second craft.
+        for slot in 0..27 {
+            let command = format!(
+                "item replace entity mcai_click inventory.{slot} with minecraft:stone 64"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to fill inventory.{slot} before remainder insertion: {response}"
+            );
+        }
+        for slot in 0..8 {
+            let item = if slot == 0 {
+                "minecraft:glass_bottle 60"
+            } else {
+                "minecraft:stone 64"
+            };
+            let command = format!("item replace entity mcai_click hotbar.{slot} with {item}");
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed hotbar.{slot} before remainder insertion: {response}"
+            );
+        }
+        let seed_one_output_room = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.8 with minecraft:honey_block 63",
+        )
+        .await;
+        assert!(
+            !seed_one_output_room.to_ascii_lowercase().contains("error"),
+            "RCON failed to reserve one honey-block output slot: {seed_one_output_room}"
+        );
+
+        let stone_id = vanilla_item_id("stone").unwrap();
+        let mut occupied_input_inventory = Vec::new();
+        for slot in 10..37 {
+            occupied_input_inventory.push((slot, stone_id, 64));
+        }
+        occupied_input_inventory.push((37, glass_bottle_id, 60));
+        for slot in 38..45 {
+            occupied_input_inventory.push((slot, stone_id, 64));
+        }
+        occupied_input_inventory.push((45, honey_block_id, 63));
+        occupied_input_inventory.extend([
+            (1, honey_bottle_id, 2),
+            (2, honey_bottle_id, 2),
+            (4, honey_bottle_id, 2),
+            (5, honey_bottle_id, 2),
+            (0, honey_block_id, 1),
+        ]);
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            None,
+            &occupied_input_inventory,
+            &[],
+            "authoritative full inventory and occupied honey-bottle recipe",
+        )
+        .await;
+
+        let inventory_remainder_revision = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .revision;
+        client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move honey block with occupied recipe inputs");
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            Some(inventory_remainder_revision),
+            &[
+                (0, honey_block_id, 1),
+                (1, honey_bottle_id, 1),
+                (2, honey_bottle_id, 1),
+                (4, honey_bottle_id, 1),
+                (5, honey_bottle_id, 1),
+                (37, glass_bottle_id, 64),
+                (45, honey_block_id, 64),
+            ],
+            &[],
+            "authoritative glass-bottle insertion into player inventory",
+        )
+        .await;
+
+        let server_has_glass_bottles = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_remainder_inventory",
+            "hotbar.0",
+            "minecraft:glass_bottle[count=64]",
+        )
+        .await;
+        let server_has_full_honey_block_stack = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_remainder_inventory_output",
+            "hotbar.8",
+            "minecraft:honey_block[count=64]",
+        )
+        .await;
+        assert!(
+            server_has_glass_bottles
+                && server_has_full_honey_block_stack
+                && client.state().inventory().pending_drop_prediction_count() == 0,
+            "occupied-input remainder mismatch: glass_bottles={server_has_glass_bottles}, honey_block={server_has_full_honey_block_stack}, pending={}",
+            client.state().inventory().pending_drop_prediction_count()
+        );
+
+        // Clear the occupied inputs without depending on GUI behavior, then
+        // seed the final full-inventory case. No empty slot or glass-bottle
+        // stack will be available, so all four container remainders must drop.
+        let clear_before_full_drop = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_before_full_drop.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory before full remainder-drop probe: {clear_before_full_drop}"
+        );
+        let clear_player_revision = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .revision;
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            Some(clear_player_revision),
+            &[],
+            &empty_player_slots,
+            "authoritative player-inventory clear before full remainder-drop probe",
+        )
+        .await;
+
+        for source_slot in [1_i16, 2, 4, 5] {
+            let revision_before_move = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .unwrap()
+                .container
+                .revision;
+            client
+                .quick_move_inventory_slot(source_slot)
+                .await
+                .expect("quick-move remaining honey bottles into the cleared player inventory");
+            wait_for_crafting_window_slots(
+                &mut client,
+                crafting_window_id,
+                Some(revision_before_move),
+                &[],
+                &[source_slot as usize],
+                "moving remaining honey bottles out of crafting inputs",
+            )
+            .await;
+        }
+
+        let clear_old_item_entities = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "kill @e[type=minecraft:item]",
+        )
+        .await;
+        assert!(
+            !clear_old_item_entities.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear old item entities before full remainder-drop probe: {clear_old_item_entities}"
+        );
+        let clear_after_input_moves = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_after_input_moves.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear moved honey bottles before full remainder-drop probe: {clear_after_input_moves}"
+        );
+        let clear_after_move_revision = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .revision;
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            Some(clear_after_move_revision),
+            &[],
+            &empty_player_slots,
+            "authoritative inventory clear before full remainder-drop setup",
+        )
+        .await;
+
+        for hotbar_slot in 0..4 {
+            let command = format!(
+                "item replace entity mcai_click hotbar.{hotbar_slot} with minecraft:honey_bottle 2"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed final honey bottles in hotbar.{hotbar_slot}: {response}"
+            );
+        }
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            None,
+            &[
+                (37, honey_bottle_id, 2),
+                (38, honey_bottle_id, 2),
+                (39, honey_bottle_id, 2),
+                (40, honey_bottle_id, 2),
+            ],
+            &[],
+            "server-seeded final honey-bottle stacks",
+        )
+        .await;
+        for (crafting_slot, hotbar_slot) in [(1_i16, 0_i8), (2, 1), (4, 2), (5, 3)] {
+            let revision_before_swap = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .unwrap()
+                .container
+                .revision;
+            client
+                .click_inventory(
+                    crafting_slot,
+                    hotbar_slot,
+                    SlotClickAction::Swap,
+                    false,
+                    &[],
+                )
+                .await
+                .expect("swap final honey bottles into crafting inputs");
+            wait_for_crafting_window_slots(
+                &mut client,
+                crafting_window_id,
+                Some(revision_before_swap),
+                &[(crafting_slot as usize, honey_bottle_id, 2)],
+                &[(37 + hotbar_slot as usize)],
+                "authoritative final honey-bottle input swap",
+            )
+            .await;
+        }
+
+        for slot in 0..27 {
+            let command = format!(
+                "item replace entity mcai_click inventory.{slot} with minecraft:stone 64"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to fill inventory.{slot} before full remainder drop: {response}"
+            );
+        }
+        for slot in 0..8 {
+            let command = format!(
+                "item replace entity mcai_click hotbar.{slot} with minecraft:stone 64"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to fill hotbar.{slot} before full remainder drop: {response}"
+            );
+        }
+        let seed_final_output_room = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.8 with minecraft:honey_block 63",
+        )
+        .await;
+        assert!(
+            !seed_final_output_room.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed final honey-block output stack: {seed_final_output_room}"
+        );
+
+        let mut full_drop_expected = Vec::new();
+        for slot in 10..45 {
+            full_drop_expected.push((slot, stone_id, 64));
+        }
+        full_drop_expected.push((45, honey_block_id, 63));
+        full_drop_expected.extend([
+            (1, honey_bottle_id, 2),
+            (2, honey_bottle_id, 2),
+            (4, honey_bottle_id, 2),
+            (5, honey_bottle_id, 2),
+            (0, honey_block_id, 1),
+        ]);
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            None,
+            &full_drop_expected,
+            &[],
+            "authoritative full inventory and final honey-bottle recipe",
+        )
+        .await;
+
+        let full_drop_revision = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .revision;
+        client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move honey block with no space for glass-bottle remainders");
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            Some(full_drop_revision),
+            &[
+                (0, honey_block_id, 1),
+                (1, honey_bottle_id, 1),
+                (2, honey_bottle_id, 1),
+                (4, honey_bottle_id, 1),
+                (5, honey_bottle_id, 1),
+                (45, honey_block_id, 64),
+            ],
+            &[],
+            "authoritative honey-block output and occupied inputs after remainder drops",
+        )
+        .await;
+
+        let observed_glass_bottle_drops =
+            wait_for_observed_drop_total(&mut client, glass_bottle_id, 4).await;
+        let server_glass_bottle_drops =
+            rcon_item_entity_total_count(&rcon_host, rcon_port, &rcon_password, "minecraft:glass_bottle")
+                .await;
+        assert!(
+            observed_glass_bottle_drops == 4
+                && server_glass_bottle_drops == Some(4)
+                && client.state().inventory().pending_drop_prediction_count() == 0
+                && client
+                    .state()
+                    .inventory()
+                    .window(crafting_window_id)
+                    .is_some_and(|window| window.container.pending_drops.is_empty()),
+            "full-inventory remainder drop mismatch: observed={observed_glass_bottle_drops}, server_total={server_glass_bottle_drops:?}, pending={}, window_drops={}",
             client.state().inventory().pending_drop_prediction_count(),
             client.state().inventory().window(crafting_window_id).unwrap().container.pending_drops.len()
         );
