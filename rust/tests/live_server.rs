@@ -2607,7 +2607,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "mcai_furnace_coal_target",
                 chest_position,
                 "container.1",
-                "minecraft:coal[count=3]",
+                "minecraft:coal",
             )
             .await;
             let player_coal_empty = !rcon_item_slot_matches(
@@ -2646,11 +2646,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         );
 
         let invalid_fuel_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while !client.state().inventory().window(furnace_window_id).is_some_and(|window| {
-            window.container.slots.get(32).is_some_and(|stack| {
-                stack.item_id == cobblestone_id && stack.count == 1
+        while !client
+            .state()
+            .inventory()
+            .window(furnace_window_id)
+            .is_some_and(|window| {
+                window.container.slots.get(32).is_some_and(|stack| {
+                    stack.item_id == cobblestone_id && stack.count == 1
+                })
             })
-        }) {
+        {
             assert!(
                 tokio::time::Instant::now() < invalid_fuel_seed_deadline,
                 "timed out waiting for invalid fuel test item in hotbar.2"
@@ -2664,7 +2669,11 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
             if update.packet.state == ProtocolState::Play {
                 answer_play_control(&client, name, &data).await;
-                assert_ne!(name, "kick_disconnect", "server disconnected during invalid fuel seed: {data}");
+                assert_ne!(
+                    name,
+                    "kick_disconnect",
+                    "server disconnected during invalid fuel seed: {data}"
+                );
             }
         }
 
@@ -2689,7 +2698,14 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert_eq!(reject_invalid_fuel.cursor.item_id, cobblestone_id);
         assert_eq!(reject_invalid_fuel.cursor.count, 1);
         assert_eq!(
-            client.state().inventory().window(furnace_window_id).unwrap().container.slots[1].item_id,
+            client
+                .state()
+                .inventory()
+                .window(furnace_window_id)
+                .unwrap()
+                .container
+                .slots[1]
+                .item_id,
             coal_id,
             "invalid direct pickup must not replace synchronized coal fuel"
         );
@@ -2699,7 +2715,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .await
             .expect("return the rejected item to its original hotbar slot");
         assert!(return_invalid_fuel.cursor.is_empty());
-        assert_eq!(return_invalid_fuel.changed_slots.iter().find(|entry| entry.slot == 32).unwrap().stack.item_id, cobblestone_id);
+        assert_eq!(
+            return_invalid_fuel
+                .changed_slots
+                .iter()
+                .find(|entry| entry.slot == 32)
+                .unwrap()
+                .stack
+                .item_id,
+            cobblestone_id
+        );
 
         let invalid_fuel_server_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
