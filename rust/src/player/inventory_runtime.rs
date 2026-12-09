@@ -4582,9 +4582,9 @@ mod tests {
             .click(33, 0, SlotClickAction::QuickMove, false, &bottle_targets)
             .unwrap();
         let window = inventory.window(4).unwrap();
-        for slot in 0..3 {
-            assert_eq!(window.container.slots[slot].item_id, glass_bottle);
-            assert_eq!(window.container.slots[slot].count, 1);
+        for stack in &window.container.slots[..3] {
+            assert_eq!(stack.item_id, glass_bottle);
+            assert_eq!(stack.count, 1);
         }
         assert!(window.container.slots[33].is_empty());
     }
