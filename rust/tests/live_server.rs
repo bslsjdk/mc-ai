@@ -2629,9 +2629,6 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-
     })
     .await
     .expect("live inventory click test timed out");
