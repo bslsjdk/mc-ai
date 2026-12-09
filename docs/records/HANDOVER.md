@@ -1,3 +1,49 @@
+# 最新进度检查点 — 2026-12-09 11:41 UTC
+
+## 本轮新增：EnchantingScreenHandler 槽位策略与 QUICK_MOVE
+
+Rust 主线：`rust/core-bootstrap`
+当前代码 HEAD：`526a8e9e68c3a87af6259c48839ebfe3f48175dd`
+
+### 实现
+
+1. 为 Vanilla 1.21.1 ScreenHandler raw type ID 13 注册 `minecraft:enchantment`，固定窗口布局为 38 格：2 个附魔输入格 + 36 个玩家库存格。
+2. 槽位策略：
+   - slot 0 是普通物品输入槽，但 max_count=1；
+   - slot 1 只允许 `minecraft:lapis_lazuli`；
+   - 两个菜单输入槽 QUICK_MOVE 到玩家库存尾部，逆序遍历；
+   - 玩家库存中的青金石优先进入 slot 1；
+   - 其他非空堆叠只在 slot 0 为空时进入 slot 0；原版只移动 1 件；
+   - slot 0 已占用时，其他物品 QUICK_MOVE 无路由，不覆盖原物品。
+3. 将 Enchanting handler 接入 `InventoryRuntime::quick_move_targets`，并更新 ClientRuntime 支持菜单说明。
+4. 新增单测覆盖 raw type ID、38 格布局、slot 0 max_count、slot 1 lapis 限制、菜单输入到玩家库存的逆序路由、玩家物品的目标槽分类、slot 0 占用后的 no-op，以及非法布局/越界源槽。
+
+### 实服测试
+
+新增 Vanilla 1.21.1 Live Server 场景：
+- RCON 在打开菜单前把 lapis×5 放入 hotbar.0、stone×3 放入 hotbar.1。
+- 与 Enchanting Table 交互，验证服务器打开 raw menu ID 13、窗口 38 格。
+- 对 lapis 源槽执行 QUICK_MOVE；RCON 断言服务器 hotbar.0 已不再含 lapis；本地预测快照显示 slot 1 为 lapis×5、slot 29 为空。
+- 对 stone 源槽执行 QUICK_MOVE；RCON 断言服务器 hotbar.1 剩余 stone×2；本地预测快照显示 slot 0 为 stone×1、slot 1 保留 lapis×5。
+- slot 0 已占用时再次 QUICK_MOVE；动作应无变化，RCON 继续确认 hotbar.1 为 stone×2。
+
+**验证边界：**RCON 可直接读取玩家库存源槽，因此实服验证了源槽变化和“只移动 1 件”的数量结果；EnchantingScreenHandler 的两个内部输入格不是玩家 NBT 槽，本轮没有独立的服务器端目标槽读取接口。目标格内容由本地预测快照表示，不能把它写成直接读取的服务器槽位证据。测试不再等待一个可能不会发送的冗余 set_slot 回包，而是在点击前排空初始窗口同步，并用 RCON 验证服务器玩家源槽状态。
+
+### CI 状态
+
+- Core run [48293265418](https://github.com/bslsjdk/mc-ai/actions/runs/48293265418)：**success**。Format、Clippy 成功；225 个 library tests + 3 个 integration tests 全部通过。
+- Live run [48293265427](https://github.com/bslsjdk/mc-ai/actions/runs/48293265427)：截至本检查点仍为 **in_progress**；服务器启动、Rust setup 成功，**Run Rust live protocol integration 已 success**；Python Reference-client probes 仍在运行，不能把整条 Live workflow 写成 success。
+- 期间出现的失败均已区分并修正：最初 Live 用例在点击后等待 revision 更新超时；随后用服务器 RCON 断言源槽变化来验证 Vanilla 已接受的操作。Core 另一次因调试变量未使用导致 Clippy 失败，已删除未使用变量；当前 HEAD 的 Core 完整通过。
+
+### 下一条可执行任务
+
+1. 等待并检查 Live run 48293265427 的 Python Reference probes 与 cleanup 最终状态。
+2. 实现并验证 AnvilScreenHandler（输入槽、第二输入槽、输出槽取出限制和 QUICK_MOVE 目标顺序），先按 1.21.1 源码建立槽位/菜单模型，再增加真实服务器窗口探针。
+3. 后续依序补齐 Brewing Stand、Merchant、Horse/Donkey 等 ScreenHandler；每种菜单都要区分直接点击规则与 QUICK_MOVE 路由，未知行为 fail-closed。
+4. 保持预测与服务器权威状态分离。没有可读取的服务器目标槽证据时，明确记录验证边界，不把预测写成服务器确认。
+
+---
+
 # 最新进度检查点 — 2026-12-09 10:34 UTC
 
 ## 本轮新增：合成 QUICK_MOVE 部分插入实服探针
