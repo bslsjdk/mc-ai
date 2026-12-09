@@ -4093,7 +4093,10 @@ mod tests {
             inventory.crafter_quick_move_targets(9),
             Err(super::InventoryRuntimeError::CrafterKnowledgeUnavailable)
         ));
-        assert!(inventory.crafter_quick_move_targets(0).unwrap().is_empty());
+        assert_eq!(
+            inventory.crafter_quick_move_targets(0).unwrap(),
+            (9..45).rev().collect::<Vec<_>>()
+        );
     }
 
     #[test]
