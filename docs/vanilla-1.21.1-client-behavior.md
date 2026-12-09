@@ -151,3 +151,28 @@ This is a proximity-and-stack correlation heuristic, not a server transaction ID
 - Rust Core on code SHA e7c4a9fd7b095ce1e4095fbac3068c185750aef3: Format and Clippy passed; 218 library tests and 3 integration tests passed. [Core Actions run](https://github.com/bslsjdk/mc-ai/actions/runs/48279418858)
 - Rust Live Server integration on the same SHA: the disposable Vanilla 1.21.1 server confirmed single-item Throw (Stone ×1) and full-stack Throw (Dirt ×3), and the client observed the corresponding ItemEntity STACK metadata. [Live Actions run](https://github.com/bslsjdk/mc-ai/actions/runs/48279419057)
 - Python reference-client probes: 10/10 passed in the same Live workflow; container cleanup also passed.
+
+
+#### BrewingStandScreenHandler slot rules and QUICK_MOVE
+
+Vanilla 1.21.1 registers the Brewing Stand menu as raw ScreenHandler type ID 11. Its 41 slots are potion/bottle slots 0..2, ingredient slot 3, fuel slot 4, player main inventory slots 5..31, and hotbar slots 32..40.
+
+The menu's slot predicates are distinct:
+
+- Slots 0..2 accept Potion, Splash Potion, Lingering Potion, or Glass Bottle, with a hard per-slot maximum of one item.
+- Slot 3 accepts any ingredient recognized by `BrewingRecipeRegistry.isValidIngredient`. The Vanilla `registerDefaults` list resolves to 21 item IDs in protocol 767: glowstone dust, redstone, nether wart, breeze rod, slime block, stone, cobweb, golden carrot, fermented spider eye, magma cream, rabbit foot, sugar, turtle helmet, pufferfish, glistering melon slice, spider eye, ghast tear, blaze powder, phantom membrane, gunpowder, and dragon's breath.
+- Slot 4 accepts only Blaze Powder. Blaze Powder is also a valid ingredient, so the same item can route to slot 3 when slot 4 cannot accept more.
+
+The source handler's QUICK_MOVE branch order is:
+
+1. A source in slots 0..4 returns to player slots 5..40 in reverse order (hotbar first).
+2. A player-source Blaze Powder stack tries slot 4 first, then slot 3 if the fuel slot cannot accept it and the current BrewingRecipeRegistry accepts it as an ingredient.
+3. Any other recognized brewing ingredient goes to slot 3.
+4. Potion variants and Glass Bottles go to slots 0..2.
+5. Other items in main inventory slots 5..31 move to hotbar slots 32..40; other items in hotbar slots 32..40 move to main inventory slots 5..31.
+
+This follows both `BrewingStandScreenHandler.quickMove` and `ScreenHandler.insertItem`. In particular, insertion first merges compatible existing stacks across the target range, then places any remainder in the first eligible empty slot and stops. Since PotionSlot has a max count of one, QUICK_MOVE of a stack of three Glass Bottles fills only one empty potion slot per click; it does not fan one stack across all three empty slots in a single operation.
+
+The Rust adapter validates the 41-slot layout, applies the three PotionSlot allowlist/max-count rules, applies the pinned Vanilla ingredient allowlist to slot 3, restricts slot 4 to Blaze Powder, and implements the source-sensitive QUICK_MOVE order. The ingredient allowlist is derived from the pinned Vanilla 1.21.1 `BrewingRecipeRegistry.registerDefaults` entries; datapack/modded additions are not guessed and need an explicitly synchronized extension before local prediction can handle them. Server-side validation remains authoritative.
+
+Primary source inspection: [BrewingStandScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/BrewingStandScreenHandler.java), [BrewingRecipeRegistry.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/recipe/BrewingRecipeRegistry.java), [ScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandler.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
