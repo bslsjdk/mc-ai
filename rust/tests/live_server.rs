@@ -235,25 +235,6 @@ async fn wait_for_observed_drop(
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
         if update.packet.state == ProtocolState::Play {
-            if matches!(
-                name,
-                "spawn_entity" | "entity_metadata" | "entity_teleport" | "entity_destroy"
-            ) {
-                let entity_id = data.get("entityId").and_then(serde_json::Value::as_i64);
-                let item_type_id = client
-                    .state()
-                    .world()
-                    .registries()
-                    .registry_id("minecraft:entity_type", "minecraft:item");
-                let player = client.kinematics().movement;
-                let entity = entity_id
-                    .and_then(|id| i32::try_from(id).ok())
-                    .and_then(|id| client.state().entities().store().get(id));
-                eprintln!(
-                    "DROP TRACE name={name} id={entity_id:?} update={:?} item_type_id={item_type_id:?} player_pos=[{},{},{}] entity={entity:?} data={data}",
-                    update.update, player.x, player.y, player.z
-                );
-            }
             answer_play_control(client, name, &data).await;
             assert_ne!(
                 name, "kick_disconnect",
