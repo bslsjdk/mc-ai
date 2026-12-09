@@ -94,7 +94,11 @@ fn vanilla_loom_item_ids(names: &[&str], expected: usize, label: &str) -> HashSe
                 .unwrap_or_else(|| panic!("missing Vanilla 1.21.1 loom item {name}"))
         })
         .collect();
-    assert_eq!(ids.len(), expected, "Vanilla loom {label} IDs must be unique");
+    assert_eq!(
+        ids.len(),
+        expected,
+        "Vanilla loom {label} IDs must be unique"
+    );
     ids
 }
 
