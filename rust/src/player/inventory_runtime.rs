@@ -75,6 +75,52 @@ fn vanilla_shulker_box_item_ids() -> &'static HashSet<i32> {
         ids
     })
 }
+
+const VANILLA_BREWING_INGREDIENT_ITEM_NAMES: [&str; 21] = [
+    "glowstone_dust",
+    "redstone",
+    "nether_wart",
+    "breeze_rod",
+    "slime_block",
+    "stone",
+    "cobweb",
+    "golden_carrot",
+    "fermented_spider_eye",
+    "magma_cream",
+    "rabbit_foot",
+    "sugar",
+    "turtle_helmet",
+    "pufferfish",
+    "glistering_melon_slice",
+    "spider_eye",
+    "ghast_tear",
+    "blaze_powder",
+    "phantom_membrane",
+    "gunpowder",
+    "dragon_breath",
+];
+
+/// Vanilla 1.21.1 BrewingRecipeRegistry.registerDefaults ingredient set.
+/// Modded additions are intentionally not guessed; callers need an explicit
+/// synchronized allowlist before adding non-Vanilla ingredient support.
+fn vanilla_brewing_ingredient_item_ids() -> &'static HashSet<i32> {
+    static ITEM_IDS: OnceLock<HashSet<i32>> = OnceLock::new();
+    ITEM_IDS.get_or_init(|| {
+        let ids: HashSet<i32> = VANILLA_BREWING_INGREDIENT_ITEM_NAMES
+            .iter()
+            .map(|name| {
+                vanilla_item_id(name)
+                    .unwrap_or_else(|| panic!("missing Vanilla 1.21.1 brewing ingredient {name}"))
+            })
+            .collect();
+        assert_eq!(
+            ids.len(),
+            VANILLA_BREWING_INGREDIENT_ITEM_NAMES.len(),
+            "Vanilla brewing ingredient catalog must contain 21 unique IDs"
+        );
+        ids
+    })
+}
 /// Vanilla Java 1.21.1 ScreenHandlerType raw IDs relevant to this adapter.
 ///
 /// The vanilla menu registry is local and is not included in the Configuration
@@ -91,6 +137,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         6 => Some("minecraft:generic_3x3"),
         8 => Some("minecraft:anvil"),
         10 => Some("minecraft:blast_furnace"),
+        11 => Some("minecraft:brewing_stand"),
         14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
         12 => Some("minecraft:crafting"),
@@ -1844,6 +1891,44 @@ impl InventoryRuntime {
                 window.container.rules[1].allowed_item_ids =
                     Some(Arc::new(HashSet::from([lapis_id])));
             }
+            Some("minecraft:brewing_stand") => {
+                const BREWING_STAND_MENU_SLOTS: usize = 41;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != BREWING_STAND_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: BREWING_STAND_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+
+                let potion_items = Arc::new(HashSet::from([
+                    vanilla_item_id("potion").expect("Vanilla potion item must be cataloged"),
+                    vanilla_item_id("splash_potion")
+                        .expect("Vanilla splash potion item must be cataloged"),
+                    vanilla_item_id("lingering_potion")
+                        .expect("Vanilla lingering potion item must be cataloged"),
+                    vanilla_item_id("glass_bottle")
+                        .expect("Vanilla glass bottle item must be cataloged"),
+                ]));
+                let brewing_ingredients =
+                    Arc::new(vanilla_brewing_ingredient_item_ids().clone());
+                let blaze_powder = vanilla_item_id("blaze_powder")
+                    .expect("Vanilla blaze powder item must be cataloged");
+
+                // PotionSlot accepts potion variants and glass bottles, one per
+                // stand slot. IngredientSlot is backed by the pinned Vanilla
+                // BrewingRecipeRegistry.registerDefaults list. FuelSlot accepts
+                // blaze powder; it is also a valid brewing ingredient.
+                for rule in window.container.rules.iter_mut().take(3) {
+                    rule.max_count = 1;
+                    rule.allowed_item_ids = Some(Arc::clone(&potion_items));
+                }
+                window.container.rules[3].allowed_item_ids =
+                    Some(Arc::clone(&brewing_ingredients));
+                window.container.rules[4].allowed_item_ids =
+                    Some(Arc::new(HashSet::from([blaze_powder])));
+            }
             Some("minecraft:anvil") => {
                 const ANVIL_MENU_SLOTS: usize = 39;
                 let actual_slots = window.container.slots.len();
@@ -2007,6 +2092,9 @@ impl InventoryRuntime {
             if key == "minecraft:anvil" {
                 return self.anvil_quick_move_targets(source_slot);
             }
+            if key == "minecraft:brewing_stand" {
+                return self.brewing_stand_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2085,6 +2173,88 @@ impl InventoryRuntime {
             2 => Ok((3..39).rev().collect()),
             3..=38 => Ok(vec![0, 1]),
             _ => unreachable!("source index was already bounded to 0..38"),
+        }
+    }
+
+    /// Vanilla 1.21.1 BrewingStandScreenHandler.quickMove route.
+    ///
+    /// Slots 0..=2 are one-item potion/bottle slots, slot 3 is the brewing
+    /// ingredient slot, slot 4 is the Blaze Powder fuel slot, and slots 5..40
+    /// are the player inventory. Vanilla ingredient identity is taken from the
+    /// pinned BrewingRecipeRegistry.registerDefaults list. Unknown/modded
+    /// ingredients do not receive a guessed route.
+    pub fn brewing_stand_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:brewing_stand") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const BREWING_STAND_MENU_SLOTS: usize = 41;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != BREWING_STAND_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: BREWING_STAND_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        if window.container.slots[source_index].is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if source_index < 5 {
+            return Ok((5..41).rev().collect());
+        }
+
+        let source = &window.container.slots[source_index];
+        let blaze_powder = vanilla_item_id("blaze_powder")
+            .expect("Vanilla blaze powder item must be cataloged");
+        if source.item_id == blaze_powder {
+            // Vanilla tries the FuelSlot first. Blaze Powder is also a valid
+            // recipe ingredient, so IngredientSlot is the second candidate.
+            return Ok(vec![4, 3]);
+        }
+        if vanilla_brewing_ingredient_item_ids().contains(&source.item_id) {
+            return Ok(vec![3]);
+        }
+
+        let potion_or_bottle = [
+            vanilla_item_id("potion").expect("Vanilla potion item must be cataloged"),
+            vanilla_item_id("splash_potion")
+                .expect("Vanilla splash potion item must be cataloged"),
+            vanilla_item_id("lingering_potion")
+                .expect("Vanilla lingering potion item must be cataloged"),
+            vanilla_item_id("glass_bottle")
+                .expect("Vanilla glass bottle item must be cataloged"),
+        ];
+        if potion_or_bottle.contains(&source.item_id) {
+            return Ok(vec![0, 1, 2]);
+        }
+
+        match source_index {
+            5..=31 => Ok((32..41).collect()),
+            32..=40 => Ok((5..32).collect()),
+            _ => unreachable!("source index was already bounded to 0..40"),
         }
     }
 
@@ -4236,6 +4406,198 @@ mod tests {
             Err(super::InventoryRuntimeError::InvalidSlotIndex {
                 slot: -1,
                 slot_count: 39,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn brewing_stand_menu_applies_vanilla_slot_rules() {
+        let inventory = open_generic_window(11, 5);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:brewing_stand")
+        );
+        assert_eq!(window.container.slots.len(), 41);
+
+        let potion_items = [
+            super::vanilla_item_id("potion").unwrap(),
+            super::vanilla_item_id("splash_potion").unwrap(),
+            super::vanilla_item_id("lingering_potion").unwrap(),
+            super::vanilla_item_id("glass_bottle").unwrap(),
+        ];
+        for slot in 0..3 {
+            let rule = &window.container.rules[slot];
+            assert_eq!(rule.max_count, 1);
+            for item_id in potion_items {
+                assert!(rule.can_insert_stack(&ItemStack::new(item_id, 1, 64)));
+            }
+            assert!(!rule.can_insert_stack(&ItemStack::new(
+                super::vanilla_item_id("stone").unwrap(),
+                1,
+                64
+            )));
+        }
+
+        let ingredients = super::vanilla_brewing_ingredient_item_ids();
+        assert_eq!(ingredients.len(), 21);
+        for item_id in ingredients {
+            assert!(window.container.rules[3]
+                .can_insert_stack(&ItemStack::new(*item_id, 1, 64)));
+        }
+        assert!(!window.container.rules[3].can_insert_stack(&ItemStack::new(
+            super::vanilla_item_id("cobblestone").unwrap(),
+            1,
+            64
+        )));
+
+        let blaze_powder = super::vanilla_item_id("blaze_powder").unwrap();
+        assert!(window.container.rules[4]
+            .can_insert_stack(&ItemStack::new(blaze_powder, 1, 64)));
+        assert!(!window.container.rules[4].can_insert_stack(&ItemStack::new(
+            super::vanilla_item_id("redstone").unwrap(),
+            1,
+            64
+        )));
+    }
+
+    #[test]
+    fn brewing_stand_quick_move_routes_follow_vanilla_item_categories() {
+        let mut inventory = open_generic_window(11, 5);
+        let window = inventory.windows.get_mut(&4).unwrap();
+        let blaze_powder = super::vanilla_item_id("blaze_powder").unwrap();
+        let redstone = super::vanilla_item_id("redstone").unwrap();
+        let potion = super::vanilla_item_id("potion").unwrap();
+        let glass_bottle = super::vanilla_item_id("glass_bottle").unwrap();
+        let cobblestone = super::vanilla_item_id("cobblestone").unwrap();
+        let dirt = super::vanilla_item_id("dirt").unwrap();
+
+        window.container.slots[0] = ItemStack::new(potion, 1, 1);
+        window.container.slots[4] = ItemStack::new(blaze_powder, 1, 64);
+        window.container.slots[5] = ItemStack::new(blaze_powder, 3, 64);
+        window.container.slots[6] = ItemStack::new(redstone, 4, 64);
+        window.container.slots[7] = ItemStack::new(potion, 2, 1);
+        window.container.slots[8] = ItemStack::new(glass_bottle, 3, 64);
+        window.container.slots[9] = ItemStack::new(cobblestone, 5, 64);
+        window.container.slots[32] = ItemStack::new(dirt, 2, 64);
+
+        assert_eq!(
+            inventory.brewing_stand_quick_move_targets(0).unwrap(),
+            (5..41).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.brewing_stand_quick_move_targets(5).unwrap(),
+            vec![4, 3],
+            "Blaze Powder tries fuel before ingredient"
+        );
+        assert_eq!(
+            inventory.brewing_stand_quick_move_targets(6).unwrap(),
+            vec![3]
+        );
+        assert_eq!(
+            inventory.brewing_stand_quick_move_targets(7).unwrap(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            inventory.brewing_stand_quick_move_targets(8).unwrap(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            inventory.brewing_stand_quick_move_targets(9).unwrap(),
+            (32..41).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.brewing_stand_quick_move_targets(32).unwrap(),
+            (5..32).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn brewing_stand_quick_move_prediction_obeys_fuel_fallback_and_bottle_caps() {
+        let mut inventory = open_generic_window(11, 5);
+        let blaze_powder = super::vanilla_item_id("blaze_powder").unwrap();
+        let glass_bottle = super::vanilla_item_id("glass_bottle").unwrap();
+
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 4,
+                    "items": {
+                        "0": { "itemCount": 0 }
+                    },
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .ok();
+
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[4] = ItemStack::new(blaze_powder, 64, 64);
+            window.container.slots[32] = ItemStack::new(blaze_powder, 2, 64);
+            window.container.slots[33] = ItemStack::new(glass_bottle, 3, 64);
+        }
+
+        let fuel_fallback_targets = inventory.quick_move_targets(32).unwrap();
+        assert_eq!(fuel_fallback_targets, vec![4, 3]);
+        inventory
+            .click(32, 0, SlotClickAction::QuickMove, false, &fuel_fallback_targets)
+            .unwrap();
+        assert_eq!(
+            inventory.window(4).unwrap().container.slots[3].item_id,
+            blaze_powder,
+            "full fuel slot falls through to the ingredient slot for Blaze Powder"
+        );
+        assert_eq!(inventory.window(4).unwrap().container.slots[3].count, 2);
+        assert!(inventory.window(4).unwrap().container.slots[32].is_empty());
+
+        let bottle_targets = inventory.quick_move_targets(33).unwrap();
+        assert_eq!(bottle_targets, vec![0, 1, 2]);
+        inventory
+            .click(33, 0, SlotClickAction::QuickMove, false, &bottle_targets)
+            .unwrap();
+        let window = inventory.window(4).unwrap();
+        assert!(window.container.slots[0..3]
+            .iter()
+            .all(|stack| stack.item_id == glass_bottle && stack.count == 1));
+        assert!(window.container.slots[33].is_empty());
+    }
+
+    #[test]
+    fn brewing_stand_routes_reject_wrong_layout_and_invalid_sources() {
+        let mut wrong_layout = open_generic_window(11, 5);
+        wrong_layout
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .truncate(40);
+        assert!(matches!(
+            wrong_layout.brewing_stand_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 11,
+                expected_slots: 41,
+                actual_slots: 40
+            })
+        ));
+
+        let inventory = open_generic_window(11, 5);
+        assert!(matches!(
+            inventory.brewing_stand_quick_move_targets(41),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 41,
+                slot_count: 41,
+                ..
+            })
+        ));
+        assert!(matches!(
+            inventory.brewing_stand_quick_move_targets(-1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: -1,
+                slot_count: 41,
                 ..
             })
         ));
