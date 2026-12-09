@@ -2184,40 +2184,10 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        // Close the chest screen through the normal serverbound packet before
-        // replacing its block entity with a hopper.
-        client
-            .send_packet(
-                "close_window",
-                &serde_json::json!({ "windowId": chest_window_id }),
-            )
-            .await
-            .expect("close the chest screen");
-
-        let close_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let update = client
-                .next_update()
-                .await
-                .expect("decode chest-close update")
-                .expect("server connection remains open");
-            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
-            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
-            if update.packet.state == ProtocolState::Play {
-                answer_play_control(&client, name, &data).await;
-                assert_ne!(name, "kick_disconnect", "server disconnected while closing chest: {data}");
-                if name == "close_window"
-                    && data["windowId"].as_i64() == Some(i64::from(chest_window_id))
-                {
-                    break;
-                }
-            }
-            assert!(
-                tokio::time::Instant::now() < close_deadline,
-                "timed out waiting for server to close chest window"
-            );
-        }
-
+        // Replacing the chest invalidates its backing inventory. Opening the
+        // hopper below makes vanilla close the previous ScreenHandler itself;
+        // the server emits Close Screen before Open Screen. A client-originated
+        // Close Screen packet has no serverbound ACK in 1.21.1.
         let set_hopper = rcon_command(
             &rcon_host, rcon_port, &rcon_password,
             &format!(
