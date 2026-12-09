@@ -416,7 +416,9 @@ impl InventoryRuntime {
     }
 
     fn rollback_pending_actions(&mut self) {
-        let actions = std::mem::take(&mut self.pending_actions);
+        // Keep the queue intact until invalidate_pending_actions has emitted
+        // one resolution event for every action in the chain.
+        let actions: Vec<_> = self.pending_actions.iter().cloned().collect();
         for action in actions.iter().rev() {
             for (slot, change) in &action.expected_slots {
                 if !change.observed {
@@ -4391,6 +4393,77 @@ mod action_reconciliation_tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].action_id, second_action_id);
         assert_eq!(events[0].resolution, InventoryActionResolution::Confirmed);
+    }
+
+    #[test]
+    fn player_inventory_special_slot_updates_correlate_without_revision() {
+        let inventory = player_inventory(1);
+        let (mut predicted, action_id) = predicted_pickup(&inventory);
+
+        predicted
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -2,
+                    "stateId": 999,
+                    "slot": 0,
+                    "item": wire_stack(0, 0)
+                }),
+            )
+            .unwrap();
+        assert_eq!(predicted.pending_action_ids(), vec![action_id]);
+        assert_eq!(predicted.player().revision, 1);
+        assert!(predicted.hotbar_slot(0).unwrap().is_empty());
+
+        predicted
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": -500,
+                    "slot": -1,
+                    "item": wire_stack(5, 1)
+                }),
+            )
+            .unwrap();
+
+        assert!(predicted.pending_action_ids().is_empty());
+        assert_eq!(predicted.player().revision, 1);
+        let events = predicted.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::Confirmed);
+    }
+
+    #[test]
+    fn full_sync_at_the_same_revision_can_reconcile_a_rejected_click() {
+        let inventory = player_inventory(1);
+        let (mut predicted, action_id) = predicted_pickup(&inventory);
+        let mut authoritative_items = vec![wire_stack(0, 0); 46];
+        authoritative_items[36] = wire_stack(5, 1);
+
+        predicted
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 1,
+                    "items": authoritative_items,
+                    "carriedItem": wire_stack(0, 0)
+                }),
+            )
+            .unwrap();
+
+        assert!(predicted.pending_action_ids().is_empty());
+        assert!(!predicted.needs_authoritative_resync());
+        let events = predicted.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::Corrected);
+        assert_eq!(events[0].mismatched_slots, vec![36]);
+        assert!(events[0].cursor_mismatch);
+        assert_eq!(predicted.hotbar_slot(0).unwrap().count, 5);
+        assert!(predicted.cursor().is_empty());
     }
 
     #[test]
