@@ -1,48 +1,48 @@
-# 最新检查点 — 2026-12-09（Navigation/Crafter 已合并；Runtime 交互 API 开发中）
+# 最新检查点 — 2026-12-09（Navigation/Crafter 已合并；Runtime 玩家交互 API 验证中）
 
 ## 默认分支与同步状态
 - GitHub 默认分支：`mc-ai`。
-- 当前 `mc-ai` HEAD：`e55364ec68834d150f10a47078f5af48e771e2f5`。
-- `main` 已通过 expected-SHA fast-forward 同步到相同提交 `e55364ec68834d150f10a47078f5af48e771e2f5`；无 force push。
-- Navigation PR #3 merge commit `cab73f79fd5768fb70b1d028ac05490d70f9e674` 已包含在当前主线。
-- 主线额外包含用户/其他 Agent 在 `mc-ai` 上的两个 Navigation commits：`c706e10ad339b8dd97c564bf5742934f24ce19c7` 与 `2bfcd56d50cf0b5c39c51454d2f7b13aed11e428`。Navigation run `48368631623` 在 c706e10 上 success；后一个提交仅做 rustfmt 格式整理。
+- 当前 `mc-ai` HEAD 与 `main` 同步：`e55364ec68834d150f10a47078f5af48e771e2f5`。
+- `main` 是通过 expected-SHA fast-forward 更新的，无 force push。
+- Navigation PR #3 merge commit `cab73f79fd5768fb70b1d028ac05490d70f9e674` 已包含在主线。
+- 主线额外包含 Navigation commits `c706e10ad339b8dd97c564bf5742934f24ce19c7` 与 `2bfcd56d50cf0b5c39c51454d2f7b13aed11e428`；Navigation run `48368631623` success（在 c706e10 上），第二个提交仅做 rustfmt 格式整理。
 - 旧 Python 分支、用户并行分支均保留；不重置、不覆盖、不强推。
 
 ## Navigation：已集成
 - PR #3：[fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)，已 merged。
-- 修复 jump test 错误使用最终落地高度作为跳跃峰值、水中提前退出、以及水道测试要求路径节点落在水中的问题。
+- 修复 jump test 把最终落地高度误当峰值、水中提前退出、以及水道测试要求路径节点落在水中的问题。
 - Navigation workflow push trigger 已包含默认分支 `mc-ai`。
 
-## Crafter：主线实现已完成，增量修复已合并
+## Crafter：主线实现与增量修复均已合并
 - 旧 PR #4 已关闭为 superseded，未合并；source branch `rust/crafter-3x3` 保留，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9` 未改写。
-- 主线已经具备 Crafter 3×3 布局、十项服务端属性、输入槽 enable state、preview slot 45 QUICK_MOVE 例外、完整行为文档和真实 1.21.1 Live probe。旧 PR 大量重复主线代码，不能整支合并。
-- 从旧 PR 提取的有用增量通过 PR #5 合并：[fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)。
-- PR #5 merge commit：`e55364ec68834d150f10a47078f5af48e771e2f5`。
-- Rust Core run `48369012670` success：Format、Tests、Clippy 全绿；268 library tests + 3 integration tests passed。
-- Live Minecraft run `48369012583` success：真实 1.21.1 disposable server integration 通过。
-- 新增能力：可在单个 Crafter slot property 到达后立即读取该槽 enabled state，不必等待其余九项；非法 property index 和非 0/1 value 在状态修改前被拒绝。
+- 主线已有 Crafter 3×3 布局、十项服务端属性、输入槽 enable state、preview slot 45 QUICK_MOVE 例外、行为文档及真实 1.21.1 Live probe。
+- 有价值的增量经 PR #5 合并：[#5 fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)，merge commit `e55364ec68834d150f10a47078f5af48e771e2f5`。
+- Core run `48369012670` success：268 library tests + 3 integration tests passed，Format/Clippy 全绿。
+- Live run `48369012583` success：Rust live protocol integration 与 Python reference-client probes 全绿。
+- 新增单槽属性即时读取；非法 Crafter property index/value 在修改状态前拒绝。
 
-## Runtime player interaction API：PR #6 开发中
+## Runtime player interaction API：PR #6 验证中
 - PR：[feat(runtime): expose vanilla mining and interaction actions](https://github.com/bslsjdk/mc-ai/pull/6)。
-- Source branch：`feat/runtime-player-interactions`，HEAD `f17fd9fd4afd62c40298ace5bb717e99ddc9b8e1`；base `mc-ai`，当前 GitHub 报告 mergeable=true。
-- 分支基于 PR #5 head `ff6d34381f36cfc814b57174f5a5db026722c6d6`，比最新 base 落后 3 个 commits，但 GitHub 已确认无冲突；修改仅涉及 `runtime.rs`、`interaction.rs` 和 `tests/live_server.rs`。
+- Source branch：`feat/runtime-player-interactions`，最新 HEAD `a53dac7d5bdfd551dfb174409c8c330fc363651c`；base `mc-ai`，GitHub 报告 mergeable=true。
+- 分支从 PR #5 head `ff6d34381f36cfc814b57174f5a5db026722c6d6` 派生，PR #5 已作为主线历史合并；修改仅涉及 `runtime.rs`、`interaction.rs`、`tests/live_server.rs`。
 - 新增 ClientRuntime API：`start_mining_block`、`tick_mining_block`、`cancel_mining_block`、`interact_block`、`use_item`、`interact_entity`、`stop_using_item`。
-- 新增 runtime-owned `PendingUpdateSequence`，block-use 与 item-use 共用同一个递增序列；MiningTracker 产生的 START/STOP 使用同一序列，ABORT 保持 Vanilla sequence 0。
-- 新增 selected-hotbar sync tracker，在交互前按需同步并避免重复发送。
-- 新增 Live probe：RCON 将测试玩家切换为 Creative、在邻近位置放置 stone，通过新 runtime mining API 发送 START_DESTROY_BLOCK，再用服务端命令确认该方块变为 air。
-- PR #6 Core run `48370164182`、Live run `48370164172` 正在运行。必须等两者 success，不能仅凭编译或 socket write 合并。
-- 参考 Vanilla 1.21.1 的 `ClientPlayerInteractionManager.attackBlock/updateBlockBreakingProgress/cancelBlockBreaking/interactBlock/interactItem/attackEntity/interactEntity` 调用链；source mirror 为 Soumeh/1.21.1-Deobfuscated。当前 runtime API 明确把 ray targeting、reach/world-border/adventure restrictions、实际 break-delta 和 local prediction 留给调用方，避免伪造客户端物理/方块知识。
+- runtime 自己持有唯一 `PendingUpdateSequence`；block-use 与 item-use 共用序列。Mining START/STOP 使用同一序列，ABORT 使用 sequence 0。
+- selected hotbar sync 在交互前按需发送，避免重复 packet。
+- 对照 1.21.1 `ClientPlayerInteractionManager.attackBlock/updateBlockBreakingProgress/cancelBlockBreaking` 后，修正 instant survival break：初始 break delta >= 1 时 Vanilla 只发 START 并立即预测 break，不发 STOP，也不设置五 tick cooldown。原有测试错误期待 START+STOP，已同步改正。
+- Live probe 已改为 Survival 模式下用 torch instant-break，验证新 API 发送 START 后，服务端 RCON 确认方块变为 air。
+- 最新 HEAD 的 Core run `48371369775` 与 Live run `48371369808` 正在运行；必须等两项 success 后才能合并。
+- 早期失败记录：`f17fd9f` 和 `90f05d4` 是 rustfmt；`7e85fa4` 的 Core 测试失败来自旧断言仍期待 START+STOP，根因已修复。不要把这些旧 SHA 的失败当成最新 HEAD 的结论。
 
 ## 并行分支保护
 - 用户的 `nav/core` 曾报告 HEAD `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不得覆盖或重置。
-- `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b` 等旧分支保留。
+- `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b7` 等旧分支保留。
 - PR #4 关闭不等于删除其 source branch。
-- 当前 `main` 与默认分支同步；未来同步仍必须先读取最新 expected SHA，再做 fast-forward。
+- `main` 与默认分支同步；未来同步必须先读取最新 expected SHA，再 fast-forward。
 
 ## 下一步可执行任务
-1. 轮询 PR #6 Core run `48370164182` 和 Live run `48370164172`。失败时读首个 panic/错误日志，修复后对新 HEAD 重新验证。
+1. 轮询 PR #6 Core run `48371369775` 与 Live run `48371369808`。失败时读取具体错误并修复最新 HEAD。
 2. 两项 success 后合并 PR #6 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
-3. 下一阶段：补充 block-use、item-use、entity interaction 的真实服务器 probes，并完善 MiningTracker 的 held-item identity/change-target 行为，核对 Vanilla 的工具/游戏模式/冷却与预测边界；不要把 caller-supplied break_delta 当作已完成的工具强度计算。
+3. 下一阶段：增加 block-use、item-use、entity interaction 的真实服务器 probes；完善 MiningTracker 的 held-item identity/change-target 语义；随后实现工具强度/方块硬度/药水效果/水下和空中惩罚的 break-delta 计算。不得把 caller-supplied break_delta 当成已实现的工具计算。
 4. 每个里程碑更新本文件：准确 HEAD、CI 终态、测试证据、未解决问题和下一条任务。未经验证的工作不能标记完成。
 
 ---
