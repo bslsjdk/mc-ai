@@ -262,6 +262,7 @@ impl MiningToolComponent {
                 .get("correctDropForBlocks")
                 .or_else(|| rule.get("correct_for_drops"))
                 .or_else(|| rule.get("correctForDrops"))
+                .filter(|value| !value.is_null())
                 .map(|value| {
                     value.as_bool().ok_or(MiningAdapterError::InvalidToolComponent(
                         "rules[].correctDropForBlocks",
@@ -619,6 +620,85 @@ mod tests {
             super::MiningToolComponent::from_item_stack(&stack),
             Err(super::MiningAdapterError::UnknownDefaultToolComponent)
         );
+    }
+
+    #[test]
+    fn authoritative_adapter_combines_block_tool_attributes_and_effects() {
+        use crate::entity::{AttributeState, AttributeUpdate};
+        use crate::world::registry::RegistryStore;
+        use serde_json::json;
+
+        let mut registries = RegistryStore::new();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:attribute",
+                "entries": [
+                    { "key": "minecraft:player.mining_efficiency" },
+                    { "key": "minecraft:player.block_break_speed" },
+                    { "key": "minecraft:player.submerged_mining_speed" }
+                ]
+            }))
+            .unwrap();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:mob_effect",
+                "entries": [
+                    { "key": "minecraft:haste" },
+                    { "key": "minecraft:mining_fatigue" }
+                ]
+            }))
+            .unwrap();
+
+        let mut player = super::PlayerState::default();
+        player.apply_join(42, &json!({ "gamemode": "survival" }));
+        player.apply_attribute_updates(vec![
+            AttributeUpdate {
+                attribute_id: 0,
+                state: AttributeState {
+                    base: 0.0,
+                    modifiers: Vec::new(),
+                },
+            },
+            AttributeUpdate {
+                attribute_id: 1,
+                state: AttributeState {
+                    base: 1.0,
+                    modifiers: Vec::new(),
+                },
+            },
+            AttributeUpdate {
+                attribute_id: 2,
+                state: AttributeState {
+                    base: 0.2,
+                    modifiers: Vec::new(),
+                },
+            },
+        ]);
+        player
+            .apply_entity_effect(&json!({
+                "entityId": 42,
+                "effectId": 0,
+                "amplifier": 1,
+                "duration": 200,
+                "flags": 0
+            }))
+            .unwrap();
+
+        let context = super::build_mining_break_context(
+            1,
+            true,
+            &super::ItemStack::empty(),
+            &player,
+            &registries,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(context.hardness, 1.5);
+        assert_eq!(context.tool_speed, 1.0);
+        assert_eq!(context.haste_amplifier, Some(1));
+        assert_eq!(context.fatigue_amplifier, None);
+        assert!((context.calculate_delta().unwrap() - (1.4 / 1.5 / 100.0)).abs() < 1.0e-7);
     }
 
     #[test]
