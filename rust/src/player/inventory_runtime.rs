@@ -1937,7 +1937,7 @@ mod tests {
         assert!(!window.container.rules[2].can_insert);
         assert_eq!(
             window.container.rules[1].max_count_by_item,
-            Some((vanilla_item_id("bucket").unwrap(), 1))
+            Some((super::vanilla_item_id("bucket").unwrap(), 1))
         );
     }
 
