@@ -292,7 +292,7 @@ impl MiningTracker {
             return MiningUpdate::default();
         }
 
-        if break_delta.is_finite() && break_delta > 0.0 {
+        if break_delta > 0.0 {
             target.progress = (target.progress + break_delta).min(1.0);
         }
         if target.progress >= 1.0 {
@@ -554,6 +554,27 @@ mod tests {
         assert_eq!(finish.packets[0].sequence, 2);
         assert_eq!(finish.local_break, Some(pos()));
         assert!(finish.completed);
+    }
+
+    #[test]
+    fn positive_infinite_tick_delta_completes_active_mining() {
+        let mut sequence = PendingUpdateSequence::new();
+        let mut mining = MiningTracker::default();
+        mining.start(
+            &mut sequence,
+            pos(),
+            Face::North,
+            MiningMode::Survival,
+            false,
+            0.1,
+        );
+
+        let update = mining.tick(&mut sequence, false, f32::INFINITY);
+        assert_eq!(update.packets.len(), 1);
+        assert_eq!(update.packets[0].status, DigStatus::Stop);
+        assert_eq!(update.packets[0].sequence, 2);
+        assert_eq!(update.local_break, Some(pos()));
+        assert!(update.completed);
     }
 
     #[test]
