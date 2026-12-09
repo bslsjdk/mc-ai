@@ -1,3 +1,36 @@
+# 最新检查点 — 2026-12-09（Lectern 专项 Core + Live 全绿）
+
+## 仓库状态
+- 功能分支：rust/core-bootstrap
+- 当前 HEAD：477e6628a51e10c0b5e88f969f097bcb24f68434
+- 进度记录分支：qoder/records
+
+## Lectern 已实现
+- Vanilla 1.21.1 raw menu type ID 17，单槽书本菜单，不附加玩家背包尾部。
+- Payment/book slot 规则：禁止插入，单个栈上限 1，允许取出。
+- 容器属性 0 保存服务端同步的零起始页码；只接受当前 active window 的 craft_progress_bar 属性包，迟到的旧窗口属性包被忽略。
+- ClientState::lectern_page() 暴露已同步页码；未同步时返回 None。
+- LecternButton 通过 enchant_item 按钮包映射上一页=1、下一页=2、取书=3、跳到 pageIndex=100+pageIndex。
+- QUICK_MOVE 目标为空；原版讲台 quickMove 返回 ItemStack.EMPTY。常规 slot take 和取书按钮的状态变化均由服务端权威处理。
+- 通用库存窗口同步的 tail_base 使用 checked_sub，修复 Option::then_some 的 eager evaluation 在 total=1 时计算 1-36 导致的下溢。
+- 回归单测 lectern_quick_move_click_is_a_safe_noop_for_one_slot_window 覆盖非空讲台书槽 QUICK_MOVE。
+- Live 的取书后 has_book=false 检查通过 execute store success score 写入 scoreboard，再 scoreboard players get 读取，不再依赖 say 广播文本。
+
+## 最终验证
+- Core run [48324612951](https://github.com/bslsjdk/mc-ai/actions/runs/48324612951)，SHA 477e662：**success**，Format、全部 Test、Clippy 全通过。
+- Live run [48324613578](https://github.com/bslsjdk/mc-ai/actions/runs/48324613578)，SHA 477e662：**success**，Rust 1.21.1 disposable-server integration、Python reference-client probes、容器清理全部通过。
+- 较早的 Live 失败已定位并关闭：
+  1. 48323346607：单槽点击路径 then_some eager subtraction 下溢，后续由 checked_sub 和回归单测修复。
+  2. 48324075660：游戏侧讲台取书成功，但 RCON test 把 say 广播当作命令响应；随后改用 scoreboard 状态读取并在 48324613578 全绿。
+- Lectern 现在可以标记为 **Core + Live 已验证**。
+
+## 下一步
+1. 评估 BeaconScreenHandler（raw type ID 9）：1 个 payment slot + 36 个玩家背包槽，3 个服务端属性、payment item tag 和 set_beacon_effect 协议包。
+2. 先从 1.21.1 源码确认 slot/QUICK_MOVE/tag/button 数据契约，再实现同步模型和专用动作 API。
+3. Core + Live 验证后再进入 Crafter 等其他菜单；未实测的菜单不能宣称 Live 完成。
+
+---
+
 # 最新检查点 — 2026-12-09（Lectern 服务端状态断言修正）
 
 ## 仓库状态
