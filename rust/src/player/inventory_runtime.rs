@@ -4423,8 +4423,7 @@ mod tests {
             super::vanilla_item_id("lingering_potion").unwrap(),
             super::vanilla_item_id("glass_bottle").unwrap(),
         ];
-        for slot in 0..3 {
-            let rule = &window.container.rules[slot];
+        for rule in window.container.rules.iter().take(3) {
             assert_eq!(rule.max_count, 1);
             for item_id in potion_items {
                 assert!(rule.can_insert_stack(&ItemStack::new(item_id, 1, 64)));
