@@ -1160,7 +1160,7 @@ impl RecipeRuntime {
     /// None means declare_recipes has not arrived; an empty set is a known
     /// recipe snapshot with no inputs for this cooking type.
     pub fn cooking_inputs(&self, kind: CookingKind) -> Option<&HashSet<i32>> {
-        self.recipes_received.then(|| match kind {
+        self.recipes_received.then_some(match kind {
             CookingKind::Smelting => &self.smelting_inputs,
             CookingKind::Blasting => &self.blasting_inputs,
             CookingKind::Smoking => &self.smoking_inputs,
