@@ -4768,7 +4768,10 @@ mod action_reconciliation_tests {
             .predict_click(36, 0, SlotClickAction::Pickup, false, &[])
             .unwrap();
         let one = ItemStack::new(42, 1, 64);
-        predicted.player.pending_drops.extend([one.clone(), one.clone()]);
+        predicted
+            .player
+            .pending_drops
+            .extend([one.clone(), one.clone()]);
         predicted
             .register_predicted_action(&before, &packet)
             .unwrap();
