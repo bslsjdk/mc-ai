@@ -260,11 +260,9 @@ impl ClientState {
             (is_smeltable, is_fuel)
         };
 
-        Ok(self.inventory.furnace_quick_move_targets(
-            source_slot,
-            is_smeltable,
-            is_fuel,
-        )?)
+        Ok(self
+            .inventory
+            .furnace_quick_move_targets(source_slot, is_smeltable, is_fuel)?)
     }
 
     pub fn recipes(&self) -> &RecipeRuntime {
@@ -763,8 +761,14 @@ mod tests {
 
         assert_eq!(state.quick_move_inventory_targets(3).unwrap(), vec![0]);
         assert_eq!(state.quick_move_inventory_targets(4).unwrap(), vec![1]);
-        assert_eq!(state.quick_move_inventory_targets(5).unwrap(), (30..39).collect::<Vec<_>>());
-        assert_eq!(state.quick_move_inventory_targets(30).unwrap(), (3..30).collect::<Vec<_>>());
+        assert_eq!(
+            state.quick_move_inventory_targets(5).unwrap(),
+            (30..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            state.quick_move_inventory_targets(30).unwrap(),
+            (3..30).collect::<Vec<_>>()
+        );
         // When an item is both a recipe input and fuel, Vanilla prioritizes input.
         assert_eq!(state.quick_move_inventory_targets(6).unwrap(), vec![0]);
     }
@@ -803,5 +807,4 @@ mod tests {
             ))
         ));
     }
-
 }
