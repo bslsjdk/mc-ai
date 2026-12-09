@@ -236,6 +236,16 @@ async fn wait_for_observed_drop(
             .expect("server connection remains open while waiting for dropped item entity");
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if description.contains("Lapis insertion") {
+            let window = client.state().inventory().window(window_id);
+            eprintln!(
+                "MCAI Lapis reconciliation packet: name={name}, data={data}, opened={:?}, revision={:?}, slot1={:?}, slot29={:?}",
+                client.state().inventory().opened_window(),
+                window.map(|window| window.container.revision),
+                window.and_then(|window| window.container.slots.get(1)),
+                window.and_then(|window| window.container.slots.get(29))
+            );
+        }
         if update.packet.state == ProtocolState::Play {
             answer_play_control(client, name, &data).await;
             assert_ne!(
