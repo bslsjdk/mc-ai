@@ -1,5 +1,84 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **最新检查点：2026-12-09 09:02 UTC（14:02 UTC+5）**
+> **功能开发分支：`rust/core-bootstrap`**
+> **当前 HEAD：`e3a2a07245d2550c3423ce7c1b4fedbf8c74a72a`**
+> **最后一个代码/测试提交：`2a63eefea71dd9f17e8837de926a9ae77fddb3de`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 当前恢复点：Crafting result QUICK_MOVE 已实现并通过服务器验证
+
+### 0.1 核心行为
+
+经核对 Minecraft Java 1.21.1 的 `ScreenHandler.internalOnSlotClick`、`CraftingScreenHandler.quickMove`、`CraftingResultSlot.onTakeItem` 和 `PlayerInventory.insertStack`，结果槽 Shift-Click 的实际行为是：一次客户端 QUICK_MOVE 点击触发服务端 ScreenHandler 内部重复执行 `quickMove`，直到没有物品移动、结果为空，或结果物品类型改变。客户端不应为每次合成重复发送点击包。
+
+当前 Rust 实现：
+- `RecipeRuntime::plan_crafting_result_quick_move` 在本地一次性模拟完整的原版重复循环，使用 1024 次上限保护异常状态。
+- 输出插入按结果槽 quick-move 的反向玩家槽顺序模拟：屏幕槽 45→10（快捷栏优先，再主背包）；先合并所有兼容堆叠，再使用第一个可用空槽，不把一个输出任意分散到多个空槽。
+- 输出完全无法移动时不消耗输入；只要发生部分移动，原版仍会消耗一轮配方并将未插入输出记录为 world-drop 预测。
+- 每轮消耗 3×3 配方输入各 1 个；剩余容器优先放回刚清空的原输入格，与残留输入同物品/组件时合并，否则按 PlayerInventory 顺序插入（选中快捷栏→副手→已有匹配堆叠→首个空主库存格）。仍无法插入的余量记录为 world-drop 预测。
+- 每轮后重新匹配下一次结果；只在下一个结果物品 ID 与本次结果相同时继续，和原版外层循环的物品身份判断一致。
+- `InventoryRuntime::predict_click_with_crafting` 已把该 planner 接到工作台结果槽 `QUICK_MOVE`，产生一个最终 Click Container 数据包；`ClientRuntime` 仍只发送一次原版点击。预测状态只在 socket 写成功后提交，服务器更新仍决定权威状态。
+- 未知 serializer、特殊/模组配方、未知 remainder、歧义结果继续 fail-closed，不猜测。
+
+### 0.2 本轮提交
+
+- `33fabbc50d2001538d140149751b68485fd09e54` — `feat(recipes): model vanilla crafting shift-click loop`。
+- `d8b8bd984027afd6d04e032c4cad18f346c8d373` — 重复合成、部分输出、满背包和 remainder 测试。
+- `00cedcdddbce5ecaa7919ffa94200724c69f5f51` — `feat(inventory): predict crafting result shift-click`。
+- `e556db1ffc42e45e83537a3c46ed2ab32575f86b` — InventoryRuntime 集成预测测试。
+- `0b75af8899f09bf981ffeaa7e15b3e8796769ea7` — 对真实服务器增加重复合成 Shift-Click 测试。
+- `759972a56005fafccfd4fe921144e3fd567643fa` — 修正跨模块调用私有 `ItemStack::split_off` 的编译错误，改为在事务内显式维护堆叠数量。
+- `324144c08d37596683e14b980c763324d26fe69d`、`fba3ff5feb06926726c616fad8b0bbda8d4ab607`、`49ca5a9eb26c060b2509527be11f583f61011574`、`9739aa0767fc258424e71909ace13b084b9dfc71`、`2a63eefea71dd9f17e8837de926a9ae77fddb3de` — 修正测试中的 Vanilla remainder/物品守恒预期并格式化。
+- `e3a2a07245d2550c3423ce7c1b4fedbf8c74a72a` — 把已核实的 Shift-Click 调用链写入 `docs/vanilla-1.21.1-client-behavior.md`；该提交只改文档，功能代码与最后验证过的 `2a63eef` 相同。
+
+### 0.3 验证证据
+
+最后一个包含功能代码的提交 `2a63eefea71dd9f17e8837de926a9ae77fddb3de`：
+
+| 验证 | 结果 | 证据 |
+| --- | --- | --- |
+| Rust Format | success | [Core run 48266156154](https://github.com/bslsjdk/mc-ai/actions/runs/48266156154) |
+| Rust library tests | **200 passed, 0 failed** | Core job 148172024714 |
+| Rust additional integration tests | **3 passed, 0 failed** | Core job 148172024714 |
+| Clippy | success | Core run 48266156154 |
+| Disposable Vanilla 1.21.1 server + RCON | success | [Live run 48266156106](https://github.com/bslsjdk/mc-ai/actions/runs/48266156106) |
+| Rust live protocol integration | success | Live job 148172055960, step 7 |
+| Python reference-client probes | **10/10 passed** | Live job 148172055960, step 8 |
+| Container cleanup | success | Live run 48266156106 |
+| Complete Live workflow | **success** | [Live run 48266156106](https://github.com/bslsjdk/mc-ai/actions/runs/48266156106) |
+
+真实服务器用例：先把 3 个 oak log shift-click 进工作台，普通拾取一轮结果后将 cursor 清空，保留 2 个 oak log；RCON 清空玩家库存后，对结果槽执行一次 QUICK_MOVE。服务器最终 hotbar.8 为 `oak_planks × 8`，客户端收到的权威窗口 revision、结果槽、输入槽、hotbar tail 和 cursor 均与预期一致。Rust live integration 中 3 个测试全部通过。
+
+单测额外覆盖：3 轮普通合成、逆序槽位合并、只能部分插入时的输出掉落、满背包不消耗输入、水桶 remainder 进入玩家库存、背包无法接收的桶余量 world-drop，以及最后一个水桶回到被清空的原输入格。以上 drop/remainder 的复杂组合目前有单测覆盖；真实服务器 live 用例覆盖的是可完整插入的重复合成流程。
+
+开发过程中保留的失败证据与修正：最初 CI 发现格式问题；随后发现对私有 `split_off` 的跨模块调用；测试又揭示 QUICK_MOVE 的 remainder 在输入格被清空时应返回原输入格，而不是统一丢到世界。上述问题均修正后，Core 200+3 与完整 Live 工作流通过。失败运行没有被标记为成功。
+
+### 0.4 明确边界
+
+- 当前只对已建模的 Vanilla shaped/shapeless 配方执行预测。未知/特殊/模组 serializer 和未知 remainder 不开放预测。
+- `pending_drops` 是客户端预测的掉落记录，不等于服务端实体已生成；服务端 item entity 仍是最终事实。
+- socket 写成功不等于服务器接受。运行时会继续处理服务器 slot/window 同步，但还没有通用的 Agent 级 click transaction waiter、超时/拒绝/回滚 API。
+- live 已验证常规 oak-planks 多轮合成；满背包部分输出、桶 remainder 掉落等极端情形目前是纯函数单测，尚未逐项做 RCON live 验证。
+
+### 0.5 下一条可执行任务
+
+**做库存操作的权威确认与预测协调层，然后补齐 crafting QUICK_MOVE 的 live 边界用例。**
+
+1. 为每次库存动作记录 sync ID、发出时 revision、source/action、预测 changed slots/cursor 和本地预测快照。
+2. 从唯一网络读取路径收集服务器 `set_slot` / `window_items` 更新；只有目标槽与 cursor 达到相应权威条件时才完成动作。注意特殊窗口 ID -1/-2 的语义及每个 ScreenHandler 独立的 revision。
+3. 在超时、窗口被替换、revision 跳变、服务端拒绝或预测不一致时，丢弃预测副本并要求权威重同步；不要用后续旧包覆盖新窗口。
+4. 把 predicted `pending_drops` 与实体 spawn/velocity/state 更新关联，明确生命周期，避免预测掉落记录长期残留或误报为真实掉落。
+5. 补 RCON live：满背包无插入不消耗输入；部分输出插入后服务端确实生成剩余 item entity；water bucket remainder 分别返回输入格、进入玩家库存、背包满时掉落。
+6. 加载测试后再评估多模组 recipe serializer 的扩展接口；未知行为继续拒绝，不能根据结果图标推断。
+
+恢复纪律保持不变：功能代码只进 `rust/core-bootstrap`，进度记录只进 `qoder/records`；每个功能提交后分别验证 Format/Test/Clippy/Rust live/Python Oracle；服务器真值高于本地预测。
+
+---
+
+# 历史交接记录（2026-12-09 08:34 UTC 之前）
+
 > **最新检查点：2026-12-09 08:34 UTC（13:34 UTC+5）**
 > **开发分支：`rust/core-bootstrap`**
 > **当前 HEAD：`b0e742448f66ede0f1b205f5074f6ebfbf77a1ff`**
