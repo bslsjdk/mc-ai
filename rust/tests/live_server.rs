@@ -380,6 +380,48 @@ async fn wait_for_beacon_properties(
     }
 }
 
+async fn wait_for_beacon_level(
+    host: &str,
+    port: u16,
+    password: &str,
+    position: [i32; 3],
+    expected_level: i32,
+    description: &str,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let store = rcon_command(
+            host,
+            port,
+            password,
+            &format!(
+                "execute store result score mcai_beacon mcai_probe run data get block {} {} {} Levels",
+                position[0], position[1], position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !store.to_ascii_lowercase().contains("error"),
+            "RCON failed to read Beacon level during {description}: {store}"
+        );
+        let actual = rcon_command(
+            host,
+            port,
+            password,
+            "scoreboard players get mcai_beacon mcai_probe",
+        )
+        .await;
+        if actual.contains(&format!(" has {expected_level} ")) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {description}: expected level {expected_level}, actual={actual}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 async fn settle_live_screen_updates(client: &mut ClientRuntime, context: &str) {
     loop {
         match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
@@ -6529,6 +6571,219 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             beacon_primary.contains("minecraft:speed"),
             "Beacon block entity must store the selected primary effect: {beacon_primary}"
         );
+
+        // Extend the same Beacon from level 1 to level 4. Vanilla requires
+        // 9x9, 7x7, 5x5 and 3x3 mineral layers from bottom to top.
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": beacon_window_id }),
+            )
+            .await
+            .expect("close level-1 Beacon before extending its pyramid");
+        settle_live_screen_updates(&mut client, "level-1 Beacon closed before pyramid upgrade").await;
+
+        for (radius, y_offset) in [(4, -4), (3, -3), (2, -2)] {
+            let command = format!(
+                "fill {} {} {} {} {} {} minecraft:iron_block",
+                chest_position[0] - radius,
+                chest_position[1] + y_offset,
+                chest_position[2] - radius,
+                chest_position[0] + radius,
+                chest_position[1] + y_offset,
+                chest_position[2] + radius
+            );
+            let result = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !result.to_ascii_lowercase().contains("error"),
+                "RCON failed to add Beacon pyramid layer radius={radius}: {result}"
+            );
+        }
+        wait_for_beacon_level(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            chest_position,
+            4,
+            "four-layer Beacon pyramid",
+        )
+        .await;
+
+        let seed_level4_payment = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:emerald 1",
+        )
+        .await;
+        assert!(
+            !seed_level4_payment.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed level-4 Beacon payment: {seed_level4_payment}"
+        );
+        client
+            .select_hotbar_slot(1)
+            .await
+            .expect("select empty hand before reopening level-4 Beacon");
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 13
+                }),
+            )
+            .await
+            .expect("reopen the upgraded level-4 Beacon");
+
+        let mut level4_window_id = None;
+        let mut level4_content_synced = false;
+        let level4_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while level4_window_id.is_none() || !level4_content_synced {
+            assert!(
+                tokio::time::Instant::now() < level4_open_deadline,
+                "timed out reopening level-4 Beacon: window={level4_window_id:?}, synced={level4_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode level-4 Beacon-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while reopening level-4 Beacon: {data}"
+                );
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(9),
+                        "reopened Beacon must use raw menu ID 9"
+                    );
+                    level4_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && level4_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    level4_content_synced = true;
+                }
+            }
+        }
+
+        let level4_window_id =
+            level4_window_id.expect("open_window supplied the level-4 Beacon sync ID");
+        wait_for_beacon_properties(
+            &mut client,
+            4,
+            Some(speed_id),
+            None,
+            "level-4 Beacon retains its primary Speed effect",
+        )
+        .await;
+        let level4_window = client
+            .state()
+            .inventory()
+            .window(level4_window_id)
+            .expect("reopened level-4 Beacon is present in InventoryRuntime");
+        assert_eq!(level4_window.container.slots.len(), 37);
+        assert_eq!(
+            level4_window.container.slots[28].item_id,
+            emerald_id,
+            "reseeded emerald must map to level-4 Beacon hotbar menu slot 28"
+        );
+        assert_eq!(level4_window.container.slots[28].count, 1);
+
+        let level4_payment_move = client
+            .quick_move_inventory_slot(28)
+            .await
+            .expect("quick-move one payment item into level-4 Beacon");
+        assert_eq!(level4_payment_move.sync_id, level4_window_id);
+        assert!(level4_payment_move.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.item_id == emerald_id && entry.stack.count == 1
+        }));
+        assert!(level4_payment_move.changed_slots.iter().any(|entry| {
+            entry.slot == 28 && entry.stack.is_empty()
+        }));
+        wait_for_crafting_window_slots(
+            &mut client,
+            level4_window_id,
+            None,
+            &[(0, emerald_id, 1)],
+            &[28],
+            "authoritative level-4 Beacon payment insertion",
+        )
+        .await;
+
+        client
+            .set_beacon_effects(BeaconEffect::Speed, Some(BeaconEffect::Speed))
+            .await
+            .expect("send level-4 Beacon primary Speed and secondary Speed II");
+        wait_for_beacon_properties(
+            &mut client,
+            4,
+            Some(speed_id),
+            Some(speed_id),
+            "server-upgraded Beacon Speed II secondary effect",
+        )
+        .await;
+        wait_for_crafting_window_slots(
+            &mut client,
+            level4_window_id,
+            None,
+            &[],
+            &[0, 28],
+            "authoritative level-4 Beacon payment consumption",
+        )
+        .await;
+
+        let level4_primary = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "data get block {} {} {} primary_effect",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        let level4_secondary = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "data get block {} {} {} secondary_effect",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            level4_primary.contains("minecraft:speed"),
+            "level-4 Beacon must retain primary Speed: {level4_primary}"
+        );
+        assert!(
+            level4_secondary.contains("minecraft:speed"),
+            "level-4 Beacon must store primary-equal secondary Speed II: {level4_secondary}"
+        );
+
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": level4_window_id }),
+            )
+            .await
+            .expect("close level-4 Beacon after secondary effect selection");
+        settle_live_screen_updates(&mut client, "level-4 Beacon closed after Speed II selection").await;
 
         client
             .send_packet(
