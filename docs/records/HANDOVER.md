@@ -1,3 +1,34 @@
+# 最新检查点 — 2026-12-09（Crafter 核心全绿，Live 专项执行中）
+
+## 分支状态
+- Crafter 功能分支：`rust/crafter-3x3`
+- Crafter 当前 HEAD：`390d2151e00911b488d5c9ada3a64934f1d9cda9`
+- 进度记录分支：`qoder/records`
+
+## Crafter 已实现
+- Vanilla 1.21.1 raw ScreenHandler type ID 7，46 槽：输入 0..8、玩家主背包 9..35、hotbar 36..44、预览 45。
+- 十个同步属性：0..8 为输入格 disabled 标志，9 为 triggered 标志。
+- 属性先于 `window_items` 到达时先缓存；完整 46 槽同步后按缓存属性配置输入格规则，避免未初始化槽越界。
+- 输入格初始按未同步状态 fail-closed；服务端属性 0/1 分别启用/禁用对应输入格。
+- 新增 `set_slot_state` API，参数 `slot_id`、`window_id`、`state`，不做乐观状态修改，等待服务端属性回包。
+- QUICK_MOVE 输入格 0..8 → 玩家槽 9..44 逆序；玩家槽 9..44 及结果预览源 45 → 输入格 0..8 正序。
+- 结果预览 45 不允许普通拿取或插入，但 vanilla QuickMove 仍可能将该槽作为来源；`SlotRule.can_quick_move` 将此能力与普通 `can_take` 分开表达。
+- 已添加单槽位、属性解码、前置属性到达、输入格开关、quick-move 路由及协议包编码测试；行为说明写入 `docs/vanilla-1.21.1-client-behavior.md`。
+
+## 验证
+- Core run [48337839235](https://github.com/bslsjdk/mc-ai/actions/runs/48337839235)，SHA `390d215`：**success**，Format、271 tests、Clippy 全通过。
+- Live run [48337839424](https://github.com/bslsjdk/mc-ai/actions/runs/48337839424)，同一 SHA：当前 **in_progress**，容器初始化中。待执行真实 1.21.1 服务端窗口打开、十属性同步、slot 0 禁用/启用、物品跳过禁用格进入 slot 1、输入槽返回 hotbar.8 的专项探针。
+- 未获得 Live 最终成功前，Crafter 不能标记为端到端完成。
+
+## 下一步
+1. 等待 Live run `48337839424` 终态。
+2. 若失败，读取 server integration 日志定位方块交互、菜单 raw ID、属性、Set Slot State、QUICK_MOVE 或服务端回包差异，再修复。
+3. Live 成功后同步终态与证据，并把 Crafter 功能合并到主开发分支；合并后重新跑 Core 与 Live。
+4. 后续继续从 1.21.1 实际源码评估其他非战斗菜单/玩家行为，不以菜单 ID 支持清单代替真实交互测试。
+
+
+---
+
 # 最新检查点 — 2026-12-09（Beacon 四级副效果 Core + Live 完整通过）
 
 ## 当前分支
