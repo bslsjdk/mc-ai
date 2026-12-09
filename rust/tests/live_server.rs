@@ -7,9 +7,7 @@ use mcagent_core::{
     net::{MinecraftConnection, TcpTransport},
     player::{
         inventory::{SlotClickAction, vanilla_item_id},
-        inventory_runtime::{
-            InventoryActionResolution, InventoryUpdate, PredictedDropResolution,
-        },
+        inventory_runtime::{InventoryActionResolution, InventoryUpdate, PredictedDropResolution},
     },
     protocol::{
         Reader, Writer,
