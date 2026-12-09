@@ -4299,8 +4299,9 @@ mod action_reconciliation_tests {
 
     use super::{
         InventoryActionInvalidation, InventoryActionResolution, InventoryRuntime, InventoryUpdate,
+        PredictedDropResolution,
     };
-    use crate::player::inventory::SlotClickAction;
+    use crate::player::inventory::{ItemStack, SlotClickAction};
 
     fn wire_stack(count: i64, item_id: i64) -> serde_json::Value {
         if count == 0 {
@@ -4687,6 +4688,107 @@ mod action_reconciliation_tests {
         assert!(events[0].cursor_mismatch);
         assert_eq!(predicted.hotbar_slot(0).unwrap().count, 5);
         assert!(predicted.cursor().is_empty());
+    }
+
+    fn predicted_drop_inventory() -> (InventoryRuntime, u64, ItemStack) {
+        let before = player_inventory(1);
+        let (mut predicted, packet) = before
+            .predict_click(36, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        let dropped = ItemStack::new(42, 2, 64);
+        predicted.player.pending_drops.push(dropped.clone());
+        let action_id = predicted
+            .register_predicted_action(&before, &packet)
+            .unwrap()
+            .expect("pickup and predicted drop create a state transition");
+        (predicted, action_id, dropped)
+    }
+
+    #[test]
+    fn predicted_drop_is_confirmed_by_nearby_item_entity_stack() {
+        let (mut inventory, action_id, dropped) = predicted_drop_inventory();
+        assert_eq!(inventory.pending_drop_prediction_count(), 1);
+        assert_eq!(inventory.player.pending_drops, vec![dropped.clone()]);
+
+        inventory.observe_item_entity_stack(
+            77,
+            &dropped,
+            [1.0, 64.0, 1.0],
+            [0.0, 64.0, 0.0],
+            Instant::now(),
+        );
+
+        assert_eq!(inventory.pending_drop_prediction_count(), 0);
+        assert!(inventory.player.pending_drops.is_empty());
+        let events = inventory.take_drop_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].entity_id, Some(77));
+        assert_eq!(events[0].resolution, PredictedDropResolution::Observed);
+        assert_eq!(events[0].stack, dropped);
+    }
+
+    #[test]
+    fn unrelated_or_distant_item_entities_do_not_confirm_predicted_drops() {
+        let (mut inventory, action_id, dropped) = predicted_drop_inventory();
+        let wrong_item = ItemStack::new(43, 2, 64);
+        inventory.observe_item_entity_stack(
+            78,
+            &wrong_item,
+            [1.0, 64.0, 1.0],
+            [0.0, 64.0, 0.0],
+            Instant::now(),
+        );
+        inventory.observe_item_entity_stack(
+            79,
+            &dropped,
+            [20.0, 64.0, 0.0],
+            [0.0, 64.0, 0.0],
+            Instant::now(),
+        );
+
+        assert_eq!(inventory.pending_drop_prediction_count(), 1);
+        assert_eq!(inventory.player.pending_drops, vec![dropped]);
+        assert!(inventory.take_drop_events().is_empty());
+
+        inventory.expire_pending_actions(Instant::now() + Duration::from_secs(11));
+        assert_eq!(inventory.pending_drop_prediction_count(), 0);
+        assert!(inventory.player.pending_drops.is_empty());
+        let events = inventory.take_drop_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].entity_id, None);
+        assert_eq!(events[0].resolution, PredictedDropResolution::Unobserved);
+    }
+
+    #[test]
+    fn one_merged_item_entity_can_confirm_multiple_compatible_drop_predictions() {
+        let before = player_inventory(1);
+        let (mut predicted, packet) = before
+            .predict_click(36, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        let one = ItemStack::new(42, 1, 64);
+        predicted.player.pending_drops.extend([one.clone(), one.clone()]);
+        predicted
+            .register_predicted_action(&before, &packet)
+            .unwrap();
+
+        let merged = ItemStack::new(42, 2, 64);
+        predicted.observe_item_entity_stack(
+            80,
+            &merged,
+            [0.5, 64.0, 0.5],
+            [0.0, 64.0, 0.0],
+            Instant::now(),
+        );
+
+        assert_eq!(predicted.pending_drop_prediction_count(), 0);
+        assert!(predicted.player.pending_drops.is_empty());
+        let events = predicted.take_drop_events();
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|event| {
+            event.entity_id == Some(80) && event.resolution == PredictedDropResolution::Observed
+        }));
     }
 
     #[test]
