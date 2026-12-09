@@ -1,44 +1,81 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **恢复/开发检查点：2026-12-09 03:34 UTC+5**
+> **恢复/开发检查点：2026-12-09 03:59 UTC（08:59 UTC+5）**
 > **Rust 主线：`rust/core-bootstrap`**
-> **Rust HEAD：`d30d8821655afdb86315239eadc26816f57e4ea7`**
+> **Rust HEAD：`ab49426f73b8ae38017cab27bb69984d6df00746`**
 > **记录分支：`qoder/records`**
 > **Python Oracle：`qoder/general-session-oqp6b7`**
 
-## 0. 最新检查点（2026-12-09 03:34 UTC+5）
+## 0. 最新检查点（2026-12-09 03:59 UTC）
 
-### Furnace / Blast Furnace / Smoker 专用 Quick Move 已实现；Furnace 已通过真实服务端测试
+### Shulker Box 专用库存规则与 Quick Move 已实现并通过完整 CI
 
-- `4b7b0b0`：新增 RecipeRuntime，解析 1.21.1 `declare_recipes` 中 `minecraft:smelting` / `blasting` / `smoking` 的 ingredient 展开 ItemStack，分别保存输入物品 ID 集合。Vanilla Ingredient matching 按 Item identity 判断，因此 ID 集合足以做本地分类。
-- `3223536` / `037d7a4`：将 RecipeRuntime 接入 ClientState，Play 的 `declare_recipes` 更新配方快照；Configuration `tags` 更新 item tag 燃料信息。
-- `b9f15d1`：统一复用 1.21.1 item catalog 的 `vanilla_item_id` 查询，避免 RecipeRuntime 与 Inventory 各自维护重复映射。
-- `e200d119` / `77f856d` / `d5e7f73`：扩展 SlotRule，支持每槽物品专属数量上限和动态 allowlist。Furnace Fuel Slot 允许当前同步的 Vanilla fuel IDs 以及空桶；空桶单件上限为 1。Furnace Output Slot 禁止插入。
-- `e34dc2e` / `3e8a236` / `2ef51d9`：为 Furnace、Blast Furnace、Smoker 增加独立路由及 ClientState/Agent 语义入口。1.21.1 raw menu IDs：Blast Furnace=10、Furnace=14、Smoker=22。每种 handler 都校验 39 槽布局；未知菜单或 recipe/fuel 知识未同步时拒绝猜测。
-- Furnace 路由依据 `AbstractFurnaceScreenHandler.quickMove`：输入/燃料源槽 0/1 → 玩家槽 `[3,39)` 正序；输出 2 → 玩家槽 `[3,39)` 逆序；玩家源槽如果是对应 recipe type 的可熔炼物，优先 `[0,1)`；否则 fuel 进入 `[1,2)`；其余 main inventory `[3,30)` 与 hotbar `[30,39)` 相互转移。
-- `f57d9a9`：静态 1.21.1 直连燃料清单由 `filter_map` 改为强校验；任意条目在 item catalog 中缺失会明确失败，不再静默漏燃料。41 个直连名称已通过本地独立核对：41/41 可解析、41 个唯一 ID；该约束也有单测。
+代码分支最近三个提交：
 
-### 源码核对边界
+- `6a4c4314b32e866f9873c0a4054d7ce4dd912f18` — `feat(inventory): model vanilla shulker box slot rules`
+- `12d5ee22e02c3822239253ebe85bc836efcee2cd` — `style(rust): apply rustfmt to shulker inventory changes`
+- `ab49426f73b8ae38017cab27bb69984d6df00746` — `test(inventory): satisfy clippy default initialization rule`
 
-- `AbstractFurnaceScreenHandler` 使用 3 个专用槽 + 玩家 36 槽，共 39。输出槽不能插入；燃料槽 `canInsert` 依赖 `AbstractFurnaceBlockEntity.isFuel` 或空桶，空桶最大数量 1。
-- Vanilla 燃料集合由 41 个静态直连条目以及 18 个 item tags 构成。标签同步尚不完整时 `is_fuel()` 返回 `None`，不推断为 false；tag 派生条目排除 `minecraft:non_flammable_wood`。
-- 菜单 ID 映射是锁定 1.21.1 Vanilla `ScreenHandlerType` 静态注册顺序；`minecraft:menu` 不在 Configuration Registry Data 同步列表中。不能推广成任意 modded menu registry 映射。未知 ID 继续拒绝。
-- `declare_recipes` 的 `minecraft_smelting_format` 中 ingredient 使用协议 `ingredient` 类型（Slot 数组）；数据模型按 item ID 匹配。当前不是 Java 配方执行器，也不模拟服务端 recipe result 生成；只为 shift-click 分类提供足够知识。
+实现范围：
 
-### 当前验证
+1. `SlotRule` 增加 `blocked_item_ids` 负向规则，与现有 `allowed_item_ids` 正向 allowlist 同时生效；默认不限制任何新增/未知物品 ID。
+2. 按锁定的 Vanilla 1.21.1 菜单注册顺序，将 raw menu ID 20 映射为 `minecraft:shulker_box`。
+3. Shulker Box handler 只接受 63 槽布局：27 个容器槽 + 27 个玩家主背包槽 + 9 个快捷栏槽；布局不匹配会返回明确错误，不猜测。
+4. 玩家物品 → Shulker Box 容器槽按 0..27 正序扫描；Shulker Box 容器槽 → 玩家物品按 62..27 逆序扫描，复用既有 Vanilla Quick Move 插入逻辑。
+5. 仅对 Shulker Box 的 27 个容器槽施加禁止嵌套规则；玩家自身尾部 36 槽仍可以存放 Shulker Box。
+6. 通过 pinned 1.21.1 item catalog 解析 17 种 Vanilla Shulker Box item ID（普通盒及 16 种染色盒），并用 `OnceLock<HashSet<i32>>` 只解析一次，27 个槽位共享 Arc。
 
-- Rust Core [48221503859](https://github.com/bslsjdk/mc-ai/actions/runs/48221503859)：**success**。Format、Test、Clippy 全通过；**160 passed, 0 failed**。
-- Live Server [48220861950](https://github.com/bslsjdk/mc-ai/actions/runs/48220861950)：**success**。临时 Vanilla 1.21.1 server/RCON 启动成功；Rust live protocol integration **3 passed, 0 failed**；Python reference-client probes **10/10 passed**；容器清理成功。该 run 包含 Furnace 实测新增：服务器打开 `inventoryType=14` 的 Furnace、39 槽同步，客户端确认同步到铁矿石 smelting recipe 和 coal fuel 语义，铁矿石 Shift-click 到 `container.0`、煤炭 Shift-click 到 `container.1`；RCON 验证玩家 hotbar 源槽清空及 Furnace 目标槽数量正确。
-- 更新 HEAD `d30d882` 的 Live 回归 [48221503889](https://github.com/bslsjdk/mc-ai/actions/runs/48221503889)：截至检查点，临时服务器与 RCON 启动通过、Rust live protocol integration **success**（包含 Furnace + Hopper + bucket/water bucket 断言）；Python reference-client probes 仍 **in_progress**。之前完整成功的 `48220861950` 已经给出 10/10 Python 参考探针证据；新 run 只待相同探针回归完成。
-- 失败尝试保持透明：`48220300024` / `48220675648` / `48220794200` / `48220861945` 先后由 syntax/导入排序/测试作用域问题触发；根因逐项修复。最新 `d30d882` Core 全绿，不把这些失败尝试误记为成功。
+新增 5 个回归测试：
 
-### 下一步
+- `blocked_item_slot_rejects_only_the_configured_ids`：负向规则、未知 ID 默认放行、与正向 allowlist 组合。
+- `shulker_box_quick_move_uses_63_slot_vanilla_layout_and_direction`：63 槽布局、双向遍历顺序、越界拒绝。
+- `shulker_box_storage_rejects_all_17_vanilla_shulker_items_only`：17 个 Vanilla Shulker item 均被容器槽拒绝，普通物品可插入，玩家背包尾部仍可存放 Shulker。
+- `shulker_quick_move_refuses_nested_boxes_but_accepts_ordinary_items`：预测层拒绝嵌套盒，普通石头可正常 Quick Move。
+- `shulker_box_adapter_rejects_wrong_layout`：62 槽错误布局被拒绝。
 
-1. 检查 [48221503889](https://github.com/bslsjdk/mc-ai/actions/runs/48221503889) 的 Python probe 最终状态；若 10/10 通过，记录完整 workflow success。
-2. 下一类容器：Shulker Box。1.21.1 `ShulkerBoxScreenHandler` 是 27 容器槽 + 36 玩家槽，总 63，quickMove 遍历与 Generic 9x3 一样；但 `ShulkerBoxSlot.canInsert` 调用 `Item.canBeNested()`，且 `BlockItem.canBeNested` 会排除所有 ShulkerBoxBlock。需实现 ShulkerBox 专用 blocked-item 规则（17 种 Vanilla shulker box item），不能只复用普通箱子。
-3. 随后研究 CraftingScreenHandler；结果槽 shift-click 会触发 recipe/craft side effects，不能简单把其 46 槽路由当成 generic container。需在真实源代码基础上处理 output slot/ingredient decrement 或在能力不足时明确拒绝该操作。
-4. 持续补 inventory reconciliation：服务端拒绝/纠正、迟到 Set Slot、revision mismatch、窗口关闭竞态；并推进 block/entity semantic interaction。
-5. 所有功能只进入 `rust/core-bootstrap`；本文件只进入 `qoder/records`。每项功能记录 commit SHA、真实测试证据、适用版本/限制和下一任务。
+真实服务器测试扩展了 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state`：临时 Vanilla 1.21.1 服务端打开 Shulker Box，核对 menu ID 20 与 63 槽同步；用 RCON 在玩家 hotbar.0 放入红色潜影盒，执行容器 Quick Move，再由 RCON 断言源物品保留且 Shulker Box 的 container.0 仍为空。
+
+### 最新 CI（必须以当前 HEAD 为准）
+
+| 验证 | Commit | 结果 | 证据 |
+| --- | --- | --- | --- |
+| Rust Core Format/Test/Clippy | `ab49426` | **success** | [Core run 48224647386](https://github.com/bslsjdk/mc-ai/actions/runs/48224647386) |
+| Rust 单元测试 | `ab49426` | **165 passed, 0 failed** | Core job logs |
+| Rust live protocol integration | `ab49426` | **3 passed, 0 failed** | [Live run 48224646822](https://github.com/bslsjdk/mc-ai/actions/runs/48224646822), step 7 |
+| Python reference-client probes | `ab49426` | **10/10 passed** | Live run 48224646822, step 8 |
+| 完整 Live Server workflow | `ab49426` | **success** | Live run 48224646822；容器清理成功 |
+
+失败尝试透明记录：
+
+- `6a4c431` 首轮 Core CI 由于 rustfmt 未通过，Test/Lint 未执行。
+- `12d5ee2` 格式检查与 165 项单测通过，但 Clippy 报告一处测试里的 `field_reassign_with_default`。
+- `ab49426` 改为结构体初始化后，Format、Test、Clippy 全部通过；对应完整 Live workflow 也成功。不要把前两次失败提交误记为成功。
+
+### 适用范围与已知限制
+
+- 当前菜单 ID 与 17 种物品清单是 **Vanilla Java 1.21.1 专用映射**，不保证任意 Minecraft 版本的 raw menu ID 一致。
+- 当前禁止嵌套列表覆盖 Vanilla 的 17 种 Shulker Box item；尚未通过模组注册表/物品到方块语义识别 modded ShulkerBoxBlock。未知 modded item ID 不会被负向名单误伤，但也不能声称已阻止模组潜影盒嵌套。
+- 这项功能实现的是库存规则、Quick Move 预测和真实服行为验证；服务端仍是权威状态。socket 写成功不等于服务端接受，后续仍需继续完善拒绝/纠正后的 reconciliation。
+- Raw menu ID 映射没有被描述成 modded menu 通用方案；未知菜单仍应明确拒绝，而不是套用 Generic handler。
+
+### 下一步任务（按依赖排序）
+
+1. **CraftingScreenHandler 专用 Quick Move**：先核对 1.21.1 源码里的结果槽 `CraftingResultSlot.onTakeItem/onTake`、配方消耗、容器剩余物、结果重算和玩家背包目标遍历；结果槽不能当作普通槽复制。为无法完整预测的副作用明确拒绝，不做虚假成功预测。参考 Yarn 1.21.1 API：
+   - https://maven.fabricmc.net/docs/yarn-1.21.1+build.1/net/minecraft/screen/CraftingScreenHandler.html
+   - https://maven.fabricmc.net/docs/yarn-1.21.1+build.3/net/minecraft/screen/slot/CraftingResultSlot.html
+2. Throw / Drop：分别验证单件与整堆丢弃，检查源槽数量、生成的 item entity 与服务端权威更新。
+3. Pickup All：验证跨多个 partial stack 收集到 cursor 的顺序、数量上限与服务端结果。
+4. Inventory reconciliation：服务端拒绝/纠正、迟到 Set Slot、revision mismatch、窗口关闭竞态。
+5. Agent observation 与运行时 actor：聚合 PlayerState、InventoryRuntime、WorldState、EntityRuntime；随后实现有界 command queue、单一网络 reader 和命令生命周期。
+6. 完整普通玩家能力：配方/合成、导航、战斗、生存、载具、在线认证/secure profile、聊天签名和模组扩展。
+
+### 固定执行纪律
+
+- 开发只提交到 `rust/core-bootstrap`；交接记录只提交到 `qoder/records`。
+- 每个功能必须配套单测；涉及协议/服务端行为时必须有真实 1.21.1 + RCON 验证。
+- 每次恢复先查 Rust HEAD、代码、最新 Core/Live Actions 和本文件，不从聊天记录推断当前进度。
+- 测试尚未执行、跳过或正在运行时，必须如实记录；不能把编译成功等同于功能成功。
+
 
 ---
 > **恢复/开发检查点：2026-12-09 03:08 UTC+5**
