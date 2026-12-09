@@ -323,7 +323,11 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         out.clear();
         let x0 = area.min_x.floor() as i32;
         let x1 = area.max_x.ceil() as i32;
-        let y0 = area.min_y.floor() as i32;
+        // Vanilla block collision shapes can overhang their owning cell by up
+        // to 0.5 blocks (fences and walls reach 1.5 high). A player's feet may
+        // therefore be in cell y while still intersecting a collider stored in
+        // cell y-1; omitting that cell makes the fence disappear during jumps.
+        let y0 = (area.min_y.floor() as i32).saturating_sub(1);
         let y1 = area.max_y.ceil() as i32;
         let z0 = area.min_z.floor() as i32;
         let z1 = area.max_z.ceil() as i32;
@@ -345,7 +349,9 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         let x1 = (body.max_x - EPSILON).floor() as i32;
         let z0 = body.min_z.floor() as i32;
         let z1 = (body.max_z - EPSILON).floor() as i32;
-        let y0 = body.min_y.floor() as i32;
+        // Match collect(): a tall shape owned by the cell below can still
+        // overlap a body whose feet have crossed into the next Y cell.
+        let y0 = (body.min_y.floor() as i32).saturating_sub(1);
         let y1 = (body.max_y - EPSILON).floor() as i32;
         for x in x0..=x1 {
             for z in z0..=z1 {
