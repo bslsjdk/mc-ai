@@ -154,7 +154,15 @@ impl ClientState {
                     }
                 }
 
-                let entity_update = self.entities.apply_packet(name, data)?;
+                let item_entity_type_id = self
+                    .world
+                    .registries()
+                    .registry_id("minecraft:entity_type", "minecraft:item");
+                let entity_update = self.entities.apply_packet_with_item_entity_type(
+                    name,
+                    data,
+                    item_entity_type_id,
+                )?;
                 if entity_update != EntityUpdate::Ignored {
                     return Ok(ClientUpdate::Entity(entity_update));
                 }
