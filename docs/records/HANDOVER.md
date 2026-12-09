@@ -1,12 +1,12 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最新检查点：2026-12-09 08:32 UTC（13:32 UTC+5）**
+> **最新检查点：2026-12-09 08:34 UTC（13:34 UTC+5）**
 > **开发分支：`rust/core-bootstrap`**
 > **当前 HEAD：`b0e742448f66ede0f1b205f5074f6ebfbf77a1ff`**
 > **记录分支：`qoder/records`**
 > **Oracle 分支：`qoder/general-session-oqp6b7`**
 
-## 0. 当前恢复点（2026-12-09 08:32 UTC）
+## 0. 当前恢复点（2026-12-09 08:34 UTC）
 
 ### 0.1 Rust 主线近况
 
@@ -31,13 +31,13 @@ Python 参考客户端继续保留为行为 Oracle；Rust 是新功能主线。�
 | Clippy | success | [Core run 48261619886](https://github.com/bslsjdk/mc-ai/actions/runs/48261619886) |
 | Live server setup + RCON | success | [Live run 48261620137](https://github.com/bslsjdk/mc-ai/actions/runs/48261620137) |
 | Rust live protocol integration | success | Live run 48261620137, step 7 |
-| Python reference-client probes | **in progress** | Live run 48261620137, step 8 |
-| Live container cleanup | pending | Live run 48261620137 |
-| Complete Live workflow | **pending** | Do not mark successful until probes and cleanup finish |
+| Python reference-client probes | **10/10 passed** | Live run 48261620137, step 8 logs |
+| Live container cleanup | success | Live run 48261620137 |
+| Complete Live workflow | **success** | [Live run 48261620137](https://github.com/bslsjdk/mc-ai/actions/runs/48261620137) |
 
 CI history retained:
 - HEAD 0efeeaa Core run 48261136892 passed (192 + 3, Format, Clippy); Live run 48261136758 failed in the new probe because the assertion expected the furnace fuel slot to retain exactly coal[count=3]. That was an unstable assertion: the furnace can consume fuel while the probe runs; it did not establish that cobblestone was accepted.
-- The probe was corrected in b0e7424 to assert the actual invariant: cobblestone is absent from furnace fuel slot and remains in player hotbar.2. Current Core passed; current Live Rust integration passed. Python probes and cleanup remain pending at this checkpoint.
+- The probe was corrected in b0e7424 to assert the actual invariant: cobblestone is absent from furnace fuel slot and remains in player hotbar.2. Current Core passed (192 + 3, Format, Clippy); current Rust live integration passed; Python reference probes passed 10/10; disposable server cleanup passed. The complete Live workflow is successful.
 - Earlier cancelled workflows remain cancelled, not successful.
 
 ### 0.3 下一条开发任务
