@@ -4,42 +4,15 @@
 //! server-synchronized item tags. We only classify inputs after those sources
 //! have arrived; missing knowledge is represented as unavailable, not guessed.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::OnceLock,
-};
+use std::collections::HashSet;
 
 use serde_json::Value;
 use thiserror::Error;
 
 use crate::{
-    player::inventory::{InventoryError, ItemStack},
+    player::inventory::{InventoryError, ItemStack, vanilla_item_id},
     world::registry::RegistryStore,
 };
-
-static VANILLA_ITEM_IDS_BY_NAME: OnceLock<HashMap<String, i32>> = OnceLock::new();
-
-fn vanilla_item_id(name: &str) -> Option<i32> {
-    let item_ids = VANILLA_ITEM_IDS_BY_NAME.get_or_init(|| {
-        let items: Value =
-            serde_json::from_str(include_str!("../../mcagent/data/pc/1.21.1/items.json"))
-                .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
-        items
-            .as_array()
-            .expect("Minecraft 1.21.1 item catalog must be an array")
-            .iter()
-            .filter_map(|item| {
-                let name = item.get("name").and_then(Value::as_str)?.to_owned();
-                let id = item
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .and_then(|value| i32::try_from(value).ok())?;
-                Some((name, id))
-            })
-            .collect()
-    });
-    item_ids.get(name).copied()
-}
 
 const VANILLA_DIRECT_FUELS: &[&str] = &[
     "lava_bucket",
@@ -292,7 +265,8 @@ impl RecipeRuntime {
 mod tests {
     use serde_json::json;
 
-    use super::{CookingKind, RecipeRuntime, vanilla_item_id};
+    use super::{CookingKind, RecipeRuntime};
+    use crate::player::inventory::vanilla_item_id;
     use crate::world::registry::RegistryStore;
 
     fn stack(item_id: i32) -> serde_json::Value {
