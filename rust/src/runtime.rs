@@ -64,6 +64,19 @@ impl BeaconEffect {
         }
     }
 
+    /// Numeric raw ID in the built-in Vanilla 1.21.1 minecraft:mob_effect registry.
+    /// This is a static registry, not a dynamic registry_data payload.
+    pub const fn vanilla_1_21_1_registry_id(self) -> i32 {
+        match self {
+            Self::Speed => 0,
+            Self::Haste => 2,
+            Self::Resistance => 10,
+            Self::JumpBoost => 7,
+            Self::Strength => 4,
+            Self::Regeneration => 9,
+        }
+    }
+
     fn minimum_level(self) -> i16 {
         match self {
             Self::Speed | Self::Haste => 1,
@@ -136,8 +149,6 @@ pub enum ClientRuntimeError {
     },
     #[error("Beacon secondary effect {0:?} is not available at this Beacon level")]
     InvalidBeaconSecondaryEffect(BeaconEffect),
-    #[error("Beacon effect {0:?} is missing from the synchronized mob-effect registry")]
-    MissingBeaconEffectRegistryEntry(BeaconEffect),
     #[error("movement cannot be sent before the local player has joined")]
     MissingPlayerEntityId,
     #[error("source inventory slot {0} does not exist in the active screen")]
@@ -578,19 +589,8 @@ impl ClientRuntime {
             return Err(ClientRuntimeError::BeaconPaymentRequired);
         }
 
-        let registries = self.state.world().registries();
-        let primary_id = registries
-            .registry_id("minecraft:mob_effect", primary.registry_key())
-            .ok_or(ClientRuntimeError::MissingBeaconEffectRegistryEntry(
-                primary,
-            ))?;
-        let secondary_id = secondary
-            .map(|effect| {
-                registries
-                    .registry_id("minecraft:mob_effect", effect.registry_key())
-                    .ok_or(ClientRuntimeError::MissingBeaconEffectRegistryEntry(effect))
-            })
-            .transpose()?;
+        let primary_id = primary.vanilla_1_21_1_registry_id();
+        let secondary_id = secondary.map(BeaconEffect::vanilla_1_21_1_registry_id);
 
         self.connection
             .send_packet(
@@ -1340,6 +1340,12 @@ mod tests {
             super::BeaconEffect::Regeneration.registry_key(),
             "minecraft:regeneration"
         );
+        assert_eq!(super::BeaconEffect::Speed.vanilla_1_21_1_registry_id(), 0);
+        assert_eq!(super::BeaconEffect::Haste.vanilla_1_21_1_registry_id(), 2);
+        assert_eq!(super::BeaconEffect::Strength.vanilla_1_21_1_registry_id(), 4);
+        assert_eq!(super::BeaconEffect::JumpBoost.vanilla_1_21_1_registry_id(), 7);
+        assert_eq!(super::BeaconEffect::Regeneration.vanilla_1_21_1_registry_id(), 9);
+        assert_eq!(super::BeaconEffect::Resistance.vanilla_1_21_1_registry_id(), 10);
         assert_eq!(super::BeaconEffect::Speed.minimum_level(), 1);
         assert_eq!(super::BeaconEffect::Resistance.minimum_level(), 2);
         assert_eq!(super::BeaconEffect::Strength.minimum_level(), 3);
@@ -1360,8 +1366,8 @@ mod tests {
             .packet_by_name("set_beacon_effect")
             .expect("Set Beacon Effect packet");
         for payload in [
-            json!({ "primary_effect": 1, "secondary_effect": null }),
-            json!({ "primary_effect": 1, "secondary_effect": 5 }),
+            json!({ "primary_effect": 0, "secondary_effect": null }),
+            json!({ "primary_effect": 0, "secondary_effect": 9 }),
         ] {
             let encoded = encode_packet(state, definition, &payload).unwrap();
             assert_eq!(decode_packet(state, definition, &encoded).unwrap(), payload);

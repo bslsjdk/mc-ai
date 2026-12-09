@@ -6492,12 +6492,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         )
         .await;
 
-        let speed_id = client
-            .state()
-            .world()
-            .registries()
-            .registry_id("minecraft:mob_effect", "minecraft:speed")
-            .expect("synchronized mob-effect registry contains Speed");
+        let speed_id = BeaconEffect::Speed.vanilla_1_21_1_registry_id();
         client
             .set_beacon_effects(BeaconEffect::Speed, None)
             .await
