@@ -1,3 +1,49 @@
+# 最新检查点 — 2026-12-09（主线 Crafter 全绿；Navigation 物理修复隔离分支验证中）
+
+## 主线已验证
+
+- 主开发分支：`rust/core-bootstrap`
+- 当前 HEAD：`c055436235a8399af67e8ae24201884ea222b19d`（行为文档修订）
+- 最近代码验证提交：`d5498d350bab817f8d7601a37fe11d26802cfdae`
+- Core run `48341185440`：success，Format、全部测试、Clippy 全绿。
+- Live run `48341185338`：success，Rust 1.21.1 server integration 与 Python reference-client probes 全绿。
+- Crafter preview slot 45 的 Oak Button 真实结果栈 QUICK_MOVE 已验证：服务端生成 preview、客户端 QUICK_MOVE、结果进入输入格、preview 清空。
+
+## Crafter 当前语义
+
+- `SlotRule.can_quick_move` 与 `can_take` 分离；Crafter preview slot 45 禁止普通点击拿取/插入，但允许 QUICK_MOVE 来源。
+- preview 45 的目标为输入槽 0..8；disabled 输入格通过正常插入规则过滤。
+- 玩家槽 9..44 和 preview 45 的目标路由依赖九个 enabled 属性全部同步；未同步时 fail-closed。
+- Live 已验证：禁用 slot 0 后玩家 QuickMove 跳过该格放入 slot 1；输入槽 QuickMove 返回 hotbar 最后槽 44；重新启用 slot 0；Oak Planks 生成 Oak Button preview 并从 slot 45 QuickMove 到 slot 1。
+- Vanilla 行为文档已同步上述例外。
+
+## Navigation 独立分支
+
+- `nav/core` 有并行提交反复重置的情况；物理修复放在隔离分支 `nav/physics-verified`，基于 `b396559933ea0edf571fbce1c11977eca576ed5a` 建立，避免互相覆盖。
+- 当前隔离分支 HEAD：`2fa61813440a9c91836f06a869b8b3ee7c25e7e2`。
+- Navigation run `48344909906`（SHA `2fa6181`）当前 in_progress；Format/Clippy/Test 尚未取得终态。
+- 修复内容：
+  - `snap_to_standing` 垂直双向搜索。
+  - 未加载坐标由 Vec 改为 HashSet，查询平均 O(1)。
+  - 水道放到玩家脚部层 y=0，地板留在 y=-1；路径必须实际经过水体。
+  - wall/unloaded/budget 测试使用真实障碍 footprint 和有效加载边界。
+  - 火焰 hazard 检查从 torch state 2355 改为 fire state 2360。
+  - walk/sprint 测试比较每 tick position delta，而不是 post-drag velocity。递推 (v_{n+1}=d(v_n+a))；实际位移为 (v_n+a)，稳态位移 (a/(1-d))，保存速度 (ad/(1-d))。
+  - `supported()` 只把已知 solid block 当作地面支撑；未知格仍是碰撞阻挡，但不再冒充地面。
+  - GridWorld 只模拟整方块，0.6 step 不可能跨过 1.0 高整方块；测试改为验证此约束。
+  - Clippy step-up 嵌套 if 已合并；一次函数签名括号遗漏已修复，当前代码等待 CI 复核。
+- 旧 Navigation run `48342149647` 中路径规划测试 17/17 通过；physics_live_numbers 5 项失败，以上根因均已处理但尚未取得最终全绿证据。
+
+## 下一步
+
+1. 轮询 Navigation run `48344909906`；若失败，读取首个实际 panic 并修复，不要放宽物理约束。
+2. Navigation 全绿后比较 `nav/core...nav/physics-verified`，开 PR/合并时保留并行分支的新增内容。
+3. 补真实 1.21.1 服务端移动执行探针，验证规划边可被执行器复现。
+4. 主线继续下一个未覆盖的普通非战斗玩家行为；每项功能保持源码依据、状态模型、单测、真实服务端和 reference-client 验证链路。
+5. 每个里程碑同步 HEAD、CI 终态、测试证据、未解决问题和下一条可执行任务。
+
+---
+
 # 最新检查点 — 2026-12-09（主线 Crafter 全绿；Navigation 物理修复已隔离验证）
 
 ## 主线已验证
