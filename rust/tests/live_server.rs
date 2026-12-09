@@ -4074,6 +4074,37 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 .container
                 .slots[34]
                 .count;
+            let client_bottle_slots = client
+                .state()
+                .inventory()
+                .window(brewing_window_id)
+                .expect("Brewing Stand remains open for bottle diagnostics")
+                .container
+                .slots[0..3]
+                .iter()
+                .map(|stack| (stack.item_id, stack.count))
+                .collect::<Vec<_>>();
+            let server_hotbar_two = rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "data get entity mcai_click Inventory[{Slot:2b}]",
+            )
+            .await;
+            let server_brewing_items = rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                &format!(
+                    "data get block {} {} {} Items",
+                    chest_position[0], chest_position[1], chest_position[2]
+                ),
+            )
+            .await;
+            println!(
+                "Brewing bottle sync probe: target_slot={target_slot}, expected_source={expected_source_count}, local_source={source_after}, predicted_changes={:?}, client_bottle_slots={client_bottle_slots:?}, server_hotbar2={server_hotbar_two}, server_block_items={server_brewing_items}",
+                bottle_move.changed_slots
+            );
             assert_eq!(
                 source_after,
                 expected_source_count,
