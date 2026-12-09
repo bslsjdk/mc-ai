@@ -2154,6 +2154,231 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         }
 
 
+        // Deposit the carried water bucket before replacing the chest with a
+        // hopper. This keeps cursor ownership deterministic across the window
+        // replacement.
+        let water_bucket_deposit = client
+            .click_inventory(5, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("deposit carried water bucket into the chest");
+        assert!(water_bucket_deposit.cursor.is_empty());
+        assert!(water_bucket_deposit.changed_slots.iter().any(|entry| {
+            entry.slot == 5 && entry.stack.item_id == 909 && entry.stack.count == 1
+        }));
+        let water_bucket_deposit_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let deposited = rcon_block_item_slot_matches(
+                &rcon_host, rcon_port, &rcon_password,
+                "mcai_hopper_prepare_water_bucket", chest_position,
+                "container.5", "minecraft:water_bucket[count=1]",
+            ).await;
+            let cursor_empty = !rcon_item_slot_contains(
+                &rcon_host, rcon_port, &rcon_password,
+                "mcai_hopper_prepare_cursor", "player.cursor",
+            ).await;
+            if deposited && cursor_empty { break; }
+            assert!(
+                tokio::time::Instant::now() < water_bucket_deposit_deadline,
+                "server did not confirm water-bucket cursor deposit"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let set_hopper = rcon_command(
+            &rcon_host, rcon_port, &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:hopper[facing=north]",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        ).await;
+        assert!(
+            !set_hopper.to_ascii_lowercase().contains("error"),
+            "RCON failed to replace chest with hopper: {set_hopper}"
+        );
+        let seed_hopper = rcon_command(
+            &rcon_host, rcon_port, &rcon_password,
+            &format!(
+                "item replace block {} {} {} container.0 with minecraft:stone 59",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        ).await;
+        assert!(
+            !seed_hopper.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed hopper source: {seed_hopper}"
+        );
+
+        // Re-open the replaced block. The registry ID is read back through
+        // minecraft:menu instead of assuming a fixed numeric menu ID.
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 2
+                }),
+            )
+            .await
+            .expect("interact with the live hopper block");
+
+        let expected_hopper_type = client
+            .state()
+            .world()
+            .registries()
+            .registry_id("minecraft:menu", "minecraft:hopper")
+            .expect("vanilla menu registry contains minecraft:hopper");
+        let mut hopper_window_id = None;
+        let mut hopper_content_synced = false;
+        let hopper_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while hopper_window_id.is_none() || !hopper_content_synced {
+            assert!(
+                tokio::time::Instant::now() < hopper_open_deadline,
+                "timed out waiting for server-opened hopper: window={hopper_window_id:?}, synced={hopper_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode hopper-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening hopper: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(i64::from(expected_hopper_type)),
+                        "open_window must reference minecraft:hopper in the synced menu registry"
+                    );
+                    hopper_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && hopper_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    hopper_content_synced = true;
+                }
+            }
+        }
+
+        let hopper_window_id = hopper_window_id.expect("open_window supplied a hopper sync ID");
+        let hopper_window = client
+            .state()
+            .inventory()
+            .window(hopper_window_id)
+            .expect("opened hopper is present in InventoryRuntime");
+        assert_eq!(hopper_window.inventory_type_key.as_deref(), Some("minecraft:hopper"));
+        assert_eq!(hopper_window.container.slots.len(), 41);
+        assert_eq!(hopper_window.container.slots[0].item_id, 1);
+        assert_eq!(hopper_window.container.slots[0].count, 59);
+        assert_eq!(hopper_window.container.slots[40].item_id, 1);
+        assert_eq!(hopper_window.container.slots[40].count, 5);
+
+        // Hopper slot -> player inventory: 59 Stone merges into hotbar.8's
+        // existing 5, following vanilla's reverse player-slot traversal.
+        let hopper_to_player = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move Stone from hopper to player inventory");
+        assert_eq!(hopper_to_player.sync_id, hopper_window_id);
+        assert!(hopper_to_player.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.is_empty()
+        }));
+        assert!(hopper_to_player.changed_slots.iter().any(|entry| {
+            entry.slot == 40 && entry.stack.item_id == 1 && entry.stack.count == 64
+        }));
+        let hopper_to_player_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let hopper_source_empty = !rcon_block_item_slot_matches(
+                &rcon_host, rcon_port, &rcon_password,
+                "mcai_hopper_to_player_source", chest_position,
+                "container.0", "minecraft:stone",
+            ).await;
+            let hotbar_eight_full = rcon_item_slot_matches(
+                &rcon_host, rcon_port, &rcon_password,
+                "mcai_hopper_to_player_target", "hotbar.8",
+                "minecraft:stone[count=64]",
+            ).await;
+            if hopper_source_empty && hotbar_eight_full { break; }
+            assert!(
+                tokio::time::Instant::now() < hopper_to_player_deadline,
+                "server hopper-to-player mismatch: source_empty={hopper_source_empty}, hotbar8_full={hotbar_eight_full}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Player hotbar -> hopper: the player tail starts at screen slot 5,
+        // so hotbar.0 is screen slot 32 and must route forward into hopper 0..5.
+        let seed_player_hopper = rcon_command(
+            &rcon_host, rcon_port, &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:dirt 3",
+        ).await;
+        assert!(
+            !seed_player_hopper.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed player-to-hopper source: {seed_player_hopper}"
+        );
+        let hopper_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client.state().inventory().window(hopper_window_id).is_some_and(|window| {
+            window.container.slots.get(32).is_some_and(|stack| {
+                stack.item_id == 28 && stack.count == 3
+            })
+        }) {
+            assert!(
+                tokio::time::Instant::now() < hopper_seed_deadline,
+                "timed out waiting for Dirt in hopper window's hotbar.0 mirror"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode player-to-hopper seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during player-to-hopper seed: {data}");
+            }
+        }
+
+        let player_to_hopper = client
+            .quick_move_inventory_slot(32)
+            .await
+            .expect("quick-move Dirt from player hotbar into hopper");
+        assert_eq!(player_to_hopper.sync_id, hopper_window_id);
+        assert!(player_to_hopper.changed_slots.iter().any(|entry| {
+            entry.slot == 32 && entry.stack.is_empty()
+        }));
+        assert!(player_to_hopper.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.item_id == 28 && entry.stack.count == 3
+        }));
+        let player_to_hopper_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let hopper_has_dirt = rcon_block_item_slot_matches(
+                &rcon_host, rcon_port, &rcon_password,
+                "mcai_player_to_hopper_target", chest_position,
+                "container.0", "minecraft:dirt[count=3]",
+            ).await;
+            let player_hotbar_empty = !rcon_item_slot_matches(
+                &rcon_host, rcon_port, &rcon_password,
+                "mcai_player_to_hopper_source", "hotbar.0",
+                "minecraft:dirt",
+            ).await;
+            if hopper_has_dirt && player_hotbar_empty { break; }
+            assert!(
+                tokio::time::Instant::now() < player_to_hopper_deadline,
+                "server player-to-hopper mismatch: hopper_has_dirt={hopper_has_dirt}, hotbar0_empty={player_hotbar_empty}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
     })
     .await
     .expect("live inventory click test timed out");
