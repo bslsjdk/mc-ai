@@ -1,3 +1,48 @@
+# 最新检查点 — 2026-12-09（Lectern 单槽 QUICK_MOVE 边界修复）
+
+## 仓库状态
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`1f965c2ba3792ca6b78010544fcc5eec005098e5`
+- 进度记录分支：`qoder/records`
+
+## 本轮修复
+- Lectern 的 ScreenHandler 只有 1 个书槽，不附加 36 格玩家背包尾部。
+- Live run `48323346607` 曾在 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state` 中失败，日志定位到 `inventory_runtime.rs` 的 `(total >= PLAYER_TAIL_SLOTS).then_some(total - PLAYER_TAIL_SLOTS)`。
+- 根因：Rust 的 `bool::then_some(value)` 会立即求值参数；即使条件为 false，单槽布局仍先计算 `1 - 36`，触发整数下溢。
+- 已改为 `total.checked_sub(PLAYER_TAIL_SLOTS)`，保持容器不足 36 槽时 tail_base 为 None。
+- 新增 `lectern_quick_move_click_is_a_safe_noop_for_one_slot_window` 回归测试，验证非空讲台槽位 QUICK_MOVE 不产生变更且不会崩溃。
+
+## Lectern 已实现能力
+- Raw menu type ID 17，单槽布局和不可插入规则。
+- `craft_progress_bar` property 0 服务端同步当前页；旧窗口属性包忽略。
+- `ClientState::lectern_page()` 读取已同步页码；未同步时返回 None。
+- `LecternButton` 封装按钮 1=上一页、2=下一页、3=取书、100+pageIndex=跳页；通过 1.21.1 `enchant_item` 包发送。
+- QUICK_MOVE 目标为空；常规书本取出由普通 slot click/服务器流程权威处理。
+- 行为文档已写入 `docs/vanilla-1.21.1-client-behavior.md`。
+
+## 最新验证
+- Core run [48324075717](https://github.com/bslsjdk/mc-ai/actions/runs/48324075717)，SHA `1f965c2`：**success**，Format、Test、Clippy 全通过，含新增单槽 QUICK_MOVE 回归测试。
+- Live run [48324075660](https://github.com/bslsjdk/mc-ai/actions/runs/48324075660)，SHA `1f965c2`：最新检查时仍 **in_progress**；Docker 容器、Rust 环境和游戏端口等待已通过，Rust live protocol integration 正在执行。
+- 先前 `4db589b` Core run [48322334420](https://github.com/bslsjdk/mc-ai/actions/runs/48322334420) 与 Live run [48322334213](https://github.com/bslsjdk/mc-ai/actions/runs/48322334213) 均 **success**，但那时尚未加入讲台专项 Live 探针。
+
+## 当前 Live 专项探针覆盖
+- RCON 放置 Lectern，给玩家主手写入带两页内容的 writable_book。
+- 客户端通过真实 Use Item On 放置书，再空手打开菜单。
+- 验证菜单 ID 17、单槽和书本同步、初始页 0。
+- 发送无目标 QUICK_MOVE，验证书仍留在 Lectern。
+- 发送下一页、上一页、跳至页 1，等待服务端 property 0 更新。
+- 发送取书按钮，验证 Lectern has_book=false 且 writable_book 返回玩家背包。
+- 此探针只有在 Live run 最终 success 后才能标记为实服通过；若失败按日志定位，不得降级为只看 Core 结果。
+
+## 下一步
+1. 轮询 Live run `48324075660` 的终态。
+2. 若失败，先判断失败发生在讲台探针之前还是之后；若之后，检查 writable_book SNBT、Use Item On sequence、菜单打开、property 更新与取书回包。
+3. 若通过，将 Lectern 标记为 Core+Live 已验证。
+4. 然后继续补齐其他普通非战斗菜单或通用方块交互状态验证；不要扩展到未验证的自定义服务器行为。
+5. 每个菜单按源码、布局、状态同步、用户动作、Core、Live 证据闭环。
+
+---
+
 # 最新检查点 — 2026-12-09 14:24 UTC（Lectern 菜单与真实交互探针）
 
 ## 仓库状态
