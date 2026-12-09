@@ -274,11 +274,7 @@ impl ClientRuntime {
 
         if let ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id }) = update
             && self.has_authoritative_position
-            && let Some(entity) = self
-                .state
-                .entities()
-                .store()
-                .get(entity_id)
+            && let Some(entity) = self.state.entities().store().get(entity_id)
             && let Some(stack) = entity.item_stack.as_ref()
         {
             let entity_position = entity.transform.position;
