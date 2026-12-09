@@ -338,10 +338,9 @@ impl ClientState {
             .window(window_id)
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
         if window.inventory_type_key.as_deref() != Some("minecraft:stonecutter") {
-            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
-                window.inventory_type,
-            )
-            .into());
+            return Err(
+                InventoryRuntimeError::UnsupportedQuickMoveHandler(window.inventory_type).into(),
+            );
         }
 
         const STONECUTTER_MENU_SLOTS: usize = 38;
