@@ -1,3 +1,55 @@
+# 最新检查点 — 2026-12-09（默认分支已切换；Navigation/Crafter 正在集成）
+
+## 默认分支与集成基线
+
+- GitHub 当前默认分支：`mc-ai`（已由仓库所有者设置）。
+- `mc-ai` 与 `main` 当前同步指向 `21fba383c6de30112943368a00b5d8fc592453c3`。
+- 该提交包含导航模块的初始集成；PR #2 已由 fast-forward 同步使其成为已合并状态（merge time 17:43:03Z）。
+- 上一个库存动作 reconciliation PR #1 已合并到 `rust/core-bootstrap`，merge commit 为 `75705e0a9418c3f9eca6f1f2afa6f3a7b79089a7`；`main` / `mc-ai` 均包含该提交。
+- 旧 Python 分支 `qoder/general-session-oqp6b7` 保留，不覆盖、不删除；它与当前默认分支之间的历史应通过后续独立 PR 评估，不直接重置。
+
+## Navigation：PR #3 修复验证中
+
+- PR：[fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)
+- 分支：`fix/nav-jump-test`
+- 当前 HEAD：`8791e417e25f415a13280e22e322b72efd685938`
+- Base：`mc-ai`，HEAD base 为 `21fba383c6de30112943368a00b5d8fc592453c3`。
+- 已确认的根因与修复：
+  1. 整方块跳跃测试持续向前模拟 60 tick，却把最终 Y 当作跳跃峰值；现在记录 peak Y，并分别断言越过障碍和最终落回地面。
+  2. 水路模拟在第一次进入水体后就提前结束，之后以无游泳输入的 settle 阶段等待落地，导致永远无法到达对岸；现在在水中继续模拟，直到离开液体并落地，仍受 water-edge tick budget 限制。
+  3. 水道路径测试错误要求 route node 必须落在水中；实际模拟边可以一次穿过两格水道并落到对岸，测试改为检查跨越水道的相邻路径节点对。
+  4. Navigation workflow 的 push trigger 已加入默认分支 `mc-ai`，合并后默认分支提交也会运行导航 CI。
+- 最新验证（HEAD 8791e417）：
+  - Rust Core run `48365952001`：success。
+  - Navigation run `48365951679`：in_progress。
+  - Live Minecraft run `48365951680`：in_progress。
+- 不能在 Navigation 与 Live 都取得成功终态前合并 PR #3。旧 SHA 上的 Navigation 失败记录不代表新 HEAD 已通过。
+
+## Crafter：PR #4 已建立但存在合并冲突
+
+- PR：[feat(crafter): integrate 3x3 crafting grid and slot actions](https://github.com/bslsjdk/mc-ai/pull/4)
+- Source：`rust/crafter-3x3`，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9`。
+- Base：`mc-ai`，HEAD `21fba383c6de30112943368a00b5d8fc592453c3`。
+- Source 相对共同祖先有 6 个 Crafter commits，但比当前默认分支落后 18 个提交；GitHub 报告 `mergeable=false / mergeable_state=dirty`。修改集中于 `client.rs`、`inventory.rs`、`inventory_runtime.rs`、`runtime.rs`、`live_server.rs` 和行为文档，且与主线库存动作跟踪代码有重叠。
+- Source HEAD 上旧 Core run `48337839235` 与 Live run `48337839424` 均 success，但这些不是对当前 base 的合并验证。
+- 不得强行合并 PR #4。下一步应以 `mc-ai` 为基线做三方合并/冲突消解，再运行 Core + Live；保留库存动作 reconciliation 的全部语义和测试。
+
+## 并行分支保护
+
+- 用户正在推进的 `nav/core` 当前 HEAD 已变化至 `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不要重置、快进覆盖或擅自合并该分支。
+- `nav/physics-verified`、`feature/crafter-3x3`、`qoder/general-session-oqp6b7` 等旧分支均保留，先比较差异再决定集成。
+- 每次继续开发先重新读取 default branch、HEAD、PR、CI 与本文件；所有已验证功能尽快合并，但失败测试不得绕过。
+
+## 下一步执行顺序
+
+1. 轮询 PR #3 的 Navigation run `48365951679` 和 Live run `48365951680`；失败时读取首个 panic/错误并修复。
+2. 两项均成功后合并 PR #3 到 `mc-ai`，然后 fast-forward 同步 `main`。
+3. 以 `mc-ai` 为基线处理 Crafter PR #4 的冲突，逐个文件保留两边功能；不要覆盖新库存 reconciliation API。
+4. 完成合并后再次跑 Core、Navigation、Live，记录终态和新的 merge SHA。
+5. 每个功能通过验证后及时合并，并继续下一个普通玩家行为覆盖。
+
+---
+
 # 最新检查点 — 2026-12-09（Tracked Inventory Action API 独立 PR：Core + Live 全绿，尚未合入主线）
 
 ## 本轮独立开发
