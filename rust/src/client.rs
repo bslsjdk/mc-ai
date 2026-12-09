@@ -663,6 +663,131 @@ mod tests {
     }
 
     #[test]
+    fn item_entity_metadata_uses_static_vanilla_type_id_when_registry_is_absent() {
+        let mut state = ClientState::new();
+        let mut spawn = spawn_entity();
+        spawn["type"] = json!(99);
+        state
+            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", spawn))
+            .unwrap();
+
+        let metadata = packet(
+            ProtocolState::Play,
+            "entity_metadata",
+            json!({
+                "entityId": 99,
+                "metadata": [{
+                    "key": 8,
+                    "type": "item_stack",
+                    "value": {
+                        "itemCount": 1,
+                        "itemId": 1,
+                        "components": [],
+                        "removeComponents": []
+                    }
+                }]
+            }),
+        );
+        assert_eq!(
+            state.apply_inbound(&metadata).unwrap(),
+            ClientUpdate::Entity(EntityUpdate::MetadataChanged {
+                entity_id: 99,
+                entries: 1
+            })
+        );
+        // The synthetic entity type 99 is not the pinned item type, so the
+        // vanilla fallback must not classify its index 8 as an item stack.
+        assert!(state.entities().store().get(99).unwrap().item_stack.is_none());
+
+        let mut item_state = ClientState::new();
+        let mut item_spawn = spawn_entity();
+        item_spawn["type"] = json!(58);
+        item_state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "spawn_entity",
+                item_spawn,
+            ))
+            .unwrap();
+        let item_metadata = packet(
+            ProtocolState::Play,
+            "entity_metadata",
+            json!({
+                "entityId": 99,
+                "metadata": [{
+                    "key": 8,
+                    "type": "item_stack",
+                    "value": {
+                        "itemCount": 1,
+                        "itemId": 1,
+                        "components": [],
+                        "removeComponents": []
+                    }
+                }]
+            }),
+        );
+        assert_eq!(
+            item_state.apply_inbound(&item_metadata).unwrap(),
+            ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id: 99 })
+        );
+        let stack = item_state
+            .entities()
+            .store()
+            .get(99)
+            .unwrap()
+            .item_stack
+            .as_ref()
+            .unwrap();
+        assert_eq!(stack.item_id, 1);
+        assert_eq!(stack.count, 1);
+    }
+
+    #[test]
+    fn dynamic_item_entity_registry_id_overrides_vanilla_fallback() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Configuration,
+                "registry_data",
+                json!({
+                    "id": "minecraft:entity_type",
+                    "entries": [{ "key": "minecraft:item" }]
+                }),
+            ))
+            .unwrap();
+        let mut spawn = spawn_entity();
+        spawn["type"] = json!(0);
+        state
+            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", spawn))
+            .unwrap();
+        let metadata = packet(
+            ProtocolState::Play,
+            "entity_metadata",
+            json!({
+                "entityId": 99,
+                "metadata": [{
+                    "key": 8,
+                    "type": "item_stack",
+                    "value": {
+                        "itemCount": 2,
+                        "itemId": 1,
+                        "components": [],
+                        "removeComponents": []
+                    }
+                }]
+            }),
+        );
+        assert_eq!(
+            state.apply_inbound(&metadata).unwrap(),
+            ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id: 99 })
+        );
+        assert_eq!(
+            state.entities().store().get(99).unwrap().item_stack.as_ref().unwrap().count,
+            2
+        );
+    }
+
+    #[test]
     fn local_player_metadata_is_separate_from_remote_entities() {
         let mut state = ClientState::new();
         state
