@@ -37,6 +37,100 @@ const INVENTORY_ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 const DROP_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(10);
 const DROP_OBSERVATION_RADIUS_SQUARED: f64 = 64.0;
 
+const VANILLA_LOOM_BANNER_ITEM_NAMES: [&str; 16] = [
+    "white_banner",
+    "orange_banner",
+    "magenta_banner",
+    "light_blue_banner",
+    "yellow_banner",
+    "lime_banner",
+    "pink_banner",
+    "gray_banner",
+    "light_gray_banner",
+    "cyan_banner",
+    "purple_banner",
+    "blue_banner",
+    "brown_banner",
+    "green_banner",
+    "red_banner",
+    "black_banner",
+];
+
+const VANILLA_LOOM_DYE_ITEM_NAMES: [&str; 16] = [
+    "white_dye",
+    "orange_dye",
+    "magenta_dye",
+    "light_blue_dye",
+    "yellow_dye",
+    "lime_dye",
+    "pink_dye",
+    "gray_dye",
+    "light_gray_dye",
+    "cyan_dye",
+    "purple_dye",
+    "blue_dye",
+    "brown_dye",
+    "green_dye",
+    "red_dye",
+    "black_dye",
+];
+
+const VANILLA_LOOM_PATTERN_ITEM_NAMES: [&str; 8] = [
+    "flower_banner_pattern",
+    "creeper_banner_pattern",
+    "skull_banner_pattern",
+    "mojang_banner_pattern",
+    "globe_banner_pattern",
+    "piglin_banner_pattern",
+    "flow_banner_pattern",
+    "guster_banner_pattern",
+];
+
+fn vanilla_loom_item_ids(names: &[&str], expected: usize, label: &str) -> HashSet<i32> {
+    let ids: HashSet<i32> = names
+        .iter()
+        .map(|name| {
+            vanilla_item_id(name)
+                .unwrap_or_else(|| panic!("missing Vanilla 1.21.1 loom item {name}"))
+        })
+        .collect();
+    assert_eq!(ids.len(), expected, "Vanilla loom {label} IDs must be unique");
+    ids
+}
+
+fn vanilla_loom_banner_item_ids() -> &'static HashSet<i32> {
+    static ITEM_IDS: OnceLock<HashSet<i32>> = OnceLock::new();
+    ITEM_IDS.get_or_init(|| {
+        vanilla_loom_item_ids(
+            &VANILLA_LOOM_BANNER_ITEM_NAMES,
+            VANILLA_LOOM_BANNER_ITEM_NAMES.len(),
+            "banner",
+        )
+    })
+}
+
+fn vanilla_loom_dye_item_ids() -> &'static HashSet<i32> {
+    static ITEM_IDS: OnceLock<HashSet<i32>> = OnceLock::new();
+    ITEM_IDS.get_or_init(|| {
+        vanilla_loom_item_ids(
+            &VANILLA_LOOM_DYE_ITEM_NAMES,
+            VANILLA_LOOM_DYE_ITEM_NAMES.len(),
+            "dye",
+        )
+    })
+}
+
+fn vanilla_loom_pattern_item_ids() -> &'static HashSet<i32> {
+    static ITEM_IDS: OnceLock<HashSet<i32>> = OnceLock::new();
+    ITEM_IDS.get_or_init(|| {
+        vanilla_loom_item_ids(
+            &VANILLA_LOOM_PATTERN_ITEM_NAMES,
+            VANILLA_LOOM_PATTERN_ITEM_NAMES.len(),
+            "pattern",
+        )
+    })
+}
+
 const VANILLA_SHULKER_BOX_ITEM_NAMES: [&str; 17] = [
     "shulker_box",
     "white_shulker_box",
@@ -140,6 +234,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         11 => Some("minecraft:brewing_stand"),
         14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
+        18 => Some("minecraft:loom"),
         19 => Some("minecraft:merchant"),
         12 => Some("minecraft:crafting"),
         13 => Some("minecraft:enchantment"),
@@ -1948,6 +2043,33 @@ impl InventoryRuntime {
                 window.container.rules[4].allowed_item_ids =
                     Some(Arc::new(HashSet::from([blaze_powder])));
             }
+            Some("minecraft:loom") => {
+                const LOOM_MENU_SLOTS: usize = 40;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != LOOM_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: LOOM_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+
+                // BannerSlot, DyeSlot and PatternSlot delegate to concrete
+                // item classes. The pinned Vanilla catalog has 16 banners,
+                // 16 dyes and 8 banner-pattern item forms.
+                window.container.rules[0].allowed_item_ids =
+                    Some(Arc::new(vanilla_loom_banner_item_ids().clone()));
+                window.container.rules[1].allowed_item_ids =
+                    Some(Arc::new(vanilla_loom_dye_item_ids().clone()));
+                window.container.rules[2].allowed_item_ids =
+                    Some(Arc::new(vanilla_loom_pattern_item_ids().clone()));
+
+                // The result embeds a BannerPatterns component and onTakeItem
+                // consumes one banner and one dye. The authoritative output
+                // depends on selected pattern state and server recipe registry.
+                window.container.rules[3].can_take = false;
+                window.container.rules[3].can_insert = false;
+            }
             Some("minecraft:merchant") => {
                 const MERCHANT_MENU_SLOTS: usize = 39;
                 let actual_slots = window.container.slots.len();
@@ -2133,6 +2255,9 @@ impl InventoryRuntime {
             if key == "minecraft:merchant" {
                 return self.merchant_quick_move_targets(source_slot);
             }
+            if key == "minecraft:loom" {
+                return self.loom_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2211,6 +2336,73 @@ impl InventoryRuntime {
             2 => Ok((3..39).rev().collect()),
             3..=38 => Ok(vec![0, 1]),
             _ => unreachable!("source index was already bounded to 0..38"),
+        }
+    }
+
+    /// Vanilla 1.21.1 LoomScreenHandler.quickMove route.
+    ///
+    /// Loom slots are banner input 0, dye input 1, pattern input 2, result 3,
+    /// then player main inventory 4..30 and hotbar 31..39. Player items are
+    /// classified by their concrete Vanilla item families before falling back
+    /// to the main-inventory/hotbar shuttle route.
+    pub fn loom_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:loom") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const LOOM_MENU_SLOTS: usize = 40;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != LOOM_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: LOOM_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        if window.container.slots[source_index].is_empty() {
+            return Ok(Vec::new());
+        }
+
+        match source_index {
+            0..=2 => Ok((4..40).collect()),
+            3 => Ok((4..40).rev().collect()),
+            _ => {
+                let source = &window.container.slots[source_index];
+                if vanilla_loom_banner_item_ids().contains(&source.item_id) {
+                    Ok(vec![0])
+                } else if vanilla_loom_dye_item_ids().contains(&source.item_id) {
+                    Ok(vec![1])
+                } else if vanilla_loom_pattern_item_ids().contains(&source.item_id) {
+                    Ok(vec![2])
+                } else {
+                    match source_index {
+                        4..=30 => Ok((31..40).collect()),
+                        31..=39 => Ok((4..31).collect()),
+                        _ => unreachable!("source index was already bounded to 0..39"),
+                    }
+                }
+            }
         }
     }
 
@@ -4512,6 +4704,131 @@ mod tests {
             Err(super::InventoryRuntimeError::InvalidSlotIndex {
                 slot: -1,
                 slot_count: 39,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn loom_menu_applies_vanilla_layout_and_item_class_rules() {
+        let inventory = open_generic_window(18, 4);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(window.inventory_type_key.as_deref(), Some("minecraft:loom"));
+        assert_eq!(window.container.slots.len(), 40);
+
+        let banner = ItemStack::new(super::vanilla_item_id("white_banner").unwrap(), 1, 16);
+        let dye = ItemStack::new(super::vanilla_item_id("red_dye").unwrap(), 1, 64);
+        let pattern = ItemStack::new(
+            super::vanilla_item_id("creeper_banner_pattern").unwrap(),
+            1,
+            1,
+        );
+        let stone = ItemStack::new(super::vanilla_item_id("stone").unwrap(), 1, 64);
+        assert!(window.container.rules[0].can_insert_stack(&banner));
+        assert!(!window.container.rules[0].can_insert_stack(&dye));
+        assert!(window.container.rules[1].can_insert_stack(&dye));
+        assert!(!window.container.rules[1].can_insert_stack(&banner));
+        assert!(window.container.rules[2].can_insert_stack(&pattern));
+        assert!(!window.container.rules[2].can_insert_stack(&stone));
+        assert!(!window.container.rules[3].can_take);
+        assert!(!window.container.rules[3].can_insert);
+    }
+
+    #[test]
+    fn loom_quick_move_routes_classify_items_and_preserve_vanilla_ranges() {
+        let mut inventory = open_generic_window(18, 4);
+        let banner_id = super::vanilla_item_id("white_banner").unwrap();
+        let dye_id = super::vanilla_item_id("red_dye").unwrap();
+        let pattern_id = super::vanilla_item_id("creeper_banner_pattern").unwrap();
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::new(banner_id, 1, 16);
+            window.container.slots[1] = ItemStack::new(dye_id, 1, 64);
+            window.container.slots[2] = ItemStack::new(pattern_id, 1, 1);
+            window.container.slots[3] = ItemStack::new(banner_id, 1, 16);
+            window.container.slots[34] = ItemStack::new(banner_id, 1, 16);
+            window.container.slots[35] = ItemStack::new(dye_id, 1, 64);
+            window.container.slots[36] = ItemStack::new(pattern_id, 1, 1);
+            window.container.slots[37] = ItemStack::new(stone_id, 4, 64);
+        }
+
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            (4..40).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(1).unwrap(),
+            (4..40).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(2).unwrap(),
+            (4..40).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(3).unwrap(),
+            (4..40).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(inventory.quick_move_targets(34).unwrap(), vec![0]);
+        assert_eq!(inventory.quick_move_targets(35).unwrap(), vec![1]);
+        assert_eq!(inventory.quick_move_targets(36).unwrap(), vec![2]);
+        assert_eq!(
+            inventory.quick_move_targets(37).unwrap(),
+            (31..40).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(31).unwrap(),
+            (4..31).collect::<Vec<_>>()
+        );
+
+        // Banner QUICK_MOVE targets only the BannerSlot: it must not fall back
+        // to a different inventory section when that predicate rejects it.
+        let mut occupied = open_generic_window(18, 4);
+        occupied.windows.get_mut(&4).unwrap().container.slots[0] =
+            ItemStack::new(super::vanilla_item_id("red_banner").unwrap(), 1, 16);
+        occupied.windows.get_mut(&4).unwrap().container.slots[34] =
+            ItemStack::new(banner_id, 1, 16);
+        assert_eq!(occupied.quick_move_targets(34).unwrap(), vec![0]);
+        let packet = occupied
+            .click(34, 0, SlotClickAction::QuickMove, false, &[0])
+            .unwrap();
+        assert!(packet.changed_slots.is_empty());
+        assert_eq!(occupied.window(4).unwrap().container.slots[34].count, 1);
+    }
+
+    #[test]
+    fn loom_quick_move_rejects_wrong_layout_and_invalid_sources() {
+        let mut wrong_layout = open_generic_window(18, 4);
+        wrong_layout
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .truncate(39);
+        assert!(matches!(
+            wrong_layout.loom_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 18,
+                expected_slots: 40,
+                actual_slots: 39
+            })
+        ));
+
+        let inventory = open_generic_window(18, 4);
+        assert!(matches!(
+            inventory.loom_quick_move_targets(40),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 40,
+                slot_count: 40,
+                ..
+            })
+        ));
+        assert!(matches!(
+            inventory.loom_quick_move_targets(-1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: -1,
+                slot_count: 40,
                 ..
             })
         ));
