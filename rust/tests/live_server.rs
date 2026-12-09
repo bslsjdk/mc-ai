@@ -3532,9 +3532,23 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(partial_shift.changed_slots.iter().any(|entry| {
             entry.slot == 45 && entry.stack.item_id == oak_planks_id && entry.stack.count == 64
         }));
-        assert!(partial_shift.changed_slots.iter().any(|entry| {
-            entry.slot == 1 && entry.stack.is_empty()
-        }));
+        eprintln!(
+            "MCAI partial-output prediction: changed_slots={:?}, pending_drops={:?}",
+            partial_shift.changed_slots,
+            client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .unwrap()
+                .container
+                .pending_drops
+        );
+        assert!(
+            partial_shift.changed_slots.iter().any(|entry| {
+                entry.slot == 1 && entry.stack.is_empty()
+            }),
+            "partial-output prediction did not consume the full crafting input"
+        );
         assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
 
         let observed_overflow = wait_for_observed_drop(&mut client, oak_planks_id, 6).await;
