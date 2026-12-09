@@ -1,3 +1,30 @@
+# 最新检查点 — 2026-12-09（本地玩家状态效果路由修复）
+
+## 代码状态
+- 开发分支：`rust/core-bootstrap`
+- 当前 HEAD：`fd05f71748b7ce260342cbac8602aaf3796cdb3a`
+- 进度记录分支：`qoder/records`
+
+## 根因与修复
+- Beacon 四级金字塔 Live 扩展在重开 Beacon 时，服务器向本地玩家（Join Game 直接创建，未经过 Spawn Entity）发送 `entity_effect`。
+- 原 `ClientState` 只将本地玩家的 metadata/attributes 路由到 `PlayerState`；`entity_effect` / `remove_entity_effect` 落入远端 EntityStore，因本地玩家 ID 不存在而触发 `MissingEntity`。
+- `PlayerState` 现在以 effect ID 为键维护服务端权威 `EntityEffect`；解析 amplifier、duration、ambient、show_particles、show_icon 标志，并支持移除与查询。
+- 本地玩家效果包按 entityId 路由到 PlayerState；远端实体仍由 EntityStore 处理。Join Game / respawn 清理旧效果。
+- 新增 PlayerState 单测和 ClientState 分发测试，覆盖效果增删、标志位、respawn 清理，以及远端实体仍走远端 store。
+
+## 验证状态
+- Core run [48334307439](https://github.com/bslsjdk/mc-ai/actions/runs/48334307439)，SHA `fd05f71`：**success**；Format、全部 tests、Clippy 全通过。
+- Live run [48334307486](https://github.com/bslsjdk/mc-ai/actions/runs/48334307486)，SHA `fd05f71`：当前 **in_progress**；容器初始化阶段。待执行 Rust live integration 和 Python reference-client probes。
+- Beacon 基础 Core + Live SHA `e50441f` 的此前双绿证据仍保留；本次四级 Speed II 扩展的最新 Live 以 `fd05f71` 工作流终态为准。
+
+## 下一步
+1. 等待 Live run `48334307486` 终态；确认四级 Beacon reopen + Speed II + payment consumption + cleanup 全链路通过。
+2. 若失败，依据新服务端日志继续修复，不要跳过。
+3. 通过后更新本文件为最终终态，并开始 Crafter 3x3 ScreenHandler 开发：raw type ID 7、46 slots、10 synced properties、set_slot_state、server-only result preview、vanilla QUICK_MOVE。
+
+
+---
+
 # 最新检查点 — 2026-12-09（本地玩家 entity_effect 路由修复，四级 Beacon Live 重跑中）
 
 ## 当前分支
