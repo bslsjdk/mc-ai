@@ -1,11 +1,66 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **最新检查点：2026-12-09 04:45 UTC（09:45 UTC+5）**
+> **最新检查点：2026-12-09 08:32 UTC（13:32 UTC+5）**
 > **开发分支：`rust/core-bootstrap`**
-> **当前 HEAD：`5c28e58438d2ceac9b269346a18b1887c68815f8`**
+> **当前 HEAD：`b0e742448f66ede0f1b205f5074f6ebfbf77a1ff`**
 > **记录分支：`qoder/records`**
 > **Oracle 分支：`qoder/general-session-oqp6b7`**
 
+## 0. 当前恢复点（2026-12-09 08:32 UTC）
+
+### 0.1 Rust 主线近况
+
+Python 参考客户端继续保留为行为 Oracle；Rust 是新功能主线。最近一轮主线完成了以下工作：
+
+- b05f40e / e50694c / e90249b：把普通 crafting result Pickup 事务规划器接入 ClientRuntime.click_inventory，并把服务端确认的 selected hotbar slot 作为明确上下文；缺少权威选择值时拒绝预测。
+- 500fe45 / 6c5fcac / f0700ab / a3ba412：对特殊、未知或未建模的 crafting serializer 采取保守处理；验证下一轮 crafting grid 的结果唯一且可预测后才更新本地 result slot。
+- 7666bac：给 live crafting pickup 状态等待加超时，避免测试无限等待。
+- 738a8d8：熔炉、熔炉高炉、烟熏炉的 slot 规则接入同步 cooking recipe 与 fuel tags。输入槽只接受对应菜单类型的可烹饪输入；燃料槽只接受同步 fuel 集合及空桶，空桶最大堆叠数为 1；输出槽只允许取出。
+- 07812c6：为熔炉直接点击规则增加单元回归测试。
+- 1617887 / 0efeeaa：新增真实 1.21.1 live probe，验证直接拾取 cobblestone 后尝试放入燃料槽会被拒绝，并能把物品放回玩家快捷栏。
+
+### 0.2 当前验证状态
+
+当前 Rust HEAD：b0e742448f66ede0f1b205f5074f6ebfbf77a1ff
+
+| 验证 | 状态 | 证据 |
+| --- | --- | --- |
+| Rust Format | success | [Core run 48261619886](https://github.com/bslsjdk/mc-ai/actions/runs/48261619886) |
+| Rust library tests | **192 passed, 0 failed** | Core job 148156648219 |
+| Rust additional integration tests | **3 passed, 0 failed** | Core job 148156648219 |
+| Clippy | success | [Core run 48261619886](https://github.com/bslsjdk/mc-ai/actions/runs/48261619886) |
+| Live server setup + RCON | success | [Live run 48261620137](https://github.com/bslsjdk/mc-ai/actions/runs/48261620137) |
+| Rust live protocol integration | success | Live run 48261620137, step 7 |
+| Python reference-client probes | **in progress** | Live run 48261620137, step 8 |
+| Live container cleanup | pending | Live run 48261620137 |
+| Complete Live workflow | **pending** | Do not mark successful until probes and cleanup finish |
+
+CI history retained:
+- HEAD 0efeeaa Core run 48261136892 passed (192 + 3, Format, Clippy); Live run 48261136758 failed in the new probe because the assertion expected the furnace fuel slot to retain exactly coal[count=3]. That was an unstable assertion: the furnace can consume fuel while the probe runs; it did not establish that cobblestone was accepted.
+- The probe was corrected in b0e7424 to assert the actual invariant: cobblestone is absent from furnace fuel slot and remains in player hotbar.2. Current Core passed; current Live Rust integration passed. Python probes and cleanup remain pending at this checkpoint.
+- Earlier cancelled workflows remain cancelled, not successful.
+
+### 0.3 下一条开发任务
+
+**Implement crafting-result Shift-Click as a separate server-confirmed transaction state machine.** Do not reuse the single-Pickup planner:
+
+1. Read and document the exact Vanilla 1.21.1 CraftingScreenHandler.quickMove and CraftingResultSlot.onTakeItem ordering from the pinned source references.
+2. Model reverse player-slot insertion order (screen slots 45 down to 10), partial transfer, cursor invariants, per-craft ingredient consumption, recipe re-evaluation, remainder insertion and explicit world-drop outcomes.
+3. Determine the repeat condition for successive crafts and stop when output cannot be fully/partly inserted, the recipe changes, or server state becomes ambiguous.
+4. Treat each iteration as a server-confirmed action: wait for authoritative slot/cursor/revision updates before planning the next iteration. A successful socket write is not server acceptance.
+5. Keep unsupported special/modded serializers, unknown remainders, and unmodeled side effects fail-closed.
+6. Add pure planner tests for full transfer, partial transfer, inventory full, multiple crafts, remainder, recipe exhaustion, ambiguous next recipe and item conservation.
+7. Add a live 1.21.1 + RCON test proving actual shift-click output, input consumption and resulting inventory contents. Only then remove the current result-slot Shift-Click refusal.
+
+### 0.4 固定恢复纪律
+
+- 功能代码只提交到 rust/core-bootstrap；长期记录只提交到 qoder/records。
+- 每次恢复先检查当前 HEAD、最新 commit、实际源码和对应 Actions。
+- Rust 单测、Clippy、Rust live server integration、Python Oracle probes 分开记录。
+- 不把 Python Oracle 测试通过当作 Rust 功能通过；不把 socket write 成功当作服务器接受。
+- 每个功能提交后同步记录 SHA、测试证据、失败尝试、剩余问题和下一项可执行任务。
+
+---
 ## 0. 本轮最新进度（2026-12-09 04:45 UTC）
 
 ### 0.1 已完成：RecipeRuntime 基础配方知识和匹配
