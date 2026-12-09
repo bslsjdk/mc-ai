@@ -2796,6 +2796,179 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Open a real crafting table and verify the 46-slot layout, player-to-grid
+        // quick-move, and server-side recipe result recomputation. The result
+        // slot remains deliberately non-interactive in the local predictor
+        // until CraftingResultSlot ingredient/remainder side effects are modeled.
+        let set_crafting_table = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:crafting_table",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_crafting_table.to_ascii_lowercase().contains("error"),
+            "RCON failed to place crafting table: {set_crafting_table}"
+        );
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 5
+                }),
+            )
+            .await
+            .expect("interact with the live crafting table");
+
+        let mut crafting_window_id = None;
+        let mut crafting_content_synced = false;
+        let crafting_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while crafting_window_id.is_none() || !crafting_content_synced {
+            assert!(
+                tokio::time::Instant::now() < crafting_open_deadline,
+                "timed out waiting for server-opened crafting table: window={crafting_window_id:?}, synced={crafting_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode crafting-table-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening crafting table: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(12),
+                        "Vanilla 1.21.1 CraftingScreenHandler must use raw menu ID 12"
+                    );
+                    crafting_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && crafting_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    crafting_content_synced = true;
+                }
+            }
+        }
+        let crafting_window_id =
+            crafting_window_id.expect("open_window supplied a crafting sync ID");
+        let crafting_window = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .expect("opened crafting table is present in InventoryRuntime");
+        assert_eq!(
+            crafting_window.inventory_type_key.as_deref(),
+            Some("minecraft:crafting")
+        );
+        assert_eq!(crafting_window.container.slots.len(), 46);
+
+        let seed_oak_log = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:oak_log 3",
+        )
+        .await;
+        assert!(
+            !seed_oak_log.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed crafting input source: {seed_oak_log}"
+        );
+
+        let oak_log_id = vanilla_item_id("oak_log").unwrap();
+        let oak_planks_id = vanilla_item_id("oak_planks").unwrap();
+        let oak_log_sync_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .is_some_and(|window| {
+                window.container.slots[37].item_id == oak_log_id
+                    && window.container.slots[37].count == 3
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < oak_log_sync_deadline,
+                "timed out waiting for oak logs in crafting window hotbar slot 37"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode crafting source-slot update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while syncing crafting source: {data}");
+            }
+        }
+
+        let crafting_move = client
+            .quick_move_inventory_slot(37)
+            .await
+            .expect("quick-move oak logs into the crafting grid");
+        assert_eq!(crafting_move.sync_id, crafting_window_id);
+        assert!(crafting_move.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == oak_log_id && entry.stack.count == 3
+        }));
+        assert!(crafting_move.changed_slots.iter().any(|entry| {
+            entry.slot == 37 && entry.stack.is_empty()
+        }));
+
+        let crafting_result_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .is_some_and(|window| {
+                window.container.slots[0].item_id == oak_planks_id
+                    && window.container.slots[0].count == 4
+                    && window.container.slots[1].item_id == oak_log_id
+                    && window.container.slots[1].count == 3
+                    && window.container.slots[37].is_empty()
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < crafting_result_deadline,
+                "timed out waiting for server-recomputed oak-plank crafting result"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode crafting result update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after crafting-grid quick-move: {data}");
+            }
+        }
+
+        assert!(
+            client.quick_move_inventory_slot(0).await.is_err(),
+            "client must refuse to predict result-slot quick-move without recipe remainder semantics"
+        );
+
 
     })
     .await

@@ -2023,8 +2023,8 @@ mod tests {
         let stone_id = super::vanilla_item_id("stone").unwrap();
         let dirt_id = super::vanilla_item_id("dirt").unwrap();
         let mut slots = vec![json!({ "itemCount": 0 }); 46];
-        for slot in 1..10 {
-            slots[slot] = stack(64, stone_id);
+        for slot in slots.iter_mut().take(10).skip(1) {
+            *slot = stack(64, stone_id);
         }
         slots[10] = stack(1, stone_id);
         slots[37] = stack(1, dirt_id);
