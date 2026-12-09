@@ -6,7 +6,13 @@
 //! values. A later adapter can construct this context from synchronized player,
 //! inventory, effect, attribute, and block metadata.
 
+use std::sync::OnceLock;
+
+use serde_json::Value;
 use thiserror::Error;
+
+use super::{inventory::ItemStack, state::PlayerState};
+use crate::world::registry::RegistryStore;
 
 /// Inputs to AbstractBlock::calcBlockBreakingDelta and
 /// PlayerEntity::getBlockBreakingSpeed for one block-breaking tick.
@@ -99,6 +105,397 @@ impl MiningBreakContext {
     }
 }
 
+/// Errors while resolving a break context from synchronized 1.21.1 data.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum MiningAdapterError {
+    #[error("unknown Vanilla 1.21.1 block state id {0}")]
+    UnknownBlockState(i32),
+    #[error("held item has no explicit tool component; its default item components are not resolved")]
+    UnknownDefaultToolComponent,
+    #[error("invalid tool component field {0}")]
+    InvalidToolComponent(&'static str),
+    #[error("block tag {0} is not present in the synchronized block tag registry")]
+    UnknownBlockTag(String),
+    #[error("attribute {0} is not present in the synchronized registry")]
+    MissingAttribute(&'static str),
+    #[error("player attribute {0} has not been synchronized")]
+    MissingPlayerAttribute(&'static str),
+    #[error("invalid player attribute value for {0}")]
+    InvalidPlayerAttribute(&'static str),
+    #[error("effect {0} is not present in the synchronized registry")]
+    MissingEffect(&'static str),
+    #[error("effect amplifier for {0} is outside the supported protocol range")]
+    InvalidEffectAmplifier(&'static str),
+}
+
+/// A ToolComponent block selector. Packet-encoded ID lists are already expanded
+/// by the server, while tag selectors are retained when supplied by a decoder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MiningBlockSet {
+    Ids(Vec<i32>),
+    Tag(String),
+}
+
+impl MiningBlockSet {
+    fn from_wire(value: &Value) -> Result<Self, MiningAdapterError> {
+        if let Some(name) = value
+            .as_str()
+            .or_else(|| value.get("name").and_then(Value::as_str))
+            .or_else(|| value.get("tag").and_then(Value::as_str))
+            .or_else(|| value.get("tagName").and_then(Value::as_str))
+        {
+            return Ok(Self::Tag(name.to_owned()));
+        }
+
+        if let Some(single) = value.get("single").and_then(Value::as_i64) {
+            return i32::try_from(single)
+                .map(|id| Self::Ids(vec![id]))
+                .map_err(|_| MiningAdapterError::InvalidToolComponent("rules[].blocks.single"));
+        }
+
+        let ids = value
+            .get("values")
+            .or_else(|| value.get("ids"))
+            .or_else(|| value.as_array().map(|_| value))
+            .and_then(Value::as_array)
+            .ok_or(MiningAdapterError::InvalidToolComponent("rules[].blocks"))?;
+
+        let ids = ids
+            .iter()
+            .map(|id| {
+                id.as_i64()
+                    .and_then(|id| i32::try_from(id).ok())
+                    .ok_or(MiningAdapterError::InvalidToolComponent("rules[].blocks[]"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::Ids(ids))
+    }
+
+    fn matches(
+        &self,
+        block_id: i32,
+        registries: &RegistryStore,
+    ) -> Result<bool, MiningAdapterError> {
+        match self {
+            Self::Ids(ids) => Ok(ids.contains(&block_id)),
+            Self::Tag(name) => registries
+                .tag("minecraft:block", name)
+                .map(|entries| entries.contains(&block_id))
+                .ok_or_else(|| MiningAdapterError::UnknownBlockTag(name.clone())),
+        }
+    }
+}
+
+/// One ordered vanilla ToolComponent rule. Speed and drop suitability are
+/// independent optional fields and therefore have independent first-match scans.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MiningToolRule {
+    pub blocks: MiningBlockSet,
+    pub speed: Option<f32>,
+    pub correct_for_drops: Option<bool>,
+}
+
+/// Explicit ToolComponent data from an ItemStack component delta.
+///
+/// This intentionally does not invent an item's default component set. Vanilla
+/// item defaults are not carried in the network component delta; until that
+/// catalogue is materialized, a non-empty stack without an explicit tool
+/// component is reported as unknown rather than treated as a hand or a tool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MiningToolComponent {
+    pub rules: Vec<MiningToolRule>,
+    pub default_mining_speed: f32,
+    pub damage_per_block: i32,
+}
+
+impl MiningToolComponent {
+    fn hand() -> Self {
+        Self {
+            rules: Vec::new(),
+            default_mining_speed: 1.0,
+            damage_per_block: 1,
+        }
+    }
+
+    pub fn from_item_stack(stack: &ItemStack) -> Result<Self, MiningAdapterError> {
+        if stack.is_empty()
+            || stack.removed_components.contains("tool")
+            || stack.removed_components.contains("minecraft:tool")
+        {
+            return Ok(Self::hand());
+        }
+
+        let value = stack
+            .added_components
+            .get("tool")
+            .or_else(|| stack.added_components.get("minecraft:tool"))
+            .ok_or(MiningAdapterError::UnknownDefaultToolComponent)?;
+
+        let default_mining_speed = value
+            .get("defaultMiningSpeed")
+            .or_else(|| value.get("default_mining_speed"))
+            .and_then(Value::as_f64)
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .ok_or(MiningAdapterError::InvalidToolComponent("defaultMiningSpeed"))?;
+
+        let damage_per_block = value
+            .get("damagePerBlock")
+            .or_else(|| value.get("damage_per_block"))
+            .and_then(Value::as_i64)
+            .and_then(|value| i32::try_from(value).ok())
+            .filter(|value| *value >= 0)
+            .ok_or(MiningAdapterError::InvalidToolComponent("damagePerBlock"))?;
+
+        let wire_rules = value
+            .get("rules")
+            .and_then(Value::as_array)
+            .ok_or(MiningAdapterError::InvalidToolComponent("rules"))?;
+        let mut rules = Vec::with_capacity(wire_rules.len());
+        for rule in wire_rules {
+            let blocks = MiningBlockSet::from_wire(
+                rule.get("blocks")
+                    .ok_or(MiningAdapterError::InvalidToolComponent("rules[].blocks"))?,
+            )?;
+            let speed = optional_positive_f32(rule.get("speed"), "rules[].speed")?;
+            let correct_for_drops = rule
+                .get("correctDropForBlocks")
+                .or_else(|| rule.get("correct_for_drops"))
+                .or_else(|| rule.get("correctForDrops"))
+                .map(|value| {
+                    value.as_bool().ok_or(MiningAdapterError::InvalidToolComponent(
+                        "rules[].correctDropForBlocks",
+                    ))
+                })
+                .transpose()?;
+            rules.push(MiningToolRule {
+                blocks,
+                speed,
+                correct_for_drops,
+            });
+        }
+
+        Ok(Self {
+            rules,
+            default_mining_speed,
+            damage_per_block,
+        })
+    }
+
+    /// Matches ToolComponent.getSpeed: first matching rule that declares a
+    /// speed wins; otherwise use defaultMiningSpeed.
+    pub fn mining_speed(
+        &self,
+        block_id: i32,
+        registries: &RegistryStore,
+    ) -> Result<f32, MiningAdapterError> {
+        for rule in &self.rules {
+            if let Some(speed) = rule.speed
+                && rule.blocks.matches(block_id, registries)?
+            {
+                return Ok(speed);
+            }
+        }
+        Ok(self.default_mining_speed)
+    }
+
+    /// Matches ToolComponent.isCorrectForDrops independently of the speed scan.
+    /// A matching rule with no correctDropForBlocks value does not terminate it.
+    pub fn is_correct_for_drops(
+        &self,
+        block_id: i32,
+        registries: &RegistryStore,
+    ) -> Result<bool, MiningAdapterError> {
+        for rule in &self.rules {
+            if let Some(correct) = rule.correct_for_drops
+                && rule.blocks.matches(block_id, registries)?
+            {
+                return Ok(correct);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn optional_positive_f32(
+    value: Option<&Value>,
+    field: &'static str,
+) -> Result<Option<f32>, MiningAdapterError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let value = value
+        .as_f64()
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .ok_or(MiningAdapterError::InvalidToolComponent(field))?;
+    Ok(Some(value))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct VanillaBlockMiningRange {
+    min_state: i32,
+    max_state: i32,
+    hardness: f32,
+}
+
+fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
+    static RANGES: OnceLock<Vec<VanillaBlockMiningRange>> = OnceLock::new();
+    RANGES.get_or_init(|| {
+        let blocks: Value = serde_json::from_str(include_str!(
+            "../../../mcagent/data/pc/1.21.1/blocks.json"
+        ))
+        .expect("pinned Minecraft 1.21.1 block catalogue must be valid JSON");
+        let mut ranges = blocks
+            .as_array()
+            .expect("pinned Minecraft 1.21.1 block catalogue must be an array")
+            .iter()
+            .filter_map(|block| {
+                let min_state = i32::try_from(block.get("minStateId")?.as_i64()?).ok()?;
+                let max_state = i32::try_from(block.get("maxStateId")?.as_i64()?).ok()?;
+                let hardness = block.get("hardness")?.as_f64()? as f32;
+                (min_state <= max_state && hardness.is_finite()).then_some(
+                    VanillaBlockMiningRange {
+                        min_state,
+                        max_state,
+                        hardness,
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        ranges.sort_unstable_by_key(|range| range.min_state);
+        ranges
+    })
+}
+
+/// Resolve hardness from the pinned Vanilla 1.21.1 block-state catalogue.
+///
+/// Modded/unknown state IDs return None; callers must not substitute guessed
+/// hardness. requires_tool is intentionally separate because the public
+/// minecraft-data block catalogue does not encode Block.Settings.toolRequired.
+pub fn vanilla_block_hardness(state_id: i32) -> Option<f32> {
+    if state_id < 0 {
+        return None;
+    }
+    let ranges = vanilla_block_mining_ranges();
+    let index = ranges.partition_point(|range| range.max_state < state_id);
+    ranges
+        .get(index)
+        .filter(|range| range.min_state <= state_id && state_id <= range.max_state)
+        .map(|range| range.hardness)
+}
+
+/// Player-side mining modifiers decoded from authoritative attribute/effect packets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerMiningModifiers {
+    pub mining_efficiency: f32,
+    pub haste_amplifier: Option<u8>,
+    pub fatigue_amplifier: Option<u8>,
+    pub block_break_speed: f32,
+    pub submerged_mining_speed: f32,
+}
+
+impl PlayerMiningModifiers {
+    pub fn from_player(
+        player: &PlayerState,
+        registries: &RegistryStore,
+    ) -> Result<Self, MiningAdapterError> {
+        let mining_efficiency =
+            player_attribute(player, registries, "minecraft:player.mining_efficiency")?;
+        let block_break_speed =
+            player_attribute(player, registries, "minecraft:player.block_break_speed")?;
+        let submerged_mining_speed =
+            player_attribute(player, registries, "minecraft:player.submerged_mining_speed")?;
+        let haste_amplifier = player_effect_amplifier(player, registries, "minecraft:haste")?;
+        let fatigue_amplifier =
+            player_effect_amplifier(player, registries, "minecraft:mining_fatigue")?;
+
+        Ok(Self {
+            mining_efficiency,
+            haste_amplifier,
+            fatigue_amplifier,
+            block_break_speed,
+            submerged_mining_speed,
+        })
+    }
+}
+
+fn player_attribute(
+    player: &PlayerState,
+    registries: &RegistryStore,
+    name: &'static str,
+) -> Result<f32, MiningAdapterError> {
+    let id = registries
+        .registry_id("minecraft:attribute", name)
+        .ok_or(MiningAdapterError::MissingAttribute(name))?;
+    let value = player
+        .attributes()
+        .get(&id)
+        .ok_or(MiningAdapterError::MissingPlayerAttribute(name))?
+        .value() as f32;
+    if !value.is_finite() || value < 0.0 {
+        return Err(MiningAdapterError::InvalidPlayerAttribute(name));
+    }
+    Ok(value)
+}
+
+fn player_effect_amplifier(
+    player: &PlayerState,
+    registries: &RegistryStore,
+    name: &'static str,
+) -> Result<Option<u8>, MiningAdapterError> {
+    let id = registries
+        .registry_id("minecraft:mob_effect", name)
+        .ok_or(MiningAdapterError::MissingEffect(name))?;
+    player
+        .effects()
+        .get(&id)
+        .map(|effect| {
+            u8::try_from(effect.amplifier)
+                .map_err(|_| MiningAdapterError::InvalidEffectAmplifier(name))
+        })
+        .transpose()
+}
+
+/// Build a mining formula context from the best-known synchronized inputs.
+///
+/// The caller supplies requires_tool, submersion and grounded state because
+/// those are not yet part of the current block/player snapshot. Unknown block
+/// states and unresolved default item components fail closed.
+pub fn build_mining_break_context(
+    block_state_id: i32,
+    requires_tool: bool,
+    held_stack: &ItemStack,
+    player: &PlayerState,
+    registries: &RegistryStore,
+    submerged: bool,
+    on_ground: bool,
+) -> Result<MiningBreakContext, MiningAdapterError> {
+    let hardness = vanilla_block_hardness(block_state_id)
+        .ok_or(MiningAdapterError::UnknownBlockState(block_state_id))?;
+    let tool = MiningToolComponent::from_item_stack(held_stack)?;
+    let tool_speed = tool.mining_speed(block_state_id, registries)?;
+    let correct_tool = tool.is_correct_for_drops(block_state_id, registries)?;
+    let modifiers = PlayerMiningModifiers::from_player(player, registries)?;
+
+    Ok(MiningBreakContext {
+        hardness,
+        tool_speed,
+        requires_tool,
+        correct_tool,
+        mining_efficiency: modifiers.mining_efficiency,
+        haste_amplifier: modifiers.haste_amplifier,
+        fatigue_amplifier: modifiers.fatigue_amplifier,
+        block_break_speed: modifiers.block_break_speed,
+        submerged,
+        submerged_mining_speed: modifiers.submerged_mining_speed,
+        on_ground,
+    })
+}
+
 fn validate_non_negative(value: f32, field: &'static str) -> Result<(), MiningBreakError> {
     if value.is_finite() && value >= 0.0 {
         Ok(())
@@ -125,6 +522,103 @@ mod tests {
             submerged_mining_speed: 0.2,
             on_ground: true,
         }
+    }
+
+    #[test]
+    fn vanilla_block_state_hardness_uses_state_ranges_and_rejects_unknown_ids() {
+        assert_eq!(super::vanilla_block_hardness(1), Some(1.5));
+        assert_eq!(super::vanilla_block_hardness(79), Some(-1.0));
+        assert_eq!(super::vanilla_block_hardness(26_684), None);
+        assert_eq!(super::vanilla_block_hardness(-1), None);
+    }
+
+    #[test]
+    fn tool_component_uses_independent_first_matching_rule_scans() {
+        use super::MiningToolComponent;
+        use crate::world::registry::RegistryStore;
+        use serde_json::json;
+
+        let mut stack = super::ItemStack::new(1, 1, 64);
+        stack.added_components.insert(
+            "tool".to_owned(),
+            json!({
+                "rules": [
+                    {
+                        "blocks": { "values": [1, 2] },
+                        "speed": 6.0,
+                        "correctDropForBlocks": null
+                    },
+                    {
+                        "blocks": { "single": 1 },
+                        "speed": 3.0,
+                        "correctDropForBlocks": false
+                    },
+                    {
+                        "blocks": { "single": 1 },
+                        "speed": 9.0,
+                        "correctDropForBlocks": true
+                    }
+                ],
+                "defaultMiningSpeed": 1.0,
+                "damagePerBlock": 1
+            }),
+        );
+        let registries = RegistryStore::new();
+        let tool = MiningToolComponent::from_item_stack(&stack).unwrap();
+
+        assert_eq!(tool.mining_speed(1, &registries).unwrap(), 6.0);
+        assert!(!tool.is_correct_for_drops(1, &registries).unwrap());
+        assert_eq!(tool.mining_speed(3, &registries).unwrap(), 1.0);
+    }
+
+    #[test]
+    fn tool_component_tag_rules_use_synchronized_block_tags() {
+        use super::MiningToolComponent;
+        use crate::world::registry::RegistryStore;
+        use serde_json::json;
+
+        let mut registries = RegistryStore::new();
+        registries
+            .apply_tags(&json!({
+                "tags": [{
+                    "tagType": "minecraft:block",
+                    "tags": [{
+                        "tagName": "minecraft:mineable/pickaxe",
+                        "entries": [1, 2]
+                    }]
+                }]
+            }))
+            .unwrap();
+
+        let mut stack = super::ItemStack::new(1, 1, 64);
+        stack.added_components.insert(
+            "minecraft:tool".to_owned(),
+            json!({
+                "rules": [{
+                    "blocks": { "name": "minecraft:mineable/pickaxe" },
+                    "speed": 5.0,
+                    "correctDropForBlocks": true
+                }],
+                "defaultMiningSpeed": 1.0,
+                "damagePerBlock": 1
+            }),
+        );
+        let tool = MiningToolComponent::from_item_stack(&stack).unwrap();
+        assert_eq!(tool.mining_speed(2, &registries).unwrap(), 5.0);
+        assert!(tool.is_correct_for_drops(2, &registries).unwrap());
+        assert!(matches!(
+            tool.mining_speed(3, &registries),
+            Err(super::MiningAdapterError::UnknownBlockTag(_))
+        ));
+    }
+
+    #[test]
+    fn non_empty_stack_without_explicit_tool_component_is_not_guessed() {
+        let stack = super::ItemStack::new(1, 1, 64);
+        assert_eq!(
+            super::MiningToolComponent::from_item_stack(&stack),
+            Err(super::MiningAdapterError::UnknownDefaultToolComponent)
+        );
     }
 
     #[test]
