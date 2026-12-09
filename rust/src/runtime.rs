@@ -274,18 +274,30 @@ impl ClientRuntime {
 
         if let ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id }) = update
             && self.has_authoritative_position
-            && let Some(entity) = self.state.entities().store().get(entity_id)
-            && let Some(stack) = entity.item_stack.as_ref()
         {
-            let entity_position = entity.transform.position;
-            let movement = self.kinematics.movement;
-            self.state.inventory_mut().observe_item_entity_stack(
-                entity_id,
-                stack,
-                entity_position,
-                [movement.x, movement.y, movement.z],
-                Instant::now(),
-            );
+            // Copy the tracked payload before mutably borrowing inventory state.
+            // EntityStore and InventoryRuntime are separate owned subsystems.
+            let item_entity = self
+                .state
+                .entities()
+                .store()
+                .get(entity_id)
+                .and_then(|entity| {
+                    entity
+                        .item_stack
+                        .clone()
+                        .map(|stack| (stack, entity.transform.position))
+                });
+            if let Some((stack, entity_position)) = item_entity {
+                let movement = self.kinematics.movement;
+                self.state.inventory_mut().observe_item_entity_stack(
+                    entity_id,
+                    &stack,
+                    entity_position,
+                    [movement.x, movement.y, movement.z],
+                    Instant::now(),
+                );
+            }
         }
 
         // Vanilla handles Player Position And Look corrections inside the
