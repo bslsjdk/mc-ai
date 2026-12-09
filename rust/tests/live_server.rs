@@ -7342,7 +7342,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 Face::West,
                 MiningMode::Survival,
                 false,
-                1.0,
+                f32::INFINITY,
             )
             .await
             .expect("send Vanilla survival instant-break action");
