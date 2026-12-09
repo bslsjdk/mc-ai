@@ -235,3 +235,20 @@ Primary source inspection: [CartographyTableScreenHandler.java](https://github.c
 - Live run [48312094522](https://github.com/bslsjdk/mc-ai/actions/runs/48312094522) on the same code SHA: Rust live protocol integration, Python reference-client probes, and container cleanup all passed.
 - The Live workflows above exercise the existing end-to-end client/server suite; they are not dedicated click-through probes for every newly modeled menu. Brewing has its own server-side menu probe; Merchant, Loom, and Cartography still need individual open-window/slot-action probes before their menu-specific server behavior can be called live-verified.
 
+#### StonecutterScreenHandler slot rules and QUICK_MOVE
+
+Vanilla 1.21.1 registers Stonecutter as raw ScreenHandler type ID **24**. Its 38 slots are input 0, result 1, player main inventory 2..28, and hotbar 29..37.
+
+Input slot 0 accepts a stack directly; the handler's player-inventory QUICK_MOVE path is more selective. It checks whether the synchronized recipe manager has any `minecraft:stonecutting` recipe whose ingredient matches the source item. The Rust client extracts the expanded ingredient item IDs from `declare_recipes`. Until that recipe snapshot arrives, a non-empty player-source QUICK_MOVE returns `StonecuttingKnowledgeUnavailable` rather than guessing.
+
+The QUICK_MOVE branches are:
+
+1. Input slot 0 returns to player slots 2..37 in forward order.
+2. Result slot 1 returns to player slots 2..37 in reverse order.
+3. A player item with a stonecutting recipe targets only input slot 0; if that target cannot accept it, there is no fallback to the general inventory route.
+4. Other main-inventory items in slots 2..28 move to hotbar 29..37; other hotbar items in slots 29..37 move to main inventory 2..28.
+
+The result is selected through the Stonecutter recipe UI. Taking it unlocks the selected recipe, consumes one input item, and refreshes the result. The adapter therefore disables speculative take/insert for result slot 1; recipe selection, output creation, input consumption, and result refresh remain server-authoritative.
+
+Primary source inspection: [StonecutterScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/StonecutterScreenHandler.java), [StonecutterBlock.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/StonecutterBlock.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+
