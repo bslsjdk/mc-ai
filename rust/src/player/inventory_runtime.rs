@@ -140,6 +140,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         11 => Some("minecraft:brewing_stand"),
         14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
+        19 => Some("minecraft:merchant"),
         12 => Some("minecraft:crafting"),
         13 => Some("minecraft:enchantment"),
         20 => Some("minecraft:shulker_box"),
@@ -1927,6 +1928,22 @@ impl InventoryRuntime {
                 window.container.rules[4].allowed_item_ids =
                     Some(Arc::new(HashSet::from([blaze_powder])));
             }
+            Some("minecraft:merchant") => {
+                const MERCHANT_MENU_SLOTS: usize = 39;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != MERCHANT_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: MERCHANT_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+                // TradeOutputSlot validity, trade uses, input consumption and
+                // merchant XP are calculated by the server. Keep output clicks
+                // server-authoritative instead of predicting a fabricated trade.
+                window.container.rules[2].can_take = false;
+                window.container.rules[2].can_insert = false;
+            }
             Some("minecraft:anvil") => {
                 const ANVIL_MENU_SLOTS: usize = 39;
                 let actual_slots = window.container.slots.len();
@@ -2093,6 +2110,9 @@ impl InventoryRuntime {
             if key == "minecraft:brewing_stand" {
                 return self.brewing_stand_quick_move_targets(source_slot);
             }
+            if key == "minecraft:merchant" {
+                return self.merchant_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2170,6 +2190,58 @@ impl InventoryRuntime {
             0 | 1 => Ok((3..39).collect()),
             2 => Ok((3..39).rev().collect()),
             3..=38 => Ok(vec![0, 1]),
+            _ => unreachable!("source index was already bounded to 0..38"),
+        }
+    }
+
+    /// Vanilla 1.21.1 MerchantScreenHandler.quickMove route.
+    ///
+    /// Merchant slots are input 0, input 1, trade output 2, then 36 player
+    /// slots. Merchant inputs return to player inventory in forward order;
+    /// trade output returns in reverse order (hotbar first). Player QUICK_MOVE
+    /// never autofills trade inputs: it only transfers between main inventory
+    /// and hotbar. Trade consumption/output remains server-authoritative.
+    pub fn merchant_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:merchant") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const MERCHANT_MENU_SLOTS: usize = 39;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != MERCHANT_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: MERCHANT_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+
+        match source_index {
+            0 | 1 => Ok((3..39).collect()),
+            2 => Ok((3..39).rev().collect()),
+            3..=29 => Ok((30..39).collect()),
+            30..=38 => Ok((3..30).collect()),
             _ => unreachable!("source index was already bounded to 0..38"),
         }
     }
@@ -4417,6 +4489,133 @@ mod tests {
         ));
         assert!(matches!(
             inventory.anvil_quick_move_targets(-1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: -1,
+                slot_count: 39,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn merchant_menu_applies_vanilla_layout_and_defers_trade_output() {
+        let inventory = open_generic_window(19, 3);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:merchant")
+        );
+        assert_eq!(window.container.slots.len(), 39);
+        assert!(window.container.rules[0].can_insert_stack(&ItemStack::new(
+            super::vanilla_item_id("stone").unwrap(),
+            1,
+            64
+        )));
+        assert!(window.container.rules[1].can_insert_stack(&ItemStack::new(
+            super::vanilla_item_id("dirt").unwrap(),
+            1,
+            64
+        )));
+        assert!(!window.container.rules[2].can_take);
+        assert!(!window.container.rules[2].can_insert);
+    }
+
+    #[test]
+    fn merchant_quick_move_routes_follow_vanilla_source_logic() {
+        let mut inventory = open_generic_window(19, 3);
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+        let dirt_id = super::vanilla_item_id("dirt").unwrap();
+        let emerald_id = super::vanilla_item_id("emerald").unwrap();
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::new(stone_id, 4, 64);
+            window.container.slots[1] = ItemStack::new(dirt_id, 7, 64);
+            window.container.slots[2] = ItemStack::new(emerald_id, 2, 64);
+        }
+
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            (3..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(1).unwrap(),
+            (3..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(2).unwrap(),
+            (3..39).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(3).unwrap(),
+            (30..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(29).unwrap(),
+            (30..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(30).unwrap(),
+            (3..30).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(38).unwrap(),
+            (3..30).collect::<Vec<_>>()
+        );
+
+        // The server's MerchantScreenHandler does not shift-click player
+        // stacks into the trade inputs. It only shuttles main inventory and
+        // hotbar items between their respective sections.
+        assert!(
+            inventory.quick_move_targets(3).unwrap().iter().all(|slot| *slot >= 30),
+            "main-inventory QUICK_MOVE must target only the hotbar"
+        );
+
+        // The trade output is computed and consumed by the server. The client
+        // still sends the vanilla click, but must not fabricate local output
+        // movement or consume a trade based on incomplete offer state.
+        let packet = inventory
+            .click(
+                2,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &inventory.quick_move_targets(2).unwrap(),
+            )
+            .unwrap();
+        assert!(packet.changed_slots.is_empty());
+        assert_eq!(inventory.window(4).unwrap().container.slots[2].count, 2);
+    }
+
+    #[test]
+    fn merchant_quick_move_rejects_wrong_layout_and_invalid_sources() {
+        let mut wrong_layout = open_generic_window(19, 3);
+        wrong_layout
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .truncate(38);
+        assert!(matches!(
+            wrong_layout.merchant_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 19,
+                expected_slots: 39,
+                actual_slots: 38
+            })
+        ));
+
+        let inventory = open_generic_window(19, 3);
+        assert!(matches!(
+            inventory.merchant_quick_move_targets(39),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 39,
+                slot_count: 39,
+                ..
+            })
+        ));
+        assert!(matches!(
+            inventory.merchant_quick_move_targets(-1),
             Err(super::InventoryRuntimeError::InvalidSlotIndex {
                 slot: -1,
                 slot_count: 39,
