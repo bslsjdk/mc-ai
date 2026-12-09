@@ -4560,7 +4560,13 @@ mod tests {
         let fuel_fallback_targets = inventory.quick_move_targets(32).unwrap();
         assert_eq!(fuel_fallback_targets, vec![3]);
         inventory
-            .click(32, 0, SlotClickAction::QuickMove, false, &fuel_fallback_targets)
+            .click(
+                32,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &fuel_fallback_targets,
+            )
             .unwrap();
         assert_eq!(
             inventory.window(4).unwrap().container.slots[3].item_id,

@@ -3700,14 +3700,14 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "item replace entity mcai_click hotbar.0 with minecraft:blaze_powder 64",
+            "item replace entity mcai_click hotbar.0 with minecraft:blaze_powder 60",
         )
         .await;
         let seed_brewing_fuel_fallback = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "item replace entity mcai_click hotbar.1 with minecraft:blaze_powder 3",
+            "item replace entity mcai_click hotbar.1 with minecraft:blaze_powder 10",
         )
         .await;
         let seed_brewing_bottles = rcon_command(
@@ -3818,8 +3818,8 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             brewing_window_id,
             None,
             &[
-                (32, vanilla_item_id("blaze_powder").unwrap(), 64),
-                (33, vanilla_item_id("blaze_powder").unwrap(), 3),
+                (32, vanilla_item_id("blaze_powder").unwrap(), 60),
+                (33, vanilla_item_id("blaze_powder").unwrap(), 10),
                 (34, vanilla_item_id("glass_bottle").unwrap(), 3),
             ],
             &[],
@@ -3835,7 +3835,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(first_blaze_to_fuel.changed_slots.iter().any(|entry| {
             entry.slot == 4
                 && entry.stack.item_id == vanilla_item_id("blaze_powder").unwrap()
-                && entry.stack.count == 64
+                && entry.stack.count == 60
         }));
         assert!(first_blaze_to_fuel
             .changed_slots
@@ -3850,7 +3850,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "mcai_brewing_first_fuel",
                 chest_position,
                 "container.4",
-                "minecraft:blaze_powder[count=64]",
+                "minecraft:blaze_powder[count=60]",
             )
             .await;
             let player_source_empty = !rcon_item_slot_matches(
@@ -3872,16 +3872,81 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        let second_blaze_to_ingredient = client
+        // A partially filled fuel slot takes only its remaining four items.
+        // The remaining six stay in the source; the server must not fall
+        // through into the ingredient slot after any fuel insertion succeeds.
+        let partial_fuel_move = client
             .quick_move_inventory_slot(33)
             .await
-            .expect("quick-move Blaze Powder into ingredient after fuel slot fills");
-        assert_eq!(second_blaze_to_ingredient.sync_id, brewing_window_id);
-        assert!(second_blaze_to_ingredient.changed_slots.iter().any(|entry| {
+            .expect("quick-move Blaze Powder into remaining fuel capacity");
+        assert_eq!(partial_fuel_move.sync_id, brewing_window_id);
+        assert!(partial_fuel_move.changed_slots.iter().any(|entry| {
+            entry.slot == 4
+                && entry.stack.item_id == vanilla_item_id("blaze_powder").unwrap()
+                && entry.stack.count == 64
+        }));
+        assert!(partial_fuel_move.changed_slots.iter().any(|entry| {
+            entry.slot == 33
+                && entry.stack.item_id == vanilla_item_id("blaze_powder").unwrap()
+                && entry.stack.count == 6
+        }));
+        let partial_fuel_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let fuel_full = rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_partial_fuel",
+                chest_position,
+                "container.4",
+                "minecraft:blaze_powder[count=64]",
+            )
+            .await;
+            let source_has_six = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_partial_source",
+                "hotbar.1",
+                "minecraft:blaze_powder[count=6]",
+            )
+            .await;
+            let ingredient_still_empty = !rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_partial_ingredient",
+                chest_position,
+                "container.3",
+                "minecraft:blaze_powder",
+            )
+            .await;
+            if fuel_full && source_has_six && ingredient_still_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < partial_fuel_deadline,
+                "Vanilla must fill only the remaining four fuel units and retain six source items"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Once FuelSlot is completely full, the next QUICK_MOVE may fall back
+        // to IngredientSlot and consume the remaining six Blaze Powder.
+        let fallback_to_ingredient = client
+            .quick_move_inventory_slot(33)
+            .await
+            .expect("quick-move remaining Blaze Powder into ingredient after fuel is full");
+        assert_eq!(fallback_to_ingredient.sync_id, brewing_window_id);
+        assert!(fallback_to_ingredient.changed_slots.iter().any(|entry| {
             entry.slot == 3
                 && entry.stack.item_id == vanilla_item_id("blaze_powder").unwrap()
-                && entry.stack.count == 3
+                && entry.stack.count == 6
         }));
+        assert!(fallback_to_ingredient
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 33 && entry.stack.is_empty()));
         let ingredient_fallback_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let ingredient_confirmed = rcon_block_item_slot_matches(
@@ -3891,7 +3956,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "mcai_brewing_blaze_fallback",
                 chest_position,
                 "container.3",
-                "minecraft:blaze_powder[count=3]",
+                "minecraft:blaze_powder[count=6]",
             )
             .await;
             let player_source_empty = !rcon_item_slot_matches(
@@ -3942,19 +4007,19 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "one QUICK_MOVE must fill exactly one empty PotionSlot"
             );
 
-            let block_confirmed = rcon_block_item_slot_matches(
-                &rcon_host,
-                rcon_port,
-                &rcon_password,
-                &format!("mcai_brewing_bottle_slot_{target_slot}"),
-                chest_position,
-                &format!("container.{target_slot}"),
-                "minecraft:glass_bottle[count=1]",
-            )
-            .await;
-            if expected_source_count == 0 {
-                assert!(block_confirmed, "Vanilla did not fill final bottle slot {target_slot}");
-                assert!(
+            let bottle_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let block_confirmed = rcon_block_item_slot_matches(
+                    &rcon_host,
+                    rcon_port,
+                    &rcon_password,
+                    &format!("mcai_brewing_bottle_slot_{target_slot}"),
+                    chest_position,
+                    &format!("container.{target_slot}"),
+                    "minecraft:glass_bottle[count=1]",
+                )
+                .await;
+                let source_confirmed = if expected_source_count == 0 {
                     !rcon_item_slot_matches(
                         &rcon_host,
                         rcon_port,
@@ -3963,12 +4028,8 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                         "hotbar.2",
                         "minecraft:glass_bottle",
                     )
-                    .await,
-                    "Vanilla must consume the bottle source after filling all three slots"
-                );
-            } else {
-                assert!(block_confirmed, "Vanilla did not fill bottle slot {target_slot}");
-                assert!(
+                    .await
+                } else {
                     rcon_item_slot_matches(
                         &rcon_host,
                         rcon_port,
@@ -3977,9 +4038,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                         "hotbar.2",
                         &format!("minecraft:glass_bottle[count={expected_source_count}]"),
                     )
-                    .await,
-                    "Vanilla must leave the remaining glass bottles in the player source"
+                    .await
+                };
+                if block_confirmed && source_confirmed {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < bottle_deadline,
+                    "Vanilla did not confirm Bottle QUICK_MOVE at slot {target_slot} with source count {expected_source_count}"
                 );
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
 
