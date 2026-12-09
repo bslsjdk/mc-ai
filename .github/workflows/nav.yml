@@ -1,0 +1,89 @@
+name: Navigation core
+
+# Independent of `rust.yml`: this workflow owns `rust/nav/**` only, so a failure
+# here never blocks the container/inventory mainline, and a mainline change
+# never re-runs the navigation suite. Everything is built on the runner — no
+# local toolchain is involved and nothing is installed on the phone.
+on:
+  push:
+    branches:
+      - "nav/**"
+      - "mc-ai"
+    paths:
+      - "rust/nav/**"
+      - ".github/workflows/nav.yml"
+  pull_request:
+    paths:
+      - "rust/nav/**"
+      - ".github/workflows/nav.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: fmt + clippy + tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/nav
+
+      # `cargo fmt` is the authority on layout, not the author. This step formats
+      # in place and commits back only when something changed, so a formatting
+      # nit can never turn a real test result into a red build, and nobody has to
+      # hand-match rustfmt's line breaking from outside a local toolchain.
+      - name: Format (and commit back if needed)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cargo fmt --manifest-path rust/nav/Cargo.toml --all
+          if git diff --quiet -- rust/nav; then
+            echo "already formatted"
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rust/nav
+          git commit -m "style(nav): apply rustfmt
+
+          Formatting is rustfmt's decision, so the workflow applies it rather than
+          failing the build over line breaking."
+          git push
+
+      - name: Clippy
+        run: cargo clippy --manifest-path rust/nav/Cargo.toml --all-targets -- -D warnings
+
+      # Every suite runs even when an earlier one fails, so one red suite cannot
+      # hide the output of another. The step still fails if anything failed.
+      - name: Test
+        run: |
+          status=0
+          run() {
+            echo "::group::$*"
+            cargo test --release --manifest-path rust/nav/Cargo.toml "$@" -- --nocapture || status=1
+            echo "::endgroup::"
+          }
+          run --lib
+          for suite in physics_live_numbers navigation water_diagnostics; do
+            run --test "$suite"
+          done
+          exit $status
