@@ -4063,9 +4063,18 @@ mod tests {
 
     #[test]
     fn grindstone_quick_move_rejects_wrong_layout_and_unknown_source() {
-        let inventory = open_generic_window(15, 2);
+        // The normal fixture applies handler rules during the initial full sync,
+        // so construct a valid menu first and then corrupt only its slot vector.
+        let mut malformed = open_generic_window(15, 3);
+        malformed
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .pop();
         assert!(matches!(
-            inventory.quick_move_targets(0),
+            malformed.quick_move_targets(0),
             Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
                 expected_slots: 39,
                 actual_slots: 38,
