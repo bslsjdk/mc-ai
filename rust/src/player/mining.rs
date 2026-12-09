@@ -615,8 +615,9 @@ mod tests {
         let tool = MiningToolComponent::from_item_stack(&stack).unwrap();
         assert_eq!(tool.mining_speed(2, &registries).unwrap(), 5.0);
         assert!(tool.is_correct_for_drops(2, &registries).unwrap());
+        assert_eq!(tool.mining_speed(3, &registries).unwrap(), 1.0);
         assert!(matches!(
-            tool.mining_speed(3, &registries),
+            tool.mining_speed(3, &RegistryStore::new()),
             Err(super::MiningAdapterError::UnknownBlockTag(_))
         ));
     }
