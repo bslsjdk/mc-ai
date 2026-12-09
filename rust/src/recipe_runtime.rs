@@ -4,13 +4,19 @@
 //! server-synchronized item tags. We only classify inputs after those sources
 //! have arrived; missing knowledge is represented as unavailable, not guessed.
 
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
 use serde_json::Value;
 use thiserror::Error;
 
 use crate::{
-    player::inventory::{InventoryError, ItemStack, vanilla_item_id},
+    player::inventory::{
+        InventoryError, ItemStack, is_vanilla_item_id, vanilla_item_id,
+        vanilla_item_max_stack_size,
+    },
     world::registry::RegistryStore,
 };
 
@@ -134,6 +140,46 @@ enum CraftingPattern {
     Shapeless {
         ingredients: Vec<CraftingIngredient>,
     },
+}
+
+/// Result of consulting the pinned Vanilla 1.21.1 item remainder catalogue.
+/// Unknown means the input is not a Vanilla item; modded remainder behavior
+/// cannot be inferred from the local item table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CraftingRemainderKnowledge {
+    KnownNone,
+    Known(ItemStack),
+    Unknown,
+}
+
+/// The complete set of fixed Item.Settings.recipeRemainder registrations in
+/// Vanilla 1.21.1 Items.java. Recipe-specific/custom modded remainder logic is
+/// intentionally outside this table.
+const VANILLA_RECIPE_REMAINDERS: &[(&str, &str)] = &[
+    ("water_bucket", "bucket"),
+    ("lava_bucket", "bucket"),
+    ("milk_bucket", "bucket"),
+    ("dragon_breath", "glass_bottle"),
+    ("honey_bottle", "glass_bottle"),
+];
+
+fn vanilla_recipe_remainders() -> &'static HashMap<i32, ItemStack> {
+    static REMAINDERS: OnceLock<HashMap<i32, ItemStack>> = OnceLock::new();
+    REMAINDERS.get_or_init(|| {
+        VANILLA_RECIPE_REMAINDERS
+            .iter()
+            .map(|(input_name, remainder_name)| {
+                let input_id = vanilla_item_id(input_name).unwrap_or_else(|| {
+                    panic!("Vanilla 1.21.1 remainder input {input_name} is missing")
+                });
+                let remainder_id = vanilla_item_id(remainder_name).unwrap_or_else(|| {
+                    panic!("Vanilla 1.21.1 remainder item {remainder_name} is missing")
+                });
+                let max_count = vanilla_item_max_stack_size(remainder_id);
+                (input_id, ItemStack::new(remainder_id, 1, max_count))
+            })
+            .collect()
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -543,6 +589,31 @@ impl RecipeRuntime {
         self.recipes_received
     }
 
+    /// Resolve the fixed item-level remainder for one crafting ingredient.
+    ///
+    /// Empty stacks and Vanilla items without a registered remainder are
+    /// known to leave nothing. Non-Vanilla IDs remain unknown until a server-
+    /// negotiated modded item-behavior source is available.
+    pub fn crafting_remainder_for(
+        &self,
+        ingredient: &ItemStack,
+    ) -> CraftingRemainderKnowledge {
+        if ingredient.is_empty() {
+            return CraftingRemainderKnowledge::KnownNone;
+        }
+        if !is_vanilla_item_id(ingredient.item_id) {
+            return CraftingRemainderKnowledge::Unknown;
+        }
+
+        vanilla_recipe_remainders()
+            .get(&ingredient.item_id)
+            .cloned()
+            .map_or(
+                CraftingRemainderKnowledge::KnownNone,
+                CraftingRemainderKnowledge::Known,
+            )
+    }
+
     pub fn crafting_recipes(&self) -> &[CraftingRecipe] {
         &self.crafting_recipes
     }
@@ -831,6 +902,57 @@ mod tests {
         assert!(error.is_err());
         assert_eq!(recipes.crafting_recipe_count(), 1);
         assert_eq!(recipes.crafting_recipes()[0].id(), "minecraft:valid");
+    }
+
+    #[test]
+    fn vanilla_crafting_remainders_cover_bucket_and_bottle_items() {
+        use super::CraftingRemainderKnowledge;
+
+        let recipes = RecipeRuntime::new();
+        let cases = [
+            ("water_bucket", "bucket", 16),
+            ("lava_bucket", "bucket", 16),
+            ("milk_bucket", "bucket", 16),
+            ("dragon_breath", "glass_bottle", 64),
+            ("honey_bottle", "glass_bottle", 64),
+        ];
+
+        for (input_name, remainder_name, remainder_max_count) in cases {
+            let input_id = vanilla_item_id(input_name).unwrap();
+            let expected_remainder_id = vanilla_item_id(remainder_name).unwrap();
+            let input = ItemStack::new(input_id, 1, 1);
+            match recipes.crafting_remainder_for(&input) {
+                CraftingRemainderKnowledge::Known(remainder) => {
+                    assert_eq!(remainder.item_id, expected_remainder_id, "{input_name}");
+                    assert_eq!(remainder.count, 1, "{input_name}");
+                    assert_eq!(remainder.max_count, remainder_max_count, "{input_name}");
+                }
+                other => panic!("expected known remainder for {input_name}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn vanilla_items_without_remainders_are_distinguished_from_modded_unknowns() {
+        use super::CraftingRemainderKnowledge;
+
+        let recipes = RecipeRuntime::new();
+        let oak_planks = ItemStack::new(vanilla_item_id("oak_planks").unwrap(), 4, 64);
+        let empty = ItemStack::empty();
+        let modded = ItemStack::new(1_000_000, 1, 64);
+
+        assert_eq!(
+            recipes.crafting_remainder_for(&oak_planks),
+            CraftingRemainderKnowledge::KnownNone
+        );
+        assert_eq!(
+            recipes.crafting_remainder_for(&empty),
+            CraftingRemainderKnowledge::KnownNone
+        );
+        assert_eq!(
+            recipes.crafting_remainder_for(&modded),
+            CraftingRemainderKnowledge::Unknown
+        );
     }
 
     #[test]
