@@ -1723,10 +1723,9 @@ impl InventoryRuntime {
         window.properties.insert(property, value);
         if window.inventory_type_key.as_deref() == Some("minecraft:crafter_3x3")
             && (0..9).contains(&property)
+            && let Some(rule) = window.container.rules.get_mut(property as usize)
         {
-            if let Some(rule) = window.container.rules.get_mut(property as usize) {
-                rule.can_insert = value == 0;
-            }
+            rule.can_insert = value == 0;
         }
         Ok(InventoryUpdate::WindowPropertyChanged {
             window_id,
@@ -2555,7 +2554,7 @@ impl InventoryRuntime {
             match window.properties.get(&(slot as i16)) {
                 Some(0 | 1) => {}
                 Some(_) => return Err(InventoryRuntimeError::InvalidField("crafter slot state")),
-                None if source_index >= 9 && source_index < 45 => {
+                None if (9..45).contains(&source_index) => {
                     return Err(InventoryRuntimeError::CrafterKnowledgeUnavailable);
                 }
                 None => {}
