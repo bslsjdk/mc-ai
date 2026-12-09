@@ -115,6 +115,9 @@ pub struct EntityState {
     pub transform: EntityTransform,
     pub spawn_data: i32,
     pub metadata: BTreeMap<u8, Value>,
+    /// Decoded tracked stack for ItemEntity; None for other entity types or
+    /// until the server sends the ItemEntity STACK metadata field.
+    pub item_stack: Option<ItemStack>,
     pub equipment: BTreeMap<i8, ItemStack>,
     pub attributes: HashMap<i32, AttributeState>,
     pub effects: HashMap<i32, EntityEffect>,
@@ -131,6 +134,7 @@ impl From<EntitySpawn> for EntityState {
             transform: spawn.transform,
             spawn_data: spawn.spawn_data,
             metadata: BTreeMap::new(),
+            item_stack: None,
             equipment: BTreeMap::new(),
             attributes: HashMap::new(),
             effects: HashMap::new(),
@@ -286,6 +290,19 @@ impl EntityStore {
         for (key, value) in updates {
             entity.metadata.insert(key, value);
         }
+        Ok(())
+    }
+
+    pub fn set_item_stack(
+        &mut self,
+        entity_id: i32,
+        stack: ItemStack,
+    ) -> Result<(), EntityError> {
+        let entity = self
+            .entities
+            .get_mut(&entity_id)
+            .ok_or(EntityError::MissingEntity(entity_id))?;
+        entity.item_stack = Some(stack);
         Ok(())
     }
 
