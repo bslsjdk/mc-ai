@@ -7312,40 +7312,9 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "RCON failed to clear inventory after Crafter probe: {clear_after_crafter}"
         );
 
-        // Exercise the high-level mining API against the live server. Creative
-        // mode makes the block break immediate, so the probe isolates packet
-        // ordering/shape rather than estimating tool hardness or tick timing.
-        let creative_mode = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            "gamemode creative mcai_click",
-        )
-        .await;
-        assert!(
-            !creative_mode.to_ascii_lowercase().contains("error"),
-            "RCON failed to switch mining probe to creative: {creative_mode}"
-        );
-        let creative_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while client.state().player().game_mode()
-            != Some(mcagent_core::player::state::GameMode::Creative)
-        {
-            assert!(
-                tokio::time::Instant::now() < creative_deadline,
-                "timed out waiting for authoritative creative game mode"
-            );
-            let update = client
-                .next_update()
-                .await
-                .expect("decode creative game-mode update")
-                .expect("server connection remains open");
-            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
-            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
-            if update.packet.state == ProtocolState::Play {
-                answer_play_control(&client, name, &data).await;
-            }
-        }
-
+        // Exercise Vanilla's survival instant-break path with a torch. A
+        // zero-hardness block breaks during attackBlock: the client sends only
+        // START_DESTROY_BLOCK, not a synthetic STOP packet.
         client
             .select_hotbar_slot(0)
             .await
@@ -7356,7 +7325,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             rcon_port,
             &rcon_password,
             &format!(
-                "setblock {} {} {} minecraft:stone",
+                "setblock {} {} {} minecraft:torch",
                 chest_position[0], chest_position[1], chest_position[2]
             ),
         )
@@ -7371,12 +7340,12 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .start_mining_block(
                 mining_position,
                 Face::West,
-                MiningMode::Creative,
+                MiningMode::Survival,
                 false,
                 1.0,
             )
             .await
-            .expect("send Vanilla creative block-break action");
+            .expect("send Vanilla survival instant-break action");
         assert!(mining.completed);
         assert_eq!(mining.local_break, Some(mining_position));
         assert_eq!(mining.packets.len(), 1);
@@ -7400,17 +7369,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             mined_block.to_ascii_lowercase().contains("test passed"),
             "Vanilla server did not confirm the creative mining action: {mined_block}"
         );
-        let restore_survival = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            "gamemode survival mcai_click",
-        )
-        .await;
-        assert!(
-            !restore_survival.to_ascii_lowercase().contains("error"),
-            "RCON failed to restore survival after mining probe: {restore_survival}"
-        );
+
     })
     .await
     .expect("live inventory click test timed out");
