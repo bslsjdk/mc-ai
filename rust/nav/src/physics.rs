@@ -150,13 +150,7 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(
-    velocity: [f64; 3],
-    ax: f64,
-    az: f64,
-    grounded: bool,
-    input: &TickInput,
-) -> [f64; 3] {
+fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
