@@ -82,6 +82,124 @@ pub(crate) fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
         .unwrap_or(64)
 }
 
+/// Vanilla 1.21.1 items whose registered default components include MAX_DAMAGE
+/// and DAMAGE. This is deliberately separate from max stack size: many
+/// non-damageable items also have a stack limit of one.
+const VANILLA_DAMAGEABLE_ITEM_NAMES: [&str; 68] = [
+    "wooden_sword",
+    "wooden_shovel",
+    "wooden_pickaxe",
+    "wooden_axe",
+    "wooden_hoe",
+    "stone_sword",
+    "stone_shovel",
+    "stone_pickaxe",
+    "stone_axe",
+    "stone_hoe",
+    "golden_sword",
+    "golden_shovel",
+    "golden_pickaxe",
+    "golden_axe",
+    "golden_hoe",
+    "iron_sword",
+    "iron_shovel",
+    "iron_pickaxe",
+    "iron_axe",
+    "iron_hoe",
+    "diamond_sword",
+    "diamond_shovel",
+    "diamond_pickaxe",
+    "diamond_axe",
+    "diamond_hoe",
+    "netherite_sword",
+    "netherite_shovel",
+    "netherite_pickaxe",
+    "netherite_axe",
+    "netherite_hoe",
+    "leather_helmet",
+    "leather_chestplate",
+    "leather_leggings",
+    "leather_boots",
+    "chainmail_helmet",
+    "chainmail_chestplate",
+    "chainmail_leggings",
+    "chainmail_boots",
+    "iron_helmet",
+    "iron_chestplate",
+    "iron_leggings",
+    "iron_boots",
+    "diamond_helmet",
+    "diamond_chestplate",
+    "diamond_leggings",
+    "diamond_boots",
+    "golden_helmet",
+    "golden_chestplate",
+    "golden_leggings",
+    "golden_boots",
+    "netherite_helmet",
+    "netherite_chestplate",
+    "netherite_leggings",
+    "netherite_boots",
+    "turtle_helmet",
+    "wolf_armor",
+    "carrot_on_a_stick",
+    "warped_fungus_on_a_stick",
+    "elytra",
+    "flint_and_steel",
+    "bow",
+    "fishing_rod",
+    "shears",
+    "mace",
+    "shield",
+    "trident",
+    "crossbow",
+    "brush",
+];
+
+fn vanilla_damageable_item_ids() -> &'static HashSet<i32> {
+    static ITEM_IDS: OnceLock<HashSet<i32>> = OnceLock::new();
+    ITEM_IDS.get_or_init(|| {
+        let ids: HashSet<i32> = VANILLA_DAMAGEABLE_ITEM_NAMES
+            .iter()
+            .map(|name| {
+                vanilla_item_id(name)
+                    .unwrap_or_else(|| panic!("missing Vanilla 1.21.1 damageable item {name}"))
+            })
+            .collect();
+        assert_eq!(
+            ids.len(),
+            VANILLA_DAMAGEABLE_ITEM_NAMES.len(),
+            "Vanilla damageable item catalog must contain 68 unique IDs"
+        );
+        ids
+    })
+}
+
+fn enchantment_component_has_entries(value: &Value) -> bool {
+    match value {
+        Value::Array(entries) => !entries.is_empty(),
+        Value::Object(fields) => {
+            if let Some(levels) = fields.get("levels") {
+                return match levels {
+                    Value::Array(entries) => !entries.is_empty(),
+                    Value::Object(entries) => entries.values().any(|level| {
+                        level.as_i64().is_some_and(|value| value > 0)
+                    }),
+                    _ => false,
+                };
+            }
+            if let Some(enchantments) = fields.get("enchantments") {
+                return enchantment_component_has_entries(enchantments);
+            }
+            fields.iter().any(|(key, level)| {
+                key != "show_in_tooltip"
+                    && level.as_i64().is_some_and(|value| value > 0)
+            })
+        }
+        _ => false,
+    }
+}
+
 fn max_stack_size_component(value: &Value) -> Option<i32> {
     let raw = value
         .as_i64()
@@ -183,6 +301,57 @@ impl ItemStack {
         self.count <= 0
     }
 
+    fn has_component(&self, component: &str, default_present: bool) -> bool {
+        let short_name = component.strip_prefix("minecraft:").unwrap_or(component);
+        if self.added_components.contains_key(component)
+            || self.added_components.contains_key(short_name)
+        {
+            return true;
+        }
+        if self.removed_components.contains(component)
+            || self.removed_components.contains(short_name)
+        {
+            return false;
+        }
+        default_present
+    }
+
+    /// Mirrors 1.21.1 ItemStack.isDamageable(): both MAX_DAMAGE and DAMAGE
+    /// components must exist, and UNBREAKABLE must be absent. Vanilla defaults
+    /// are supplied by the pinned item registry; stack deltas override them.
+    pub fn is_damageable(&self) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let vanilla_default = vanilla_damageable_item_ids().contains(&self.item_id);
+        self.has_component("minecraft:max_damage", vanilla_default)
+            && self.has_component("minecraft:damage", vanilla_default)
+            && !self.has_component("minecraft:unbreakable", false)
+    }
+
+    /// Mirrors EnchantmentHelper.hasEnchantments for normal and stored
+    /// enchantment components. Empty component payloads do not qualify.
+    pub fn has_enchantments(&self) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        ["minecraft:enchantments", "minecraft:stored_enchantments"]
+            .iter()
+            .any(|name| {
+                self.added_components
+                    .get(*name)
+                    .or_else(|| {
+                        self.added_components
+                            .get(name.strip_prefix("minecraft:").unwrap_or(name))
+                    })
+                    .is_some_and(enchantment_component_has_entries)
+            })
+    }
+
+    pub fn is_damageable_or_enchanted(&self) -> bool {
+        self.is_damageable() || self.has_enchantments()
+    }
+
     pub fn same_item_and_components(&self, other: &Self) -> bool {
         !self.is_empty()
             && !other.is_empty()
@@ -238,6 +407,12 @@ impl ItemStack {
     }
 }
 
+/// Data-driven item property checks used by special vanilla slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotInsertPredicate {
+    DamageableOrEnchanted,
+}
+
 /// Per-slot policy supplied by the concrete vanilla screen-handler adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotRule {
@@ -250,6 +425,8 @@ pub struct SlotRule {
     pub allowed_item_ids: Option<Arc<HashSet<i32>>>,
     /// Optional item denylist for slots that reject a known set of item types.
     pub blocked_item_ids: Option<Arc<HashSet<i32>>>,
+    /// Optional component-aware predicate for slots such as GrindstoneInputSlot.
+    pub insert_predicate: Option<SlotInsertPredicate>,
 }
 
 impl SlotRule {
@@ -263,6 +440,9 @@ impl SlotRule {
                 .blocked_item_ids
                 .as_ref()
                 .is_none_or(|blocked| !blocked.contains(&stack.item_id))
+            && self.insert_predicate.is_none_or(|predicate| match predicate {
+                SlotInsertPredicate::DamageableOrEnchanted => stack.is_damageable_or_enchanted(),
+            })
     }
 
     pub fn max_count_for(&self, stack: &ItemStack) -> i32 {
@@ -285,6 +465,7 @@ impl Default for SlotRule {
             max_count_by_item: None,
             allowed_item_ids: None,
             blocked_item_ids: None,
+            insert_predicate: None,
         }
     }
 }
@@ -881,6 +1062,137 @@ mod tests {
     }
 
     #[test]
+    fn vanilla_damageability_is_not_inferred_from_stack_size() {
+        for name in [
+            "wooden_sword",
+            "diamond_sword",
+            "netherite_pickaxe",
+            "elytra",
+            "wolf_armor",
+            "mace",
+        ] {
+            let item_id = super::vanilla_item_id(name).unwrap();
+            let decoded = ItemStack::from_wire(&serde_json::json!({
+                "itemCount": 1,
+                "itemId": item_id
+            }))
+            .unwrap();
+            assert!(decoded.is_damageable(), "{name} must be damageable");
+        }
+
+        for name in ["stone", "saddle", "diamond_horse_armor", "music_disc_13"] {
+            let item_id = super::vanilla_item_id(name).unwrap();
+            let decoded = ItemStack::from_wire(&serde_json::json!({
+                "itemCount": 1,
+                "itemId": item_id
+            }))
+            .unwrap();
+            assert!(!decoded.is_damageable(), "{name} must not be damageable");
+        }
+    }
+
+    #[test]
+    fn damageability_respects_component_overrides_removals_and_unbreakable() {
+        let sword_id = super::vanilla_item_id("diamond_sword").unwrap();
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+
+        let removed_max_damage = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": sword_id,
+            "removeComponents": [{ "type": "minecraft:max_damage" }]
+        }))
+        .unwrap();
+        assert!(!removed_max_damage.is_damageable());
+
+        let unbreakable = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": sword_id,
+            "components": [{ "type": "minecraft:unbreakable", "data": {} }]
+        }))
+        .unwrap();
+        assert!(!unbreakable.is_damageable());
+
+        let custom_damageable = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": stone_id,
+            "components": [
+                { "type": "minecraft:max_damage", "data": 100 },
+                { "type": "minecraft:damage", "data": 0 }
+            ]
+        }))
+        .unwrap();
+        assert!(custom_damageable.is_damageable());
+    }
+
+    #[test]
+    fn enchantment_detection_handles_normal_stored_and_empty_components() {
+        let book_id = super::vanilla_item_id("enchanted_book").unwrap();
+        let normal = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": super::vanilla_item_id("diamond_sword").unwrap(),
+            "components": [{
+                "type": "minecraft:enchantments",
+                "data": { "levels": { "minecraft:sharpness": 3 }, "show_in_tooltip": true }
+            }]
+        }))
+        .unwrap();
+        let stored = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": book_id,
+            "components": [{
+                "type": "minecraft:stored_enchantments",
+                "data": { "levels": { "minecraft:efficiency": 2 }, "show_in_tooltip": true }
+            }]
+        }))
+        .unwrap();
+        let empty = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": book_id,
+            "components": [{
+                "type": "minecraft:stored_enchantments",
+                "data": { "levels": {}, "show_in_tooltip": true }
+            }]
+        }))
+        .unwrap();
+
+        assert!(normal.has_enchantments());
+        assert!(stored.has_enchantments());
+        assert!(!empty.has_enchantments());
+        assert!(stored.is_damageable_or_enchanted());
+    }
+
+    #[test]
+    fn grindstone_insert_predicate_accepts_only_damageable_or_enchanted_stacks() {
+        let rule = SlotRule {
+            insert_predicate: Some(super::SlotInsertPredicate::DamageableOrEnchanted),
+            ..SlotRule::default()
+        };
+        let sword = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": super::vanilla_item_id("diamond_sword").unwrap()
+        }))
+        .unwrap();
+        let book = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": super::vanilla_item_id("enchanted_book").unwrap(),
+            "components": [{
+                "type": "minecraft:stored_enchantments",
+                "data": { "levels": { "minecraft:sharpness": 1 } }
+            }]
+        }))
+        .unwrap();
+        let stone = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": super::vanilla_item_id("stone").unwrap()
+        }))
+        .unwrap();
+
+        assert!(rule.can_insert_stack(&sword));
+        assert!(rule.can_insert_stack(&book));
+        assert!(!rule.can_insert_stack(&stone));
+    }
+
+    #[test]
     fn decoded_stacks_use_the_pinned_vanilla_item_catalog() {
         for (item_id, expected_max_count) in [
             (1, 64),   // stone
@@ -1037,6 +1349,7 @@ mod tests {
             max_count_by_item: None,
             allowed_item_ids: None,
             blocked_item_ids: None,
+            insert_predicate: None,
         };
         container
             .click(0, 0, SlotClickAction::Pickup, false, &mut [], &[])
