@@ -3254,6 +3254,13 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         // Lapis goes to the restricted second slot; ordinary items contribute
         // exactly one item to the empty first slot.
+        let lapis_revision_before = client
+            .state()
+            .inventory()
+            .window(enchantment_window_id)
+            .unwrap()
+            .container
+            .revision;
         let lapis_to_enchantment = client
             .quick_move_inventory_slot(29)
             .await
@@ -3270,7 +3277,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         wait_for_crafting_window_slots(
             &mut client,
             enchantment_window_id,
-            None,
+            Some(lapis_revision_before),
             &[
                 (1, vanilla_item_id("lapis_lazuli").unwrap(), 5),
                 (30, stone_id, 3),
@@ -3280,6 +3287,13 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         )
         .await;
 
+        let item_revision_before = client
+            .state()
+            .inventory()
+            .window(enchantment_window_id)
+            .unwrap()
+            .container
+            .revision;
         let item_to_enchantment = client
             .quick_move_inventory_slot(30)
             .await
@@ -3294,7 +3308,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         wait_for_crafting_window_slots(
             &mut client,
             enchantment_window_id,
-            None,
+            Some(item_revision_before),
             &[
                 (0, stone_id, 1),
                 (1, vanilla_item_id("lapis_lazuli").unwrap(), 5),
@@ -3312,6 +3326,18 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(
             blocked_item_to_enchantment.changed_slots.is_empty(),
             "Vanilla must not overwrite an occupied Enchanting Table item slot"
+        );
+        assert!(
+            rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_enchantment_blocked_source",
+                "hotbar.1",
+                "minecraft:stone[count=2]",
+            )
+            .await,
+            "server must retain the two Stone items after the occupied enchantment input rejects QUICK_MOVE"
         );
 
         let set_crafting_table = rcon_command(
