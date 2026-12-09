@@ -7,7 +7,10 @@ use mcagent_core::{
     net::{MinecraftConnection, TcpTransport},
     player::{
         inventory::{SlotClickAction, vanilla_item_id},
-        inventory_runtime::{InventoryUpdate, PredictedDropResolution},
+        inventory_runtime::{
+            InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
+            InventoryUpdate, PredictedDropResolution,
+        },
     },
     protocol::{
         Reader, Writer,
@@ -495,13 +498,18 @@ async fn wait_for_beacon_level(
     }
 }
 
-async fn settle_live_screen_updates(client: &mut ClientRuntime, context: &str) {
+async fn settle_live_screen_updates(
+    client: &mut ClientRuntime,
+    context: &str,
+) -> Vec<(String, serde_json::Value)> {
+    let mut observed = Vec::new();
     loop {
         match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
             Err(_) => break,
             Ok(Ok(Some(update))) => {
                 let name = update.packet.name.as_deref().unwrap_or("<unknown>");
                 let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                observed.push((name.to_owned(), data.clone()));
                 if update.packet.state == ProtocolState::Play {
                     answer_play_control(client, name, &data).await;
                     assert_ne!(
@@ -513,6 +521,30 @@ async fn settle_live_screen_updates(client: &mut ClientRuntime, context: &str) {
             Ok(Ok(None)) => break,
             Ok(Err(error)) => panic!("failed to drain {context} updates: {error}"),
         }
+    }
+    observed
+}
+
+async fn wait_for_inventory_action_event(
+    client: &mut ClientRuntime,
+    action_id: u64,
+    context: &str,
+) -> InventoryActionEvent {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        if let Some(event) = client
+            .take_inventory_action_events()
+            .into_iter()
+            .find(|event| event.action_id == action_id)
+        {
+            return event;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for inventory action event {action_id} ({context}); pending={:?}",
+            client.pending_inventory_action_ids()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -1737,10 +1769,18 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
-        let throw_one = client
-            .drop_one_inventory_item(33)
+        let (throw_one, throw_one_action_id) = client
+            .click_inventory_tracked(33, 0, SlotClickAction::Throw, false, &[])
             .await
-            .expect("send single-item throw");
+            .expect("send single-item throw with reconciliation tracking");
+        let throw_one_action_id =
+            throw_one_action_id.expect("single-item throw has a predicted state transition");
+        assert!(
+            client
+                .pending_inventory_action_ids()
+                .contains(&throw_one_action_id),
+            "tracked throw action ID must remain pending until authoritative slot state arrives"
+        );
         assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
         let observed_one = wait_for_observed_drop(&mut client, 1, 1).await;
         assert_eq!(observed_one.stack.count, 1);
@@ -1784,6 +1824,32 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+
+        let single_throw_packets =
+            settle_live_screen_updates(&mut client, "single throw authoritative slot update").await;
+        assert!(
+            single_throw_packets.iter().all(|(name, _)| {
+                name != "set_slot" && name != "window_items"
+            }),
+            "this server run unexpectedly echoed inventory state for a predicted throw: {single_throw_packets:?}"
+        );
+        let throw_one_action = wait_for_inventory_action_event(
+            &mut client,
+            throw_one_action_id,
+            "single-item throw without a slot echo",
+        )
+        .await;
+        assert_eq!(
+            throw_one_action.resolution,
+            InventoryActionResolution::Unconfirmed,
+            "without an inventory echo, silence must not be presented as confirmation or rejection: {throw_one_action:?}"
+        );
+        assert_eq!(
+            throw_one_action.reason,
+            Some(InventoryActionInvalidation::Timeout)
+        );
+        assert_eq!(throw_one_action.changed_slots, vec![33]);
+        assert!(throw_one_action.mismatched_slots.is_empty());
 
         let clear_single_drop = rcon_command(
             &rcon_host,
@@ -1834,10 +1900,18 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
-        let throw_all = client
-            .drop_inventory_stack(33)
+        let (throw_all, throw_all_action_id) = client
+            .click_inventory_tracked(33, 1, SlotClickAction::Throw, false, &[])
             .await
-            .expect("send full-stack throw");
+            .expect("send full-stack throw with reconciliation tracking");
+        let throw_all_action_id =
+            throw_all_action_id.expect("full-stack throw has a predicted state transition");
+        assert!(
+            client
+                .pending_inventory_action_ids()
+                .contains(&throw_all_action_id),
+            "tracked full-stack throw action ID must remain pending until server slot state arrives"
+        );
         assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
         let observed_all = wait_for_observed_drop(&mut client, 28, 3).await;
         assert_eq!(observed_all.stack.count, 3);
@@ -1881,6 +1955,32 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+
+        let full_throw_packets =
+            settle_live_screen_updates(&mut client, "full-stack throw authoritative slot update").await;
+        assert!(
+            full_throw_packets.iter().all(|(name, _)| {
+                name != "set_slot" && name != "window_items"
+            }),
+            "this server run unexpectedly echoed inventory state for a predicted full-stack throw: {full_throw_packets:?}"
+        );
+        let throw_all_action = wait_for_inventory_action_event(
+            &mut client,
+            throw_all_action_id,
+            "full-stack throw without a slot echo",
+        )
+        .await;
+        assert_eq!(
+            throw_all_action.resolution,
+            InventoryActionResolution::Unconfirmed,
+            "without an inventory echo, silence must not be presented as confirmation or rejection: {throw_all_action:?}"
+        );
+        assert_eq!(
+            throw_all_action.reason,
+            Some(InventoryActionInvalidation::Timeout)
+        );
+        assert_eq!(throw_all_action.changed_slots, vec![33]);
+        assert!(throw_all_action.mismatched_slots.is_empty());
 
         // Pickup All: take a small seed stack, collect partial stacks first,
         // then top up from a full stack, and finally deposit the cursor so the
