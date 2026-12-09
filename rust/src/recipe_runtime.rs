@@ -1191,6 +1191,87 @@ mod tests {
     }
 
     #[test]
+    fn special_vanilla_crafting_types_only_block_grids_they_may_match() {
+        let oak_log = vanilla_item_id("oak_log").unwrap();
+        let white_banner = vanilla_item_id("white_banner").unwrap();
+        let mut recipes = RecipeRuntime::new();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [
+                    {
+                        "name": "minecraft:test_log_recipe",
+                        "type": "minecraft:crafting_shapeless",
+                        "data": {
+                            "group": "",
+                            "category": 0,
+                            "ingredients": [[stack(oak_log)]],
+                            "result": stack(900)
+                        }
+                    },
+                    {
+                        "name": "minecraft:banner_duplicate",
+                        "type": "minecraft:crafting_special_bannerduplicate"
+                    },
+                    {
+                        "name": "minecraft:decorated_pot",
+                        "type": "minecraft:crafting_decorated_pot"
+                    },
+                    {
+                        "name": "minecraft:campfire_example",
+                        "type": "minecraft:campfire_cooking"
+                    }
+                ]
+            }))
+            .unwrap();
+
+        let mut log_grid = vec![ItemStack::empty(); 9];
+        log_grid[0] = ItemStack::new(oak_log, 1, 64);
+        assert!(recipes.crafting_grid_prediction_safe(&log_grid));
+        assert!(recipes.unique_crafting_recipe(&log_grid).is_some());
+
+        let mut banner_grid = vec![ItemStack::empty(); 9];
+        banner_grid[4] = ItemStack::new(white_banner, 1, 16);
+        assert!(!recipes.crafting_grid_prediction_safe(&banner_grid));
+        assert!(recipes.unique_crafting_recipe(&banner_grid).is_none());
+
+        let brick = vanilla_item_id("brick").unwrap();
+        let mut pot_grid = vec![ItemStack::empty(); 9];
+        pot_grid[4] = ItemStack::new(brick, 1, 64);
+        assert!(!recipes.crafting_grid_prediction_safe(&pot_grid));
+    }
+
+    #[test]
+    fn unknown_recipe_serializer_disables_crafting_prediction_fail_closed() {
+        let oak_log = vanilla_item_id("oak_log").unwrap();
+        let mut recipes = RecipeRuntime::new();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [
+                    {
+                        "name": "minecraft:test_log_recipe",
+                        "type": "minecraft:crafting_shapeless",
+                        "data": {
+                            "group": "",
+                            "category": 0,
+                            "ingredients": [[stack(oak_log)]],
+                            "result": stack(901)
+                        }
+                    },
+                    {
+                        "name": "example:custom_crafting",
+                        "type": "example:custom_crafting"
+                    }
+                ]
+            }))
+            .unwrap();
+
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[0] = ItemStack::new(oak_log, 1, 64);
+        assert!(!recipes.crafting_grid_prediction_safe(&grid));
+        assert!(recipes.unique_crafting_recipe(&grid).is_none());
+    }
+
+    #[test]
     fn declare_recipes_preserves_shaped_and_shapeless_crafting_recipes() {
         let mut recipes = RecipeRuntime::new();
         recipes
