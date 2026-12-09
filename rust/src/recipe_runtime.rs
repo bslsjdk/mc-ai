@@ -87,6 +87,160 @@ const VANILLA_FUEL_TAGS: &[&str] = &[
 
 const NON_FLAMMABLE_WOOD_TAG: &str = "minecraft:non_flammable_wood";
 
+/// 1.21.1 recipe serializers whose input grid is not a crafting-table grid.
+/// Unknown serializers are not assumed to be non-crafting: modded serializers
+/// may implement arbitrary CraftingRecipe behavior.
+const NON_CRAFTING_RECIPE_TYPES: &[&str] = &[
+    "minecraft:campfire_cooking",
+    "minecraft:stonecutting",
+    "minecraft:smithing_transform",
+    "minecraft:smithing_trim",
+];
+
+/// Built-in crafting serializers whose matching logic is hard-coded instead
+/// of being represented by the shaped/shapeless ingredients in the packet.
+const SPECIAL_CRAFTING_RECIPE_TYPES: &[&str] = &[
+    "minecraft:crafting_special_armordye",
+    "minecraft:crafting_special_bannerduplicate",
+    "minecraft:crafting_special_bookcloning",
+    "minecraft:crafting_special_firework_rocket",
+    "minecraft:crafting_special_firework_star",
+    "minecraft:crafting_special_firework_star_fade",
+    "minecraft:crafting_special_mapcloning",
+    "minecraft:crafting_special_mapextending",
+    "minecraft:crafting_special_repairitem",
+    "minecraft:crafting_special_shielddecoration",
+    "minecraft:crafting_special_shulkerboxcoloring",
+    "minecraft:crafting_special_suspiciousstew",
+    "minecraft:crafting_special_tippedarrow",
+    "minecraft:crafting_decorated_pot",
+];
+
+const DYE_ITEMS: &[&str] = &[
+    "black_dye", "blue_dye", "brown_dye", "cyan_dye", "gray_dye", "green_dye",
+    "light_blue_dye", "light_gray_dye", "lime_dye", "magenta_dye", "orange_dye",
+    "pink_dye", "purple_dye", "red_dye", "white_dye", "yellow_dye",
+];
+
+const BANNER_ITEMS: &[&str] = &[
+    "white_banner", "orange_banner", "magenta_banner", "light_blue_banner",
+    "yellow_banner", "lime_banner", "pink_banner", "gray_banner",
+    "light_gray_banner", "cyan_banner", "purple_banner", "blue_banner",
+    "brown_banner", "green_banner", "red_banner", "black_banner",
+];
+
+const LEATHER_ARMOR_ITEMS: &[&str] = &[
+    "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots",
+];
+
+const SHULKER_BOX_ITEMS: &[&str] = &[
+    "shulker_box", "white_shulker_box", "orange_shulker_box",
+    "magenta_shulker_box", "light_blue_shulker_box", "yellow_shulker_box",
+    "lime_shulker_box", "pink_shulker_box", "gray_shulker_box",
+    "light_gray_shulker_box", "cyan_shulker_box", "purple_shulker_box",
+    "blue_shulker_box", "brown_shulker_box", "green_shulker_box",
+    "red_shulker_box", "black_shulker_box",
+];
+
+const SUSPICIOUS_STEW_FLOWERS: &[&str] = &[
+    "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet",
+    "red_tulip", "orange_tulip", "white_tulip", "pink_tulip",
+    "oxeye_daisy", "cornflower", "lily_of_the_valley", "wither_rose",
+    "sunflower", "lilac", "rose_bush", "peony",
+];
+
+const POTTERY_SHERDS: &[&str] = &[
+    "angler_pottery_sherd", "archer_pottery_sherd", "arms_up_pottery_sherd",
+    "blade_pottery_sherd", "brewer_pottery_sherd", "burn_pottery_sherd",
+    "danger_pottery_sherd", "explorer_pottery_sherd", "flow_pottery_sherd",
+    "friend_pottery_sherd", "guster_pottery_sherd", "heart_pottery_sherd",
+    "heartbreak_pottery_sherd", "howl_pottery_sherd", "miner_pottery_sherd",
+    "mourner_pottery_sherd", "plenty_pottery_sherd", "prize_pottery_sherd",
+    "sheaf_pottery_sherd", "shelter_pottery_sherd", "skull_pottery_sherd",
+    "snort_pottery_sherd",
+];
+
+fn grid_has_named_item(grid: &[ItemStack], name: &str) -> bool {
+    vanilla_item_id(name).is_some_and(|item_id| {
+        grid.iter()
+            .any(|stack| !stack.is_empty() && stack.item_id == item_id)
+    })
+}
+
+fn grid_has_any_named_item(grid: &[ItemStack], names: &[&str]) -> bool {
+    names.iter().any(|name| grid_has_named_item(grid, name))
+}
+
+/// Return true when the current grid could satisfy one of the synchronized
+/// hard-coded Vanilla crafting recipes. These predicates intentionally form
+/// conservative supersets of the vanilla matchers: false positives merely
+/// disable local prediction, while false negatives could invent an output.
+fn special_crafting_recipe_may_match(recipe_type: &str, grid: &[ItemStack]) -> bool {
+    match recipe_type {
+        "minecraft:crafting_special_armordye" => {
+            grid_has_any_named_item(grid, LEATHER_ARMOR_ITEMS)
+                && grid_has_any_named_item(grid, DYE_ITEMS)
+        }
+        "minecraft:crafting_special_bannerduplicate" => {
+            grid_has_any_named_item(grid, BANNER_ITEMS)
+        }
+        "minecraft:crafting_special_bookcloning" => {
+            grid_has_named_item(grid, "written_book") || grid_has_named_item(grid, "book")
+        }
+        "minecraft:crafting_special_firework_rocket" => {
+            grid_has_named_item(grid, "paper")
+                && grid_has_named_item(grid, "gunpowder")
+                && grid_has_named_item(grid, "firework_star")
+        }
+        "minecraft:crafting_special_firework_star" => {
+            grid_has_named_item(grid, "gunpowder")
+                && grid_has_any_named_item(grid, DYE_ITEMS)
+        }
+        "minecraft:crafting_special_firework_star_fade" => {
+            grid_has_named_item(grid, "firework_star")
+                && grid_has_any_named_item(grid, DYE_ITEMS)
+        }
+        "minecraft:crafting_special_mapcloning" => {
+            grid_has_named_item(grid, "filled_map") && grid_has_named_item(grid, "map")
+        }
+        "minecraft:crafting_special_mapextending" => {
+            grid_has_named_item(grid, "filled_map") && grid_has_named_item(grid, "paper")
+        }
+        "minecraft:crafting_special_repairitem" => {
+            grid.iter().enumerate().any(|(index, first)| {
+                !first.is_empty()
+                    && first.max_count == 1
+                    && grid.iter().skip(index + 1).any(|second| {
+                        !second.is_empty() && second.item_id == first.item_id
+                    })
+            })
+        }
+        "minecraft:crafting_special_shielddecoration" => {
+            grid_has_named_item(grid, "shield")
+                && grid_has_any_named_item(grid, BANNER_ITEMS)
+        }
+        "minecraft:crafting_special_shulkerboxcoloring" => {
+            grid_has_any_named_item(grid, SHULKER_BOX_ITEMS)
+                && grid_has_any_named_item(grid, DYE_ITEMS)
+        }
+        "minecraft:crafting_special_suspiciousstew" => {
+            grid_has_named_item(grid, "bowl")
+                && grid_has_any_named_item(grid, SUSPICIOUS_STEW_FLOWERS)
+                && (grid_has_named_item(grid, "red_mushroom")
+                    || grid_has_named_item(grid, "brown_mushroom"))
+        }
+        "minecraft:crafting_special_tippedarrow" => {
+            grid_has_named_item(grid, "lingering_potion")
+                && grid_has_named_item(grid, "arrow")
+        }
+        "minecraft:crafting_decorated_pot" => {
+            grid_has_named_item(grid, "brick")
+                || grid_has_any_named_item(grid, POTTERY_SHERDS)
+        }
+        _ => true,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CookingKind {
     Smelting,
@@ -586,6 +740,8 @@ pub struct RecipeRuntime {
     smoking_inputs: HashSet<i32>,
     recipes_received: bool,
     crafting_recipes: Vec<CraftingRecipe>,
+    special_crafting_recipe_types: HashSet<String>,
+    unsupported_crafting_recipe_types: HashSet<String>,
     fuel_items: HashSet<i32>,
     fuel_tags_ready: bool,
 }
@@ -610,12 +766,15 @@ impl RecipeRuntime {
         let mut blasting = HashSet::new();
         let mut smoking = HashSet::new();
         let mut crafting = Vec::new();
+        let mut special_crafting = HashSet::new();
+        let mut unsupported_crafting_types = HashSet::new();
         let mut cooking_recipe_count = 0;
 
         for recipe in recipes {
             let Some(recipe_type) = recipe.get("type").and_then(Value::as_str) else {
+                unsupported_crafting_types.insert("<missing recipe type>".to_owned());
                 continue;
-            };
+            };;
 
             if let Some(kind) = CookingKind::from_recipe_type(recipe_type) {
                 let recipe_name = recipe
@@ -651,6 +810,13 @@ impl RecipeRuntime {
                 "minecraft:crafting_shaped" | "minecraft:crafting_shapeless"
             ) {
                 crafting.push(parse_crafting_recipe(recipe, recipe_type)?);
+            } else if SPECIAL_CRAFTING_RECIPE_TYPES.contains(&recipe_type) {
+                special_crafting.insert(recipe_type.to_owned());
+            } else if !NON_CRAFTING_RECIPE_TYPES.contains(&recipe_type) {
+                // An unknown serializer may be a custom CraftingRecipe. Keep
+                // the snapshot, but refuse local result prediction until its
+                // matching behavior is explicitly modeled.
+                unsupported_crafting_types.insert(recipe_type.to_owned());
             }
         }
 
@@ -660,6 +826,8 @@ impl RecipeRuntime {
         self.blasting_inputs = blasting;
         self.smoking_inputs = smoking;
         self.crafting_recipes = crafting;
+        self.special_crafting_recipe_types = special_crafting;
+        self.unsupported_crafting_recipe_types = unsupported_crafting_types;
         self.recipes_received = true;
         Ok(cooking_recipe_count)
     }
@@ -732,6 +900,9 @@ impl RecipeRuntime {
         }
         if player_inventory.len() != PLAYER_INVENTORY_SLOTS {
             return Err(CraftingTakeError::InvalidPlayerInventory);
+        }
+        if !self.crafting_grid_prediction_safe(crafting_grid) {
+            return Err(CraftingTakeError::RecipeMatchUnavailable);
         }
         if selected_hotbar_slot >= 9 {
             return Err(CraftingTakeError::InvalidSelectedHotbarSlot);
@@ -869,6 +1040,18 @@ impl RecipeRuntime {
         self.crafting_recipes.len()
     }
 
+    /// Whether all recipe types relevant to this particular grid are modeled.
+    /// Known hard-coded Vanilla recipes are checked with conservative item
+    /// predicates; unknown serializers disable prediction on the whole server.
+    pub fn crafting_grid_prediction_safe(&self, grid: &[ItemStack]) -> bool {
+        grid.len() == 9
+            && self.unsupported_crafting_recipe_types.is_empty()
+            && !self
+                .special_crafting_recipe_types
+                .iter()
+                .any(|recipe_type| special_crafting_recipe_may_match(recipe_type, grid))
+    }
+
     /// Return every recipe matching the supplied 3x3 grid. More than one
     /// result is treated as ambiguous by callers that need to predict output.
     pub fn matching_crafting_recipes(&self, grid: &[ItemStack]) -> Vec<&CraftingRecipe> {
@@ -882,6 +1065,9 @@ impl RecipeRuntime {
     /// match. This prevents inventing an output when the local knowledge is
     /// ambiguous or incomplete.
     pub fn unique_crafting_recipe(&self, grid: &[ItemStack]) -> Option<&CraftingRecipe> {
+        if !self.crafting_grid_prediction_safe(grid) {
+            return None;
+        }
         let mut matches = self.matching_crafting_recipes(grid);
         if matches.len() == 1 {
             matches.pop()
