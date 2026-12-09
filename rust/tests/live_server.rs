@@ -3281,6 +3281,20 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(lapis_to_enchantment.changed_slots.iter().any(|entry| {
             entry.slot == 29 && entry.stack.is_empty()
         }));
+        let server_lapis_source_empty = !rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_enchantment_lapis_source",
+            "hotbar.0",
+            "minecraft:lapis_lazuli",
+        )
+        .await;
+        assert!(
+            server_lapis_source_empty,
+            "Vanilla server did not consume Lapis from hotbar.0 after EnchantmentScreenHandler QUICK_MOVE"
+        );
+
         wait_for_crafting_window_slots(
             &mut client,
             enchantment_window_id,
