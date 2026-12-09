@@ -6873,7 +6873,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         // Exercise the specialized 3x3 Crafter screen handler against Vanilla
         // 1.21.1. The initial property values gate the grid slot rules, and
         // slot toggles are server-authoritative Set Slot State packets.
-        const crafter_sequence: i32 = 14;
+        const CRAFTER_SEQUENCE: i32 = 14;
         let set_crafter = rcon_command(
             &rcon_host,
             rcon_port,
@@ -6904,7 +6904,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     "cursorY": 0.5,
                     "cursorZ": 0.5,
                     "insideBlock": false,
-                    "sequence": crafter_sequence
+                    "sequence": CRAFTER_SEQUENCE
                 }),
             )
             .await
