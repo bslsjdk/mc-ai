@@ -162,7 +162,13 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
+fn integrate(
+    velocity: [f64; 3],
+    ax: f64,
+    az: f64,
+    grounded: bool,
+    input: &TickInput,
+) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
@@ -502,22 +508,26 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
             }
             if distance < 0.0 {
                 let limit = other.span(index, false) - area.span(index, true);
-                // Vanilla only clips against colliders wholly beyond the moving
-                // face. The epsilon is not slack for real overlap: it absorbs the
-                // float dust a previous clip leaves behind, which would otherwise
-                // make `limit` a tiny positive number and let the player walk
-                // straight through the collider.
-                if limit <= EPSILON && limit > distance {
+                // Moving toward -index: a collider whose far face is at (or a hair
+                // past) our near face is the one we are about to enter. The epsilon
+                // absorbs the float dust a previous clip leaves behind; without it
+                // `limit` comes out as +4.4e-16 and the player walks through.
+                //
+                // The bound is one-sided on purpose. A collider genuinely *behind*
+                // us has a limit far above `EPSILON` and stays ignored, so the
+                // epsilon can never pin a player against geometry they are moving
+                // away from.
+                if limit < EPSILON && limit > distance {
                     distance = limit.min(0.0);
                 }
             } else {
                 let limit = other.span(index, true) - area.span(index, false);
-                // Same asymmetry on the positive side. Without the epsilon, a
-                // player resting against a wall sits at `2.0 - 0.3`, and the next
-                // tick computes `(2.0 - 0.3) + 0.3 = 2.0000000000000004`, making
-                // `limit` -4.4e-16. Rejecting that as "not beyond the face" is
-                // exactly how a walking bot ends up passing through a fence.
-                if limit >= -EPSILON && limit < distance {
+                // Mirror of the above, and the bug that mattered in practice: a
+                // player resting against a wall sits at `2.0 - 0.3`, the next tick
+                // computes `(2.0 - 0.3) + 0.3 = 2.0000000000000004`, and `limit`
+                // becomes -4.4e-16. Rejecting that as "not beyond the face" is how
+                // a walking bot passes through a fence.
+                if limit > -EPSILON && limit < distance {
                     distance = limit.max(0.0);
                 }
             }
@@ -597,6 +607,14 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         // A step that ends in mid-air is a fall, and the caller already handles
         // falls; report it as a step only when something caught the box.
         if (dy + lift).abs() <= EPSILON {
+            return None;
+        }
+        // The whole climb must fit in one step height. Without this the retry can
+        // chain: 0 -> 0.6 -> 1.2 -> 1.8 over consecutive ticks, and a bot walks up
+        // a 1.5-block fence as if it were a staircase. Step height is a budget for
+        // *one* move, measured from where the feet started, so the check is against
+        // `position`, not against the raised box.
+        if dropped[1] - position[1] > self.step_height + EPSILON {
             return None;
         }
         Some((dropped, [dx, dy, dz]))

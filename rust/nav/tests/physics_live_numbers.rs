@@ -453,9 +453,10 @@ fn a_stair_is_climbed_in_two_steps_inside_one_cell() {
 
 #[test]
 fn a_fence_is_taller_than_a_jump_so_it_cannot_be_crossed() {
-    // Fences collide at 1.5 blocks, and a vanilla jump only reaches 1.23. So a
-    // fence line is a wall for a walking bot, which is exactly the fact a planner
-    // needs: no amount of jumping gets a player over a fence.
+    // Fences collide at 1.5 blocks and a vanilla jump only reaches 1.23, so a
+    // fence line is a wall for a walking bot. That matters: it is the difference
+    // between a planner that routes around a paddock and one that repeatedly
+    // throws itself at the fence.
     let table = table();
     let mut world = GridWorld::new(-64, 384);
     world.flat(0, STONE);
@@ -476,6 +477,7 @@ fn a_fence_is_taller_than_a_jump_so_it_cannot_be_crossed() {
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0, 0.0, 0.0];
     let mut highest: f64 = 0.0;
+    let mut first_breach: Option<[f64; 3]> = None;
     for _ in 0..60 {
         let tick = physics.tick(
             position,
@@ -490,15 +492,22 @@ fn a_fence_is_taller_than_a_jump_so_it_cannot_be_crossed() {
         position = tick.position;
         velocity = tick.velocity;
         highest = highest.max(position[1]);
+        // A breach is the body's leading face passing the fence's near face while
+        // the feet are still below the fence top. Feet above 1.5 would be a legal
+        // jump over it; anything lower is walking through geometry.
+        if first_breach.is_none() && position[0] + 0.3 > 2.0 && position[1] < 1.4 {
+            first_breach = Some(position);
+        }
     }
     assert!(
-        position[0] < 2.0,
-        "the player never gets past the fence, x = {}",
+        first_breach.is_none(),
+        "the body passed the fence while the feet were below its top: {:?}, peak y = {highest}, final x = {}",
+        first_breach,
         position[0]
     );
     assert!(
         highest > 1.0,
-        "but they do jump, so the block is the fence and not a failed jump, peak y = {highest}"
+        "but the player does jump, so a block here means the fence and not a failed jump, peak y = {highest}"
     );
 }
 
