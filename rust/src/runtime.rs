@@ -392,7 +392,7 @@ impl ClientRuntime {
     /// Shift-click a slot using the active vanilla ScreenHandler's rules.
     ///
     /// Supported handlers currently include generic containers, Hopper,
-    /// Shulker Box, Enchanting Table, Furnace, Blast Furnace and Smoker.
+    /// Shulker Box, Anvil, Enchanting Table, Furnace, Blast Furnace and Smoker.
     /// Furnace routes require synchronized recipes and item tags; unsupported
     /// or incomplete menu knowledge returns an error instead of guessing. The
     /// returned packet confirms only the local socket write; the server remains
