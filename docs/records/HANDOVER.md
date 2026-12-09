@@ -20,7 +20,7 @@
 ### 当前验证（HEAD `8c0e787`）
 
 - Rust Core [48211785120](https://github.com/bslsjdk/mc-ai/actions/runs/48211785120)：**success**。Format、Test、Clippy 全通过；138 passed，0 failed。
-- Live Server [48211785115](https://github.com/bslsjdk/mc-ai/actions/runs/48211785115)：**in_progress**。临时 vanilla 1.21.1 容器仍在初始化；尚未运行新的 Rust live inventory test，因此桶 / 水桶服务端断言目前不能标记为通过。
+- Live Server [48211785115](https://github.com/bslsjdk/mc-ai/actions/runs/48211785115)：**in_progress**。临时 vanilla 1.21.1 服务端与 RCON 已启动；Rust live protocol integration step **success**，包含新增的桶 / 水桶堆叠上限断言。Python reference-client probes step 仍在执行，因此整条 Live workflow 尚不能记为 success。
 - 最近完整通过基线仍是 [48147710023](https://github.com/bslsjdk/mc-ai/actions/runs/48147710023)：Rust live integration 与 Python reference probes 10/10 均通过；但该基线不包含本轮新增的堆叠上限实服断言。
 
 ### 当前边界与下一步
