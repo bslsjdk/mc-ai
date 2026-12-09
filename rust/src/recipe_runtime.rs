@@ -129,8 +129,9 @@ impl CraftingIngredient {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CraftingPattern {
-    /// The wire schema encodes the outer array by gridWidth and each inner
-    /// array by gridHeight, so the first index is x and the second is y.
+    /// Entries arrive grouped as [gridWidth][gridHeight], but Vanilla's
+    /// RawShapedRecipe stores the flattened ingredient list in row-major order.
+    /// The parser normalizes this to [y][x] before a recipe is matched.
     Shaped {
         width: usize,
         height: usize,
@@ -230,7 +231,7 @@ impl CraftingRecipe {
                                     let expected = match (local_x, local_y) {
                                         (Some(x), Some(y)) if x < *width && y < *height => {
                                             let recipe_x = if mirrored { width - 1 - x } else { x };
-                                            Some(&ingredients[recipe_x][y])
+                                            Some(&ingredients[y][recipe_x])
                                         }
                                         _ => None,
                                     };
@@ -382,24 +383,40 @@ fn parse_crafting_recipe(
                 .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
                     recipe: recipe_id.to_owned(),
                 })?;
-            let mut parsed = Vec::with_capacity(width);
-            for column in columns {
-                let cells = column
+            let mut wire_groups = Vec::with_capacity(width);
+            for group in columns {
+                let cells = group
                     .as_array()
                     .filter(|cells| cells.len() == height)
                     .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
                         recipe: recipe_id.to_owned(),
                     })?;
-                let mut parsed_column = Vec::with_capacity(height);
+                let mut parsed_group = Vec::with_capacity(height);
                 for cell in cells {
-                    parsed_column.push(parse_crafting_ingredient(cell, recipe_id)?);
+                    parsed_group.push(parse_crafting_ingredient(cell, recipe_id)?);
                 }
-                parsed.push(parsed_column);
+                wire_groups.push(parsed_group);
+            }
+
+            // The packet schema groups the flat ingredient stream into
+            // gridWidth groups of gridHeight entries. RawShapedRecipe writes
+            // that same stream row-major (x changes before y), so regroup it
+            // as rows before matching against the 3x3 inventory.
+            let mut rows = Vec::with_capacity(height);
+            for y in 0..height {
+                let mut row = Vec::with_capacity(width);
+                for x in 0..width {
+                    let flat_index = y * width + x;
+                    let group_index = flat_index / height;
+                    let cell_index = flat_index % height;
+                    row.push(wire_groups[group_index][cell_index].clone());
+                }
+                rows.push(row);
             }
             CraftingPattern::Shaped {
                 width,
                 height,
-                ingredients: parsed,
+                ingredients: rows,
             }
         }
         "minecraft:crafting_shapeless" => {
@@ -830,6 +847,60 @@ mod tests {
         grid[0] = ItemStack::new(99, 1, 64);
         assert!(!recipe.matches_grid(&grid));
         assert!(!recipe.matches_grid(&grid[..8]));
+    }
+
+    #[test]
+    fn shaped_wire_matrix_is_normalized_to_vanilla_row_major_order() {
+        let mut recipes = RecipeRuntime::new();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [{
+                    "name": "minecraft:test_asymmetric_square",
+                    "type": "minecraft:crafting_shaped",
+                    "data": {
+                        "group": "",
+                        "category": 0,
+                        "gridWidth": 2,
+                        "gridHeight": 2,
+                        "ingredients": [
+                            [ [stack(50)], [stack(51)] ],
+                            [ [stack(52)], [stack(53)] ]
+                        ],
+                        "result": stack(54),
+                        "showNotification": false
+                    }
+                }]
+            }))
+            .unwrap();
+        let recipe = &recipes.crafting_recipes()[0];
+
+        let mut row_major = vec![ItemStack::empty(); 9];
+        row_major[0] = ItemStack::new(50, 1, 64);
+        row_major[1] = ItemStack::new(51, 1, 64);
+        row_major[3] = ItemStack::new(52, 1, 64);
+        row_major[4] = ItemStack::new(53, 1, 64);
+        assert!(recipe.matches_grid(&row_major));
+
+        let mut transposed = vec![ItemStack::empty(); 9];
+        transposed[0] = ItemStack::new(50, 1, 64);
+        transposed[1] = ItemStack::new(52, 1, 64);
+        transposed[3] = ItemStack::new(51, 1, 64);
+        transposed[4] = ItemStack::new(53, 1, 64);
+        assert!(!recipe.matches_grid(&transposed));
+
+        let mut mirrored = vec![ItemStack::empty(); 9];
+        mirrored[0] = ItemStack::new(51, 1, 64);
+        mirrored[1] = ItemStack::new(50, 1, 64);
+        mirrored[3] = ItemStack::new(53, 1, 64);
+        mirrored[4] = ItemStack::new(52, 1, 64);
+        assert!(recipe.matches_grid(&mirrored));
+
+        let mut shifted = vec![ItemStack::empty(); 9];
+        shifted[4] = ItemStack::new(50, 1, 64);
+        shifted[5] = ItemStack::new(51, 1, 64);
+        shifted[7] = ItemStack::new(52, 1, 64);
+        shifted[8] = ItemStack::new(53, 1, 64);
+        assert!(recipe.matches_grid(&shifted));
     }
 
     #[test]
