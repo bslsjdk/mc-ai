@@ -672,8 +672,12 @@ impl InventoryRuntime {
         own_slots: usize,
         inventory_type: i32,
     ) -> Result<Vec<usize>, InventoryRuntimeError> {
-        let window_id = self.opened_window.ok_or(InventoryRuntimeError::NoActiveWindow)?;
-        let window = self.windows.get(&window_id)
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
         let expected_slots = own_slots + PLAYER_TAIL_SLOTS;
         let actual_slots = window.container.slots.len();
