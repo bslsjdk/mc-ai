@@ -12,13 +12,16 @@ use thiserror::Error;
 
 use crate::{
     client::{ClientState, ClientStateError, ClientUpdate},
+    entity_runtime::EntityUpdate,
     net::{ConnectionError, InboundPacket, MinecraftConnection},
     player::{
         correction::{
             CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags,
         },
         inventory::{ClickPacket, SlotClickAction},
-        inventory_runtime::{CraftingPredictionContext, InventoryRuntime, InventoryRuntimeError},
+        inventory_runtime::{
+            CraftingPredictionContext, InventoryRuntime, InventoryRuntimeError, PredictedDropEvent,
+        },
         movement::{MovementSample, MovementTracker, MovementUpdate},
     },
     protocol::schema::ProtocolState,
@@ -205,6 +208,7 @@ pub struct ClientRuntime {
     state: ClientState,
     kinematics: PlayerKinematics,
     movement_tracker: MovementTracker,
+    has_authoritative_position: bool,
 }
 
 impl ClientRuntime {
@@ -215,6 +219,7 @@ impl ClientRuntime {
             state: ClientState::new(),
             kinematics: PlayerKinematics::default(),
             movement_tracker: MovementTracker::default(),
+            has_authoritative_position: false,
         })
     }
 
@@ -263,6 +268,30 @@ impl ClientRuntime {
             }
         })?;
 
+        if packet.state == ProtocolState::Play && packet.name.as_deref() == Some("respawn") {
+            self.has_authoritative_position = false;
+        }
+
+        if let ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id }) = update
+            && self.has_authoritative_position
+            && let Some(entity) = self
+                .state
+                .entities()
+                .store()
+                .get(entity_id)
+            && let Some(stack) = entity.item_stack.as_ref()
+        {
+            let entity_position = entity.transform.position;
+            let movement = self.kinematics.movement;
+            self.state.inventory_mut().observe_item_entity_stack(
+                entity_id,
+                stack,
+                entity_position,
+                [movement.x, movement.y, movement.z],
+                Instant::now(),
+            );
+        }
+
         // Vanilla handles Player Position And Look corrections inside the
         // single ordered network reader. It applies relative flags, sends
         // Teleport Confirm, then sends the full position acknowledgement
@@ -280,6 +309,7 @@ impl ClientRuntime {
                 }
                 self.kinematics = response.state;
                 self.movement_tracker.reset(response.state.movement);
+                self.has_authoritative_position = true;
                 Some(response)
             } else {
                 None
@@ -528,6 +558,7 @@ impl ClientRuntime {
 
         self.movement_tracker = next_tracker;
         self.kinematics.movement = sample;
+        self.has_authoritative_position = true;
         Ok(update)
     }
 
@@ -545,6 +576,11 @@ impl ClientRuntime {
     #[inline]
     pub fn state_mut(&mut self) -> &mut ClientState {
         &mut self.state
+    }
+
+    /// Drain reconciled inventory world-drop predictions.
+    pub fn take_inventory_drop_events(&mut self) -> Vec<PredictedDropEvent> {
+        self.state.inventory_mut().take_drop_events()
     }
 
     #[inline]
