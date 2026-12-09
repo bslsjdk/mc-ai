@@ -1909,7 +1909,14 @@ mod tests {
 
     #[test]
     fn furnace_routes_reject_wrong_layout_and_out_of_range_source() {
-        let wrong_layout = open_generic_window(14, 2);
+        let mut wrong_layout = open_generic_window(14, 3);
+        wrong_layout
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .truncate(38);
         assert!(matches!(
             wrong_layout.furnace_quick_move_targets(0, false, false),
             Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
@@ -1947,7 +1954,7 @@ mod tests {
         assert!(matches!(
             inventory.generic_container_quick_move_targets(0),
             Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(
-                Some(14)
+                Some(25)
             ))
         ));
     }
