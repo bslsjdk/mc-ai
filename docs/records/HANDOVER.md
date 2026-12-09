@@ -3,9 +3,9 @@
 ## 默认分支与同步状态
 - GitHub 默认分支：`mc-ai`。
 - 当前 `mc-ai` HEAD 与 `main` 同步：`e55364ec68834d150f10a47078f5af48e771e2f5`。
-- `main` 是通过 expected-SHA fast-forward 更新的，无 force push。
+- `main` 通过 expected-SHA fast-forward 更新，无 force push。
 - Navigation PR #3 merge commit `cab73f79fd5768fb70b1d028ac05490d70f9e674` 已包含在主线。
-- 主线额外包含 Navigation commits `c706e10ad339b8dd97c564bf5742934f24ce19c7` 与 `2bfcd56d50cf0b5c39c51454d2f7b13aed11e428`；Navigation run `48368631623` success（在 c706e10 上），第二个提交仅做 rustfmt 格式整理。
+- 主线还包含 commits `c706e10ad339b8dd97c564bf5742934f24ce19c7` 与 `2bfcd56d50cf0b5c39c51454d2f7b13aed11e428`；Navigation run `48368631623` 在 c706e10 上 success，后一个提交仅做格式整理。
 - 旧 Python 分支、用户并行分支均保留；不重置、不覆盖、不强推。
 
 ## Navigation：已集成
@@ -16,22 +16,22 @@
 ## Crafter：主线实现与增量修复均已合并
 - 旧 PR #4 已关闭为 superseded，未合并；source branch `rust/crafter-3x3` 保留，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9` 未改写。
 - 主线已有 Crafter 3×3 布局、十项服务端属性、输入槽 enable state、preview slot 45 QUICK_MOVE 例外、行为文档及真实 1.21.1 Live probe。
-- 有价值的增量经 PR #5 合并：[#5 fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)，merge commit `e55364ec68834d150f10a47078f5af48e771e2f5`。
+- 有价值增量经 PR #5 合并：[#5 fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)，merge commit `e55364ec68834d150f10a47078f5af48e771e2f5`。
 - Core run `48369012670` success：268 library tests + 3 integration tests passed，Format/Clippy 全绿。
 - Live run `48369012583` success：Rust live protocol integration 与 Python reference-client probes 全绿。
 - 新增单槽属性即时读取；非法 Crafter property index/value 在修改状态前拒绝。
 
 ## Runtime player interaction API：PR #6 验证中
 - PR：[feat(runtime): expose vanilla mining and interaction actions](https://github.com/bslsjdk/mc-ai/pull/6)。
-- Source branch：`feat/runtime-player-interactions`，最新 HEAD `a53dac7d5bdfd551dfb174409c8c330fc363651c`；base `mc-ai`，GitHub 报告 mergeable=true。
-- 分支从 PR #5 head `ff6d34381f36cfc814b57174f5a5db026722c6d6` 派生，PR #5 已作为主线历史合并；修改仅涉及 `runtime.rs`、`interaction.rs`、`tests/live_server.rs`。
+- Source branch：`feat/runtime-player-interactions`，当前 HEAD `085af74eafeeadfbee568adfafa814f0d359a8bd`；base `mc-ai`，GitHub 报告 mergeable=true。
 - 新增 ClientRuntime API：`start_mining_block`、`tick_mining_block`、`cancel_mining_block`、`interact_block`、`use_item`、`interact_entity`、`stop_using_item`。
-- runtime 自己持有唯一 `PendingUpdateSequence`；block-use 与 item-use 共用序列。Mining START/STOP 使用同一序列，ABORT 使用 sequence 0。
-- selected hotbar sync 在交互前按需发送，避免重复 packet。
-- 对照 1.21.1 `ClientPlayerInteractionManager.attackBlock/updateBlockBreakingProgress/cancelBlockBreaking` 后，修正 instant survival break：初始 break delta >= 1 时 Vanilla 只发 START 并立即预测 break，不发 STOP，也不设置五 tick cooldown。原有测试错误期待 START+STOP，已同步改正。
-- Live probe 已改为 Survival 模式下用 torch instant-break，验证新 API 发送 START 后，服务端 RCON 确认方块变为 air。
-- 最新 HEAD 的 Core run `48371369775` 与 Live run `48371369808` 正在运行；必须等两项 success 后才能合并。
-- 早期失败记录：`f17fd9f` 和 `90f05d4` 是 rustfmt；`7e85fa4` 的 Core 测试失败来自旧断言仍期待 START+STOP，根因已修复。不要把这些旧 SHA 的失败当成最新 HEAD 的结论。
+- runtime 持有唯一 `PendingUpdateSequence`；block-use/item-use 共用序列，Mining START/STOP 也使用同一序列；ABORT sequence 0。
+- selected hotbar sync 在交互前按需发送并去重。
+- 对照 1.21.1 `ClientPlayerInteractionManager.attackBlock/updateBlockBreakingProgress/cancelBlockBreaking` 后，修正生存瞬间挖掘：初始 break delta >=1 时只发送 START 并立即预测 break，不发送 STOP，也不设置五 tick cooldown。
+- 继续核对 `AbstractBlock.calcBlockBreakingDelta`：硬度为 0 时计算结果为正无穷；Tracker 现在允许 +Infinity 触发即时挖掘，tick 中 +Infinity 也会完成挖掘；NaN 不会触发。
+- Live probe 在 Survival 模式放置 torch（硬度 0），调用 runtime mining API。首轮服务器日志确认条件已成立且 say 命令已执行，但 RCON 返回文本为空；现改用 scoreboard 记录条件结果并单独读取，避免依赖 execute 的文本反馈。
+- 最新 HEAD Core run `48373113996`、Live run `48373113994` 正在运行；Core Format/Test 已通过，Clippy 正在收尾；Live 正在运行 Rust live protocol integration。必须等两项 success 后才合并。
+- 旧 SHA 失败仅用于诊断：早期是 rustfmt；`7e85fa4` 是原有测试错误期待 START+STOP；`dbeb2f1` Live 是 RCON 文本断言不匹配，但服务器日志证明 torch 已被挖空。当前 HEAD 使用 scoreboard 状态断言。
 
 ## 并行分支保护
 - 用户的 `nav/core` 曾报告 HEAD `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不得覆盖或重置。
@@ -40,9 +40,9 @@
 - `main` 与默认分支同步；未来同步必须先读取最新 expected SHA，再 fast-forward。
 
 ## 下一步可执行任务
-1. 轮询 PR #6 Core run `48371369775` 与 Live run `48371369808`。失败时读取具体错误并修复最新 HEAD。
+1. 轮询 PR #6 Core run `48373113996` 与 Live run `48373113994`。失败时读取具体错误并修复最新 HEAD。
 2. 两项 success 后合并 PR #6 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
-3. 下一阶段：增加 block-use、item-use、entity interaction 的真实服务器 probes；完善 MiningTracker 的 held-item identity/change-target 语义；随后实现工具强度/方块硬度/药水效果/水下和空中惩罚的 break-delta 计算。不得把 caller-supplied break_delta 当成已实现的工具计算。
+3. 下一阶段：增加 block-use、item-use、entity interaction 的真实服务器 probes；完善 MiningTracker 的 held-item identity/change-target 语义；随后按 1.21.1 公式实现 break-delta 计算。公式依赖 hardness、tool component rules、canHarvest、mining efficiency、Haste、Mining Fatigue、PLAYER_BLOCK_BREAK_SPEED、water/submerged speed 与 airborne /5 penalty。不得把 caller-supplied break_delta 当成已实现的工具强度计算。
 4. 每个里程碑更新本文件：准确 HEAD、CI 终态、测试证据、未解决问题和下一条任务。未经验证的工作不能标记完成。
 
 ---
