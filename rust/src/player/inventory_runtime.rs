@@ -2997,7 +2997,10 @@ mod tests {
         assert_eq!(input_packet.changed_slots[0].slot, 0);
         assert_eq!(input_packet.changed_slots[0].stack.count, 2);
         assert!(input_packet.cursor.is_empty());
-        assert_eq!(input_accepted.window(4).unwrap().container.slots[0].count, 2);
+        assert_eq!(
+            input_accepted.window(4).unwrap().container.slots[0].count,
+            2
+        );
         assert!(valid_input.window(4).unwrap().container.slots[0].is_empty());
 
         let mut valid_fuel = inventory.clone();
