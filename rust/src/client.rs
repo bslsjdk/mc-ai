@@ -163,9 +163,9 @@ impl ClientState {
                         .get("inventoryType")
                         .and_then(Value::as_i64)
                         .and_then(|value| i32::try_from(value).ok());
-                    if let Some(entry) = menu_id.and_then(|id| {
-                        self.world.registries().registry_entry("minecraft:menu", id)
-                    }) {
+                    if let Some(entry) = menu_id
+                        .and_then(|id| self.world.registries().registry_entry("minecraft:menu", id))
+                    {
                         self.inventory.set_opened_window_type_key(entry.key.clone());
                     }
                 }
@@ -335,7 +335,12 @@ mod tests {
         state.apply_inbound(&open).unwrap();
 
         assert_eq!(
-            state.inventory().window(4).unwrap().inventory_type_key.as_deref(),
+            state
+                .inventory()
+                .window(4)
+                .unwrap()
+                .inventory_type_key
+                .as_deref(),
             Some("minecraft:hopper")
         );
     }
