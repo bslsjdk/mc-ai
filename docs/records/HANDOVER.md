@@ -1,5 +1,43 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 03:06 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`076fd14eb89e625aed967d15c6e9fd48e48b6a5d`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 03:06 UTC+5）
+
+### Hopper 专用 Quick Move adapter 已实现；真实服务器 Rust 集成通过
+
+- `51a43d7`：修正 Quick Move 空槽阶段，严格匹配 1.21.1 `ScreenHandler.insertItem`：先按遍历顺序合并所有兼容的非空堆叠；剩余物品只放入第一个可插入空槽后停止，不再继续分散到后续空槽。并在变更前完整验证目标索引，非法目标不会留下部分状态变更。
+- `0be4a4d`：再对照原版实现修正合并阶段资格判断：Vanilla 合并到已有同物品+组件堆叠时不调用 `Slot.canInsert`；`canInsert` 只约束空槽放置。新增单测覆盖这一差异。
+- `356204a`：为 1.21.1 Vanilla 菜单加受版本约束的 raw ID → handler key 映射；Hopper ID=16。依据 `ScreenHandlerType` 静态注册顺序及 `SimpleRegistry.add` 使用 `rawIdToEntry.size()` 作为 raw ID 的代码。`minecraft:menu` 并未在 Configuration Registry Data 中同步，因此不能从 `ClientWorld` 的同步注册表中查询它。
+- `3984617`：移除错误的 `minecraft:menu` 动态同步注册表查找。
+- `076fd14`：真实服测试改为让服务器在打开新 ScreenHandler 时按 Vanilla 顺序自动关闭旧屏幕，不等待 C2S Close Screen 不会发出的 ACK。
+- Hopper 结构：5 个 Hopper 槽 `0..4`，玩家尾部 36 槽，合计 41；Hopper→玩家遍历 `[5,41)` 逆序，玩家→Hopper 遍历 `[0,5)` 正序。`quick_move_inventory_slot` 现在通过具体 handler key 选择 adapter；未识别的 numeric ID 明确拒绝，不猜通用布局。
+
+### 源码依据
+
+- `HopperScreenHandler` 构造 5 个 Hopper 槽，后接玩家 27 main + 9 hotbar；quickMove 的两条 `insertItem` 调用分别是 `[inventory.size(), slots.size())` 的逆序和 `[0, inventory.size())` 的正序。
+- `ScreenHandler.insertItem`：第一趟仅匹配已有同物品/组件堆叠并尊重 `getMaxItemCount`；第二趟检查 `canInsert`，空槽放入一次后即停止。
+- `ScreenHandlerType` 的 Vanilla 1.21.1 声明顺序中，generic_9x1..generic_3x3 为 ID 0..6；Hopper 位于声明序列第 17 个，raw ID 16。`SimpleRegistry.add` 明确以当时 `rawIdToEntry.size()` 作为新条目的 raw ID。
+- 当前 ID 映射只覆盖 Vanilla 1.21.1 及已实现的菜单类型；没有 Modded menu registry handshake。不可把它描述成对任意模组注册顺序都通用；未来需要有模组侧实际 registry/key 或经验证的握手，未支持的类型继续拒绝。
+
+### 当前验证（Rust HEAD `076fd14`）
+
+- Rust Core [48218016152](https://github.com/bslsjdk/mc-ai/actions/runs/48218016152)：**success**。Format、Test、Clippy 全通过；144 passed，0 failed。新增/关键用例包括 Hopper ID=16 路由、5+36 布局、未知 ID 拒绝、第一空槽终止、已有堆叠合并不检查 `canInsert`、非法路由无部分变更。
+- Live Server [48218016285](https://github.com/bslsjdk/mc-ai/actions/runs/48218016285)：截至本记录写入时，临时 vanilla 1.21.1 服务端启动与 RCON 准备成功；**Rust live protocol integration success**。测试从真实服务器打开 Hopper，验证 `inventoryType=16`、槽数 41，以及 Hopper→玩家和玩家→Hopper 两个方向；通过 RCON 核对物品源槽清空和目标槽/数量。Python reference-client probes 仍为 **in_progress**，因此整条 Live workflow 尚不能记为 success。
+- 先前 `48213303196` 失败的根因是把 `minecraft:menu` 当成 Configuration 同步注册表；`48217732999` 失败的根因是错误等待客户端发出的 Close Screen 包获得 ACK。两处均已从实现/测试中修正；不得把这两次失败隐去或当成成功。
+
+### 下一步
+
+1. 检查 [48218016285](https://github.com/bslsjdk/mc-ai/actions/runs/48218016285) 的 Python reference-client probes 最终结果；如果通过，记录完整 Live workflow success；如果失败，只修复具体 probe 根因。
+2. Hopper adapter 已取得 Rust live + RCON 证据；下一类容器先研究 Furnace/Blast Furnace/Smoker。其 `AbstractFurnaceScreenHandler` 的路由依赖 recipe smeltability 与 fuel 分类，不能套 Hopper 的统一双向范围；需要先确定 recipes 同步/燃料标签数据来源，并实现 slot 1 的燃料过滤与 bucket=1 上限，再写真实服测试。
+3. 后续补 inventory reconciliation：服务端拒绝/纠正、迟到 Set Slot、revision mismatch、窗口关闭竞态；继续补 block/entity semantic interaction。
+4. 所有功能只进入 `rust/core-bootstrap`；本文件只进入 `qoder/records`。每个独立功能提交后同步 SHA、测试证据、边界和下一可执行任务。未跑测试不标完成。
+
+---
 > **恢复/开发检查点：2026-12-09 02:23 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`8c0e78779e82bf97d10cb0411eb5ad611303120d`**
