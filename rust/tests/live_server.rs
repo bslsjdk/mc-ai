@@ -15,7 +15,7 @@ use mcagent_core::{
         schema::{Direction, ProtocolSchema, ProtocolState},
     },
     recipe_runtime::CookingKind,
-    runtime::{ClientRuntime, LecternButton},
+    runtime::{BeaconEffect, ClientRuntime, LecternButton},
     world::runtime::ClientWorld,
 };
 use tokio::{
@@ -326,6 +326,49 @@ async fn wait_for_lectern_page(client: &mut ClientRuntime, expected_page: i16, d
             .unwrap_or_else(|_| panic!("timed out waiting for {description}"))
             .expect("decode Lectern page update")
             .expect("server connection remains open during Lectern page update");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play {
+            answer_play_control(client, name, &data).await;
+            assert_ne!(
+                name, "kick_disconnect",
+                "server disconnected during {description}: {data}"
+            );
+        }
+    }
+}
+
+
+async fn wait_for_beacon_properties(
+    client: &mut ClientRuntime,
+    expected_level: i16,
+    expected_primary: Option<i32>,
+    expected_secondary: Option<i32>,
+    description: &str,
+) -> mcagent_core::client::BeaconProperties {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(actual) = client
+            .state()
+            .beacon_properties()
+            .expect("the active screen remains a Beacon")
+            && actual.level == expected_level
+            && actual.primary_effect_id == expected_primary
+            && actual.secondary_effect_id == expected_secondary
+        {
+            return actual;
+        }
+
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {description}: expected level={expected_level}, primary={expected_primary:?}, secondary={expected_secondary:?}"
+        );
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let update = tokio::time::timeout(remaining, client.next_update())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {description}"))
+            .expect("decode Beacon property update")
+            .expect("server connection remains open during Beacon property update");
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
         if update.packet.state == ProtocolState::Play {
@@ -6243,6 +6286,276 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "RCON failed to clear inventory after Lectern probe: {clear_after_lectern}"
         );
         settle_live_screen_updates(&mut client, "Lectern cleanup").await;
+
+        // Exercise Beacon's dedicated payment slot, payment-item tag, three
+        // synchronized properties, and Set Beacon Effect packet against Vanilla.
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": lectern_window_id }),
+            )
+            .await
+            .expect("close Lectern before opening Beacon");
+        settle_live_screen_updates(&mut client, "Lectern closed before Beacon").await;
+
+        let clear_before_beacon = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_before_beacon.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory before Beacon probe: {clear_before_beacon}"
+        );
+
+        let fill_beacon_base = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "fill {} {} {} {} {} {} minecraft:iron_block",
+                chest_position[0] - 1,
+                chest_position[1] - 1,
+                chest_position[2] - 1,
+                chest_position[0] + 1,
+                chest_position[1] - 1,
+                chest_position[2] + 1
+            ),
+        )
+        .await;
+        assert!(
+            !fill_beacon_base.to_ascii_lowercase().contains("error"),
+            "RCON failed to construct the Beacon base: {fill_beacon_base}"
+        );
+        let set_beacon = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:beacon",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_beacon.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Beacon: {set_beacon}"
+        );
+
+        // BeaconBlockEntity recomputes its pyramid level on its server tick.
+        // Query the actual block-entity Levels field, rather than assuming the
+        // first tick after setblock has already processed the full beam.
+        let beacon_level_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                &format!(
+                    "execute store result score mcai_beacon mcai_probe run data get block {} {} {} Levels",
+                    chest_position[0], chest_position[1], chest_position[2]
+                ),
+            )
+            .await;
+            let level = rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "scoreboard players get mcai_beacon mcai_probe",
+            )
+            .await;
+            if level.contains(" has 1 ") {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < beacon_level_deadline,
+                "Beacon pyramid did not reach level 1: {level}"
+            );
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+
+        let seed_beacon_payment = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:emerald 1",
+        )
+        .await;
+        assert!(
+            !seed_beacon_payment.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed Beacon payment: {seed_beacon_payment}"
+        );
+        // Select an empty hand before right-clicking the Beacon to open it.
+        client
+            .select_hotbar_slot(1)
+            .await
+            .expect("select empty hotbar slot before Beacon interaction");
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 12
+                }),
+            )
+            .await
+            .expect("open the live Beacon with an empty hand");
+
+        let mut beacon_window_id = None;
+        let mut beacon_content_synced = false;
+        let beacon_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while beacon_window_id.is_none() || !beacon_content_synced {
+            assert!(
+                tokio::time::Instant::now() < beacon_open_deadline,
+                "timed out waiting for server-opened Beacon: window={beacon_window_id:?}, synced={beacon_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Beacon-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while opening Beacon: {data}"
+                );
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(9),
+                        "Vanilla 1.21.1 BeaconScreenHandler uses raw menu ID 9"
+                    );
+                    beacon_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && beacon_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    beacon_content_synced = true;
+                }
+            }
+        }
+
+        let beacon_window_id = beacon_window_id.expect("open_window supplied a Beacon sync ID");
+        let beacon_window = client
+            .state()
+            .inventory()
+            .window(beacon_window_id)
+            .expect("opened Beacon is present in InventoryRuntime");
+        let emerald_id = vanilla_item_id("emerald").unwrap();
+        assert_eq!(
+            beacon_window.inventory_type_key.as_deref(),
+            Some("minecraft:beacon")
+        );
+        assert_eq!(beacon_window.container.slots.len(), 37);
+        assert_eq!(beacon_window.container.rules[0].max_count, 1);
+        assert!(beacon_window.container.rules[0].can_insert);
+        assert_eq!(
+            beacon_window.container.slots[28].item_id,
+            emerald_id,
+            "hotbar.0 payment item must be mapped to Beacon menu slot 28"
+        );
+        assert_eq!(beacon_window.container.slots[28].count, 1);
+        wait_for_beacon_properties(&mut client, 1, None, None, "initial Beacon properties").await;
+
+        let beacon_payment_move = client
+            .quick_move_inventory_slot(28)
+            .await
+            .expect("quick-move one valid payment item into Beacon");
+        assert_eq!(beacon_payment_move.sync_id, beacon_window_id);
+        assert!(beacon_payment_move.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.item_id == emerald_id && entry.stack.count == 1
+        }));
+        assert!(beacon_payment_move
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 28 && entry.stack.is_empty()));
+        wait_for_crafting_window_slots(
+            &mut client,
+            beacon_window_id,
+            None,
+            &[(0, emerald_id, 1)],
+            &[28],
+            "authoritative Beacon payment-slot insertion",
+        )
+        .await;
+
+        let speed_id = client
+            .state()
+            .world()
+            .registries()
+            .registry_id("minecraft:mob_effect", "minecraft:speed")
+            .expect("synchronized mob-effect registry contains Speed");
+        client
+            .set_beacon_effects(BeaconEffect::Speed, None)
+            .await
+            .expect("send the Beacon primary Speed selection");
+        wait_for_beacon_properties(
+            &mut client,
+            1,
+            Some(speed_id),
+            None,
+            "server-selected Beacon Speed effect",
+        )
+        .await;
+        wait_for_crafting_window_slots(
+            &mut client,
+            beacon_window_id,
+            None,
+            &[],
+            &[0, 28],
+            "server-consumed Beacon payment item",
+        )
+        .await;
+
+        let beacon_primary = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "data get block {} {} {} primary_effect",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            beacon_primary.contains("minecraft:speed"),
+            "Beacon block entity must store the selected primary effect: {beacon_primary}"
+        );
+
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": beacon_window_id }),
+            )
+            .await
+            .expect("close Beacon after effect selection");
+        settle_live_screen_updates(&mut client, "Beacon closed after effect selection").await;
+        let clear_after_beacon = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_after_beacon.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory after Beacon probe: {clear_after_beacon}"
+        );
+
     })
     .await
     .expect("live inventory click test timed out");

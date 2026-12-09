@@ -473,8 +473,9 @@ impl ClientRuntime {
     /// Shift-click a slot using the active vanilla ScreenHandler's rules.
     ///
     /// Supported handlers currently include generic containers, Hopper,
-    /// Shulker Box, Anvil, Brewing Stand, Enchanting Table, Merchant, Loom,
-    /// Cartography Table, Stonecutter, Furnace, Blast Furnace and Smoker.
+    /// Shulker Box, Anvil, Beacon, Brewing Stand, Enchanting Table, Merchant,
+    /// Loom, Cartography Table, Lectern, Stonecutter, Furnace, Blast Furnace
+    /// and Smoker.
     /// Furnace and Stonecutter player-source routes require synchronized
     /// recipe knowledge; unsupported or incomplete menu knowledge returns an
     /// error instead of guessing. The returned packet confirms only the local
