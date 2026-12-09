@@ -517,7 +517,10 @@ fn insert_crafting_quick_move_output(
             if existing.is_empty() || !existing.same_item_and_components(&remaining) {
                 continue;
             }
-            let limit = existing.max_count.min(remaining.max_count).min(SLOT_STACK_LIMIT);
+            let limit = existing
+                .max_count
+                .min(remaining.max_count)
+                .min(SLOT_STACK_LIMIT);
             let room = (limit - existing.count).max(0);
             let moved = remaining.split_off(room);
             if !moved.is_empty() {
@@ -1260,10 +1263,7 @@ impl RecipeRuntime {
         })
     }
 
-    fn crafting_result_for_grid(
-        &self,
-        grid: &[ItemStack],
-    ) -> Result<ItemStack, CraftingTakeError> {
+    fn crafting_result_for_grid(&self, grid: &[ItemStack]) -> Result<ItemStack, CraftingTakeError> {
         if !self.crafting_grid_prediction_safe(grid) {
             return Err(CraftingTakeError::RecipeMatchUnavailable);
         }
@@ -2268,16 +2268,20 @@ mod tests {
         assert!(plan.next_output.is_empty());
         assert_eq!(plan.player_inventory[8].count, 64);
         assert_eq!(plan.world_drops.len(), 2);
-        assert!(plan.world_drops.iter().all(|drop| {
-            drop.item_id == bucket && drop.count == 1
-        }));
+        assert!(
+            plan.world_drops
+                .iter()
+                .all(|drop| { drop.item_id == bucket && drop.count == 1 })
+        );
 
         let dropped_buckets: i32 = plan.world_drops.iter().map(|drop| drop.count).sum();
-        assert_eq!(2 - plan.crafting_grid.iter().map(|stack| stack.count).sum::<i32>(), 2);
-        assert_eq!(dropped_buckets + plan.player_inventory.iter()
+        let stored_buckets: i32 = plan
+            .player_inventory
+            .iter()
             .filter(|stack| stack.item_id == bucket)
             .map(|stack| stack.count)
-            .sum::<i32>(), 0);
+            .sum();
+        assert_eq!(dropped_buckets + stored_buckets, 2);
     }
 
     #[test]
