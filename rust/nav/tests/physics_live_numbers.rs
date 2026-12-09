@@ -452,6 +452,20 @@ fn a_stair_is_climbed_in_two_steps_inside_one_cell() {
 }
 
 #[test]
+fn an_overhanging_fence_is_still_collidable_from_the_cell_above() {
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.flat(0, STONE);
+    world.set(2, 0, 0, FENCE);
+    let physics = Physics::new(&world, &table);
+
+    assert!(
+        !physics.free([2.5, 1.0, 0.5]),
+        "the player's body overlaps the fence from y=1.0 to y=2.8 even though the fence is stored at y=0"
+    );
+}
+
+#[test]
 fn a_fence_is_taller_than_a_jump_so_it_cannot_be_crossed() {
     // Fences collide at 1.5 blocks and a vanilla jump only reaches 1.23, so a
     // fence line is a wall for a walking bot. That matters: it is the difference
