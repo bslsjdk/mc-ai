@@ -150,6 +150,14 @@ pub enum ClientRuntimeError {
     },
     #[error("Beacon secondary effect {0:?} is not available at this Beacon level")]
     InvalidBeaconSecondaryEffect(BeaconEffect),
+    #[error("Crafter properties have not synchronized yet")]
+    CrafterPropertiesUnavailable,
+    #[error("Crafter slot index must be in 0..=8, got {0}")]
+    InvalidCrafterSlot(u8),
+    #[error("Crafter slot {0} contains an item and cannot be toggled")]
+    CrafterSlotOccupied(u8),
+    #[error("Crafter slot {0} has not synchronized its disabled state yet")]
+    CrafterSlotStateUnavailable(u8),
     #[error("movement cannot be sent before the local player has joined")]
     MissingPlayerEntityId,
     #[error("source inventory slot {0} does not exist in the active screen")]
@@ -644,6 +652,59 @@ impl ClientRuntime {
     /// Return the active Lectern's authoritative zero-based page, if synchronized.
     pub fn lectern_page(&self) -> Result<Option<i16>, ClientRuntimeError> {
         Ok(self.state.lectern_page()?)
+    }
+
+    /// Toggle one empty Crafter input slot using the 1.21.1 Set Slot State packet.
+    ///
+    /// The disabled-state property remains server-authoritative: this method
+    /// sends the request but does not mutate the local property optimistically.
+    pub async fn set_crafter_slot_enabled(
+        &mut self,
+        slot: u8,
+        enabled: bool,
+    ) -> Result<(), ClientRuntimeError> {
+        if slot > 8 {
+            return Err(ClientRuntimeError::InvalidCrafterSlot(slot));
+        }
+        let disabled = self
+            .state
+            .crafter_slot_disabled(slot)?
+            .ok_or(ClientRuntimeError::CrafterSlotStateUnavailable(slot))?;
+        if disabled == !enabled {
+            return Ok(());
+        }
+        let window_id = self
+            .state
+            .inventory()
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .state
+            .inventory()
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if !window.container.slots[usize::from(slot)].is_empty() {
+            return Err(ClientRuntimeError::CrafterSlotOccupied(slot));
+        }
+
+        self.connection
+            .send_packet(
+                "set_slot_state",
+                &serde_json::json!({
+                    "slot_id": i32::from(slot),
+                    "window_id": i32::from(window_id),
+                    "state": enabled
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Return the active Crafter's complete server-synchronized property state.
+    pub fn crafter_properties(
+        &self,
+    ) -> Result<Option<crate::client::CrafterProperties>, ClientRuntimeError> {
+        Ok(self.state.crafter_properties()?)
     }
 
     /// Select one of the nine hotbar slots using the vanilla Set Carried Item packet.
@@ -1386,4 +1447,24 @@ mod tests {
             assert_eq!(decode_packet(state, definition, &encoded).unwrap(), payload);
         }
     }
+
+    #[test]
+    fn crafter_slot_state_packet_matches_1_21_1_schema() {
+        let schema = ProtocolSchema::builtin_1_21_1().expect("load protocol 767 schema");
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .expect("serverbound Play schema");
+        let definition = state
+            .packet_by_name("set_slot_state")
+            .expect("Set Slot State packet");
+        let payload = json!({
+            "slot_id": 3,
+            "window_id": 7,
+            "state": false
+        });
+        let encoded = encode_packet(state, definition, &payload).unwrap();
+        assert_eq!(decode_packet(state, definition, &encoded).unwrap(), payload);
+    }
+
+
 }

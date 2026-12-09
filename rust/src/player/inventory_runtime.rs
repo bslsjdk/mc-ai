@@ -1718,6 +1718,17 @@ impl InventoryRuntime {
             .windows
             .get_mut(&window_id)
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() == Some("minecraft:crafter_3x3") {
+            if !(0..=9).contains(&property) {
+                return Err(InventoryRuntimeError::InvalidField("crafter property index"));
+            }
+            if value != 0 && value != 1 {
+                return Err(InventoryRuntimeError::InvalidField("crafter property value"));
+            }
+            if (0..9).contains(&property) {
+                window.container.rules[property as usize].can_insert = value == 0;
+            }
+        }
         window.properties.insert(property, value);
         Ok(InventoryUpdate::WindowPropertyChanged {
             window_id,
@@ -2043,6 +2054,30 @@ impl InventoryRuntime {
         window: &mut InventoryWindow,
     ) -> Result<(), InventoryRuntimeError> {
         match window.inventory_type_key.as_deref() {
+            Some("minecraft:crafter_3x3") => {
+                const CRAFTER_MENU_SLOTS: usize = 46;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != CRAFTER_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: CRAFTER_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+
+                // Each input slot remains closed until its disabled-state
+                // property arrives. Property 0 means enabled; property 1 means disabled.
+                for slot in 0..9 {
+                    window.container.rules[slot].can_insert =
+                        window.properties.get(&(slot as i16)) == Some(&0);
+                }
+
+                // Slot 45 is a preview, not an ordinary takeable result. Vanilla
+                // nevertheless runs QUICK_MOVE from this source into input slots.
+                window.container.rules[45].can_take = false;
+                window.container.rules[45].can_insert = false;
+                window.container.rules[45].can_quick_move = true;
+            }
             Some("minecraft:crafting") => {
                 const CRAFTING_MENU_SLOTS: usize = 46;
                 let actual_slots = window.container.slots.len();
@@ -2445,6 +2480,9 @@ impl InventoryRuntime {
             if key == "minecraft:beacon" {
                 return self.beacon_quick_move_targets(source_slot, None);
             }
+            if key == "minecraft:crafter_3x3" {
+                return self.crafter_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2474,6 +2512,54 @@ impl InventoryRuntime {
         Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
             window.inventory_type,
         ))
+    }
+
+    /// Vanilla 1.21.1 CrafterScreenHandler.quickMove route.
+    ///
+    /// Crafter slots 0..8 are the grid, 9..35 the player's main inventory,
+    /// 36..44 the hotbar, and 45 the non-takeable preview. Grid sources move
+    /// to player slots in reverse order; all other sources, including the
+    /// preview slot's vanilla QUICK_MOVE path, target input slots 0..8.
+    pub fn crafter_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:crafter_3x3") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const CRAFTER_MENU_SLOTS: usize = 46;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != CRAFTER_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: CRAFTER_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+
+        if source_index < 9 {
+            Ok((9..45).rev().collect())
+        } else {
+            Ok((0..9).collect())
+        }
     }
 
     /// Vanilla 1.21.1 BeaconScreenHandler.quickMove route.
@@ -7252,3 +7338,141 @@ mod beacon_tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod crafter_tests {
+    use serde_json::json;
+
+    use super::{InventoryRuntime, InventoryRuntimeError};
+    use crate::player::inventory::ItemStack;
+
+    fn open_crafter(sync_properties: bool) -> InventoryRuntime {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 7,
+                    "windowTitle": { "text": "Crafter" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        if sync_properties {
+            for property in 0..10 {
+                inventory
+                    .apply_packet(
+                        "craft_progress_bar",
+                        &json!({
+                            "windowId": 4,
+                            "property": property,
+                            "value": 0
+                        }),
+                    )
+                    .unwrap();
+            }
+        }
+        inventory
+    }
+
+    #[test]
+    fn crafter_layout_fails_closed_until_slot_properties_arrive() {
+        let inventory = open_crafter(false);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:crafter_3x3")
+        );
+        assert_eq!(window.container.slots.len(), 46);
+        assert!((0..9).all(|slot| !window.container.rules[slot].can_insert));
+        assert!(!window.container.rules[45].can_take);
+        assert!(!window.container.rules[45].can_insert);
+        assert!(window.container.rules[45].can_quick_move);
+    }
+
+    #[test]
+    fn crafter_properties_enable_only_the_corresponding_empty_input_slots() {
+        let mut inventory = open_crafter(false);
+        inventory
+            .apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 0, "value": 0 }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 1, "value": 1 }),
+            )
+            .unwrap();
+
+        let window = inventory.window(4).unwrap();
+        assert!(window.container.rules[0].can_insert);
+        assert!(!window.container.rules[1].can_insert);
+        assert!(!window.container.rules[2].can_insert);
+        assert!(!window.container.rules[45].can_insert);
+        assert!(!window.container.rules[45].can_take);
+    }
+
+    #[test]
+    fn crafter_quick_move_matches_vanilla_ranges_and_preview_source() {
+        let mut inventory = open_crafter(true);
+        let window = inventory.windows.get_mut(&4).unwrap();
+        window.container.slots[0] = ItemStack::new(1, 2, 64);
+        window.container.slots[45] = ItemStack::new(2, 1, 64);
+
+        assert_eq!(
+            inventory.crafter_quick_move_targets(0).unwrap(),
+            (9..45).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.crafter_quick_move_targets(44).unwrap(),
+            (0..9).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.crafter_quick_move_targets(45).unwrap(),
+            (0..9).collect::<Vec<_>>()
+        );
+        assert!(matches!(
+            inventory.crafter_quick_move_targets(46),
+            Err(InventoryRuntimeError::InvalidSlotIndex {
+                slot: 46,
+                slot_count: 46,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn crafter_property_packets_reject_unknown_indices_and_non_boolean_values() {
+        let mut inventory = open_crafter(false);
+        assert!(matches!(
+            inventory.apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 10, "value": 0 })
+            ),
+            Err(InventoryRuntimeError::InvalidField("crafter property index"))
+        ));
+        assert!(matches!(
+            inventory.apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 2, "value": 2 })
+            ),
+            Err(InventoryRuntimeError::InvalidField("crafter property value"))
+        ));
+    }
+}
+

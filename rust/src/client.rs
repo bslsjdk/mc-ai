@@ -40,6 +40,14 @@ pub struct BeaconProperties {
     pub secondary_effect_id: Option<i32>,
 }
 
+/// Server-synchronized Crafter menu state. Disabled slots are indexed in the
+/// 3x3 grid order; triggered mirrors property 9.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrafterProperties {
+    pub disabled_slots: [bool; 9],
+    pub triggered: bool,
+}
+
 #[derive(Debug, Error)]
 pub enum ClientStateError {
     #[error("Join Game packet is missing a valid player entity ID")]
@@ -419,6 +427,100 @@ impl ClientState {
             .into());
         }
         Ok(window.properties.get(&0).copied())
+    }
+
+    /// Return all ten authoritative Crafter properties once they have arrived.
+    pub fn crafter_properties(&self) -> Result<Option<CrafterProperties>, ClientStateError> {
+        let window_id = self
+            .inventory
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:crafter_3x3") {
+            return Err(
+                InventoryRuntimeError::UnsupportedQuickMoveHandler(window.inventory_type).into(),
+            );
+        }
+        const CRAFTER_MENU_SLOTS: usize = 46;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != CRAFTER_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: CRAFTER_MENU_SLOTS,
+                actual_slots,
+            }
+            .into());
+        }
+
+        let mut disabled_slots = [false; 9];
+        for (slot, disabled) in disabled_slots.iter_mut().enumerate() {
+            let Some(value) = window.properties.get(&(slot as i16)).copied() else {
+                return Ok(None);
+            };
+            *disabled = match value {
+                0 => false,
+                1 => true,
+                _ => {
+                    return Err(
+                        InventoryRuntimeError::InvalidField("crafter slot property").into(),
+                    );
+                }
+            };
+        }
+        let Some(triggered) = window.properties.get(&9).copied() else {
+            return Ok(None);
+        };
+        let triggered = match triggered {
+            0 => false,
+            1 => true,
+            _ => {
+                return Err(
+                    InventoryRuntimeError::InvalidField("crafter triggered property").into(),
+                );
+            }
+        };
+        Ok(Some(CrafterProperties {
+            disabled_slots,
+            triggered,
+        }))
+    }
+
+    /// Read one slot's disabled state without requiring the other properties
+    /// to have synchronized yet.
+    pub fn crafter_slot_disabled(&self, slot: u8) -> Result<Option<bool>, ClientStateError> {
+        if slot > 8 {
+            return Err(InventoryRuntimeError::InvalidField("crafter slot index").into());
+        }
+        let window_id = self
+            .inventory
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:crafter_3x3") {
+            return Err(
+                InventoryRuntimeError::UnsupportedQuickMoveHandler(window.inventory_type).into(),
+            );
+        }
+        if window.container.slots.len() != 46 {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: 46,
+                actual_slots: window.container.slots.len(),
+            }
+            .into());
+        }
+        match window.properties.get(&i16::from(slot)).copied() {
+            None => Ok(None),
+            Some(0) => Ok(Some(false)),
+            Some(1) => Ok(Some(true)),
+            Some(_) => Err(InventoryRuntimeError::InvalidField("crafter slot property").into()),
+        }
     }
 
     fn refresh_beacon_slot_rules(&mut self) {
@@ -1640,4 +1742,108 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn crafter_properties_decode_nine_disabled_flags_and_trigger_state() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 7,
+                    "windowTitle": { "text": "Crafter" }
+                }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+        assert_eq!(state.crafter_properties().unwrap(), None);
+        assert_eq!(state.crafter_slot_disabled(0).unwrap(), None);
+
+        for property in 0..10 {
+            let value = if property == 2 || property == 9 { 1 } else { 0 };
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "craft_progress_bar",
+                    json!({ "windowId": 4, "property": property, "value": value }),
+                ))
+                .unwrap();
+        }
+
+        assert_eq!(
+            state.crafter_properties().unwrap(),
+            Some(super::CrafterProperties {
+                disabled_slots: [false, false, true, false, false, false, false, false, false],
+                triggered: true,
+            })
+        );
+        assert_eq!(state.crafter_slot_disabled(2).unwrap(), Some(true));
+        assert_eq!(state.crafter_slot_disabled(1).unwrap(), Some(false));
+    }
+
+    #[test]
+    fn crafter_input_slot_rules_track_disabled_property_and_keep_preview_non_takeable() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 7,
+                    "windowTitle": { "text": "Crafter" }
+                }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+        assert!(!state.inventory().window(4).unwrap().container.rules[0].can_insert);
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "craft_progress_bar",
+                json!({ "windowId": 4, "property": 0, "value": 0 }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "craft_progress_bar",
+                json!({ "windowId": 4, "property": 1, "value": 1 }),
+            ))
+            .unwrap();
+
+        let window = state.inventory().window(4).unwrap();
+        assert!(window.container.rules[0].can_insert);
+        assert!(!window.container.rules[1].can_insert);
+        assert!(!window.container.rules[45].can_take);
+        assert!(!window.container.rules[45].can_insert);
+        assert!(window.container.rules[45].can_quick_move);
+    }
+
+
 }

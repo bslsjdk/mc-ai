@@ -242,6 +242,9 @@ impl ItemStack {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotRule {
     pub can_take: bool,
+    /// Some handlers (notably Crafter's result preview) permit vanilla QUICK_MOVE
+    /// even though ordinary pickup/take actions are forbidden.
+    pub can_quick_move: bool,
     pub can_insert: bool,
     pub max_count: i32,
     /// Optional per-item limit used by special slots such as FurnaceFuelSlot.
@@ -280,6 +283,7 @@ impl Default for SlotRule {
     fn default() -> Self {
         Self {
             can_take: true,
+            can_quick_move: false,
             can_insert: true,
             max_count: 64,
             max_count_by_item: None,
@@ -564,7 +568,9 @@ impl ContainerState {
 
     fn quick_move(&mut self, slot: i16, targets: &[usize]) -> Result<(), InventoryError> {
         let source = self.checked_slot(slot)?;
-        if !self.rules[source].can_take || self.slots[source].is_empty() {
+        if (!self.rules[source].can_take && !self.rules[source].can_quick_move)
+            || self.slots[source].is_empty()
+        {
             return Ok(());
         }
         let mut moving = self.slots[source].clone();
@@ -1032,6 +1038,7 @@ mod tests {
         container.cursor = stack(7, 10);
         container.rules[0] = SlotRule {
             can_take: true,
+            can_quick_move: false,
             can_insert: true,
             max_count: 64,
             max_count_by_item: None,
@@ -1383,4 +1390,36 @@ mod tests {
         assert_eq!(container.revision, 8);
         assert_eq!(container.slots[0].item_id, 4);
     }
+
+    #[test]
+    fn non_takeable_slot_can_still_opt_into_vanilla_quick_move() {
+        let mut container = ContainerState::new(4, 1, 46);
+        container.slots[45] = stack(2, 1);
+        container.rules[45].can_take = false;
+        container.rules[45].can_insert = false;
+        container.rules[45].can_quick_move = true;
+
+        let packet = container
+            .click(
+                45,
+                0,
+                SlotClickAction::QuickMove,
+                false,
+                &mut [],
+                &[0, 1, 2, 3, 4, 5, 6, 7, 8],
+            )
+            .unwrap();
+        assert_eq!(container.slots[0].item_id, 2);
+        assert!(container.slots[45].is_empty());
+        assert_eq!(packet.changed_slots.len(), 2);
+
+        container.slots[45] = stack(2, 1);
+        container
+            .click(45, 0, SlotClickAction::Pickup, false, &mut [], &[])
+            .unwrap();
+        assert_eq!(container.slots[45].count, 1);
+        assert!(container.cursor.is_empty());
+    }
+
+
 }

@@ -279,3 +279,18 @@ The primary effect tier requirements are Speed/Haste at level 1, Resistance/Jump
 
 Primary source inspection: [BeaconScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/BeaconScreenHandler.java), [BeaconBlockEntity.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/entity/BeaconBlockEntity.java), [BeaconScreen.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/client/gui/screen/ingame/BeaconScreen.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
 
+
+#### CrafterScreenHandler grid, disabled-slot properties, and preview result
+
+Vanilla 1.21.1 registers Crafter as raw ScreenHandler type ID **7** (`minecraft:crafter_3x3`). Its 46 slots are input grid 0..8, player main inventory 9..35, hotbar 36..44, and preview result slot 45.
+
+The handler synchronizes ten properties: 0..8 are each grid slot's disabled flag (0 = enabled, 1 = disabled); property 9 is the triggered indicator (0/1). Input insertion stays closed until the corresponding property arrives. The adapter updates that input slot's insertion rule only from the matching property packet; invalid indices or non-boolean values are rejected.
+
+The input-grid QUICK_MOVE path inserts into player slots 9..44 in reverse order. A player source slot (9..44) routes to grid 0..8 in ascending order. The preview source slot 45 follows the same vanilla QUICK_MOVE code path and also targets grid 0..8, even though its Slot rejects normal take/insert clicks. To represent that distinction, slot rules model ordinary take and QUICK_MOVE-source permission independently. Result slot 45 is never used as a destination.
+
+The nine input slots have a dynamic `canInsert` predicate controlled by disabled-state properties. As in vanilla `ScreenHandler.insertItem`, QUICK_MOVE's first merge pass can still merge into an existing compatible stack without consulting `canInsert`; only the empty-slot insertion pass checks the disabled flag. The block entity's inventory `isValid` balancing rule is used by inventory automation, not by CrafterScreenHandler's slot insertion path.
+
+Slot toggles are sent with the 1.21.1 `set_slot_state` packet (`slot_id`, `window_id`, `state`). A slot may only be toggled while empty. The Rust runtime validates the current menu, slot index, synchronized state and emptiness, sends the request, and waits for the server's property update rather than changing the local flag optimistically. The result preview is computed from the server's recipe manager and is not locally crafted or taken.
+
+Primary source inspection: [CrafterScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/CrafterScreenHandler.java), [CrafterBlockEntity.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/entity/CrafterBlockEntity.java), [CrafterScreen.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/client/gui/screen/ingame/CrafterScreen.java), [CrafterInputSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/CrafterInputSlot.java), and [CrafterOutputSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/CrafterOutputSlot.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+
