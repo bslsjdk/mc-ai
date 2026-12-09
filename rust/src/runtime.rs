@@ -18,14 +18,14 @@ use crate::{
         correction::{
             CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags,
         },
+        interaction::{
+            BlockUse, DigPacket, EntityInteraction, ItemUse, MiningMode, MiningTracker,
+            MiningUpdate, PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
+        },
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{
             CraftingPredictionContext, InventoryActionEvent, InventoryRuntime,
             InventoryRuntimeError, PredictedDropEvent,
-        },
-        interaction::{
-            BlockUse, DigPacket, EntityInteraction, ItemUse, MiningMode, MiningTracker,
-            MiningUpdate, PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
         },
         movement::{MovementSample, MovementTracker, MovementUpdate},
     },
@@ -835,10 +835,7 @@ impl ClientRuntime {
         Ok(update)
     }
 
-    async fn send_mining_packets(
-        &self,
-        packets: &[DigPacket],
-    ) -> Result<(), ClientRuntimeError> {
+    async fn send_mining_packets(&self, packets: &[DigPacket]) -> Result<(), ClientRuntimeError> {
         for packet in packets {
             self.connection
                 .send_packet(packet.packet_name(), &packet.payload())
@@ -849,23 +846,19 @@ impl ClientRuntime {
 
     /// Send a sequenced block-use action after the caller has ray-targeted the
     /// block and checked reach, border, game mode, and interaction constraints.
-    pub async fn interact_block(
-        &mut self,
-        action: BlockUse,
-    ) -> Result<(), ClientRuntimeError> {
+    pub async fn interact_block(&mut self, action: BlockUse) -> Result<(), ClientRuntimeError> {
         self.sync_selected_hotbar_slot().await?;
         let payload = action.payload(&mut self.interaction_sequence);
-        self.connection.send_packet(action.packet_name(), &payload).await?;
+        self.connection
+            .send_packet(action.packet_name(), &payload)
+            .await?;
         Ok(())
     }
 
     /// Send a sequenced item-use action. The caller supplies the hand and the
     /// authoritative player rotation; item cooldown and local item prediction
     /// remain separate state-layer responsibilities.
-    pub async fn use_item(
-        &mut self,
-        action: ItemUse,
-    ) -> Result<(), ClientRuntimeError> {
+    pub async fn use_item(&mut self, action: ItemUse) -> Result<(), ClientRuntimeError> {
         self.sync_selected_hotbar_slot().await?;
         let payload = action.payload(&mut self.interaction_sequence);
         self.connection.send_packet(action.packet_name(), &payload).await?;
@@ -890,9 +883,7 @@ impl ClientRuntime {
     pub async fn stop_using_item(&mut self) -> Result<(), ClientRuntimeError> {
         self.sync_selected_hotbar_slot().await?;
         let payload = PlayerAction::ReleaseUseItem.payload();
-        self.connection
-            .send_packet("block_dig", &payload)
-            .await?;
+        self.connection.send_packet("block_dig", &payload).await?;
         Ok(())
     }
 
