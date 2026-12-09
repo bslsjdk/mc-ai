@@ -594,7 +594,7 @@ impl ContainerState {
                     continue;
                 }
                 let target = &mut self.slots[destination];
-                let rule = self.rules[destination];
+                let rule = self.rules[destination].clone();
                 if target.is_empty() && rule.can_insert_stack(&moving) {
                     let slot_limit = rule.max_count_for(&moving);
                     let amount = moving.count.min(slot_limit);
@@ -627,7 +627,7 @@ impl ContainerState {
             return Err(InventoryError::PlayerSlotOutOfRange { slot: player_slot });
         }
         let index = self.checked_slot(slot)?;
-        let rule = self.rules[index];
+        let rule = self.rules[index].clone();
 
         // Keep the container slot and player inventory borrows scoped. In the
         // oversized-stack path, vanilla puts the displaced container stack
@@ -801,7 +801,7 @@ impl ContainerState {
                     return Ok(());
                 }
                 for index in indices {
-                    let rule = self.rules[index];
+                    let rule = self.rules[index].clone();
                     let target = &mut self.slots[index];
                     let existing = target.count;
                     let desired = match active_mode {
