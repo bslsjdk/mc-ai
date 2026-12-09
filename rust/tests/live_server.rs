@@ -3,7 +3,11 @@ use std::{env, time::Duration};
 use bytes::Bytes;
 use mcagent_core::{
     net::{MinecraftConnection, TcpTransport},
-    player::{inventory::SlotClickAction, inventory_runtime::InventoryUpdate},
+    player::{
+        inventory::{SlotClickAction, vanilla_item_id},
+        inventory_runtime::InventoryUpdate,
+    },
+    recipe_runtime::CookingKind,
     protocol::{
         Reader, Writer,
         codec::{decode_packet, encode_packet},
@@ -2471,15 +2475,15 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             client.state().recipes().fuel_tags_ready(),
             "server must synchronize all Vanilla item fuel tags before Furnace automation"
         );
-        let iron_ore_id = crate::player::inventory::vanilla_item_id("iron_ore")
+        let iron_ore_id = vanilla_item_id("iron_ore")
             .expect("pinned item catalog contains iron_ore");
-        let coal_id = crate::player::inventory::vanilla_item_id("coal")
+        let coal_id = vanilla_item_id("coal")
             .expect("pinned item catalog contains coal");
         assert!(
             client
                 .state()
                 .recipes()
-                .is_smeltable(crate::recipe_runtime::CookingKind::Smelting, iron_ore_id),
+                .is_smeltable(CookingKind::Smelting, iron_ore_id),
             "server recipe snapshot must classify iron_ore as a smelting input"
         );
         assert_eq!(
