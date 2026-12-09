@@ -1,3 +1,38 @@
+# 最新检查点 — 2026-12-09 14:24 UTC（Lectern 菜单与真实交互探针）
+
+## 仓库状态
+
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`b830da2ea7f05ab984a0335a1582d557209013d7`
+- 进度记录分支：`qoder/records`
+- Stonecutter 基线：Core CI `48319535128` 与 Live CI `48319535258` 均成功。
+
+## Lectern 当前实现
+
+- Vanilla 1.21.1 Lectern ScreenHandler raw type ID 为 17；菜单只有一个书槽 0，不带玩家背包尾部。
+- `InventoryWindow.properties: BTreeMap<i16, i16>` 保存容器属性；`craft_progress_bar` 更新只作用于当前活动 window，旧 window 属性包会忽略。
+- 属性 0 表示服务端同步的零起始页码；`ClientState::lectern_page()` 返回同步值，属性尚未到达时为 `None`。
+- `LecternButton` 对应按钮 1=上一页、2=下一页、3=取书、100+pageIndex=跳页。运行时通过 1.21.1 的 `enchant_item` button-click 包发送，不本地推测页数，也不预测取书副作用。
+- Lectern 只有 1 个槽位；禁止向槽位插入、本地保留取出能力；QUICK_MOVE 路由验证单槽布局后返回空目标，与原版 `quickMove` 返回 EMPTY 一致。
+- 已增加 InventoryRuntime 单测、ClientState 页码同步单测、按钮 ID 边界单测；行为文档补入 1.21.1 源码核对结果。
+
+## 最新验证
+
+- 基础功能提交 `4db589b162989131875a42cc8515d57b106ffd85`：Core CI `48322334420` 成功（Format、Test、Clippy）；Live CI `48322334213` 成功（Rust server integration 与 reference-client probes）。
+- 当前 HEAD `b830da2ea7f05ab984a0335a1582d557209013d7` 在上次检查时：Core CI `48323346809` 正在执行；Format 已通过，Test 正在执行，Clippy 待执行。Live CI `48323346607` 容器初始化中。
+- 最新 Live 探针已添加，但尚未取得成功证据：通过 RCON 种入 writable book，模拟玩家对讲台放书、空手开屏；验证菜单 raw ID 17、单槽物品同步、无效 QUICK_MOVE、上一页/下一页/跳页和取书归还玩家背包。
+- 初始页属性可能晚于 `window_items` 抵达，因此 Live 测试显式等待属性 0，而不是假设数据包顺序。
+
+## 下一步（按顺序）
+
+1. 轮询 Core CI `48323346809` 与 Live CI `48323346607`，先以当前 HEAD 的最终状态为准。
+2. 若 Core 失败，检查具体编译/测试日志并修复；若 Live 失败，重点排查书本组件 SNBT、方块交互 sequence、讲台页属性同步、取书后的 block state 和背包归还。
+3. CI 终态确定后，立即把准确结论同步到本文件；未通过的 Live 探针不得标记为完成。
+4. 在 Lectern 专项 Live 通过后，继续完善通用交互动作的服务端权威状态回读和菜单生命周期测试。
+
+
+---
+
 # 最新检查点 — 2026-12-09 14:05 UTC（Stonecutter 配方选择与结果取出）
 
 ## 代码分支
