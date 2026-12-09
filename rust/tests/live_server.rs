@@ -3698,10 +3698,28 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             if source_empty {
                 break;
             }
-            assert!(
-                tokio::time::Instant::now() < dirt_source_deadline,
-                "Vanilla must consume the second player source into Anvil input 1"
-            );
+            if tokio::time::Instant::now() >= dirt_source_deadline {
+                let source_detail = rcon_command(
+                    &rcon_host,
+                    rcon_port,
+                    &rcon_password,
+                    "data get entity mcai_click Inventory[{Slot:1b}]",
+                )
+                .await;
+                let anvil_items_detail = rcon_command(
+                    &rcon_host,
+                    rcon_port,
+                    &rcon_password,
+                    &format!(
+                        "data get block {} {} {} Items",
+                        chest_position[0], chest_position[1], chest_position[2]
+                    ),
+                )
+                .await;
+                panic!(
+                    "Vanilla did not consume the second player source into Anvil input 1; source={source_detail}, anvil_items={anvil_items_detail}"
+                );
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         settle_live_screen_updates(&mut client, "Anvil after Dirt QUICK_MOVE").await;
