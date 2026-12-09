@@ -499,59 +499,67 @@ impl ContainerState {
             return Ok(());
         }
         let mut moving = self.slots[source].clone();
+        let slots_len = self.slots.len();
 
-        // First merge into compatible non-empty destinations, then fill empty
-        // destinations. The concrete screen handler chooses the order/range.
-        for empty_pass in [false, true] {
-            for &destination in targets {
-                if destination == source {
-                    continue;
-                }
-                let slots_len = self.slots.len();
-                let target =
-                    self.slots
-                        .get_mut(destination)
-                        .ok_or(InventoryError::SlotOutOfRange {
-                            slot: destination,
-                            length: slots_len,
-                        })?;
-                let rule = self.rules[destination];
-                if !rule.can_insert {
-                    continue;
-                }
-                if empty_pass != target.is_empty() {
-                    continue;
-                }
-                if !target.is_empty() && !target.same_item_and_components(&moving) {
-                    continue;
-                }
-                let room = target.room(rule.max_count);
-                let amount = room.min(moving.count);
-                if amount <= 0 {
-                    continue;
-                }
+        // Validate the complete adapter-supplied route before mutating any slot.
+        // This keeps malformed routes transactional instead of leaving a
+        // partially transferred stack behind when a later index is invalid.
+        for &destination in targets {
+            if destination >= slots_len || destination >= self.rules.len() {
+                return Err(InventoryError::SlotOutOfRange {
+                    slot: destination,
+                    length: slots_len,
+                });
+            }
+        }
+
+        // Vanilla ScreenHandler.insertItem performs one ordered merge pass
+        // over existing compatible stacks before considering empty slots.
+        for &destination in targets {
+            if destination == source {
+                continue;
+            }
+            let target = &mut self.slots[destination];
+            let rule = self.rules[destination];
+            if !rule.can_insert
+                || target.is_empty()
+                || !target.same_item_and_components(&moving)
+            {
+                continue;
+            }
+
+            let amount = target.room(rule.max_count).min(moving.count);
+            if amount > 0 {
                 let inserted = moving.split_off(amount);
-                if target.is_empty() {
-                    *target = inserted;
-                } else {
-                    target.count += inserted.count;
-                }
-                if moving.is_empty() {
-                    break;
-                }
+                target.count += inserted.count;
             }
             if moving.is_empty() {
                 break;
             }
         }
-        self.slots[source] = if moving.count == self.slots[source].count {
-            self.slots[source].clone()
-        } else {
-            moving
-        };
-        if self.slots[source].count == 0 {
-            self.slots[source] = ItemStack::empty();
+
+        // Vanilla then places the remainder into the first eligible empty
+        // slot in the same traversal direction and stops. It does not fan a
+        // single source stack out across several empty slots.
+        if !moving.is_empty() {
+            for &destination in targets {
+                if destination == source {
+                    continue;
+                }
+                let target = &mut self.slots[destination];
+                let rule = self.rules[destination];
+                if target.is_empty() && rule.can_insert {
+                    let slot_limit = rule.max_count.min(moving.max_count).max(0);
+                    let amount = moving.count.min(slot_limit);
+                    if amount > 0 {
+                        *target = moving.split_off(amount);
+                        break;
+                    }
+                }
+            }
         }
+
+        self.slots[source] = moving;
         Ok(())
     }
 
@@ -965,6 +973,58 @@ mod tests {
         assert_eq!(container.slots[2].count, 64);
         assert_eq!(container.slots[4].count, 16);
         assert_eq!(packet.changed_slots.len(), 3);
+    }
+
+    #[test]
+    fn quick_move_fills_only_first_empty_slot_after_merging() {
+        let stack_with_limit = |count| {
+            ItemStack::from_wire(&serde_json::json!({
+                "itemCount": count,
+                "itemId": 1,
+                "components": [{
+                    "type": "minecraft:max_stack_size",
+                    "data": 99
+                }]
+            }))
+            .unwrap()
+        };
+        let mut container = ContainerState::new(0, 4, 4);
+        container.slots[0] = stack_with_limit(99);
+        container.slots[1] = stack_with_limit(60);
+        container.rules[1].max_count = 64;
+        container.rules[2].max_count = 64;
+        container.rules[3].max_count = 64;
+
+        let packet = container
+            .click(0, 0, SlotClickAction::QuickMove, false, &mut [], &[1, 2, 3])
+            .unwrap();
+
+        assert_eq!(container.slots[1].count, 64, "merge pass fills the matching stack first");
+        assert_eq!(container.slots[2].count, 64, "remainder fills the first empty slot");
+        assert!(container.slots[3].is_empty(), "vanilla does not fan out into later empty slots");
+        assert_eq!(container.slots[0].count, 31, "unmoved remainder stays in the source");
+        assert_eq!(packet.changed_slots.len(), 3);
+    }
+
+    #[test]
+    fn quick_move_rejects_invalid_route_before_mutating_slots() {
+        let mut container = ContainerState::new(0, 1, 3);
+        container.slots[0] = stack(1, 8);
+        let result = container.click(
+            0,
+            0,
+            SlotClickAction::QuickMove,
+            false,
+            &mut [],
+            &[1, 3],
+        );
+
+        assert_eq!(
+            result.unwrap_err(),
+            super::InventoryError::SlotOutOfRange { slot: 3, length: 3 }
+        );
+        assert_eq!(container.slots[0].count, 8);
+        assert!(container.slots[1].is_empty());
     }
 
     #[test]
