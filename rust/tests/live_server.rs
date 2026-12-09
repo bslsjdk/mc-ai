@@ -305,11 +305,7 @@ async fn wait_for_crafting_window_slots(
     }
 }
 
-async fn wait_for_lectern_page(
-    client: &mut ClientRuntime,
-    expected_page: i16,
-    description: &str,
-) {
+async fn wait_for_lectern_page(client: &mut ClientRuntime, expected_page: i16, description: &str) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let actual = client
