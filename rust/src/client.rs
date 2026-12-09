@@ -1075,7 +1075,13 @@ mod tests {
                     "recipes": [{
                         "name": "minecraft:stone_slab_from_stone",
                         "type": "minecraft:stonecutting",
-                        "data": { "ingredient": [{ "itemCount": 1, "itemId": stone_id }] }
+                        "data": {
+                            "ingredient": [{ "itemCount": 1, "itemId": stone_id }],
+                            "result": {
+                                "itemCount": 1,
+                                "itemId": crate::player::inventory::vanilla_item_id("stone_slab").unwrap()
+                            }
+                        }
                     }]
                 }),
             ))
@@ -1098,6 +1104,12 @@ mod tests {
         assert_eq!(
             state.quick_move_inventory_targets(30).unwrap(),
             (2..29).collect::<Vec<_>>()
+        );
+        let candidates = state.stonecutter_recipe_candidates().unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(
+            candidates[0].result.item_id,
+            crate::player::inventory::vanilla_item_id("stone_slab").unwrap()
         );
     }
 
