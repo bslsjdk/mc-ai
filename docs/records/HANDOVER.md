@@ -1,3 +1,50 @@
+# 最新检查点 — 2026-12-09（Crafter preview QUICK_MOVE 真实服务器端到端通过）
+
+## 主线状态
+
+- 主开发分支：`rust/core-bootstrap`
+- 当前 HEAD：`c055436235a8399af67e8ae24201884ea222b19d`（最新提交为行为文档修订）
+- 代码验证基线：`d5498d350bab817f8d7601a37fe11d26802cfdae`
+- 进度记录分支：`qoder/records`
+- Core run [48341185440](https://github.com/bslsjdk/mc-ai/actions/runs/48341185440)：**success**，Format、全部测试、Clippy 全通过。
+- Live run [48341185338](https://github.com/bslsjdk/mc-ai/actions/runs/48341185338)：**success**，Rust disposable-server integration 与 Python reference-client probes 全通过。
+- 文档修订提交 `c055436` 修正 Crafter preview slot 45 的行为描述；未改代码。
+
+## Crafter 本轮实现与实服证据
+
+- 修正 QUICK_MOVE 单测方向混淆：玩家背包源槽（9..44）→ 输入格需要九个 enabled 属性全部同步；输入格源槽（0..8）→ 玩家背包不依赖这些属性。
+- 对照 Vanilla 1.21.1 `CrafterScreenHandler.quickMove` 与 `CrafterOutputSlot` 后，确认 preview slot 45 虽然拒绝普通 pickup/take 和 insertion，但 vanilla QUICK_MOVE 仍允许把它作为来源，目标是输入格 0..8。
+- 主线 `SlotRule` 新增独立 `can_quick_move`；普通槽默认 false，Crafter preview slot 45 显式 true。容器 QuickMove 源校验允许 `can_take || can_quick_move`，不放开普通点击。
+- preview source slot 45 的 QuickMove 路由为输入格 0..8；如果输入格 enabled 状态未全部同步，玩家源槽和 preview 源槽均 fail-closed。
+- 新增单测：非 takeable 但允许 QUICK_MOVE 的来源可以转移；Crafter preview 源槽目标为 0..8；属性未知时 preview 路由拒绝。
+- 新增真实服务器端到端探针：打开 raw menu ID 7 / 46 槽；同步十个属性；禁用 slot 0；从玩家背包 QUICK_MOVE 时跳过禁用槽放入 slot 1；输入槽 QUICK_MOVE 返回 hotbar 最后槽 44；重新启用 slot 0；随后将 Oak Planks 放入 slot 0，由服务器生成 Oak Button preview slot 45，再对 slot 45 执行 QUICK_MOVE，确认 Oak Button 被转入输入 slot 1 且 preview 清空。
+- `d5498d3` 的 Core + Live 全绿，故 preview slot 45 不只是路由单测，而是有真实服务端输出栈的端到端证据。
+- `docs/vanilla-1.21.1-client-behavior.md` 已更新：preview 45 不可普通拿取/插入，但可以 QUICK_MOVE 到输入格。
+
+## 其他已验证功能
+
+- Lectern、Beacon（含 level-4 secondary effect）、Stonecutter 和 Crafter 菜单/动作探针已集成主线 Live；结果仍由服务端权威状态回读确认。
+- 独立 Crafter 功能分支 `rust/crafter-3x3` 的 Core run `48337839235` 与 Live run `48337839424` 也已通过；主线现有完整专项证据，不依赖临时分支。
+- 主线之前的 Crafter QUICK_MOVE 误断言与 Clippy 风格问题均已修正；当前 Core 不存在已知失败。
+
+## Navigation 独立分支
+
+- 导航实现位于独立 `nav/core` 分支和 `rust/nav` crate，不属于主线 Core/Live workflow。
+- 已修复 `snap_to_standing` 只向上搜索的真实 bug：现在垂直双向搜索，代价中按 `2*abs(dy)` 加权。
+- 导航障碍测试修正为按真实墙体 footprint 判断；未加载区覆盖完整测试地形；水道测试要求路径确实经过水体；预算测试的 goal 放在已加载地面范围内。
+- 当前 `nav/core` HEAD：`4e4f482c054f4d4e89e06c9c57e74a291a4f50ec`。
+- Navigation run `48340943163`：Format、Clippy 已通过，Test 仍在执行；不能标记 Navigation 全绿。
+- 之前观察到 `GridWorld.unloaded` 使用 Vec 做线性 contains；当未加载区样本增多时，碰撞查询成本是 O(k)。后续可改 HashSet 以将平均查询降到 O(1)，但需用基准验证实际收益。
+
+## 下一步
+
+1. 继续轮询 Navigation run `48340943163`；若 Test 失败，按具体 panic 修正物理/边界模型，不要简单放宽断言。
+2. 若 Navigation 全绿，增加真实 server/player movement probe：验证模拟路径的边/动作能被执行器复现，而不仅是 GridWorld 单测。
+3. 回到主线继续检视下一个未覆盖的普通非战斗玩家行为；优先补充服务端行为和状态同步，不要只扩大菜单 ID 清单。
+4. 每个里程碑同步更新本文件：当前 HEAD、Core/Live/Navigation run 终态、测试证据、未解决项、下一条可执行任务。
+
+---
+
 # 最新检查点 — 2026-12-09（Crafter 预览槽 QUICK_MOVE 原版语义修复，主线 Core + Live 全绿）
 
 ## 主线状态
