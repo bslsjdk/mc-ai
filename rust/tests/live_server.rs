@@ -6137,6 +6137,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         let lectern_window_id =
             lectern_window_id.expect("open_window supplied a Lectern sync ID");
+        wait_for_lectern_page(&mut client, 0, "initial Lectern page property").await;
         let lectern_window = client
             .state()
             .inventory()
