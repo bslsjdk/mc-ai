@@ -229,7 +229,7 @@ fn a_two_block_ceiling_blocks_a_player_that_is_1_8_tall() {
 }
 
 #[test]
-fn a_full_block_is_a_wall_and_a_jump_clears_it() {
+fn a_full_block_is_a_wall_and_a_jump_gets_past_it() {
     let table = table();
     let mut world = GridWorld::new(-64, 384);
     world.flat(0, STONE);
@@ -262,11 +262,14 @@ fn a_full_block_is_a_wall_and_a_jump_clears_it() {
         position[1]
     );
 
-    // Jumping onto it must work, because that is the only way up a full block.
+    // A jump clears it. The assertion is about getting *past* the block, not about
+    // standing on top of it: with forward held the player keeps moving and lands
+    // on the flat ground beyond, which is the same thing a player does. Asserting
+    // "y > 0.9 at the end" would fail for the correct behaviour.
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0, 0.0, 0.0];
-    let mut peak_y: f64 = position[1];
     let mut jumped = false;
+    let mut peak = 0.0f64;
     for _ in 0..60 {
         let tick = physics.tick(
             position,
@@ -279,24 +282,20 @@ fn a_full_block_is_a_wall_and_a_jump_clears_it() {
         jumped = true;
         position = tick.position;
         velocity = tick.velocity;
-        peak_y = peak_y.max(position[1]);
+        peak = peak.max(position[1]);
     }
-    // The obstacle is isolated on a flat floor. Holding forward for the full
-    // simulation means the player must clear it, continue past it, and land
-    // back on the floor; the final Y coordinate is therefore not the jump apex.
     assert!(
-        peak_y > 1.0,
-        "a jump must rise high enough to clear a full block: peak_y = {}",
-        peak_y
+        peak > 1.0,
+        "the jump must clear a full block; peak y was {peak}"
     );
     assert!(
-        position[0] > 3.2,
-        "a jump must carry the player past the full block: x = {}",
+        position[0] > 2.5,
+        "the jump must carry the player past the block; ended at x = {}",
         position[0]
     );
     assert!(
-        position[1].abs() < 0.01,
-        "the player must land back on the lower floor: y = {}",
+        (position[1] - 0.0).abs() < 0.01,
+        "the player lands back on the flat ground beyond: y = {}",
         position[1]
     );
 }

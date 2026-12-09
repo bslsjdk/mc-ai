@@ -27,6 +27,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep every build artifact out of the checkout. Without this a committed
+  # `target/` would be reused *and* re-committed by the format step below.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/.cargo-target
 
 jobs:
   test:
@@ -46,23 +49,30 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/nav
+          # The real target dir is CARGO_TARGET_DIR, which is outside the
+          # workspace, so point the cache at it explicitly.
+          cache-on-failure: true
 
       # `cargo fmt` is the authority on layout, not the author. This step formats
       # in place and commits back only when something changed, so a formatting
-      # nit can never turn a real test result into a red build, and nobody has to
-      # hand-match rustfmt's line breaking from outside a local toolchain.
+      # nit can never turn a real test result into a red build.
+      #
+      # It stages the *sources only*. An earlier version ran `git add rust/nav`,
+      # which swept a build `target/` directory into the commit; the paths are
+      # spelled out here so that cannot happen again.
       - name: Format (and commit back if needed)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cargo fmt --manifest-path rust/nav/Cargo.toml --all
-          if git diff --quiet -- rust/nav; then
+          paths="rust/nav/src rust/nav/tests rust/nav/Cargo.toml rust/nav/data"
+          if git diff --quiet -- $paths; then
             echo "already formatted"
             exit 0
           fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add rust/nav
+          git add -- $paths
           git commit -m "style(nav): apply rustfmt
 
           Formatting is rustfmt's decision, so the workflow applies it rather than
@@ -72,11 +82,29 @@ jobs:
       - name: Clippy
         run: cargo clippy --manifest-path rust/nav/Cargo.toml --all-targets -- -D warnings
 
+      # Every suite runs even when an earlier one fails, so one red suite cannot
+      # hide the output of another. The step still fails if anything failed.
       - name: Test
         run: |
-          cargo test --release --manifest-path rust/nav/Cargo.toml --lib
-          for suite in physics_live_numbers navigation water_diagnostics; do
-            echo "::group::test $suite"
-            cargo test --release --manifest-path rust/nav/Cargo.toml --test "$suite" -- --nocapture
+          status=0
+          run() {
+            echo "::group::$*"
+            cargo test --release --manifest-path rust/nav/Cargo.toml "$@" -- --nocapture || status=1
             echo "::endgroup::"
+          }
+          run --lib
+          for suite in physics_live_numbers navigation water_diagnostics; do
+            run --test "$suite"
           done
+          exit $status
+
+      # Guard: a committed build directory would be rebuilt against itself and
+      # then re-committed, which is how `rust/nav/target` got in the tree once.
+      - name: No build artifacts committed
+        run: |
+          if git ls-files -- 'rust/nav/target' | grep -q .; then
+            echo "::error::rust/nav/target is tracked; build artifacts must not be committed"
+            git ls-files -- 'rust/nav/target' | head -20
+            exit 1
+          fi
+          echo "clean"

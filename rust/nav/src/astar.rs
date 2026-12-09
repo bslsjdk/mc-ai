@@ -604,6 +604,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     return None;
                 }
             }
+            // A water move is deliberately *not* cut short at the first block
+            // boundary. Crossing a channel is one action -- walk in, sink, swim
+            // holding jump, climb the far bank -- and breaking it into
+            // block-by-block edges produces intermediate nodes floating mid-water
+            // that nothing else can reach. The loop runs until the player is back
+            // on solid ground or the water budget runs out, which is also what
+            // `water_diagnostics` measures directly.
         }
 
         // Let gravity finish so the landing block is authoritative.
@@ -624,8 +631,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             ticks += 1;
             settle += 1;
         }
-        if !on_ground {
-            // Still falling at the end of the simulation: not a usable edge.
+        if !on_ground && !in_water {
+            // Still falling at the end of the simulation: not a usable edge. A
+            // floating player is not falling, which is why liquid is exempt.
             return None;
         }
 
@@ -633,10 +641,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if landed == from {
             return None;
         }
-        // Refuse teleport-looking edges: a move cannot cross more than this.
-        if landed.horizontal_gap(from) > 4 || (from.y - landed.y).abs() > 4 {
+        // Refuse teleport-looking edges: a move cannot cross more than this. A
+        // water move gets a wider window because swimming is genuinely faster than
+        // walking over the same distance and the surface bobs vertically.
+        let gap_limit = if in_water { 8 } else { 4 };
+        if landed.horizontal_gap(from) > gap_limit || (from.y - landed.y).abs() > 4 {
             return None;
         }
+        // A player who ends the move floating in liquid is standing in the only
+        // sense that matters for navigation: they hold a height and can move on.
+        // `is_standable` already accepts a liquid surface block.
         if !self.is_standable(landed) {
             return None;
         }
@@ -644,8 +658,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return None;
         }
 
+        // A fall limit is about landing safely. Water is the one thing that makes a
+        // long drop survivable, so it is exempt: a player who drops into a channel
+        // has not fallen to their death.
         let drop = from.y - landed.y;
-        if drop > self.options.max_fall {
+        if drop > self.options.max_fall && !in_water {
             return None;
         }
         let hazard = self.touches_hazard(landed);
@@ -689,10 +706,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     }
 }
 
+/// The block the player's feet are *in*.
+///
+/// `floor`, not `round`: a swimming player floats with their feet around y=0.75,
+/// and rounding that to 1 invents a node one block above the water surface which
+/// no edge can ever reach. Flooring keeps a floating player on the surface block,
+/// which is where they actually are.
 fn node_at(position: [f64; 3]) -> Node {
     Node::new(
         position[0].floor() as i32,
-        position[1].round() as i32,
+        position[1].floor() as i32,
         position[2].floor() as i32,
     )
 }
