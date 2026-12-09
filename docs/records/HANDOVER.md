@@ -1,17 +1,16 @@
-# 最新检查点 — 2026-12-09（Navigation/Crafter 已合并；Runtime 玩家交互 API 验证中）
+# 最新检查点 — 2026-12-09（Runtime 交互已合并；Mining delta 公式层验证中）
 
 ## 默认分支与同步状态
 - GitHub 默认分支：`mc-ai`。
-- 当前 `mc-ai` HEAD 与 `main` 同步：`e55364ec68834d150f10a47078f5af48e771e2f5`。
-- `main` 通过 expected-SHA fast-forward 更新，无 force push。
-- Navigation PR #3 merge commit `cab73f79fd5768fb70b1d028ac05490d70f9e674` 已包含在主线。
-- 主线还包含 commits `c706e10ad339b8dd97c564bf5742934f24ce19c7` 与 `2bfcd56d50cf0b5c39c51454d2f7b13aed11e428`；Navigation run `48368631623` 在 c706e10 上 success，后一个提交仅做格式整理。
+- 当前 `mc-ai` HEAD 与 `main` 同步：`b7f195c63658503e1f568766b409573a774c4b51`。
+- `main` 通过 expected-SHA fast-forward 从 `e55364e` 更新至 `b7f195c`，无 force push。
 - 旧 Python 分支、用户并行分支均保留；不重置、不覆盖、不强推。
 
 ## Navigation：已集成
 - PR #3：[fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)，已 merged。
 - 修复 jump test 把最终落地高度误当峰值、水中提前退出、以及水道测试要求路径节点落在水中的问题。
 - Navigation workflow push trigger 已包含默认分支 `mc-ai`。
+- 后续 Navigation commits `c706e10ad339b8dd97c564bf5742934f24ce19c7`、`2bfcd56d50cf0b5c39c51454d2f7b13aed11e428` 也已在主线。
 
 ## Crafter：主线实现与增量修复均已合并
 - 旧 PR #4 已关闭为 superseded，未合并；source branch `rust/crafter-3x3` 保留，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9` 未改写。
@@ -21,29 +20,38 @@
 - Live run `48369012583` success：Rust live protocol integration 与 Python reference-client probes 全绿。
 - 新增单槽属性即时读取；非法 Crafter property index/value 在修改状态前拒绝。
 
-## Runtime player interaction API：PR #6 验证中
-- PR：[feat(runtime): expose vanilla mining and interaction actions](https://github.com/bslsjdk/mc-ai/pull/6)。
-- Source branch：`feat/runtime-player-interactions`，当前 HEAD `085af74eafeeadfbee568adfafa814f0d359a8bd`；base `mc-ai`，GitHub 报告 mergeable=true。
-- 新增 ClientRuntime API：`start_mining_block`、`tick_mining_block`、`cancel_mining_block`、`interact_block`、`use_item`、`interact_entity`、`stop_using_item`。
-- runtime 持有唯一 `PendingUpdateSequence`；block-use/item-use 共用序列，Mining START/STOP 也使用同一序列；ABORT sequence 0。
-- selected hotbar sync 在交互前按需发送并去重。
-- 对照 1.21.1 `ClientPlayerInteractionManager.attackBlock/updateBlockBreakingProgress/cancelBlockBreaking` 后，修正生存瞬间挖掘：初始 break delta >=1 时只发送 START 并立即预测 break，不发送 STOP，也不设置五 tick cooldown。
-- 继续核对 `AbstractBlock.calcBlockBreakingDelta`：硬度为 0 时计算结果为正无穷；Tracker 现在允许 +Infinity 触发即时挖掘，tick 中 +Infinity 也会完成挖掘；NaN 不会触发。
-- Live probe 在 Survival 模式放置 torch（硬度 0），调用 runtime mining API。首轮服务器日志确认条件已成立且 say 命令已执行，但 RCON 返回文本为空；现改用 scoreboard 记录条件结果并单独读取，避免依赖 execute 的文本反馈。
-- 最新 HEAD Core run `48373113996`、Live run `48373113994` 正在运行；Core Format/Test 已通过，Clippy 正在收尾；Live 正在运行 Rust live protocol integration。必须等两项 success 后才合并。
-- 旧 SHA 失败仅用于诊断：早期是 rustfmt；`7e85fa4` 是原有测试错误期待 START+STOP；`dbeb2f1` Live 是 RCON 文本断言不匹配，但服务器日志证明 torch 已被挖空。当前 HEAD 使用 scoreboard 状态断言。
+## Runtime player interaction API：已合并
+- PR #6：[feat(runtime): expose vanilla mining and interaction actions](https://github.com/bslsjdk/mc-ai/pull/6)，已 merged。
+- Merge commit：`b7f195c63658503e1f568766b409573a774c4b51`。
+- Core run `48373113996` success：270 unit tests + 3 integration tests passed，Format/Clippy 全绿。
+- Live run `48373113994` success：Rust live protocol integration 和 Python reference-client probes 全绿。
+- ClientRuntime 新增 `start_mining_block`、`tick_mining_block`、`cancel_mining_block`、`interact_block`、`use_item`、`interact_entity`、`stop_using_item`。
+- runtime 持有唯一 `PendingUpdateSequence`；block-use/item-use 共用序列，Mining START/STOP 使用同一序列，ABORT sequence 0；selected hotbar sync 按需发送并去重。
+- 对照 Vanilla 1.21.1 修正 survival instant-break：初始 delta >=1 时只发 START 并立即预测 break，不发 STOP、不设置额外五 tick cooldown。
+- 零硬度 block 的公式结果是 +Infinity；MiningTracker 现在保留 +Infinity 作为即时挖掘条件，tick 中 +Infinity 也会完成挖掘。
+
+## Mining break-delta 公式：PR #7 验证中
+- PR：[feat(mining): model vanilla block break delta](https://github.com/bslsjdk/mc-ai/pull/7)。
+- Source branch：`feat/mining-break-delta`，HEAD `a212f92c5dab7385934d5378491c7d7ee3812a25`；base `mc-ai`，GitHub 报告 mergeable=true。
+- 分支从 PR #6 head `085af74eafeeadfbee568adfafa814f0d359a8bd` 派生，PR #6 已合并，因此 PR #7 只增加 `rust/src/player/mining.rs` 和 `player/mod.rs` 的导出。
+- 新模块实现 1.21.1 的纯数学公式：tool component speed；仅当 base speed >1 时增加 mining efficiency；Haste；Mining Fatigue (0.3/0.09/0.0027/0.00081)；PLAYER_BLOCK_BREAK_SPEED；水下 PLAYER_SUBMERGED_MINING_SPEED；离地 /5；最后按 canHarvest 选择 /30 或 /100。
+- 保留边界：hardness=-1 返回0；hardness=0 且速度正数返回 +Infinity；0/0 保留 NaN；未被 Vanilla 读取的条件属性不会被错误校验。
+- 依据 1.21.1 Soumeh deobfuscated source：`AbstractBlock.calcBlockBreakingDelta`、`PlayerEntity.getBlockBreakingSpeed`、`PlayerInventory.getBlockBreakingSpeed`、`ToolComponent.getSpeed/isCorrectForDrops`、`ItemStack.isSuitableFor`。
+- 该 PR 只实现纯公式层，不伪造缺失输入。当前 World 仅提供 block-state ID，尚未提供完整硬度/needs-tool manifest；ItemStack 组件保留 JSON，但 ToolComponent 规则尚未转为语义模型；水下/grounded 状态也需要 adapter。
+- PR #7 Core run `48374245315`、Live run `48374245488` 正在运行；必须等两项 success 后才合并。
 
 ## 并行分支保护
 - 用户的 `nav/core` 曾报告 HEAD `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不得覆盖或重置。
-- `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b7` 等旧分支保留。
+- `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b` 等旧分支保留。
 - PR #4 关闭不等于删除其 source branch。
 - `main` 与默认分支同步；未来同步必须先读取最新 expected SHA，再 fast-forward。
 
 ## 下一步可执行任务
-1. 轮询 PR #6 Core run `48373113996` 与 Live run `48373113994`。失败时读取具体错误并修复最新 HEAD。
-2. 两项 success 后合并 PR #6 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
-3. 下一阶段：增加 block-use、item-use、entity interaction 的真实服务器 probes；完善 MiningTracker 的 held-item identity/change-target 语义；随后按 1.21.1 公式实现 break-delta 计算。公式依赖 hardness、tool component rules、canHarvest、mining efficiency、Haste、Mining Fatigue、PLAYER_BLOCK_BREAK_SPEED、water/submerged speed 与 airborne /5 penalty。不得把 caller-supplied break_delta 当成已实现的工具强度计算。
-4. 每个里程碑更新本文件：准确 HEAD、CI 终态、测试证据、未解决问题和下一条任务。未经验证的工作不能标记完成。
+1. 轮询 PR #7 Core run `48374245315` 和 Live run `48374245488`。失败时读取具体错误并修复最新 HEAD。
+2. 两项 success 后合并 PR #7 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
+3. 下一阶段实现输入适配器：解析 ToolComponent 的 block/tag rules、correct_for_drops/default speed；从 registry tags 解析块集合；建立精确的 vanilla 1.21.1 hardness + requires_tool 数据表；从 PlayerState attributes/effects 读取 mining efficiency、Haste、Mining Fatigue、block-break-speed；补充 fluid submersion 与 on-ground 数据。未知 modded block hardness 必须返回 unknown，不能猜。
+4. 再将 MiningBreakContext 接入 ClientRuntime，并增加不同工具/状态效果/水下/离地的 Live probes。
+5. 每个里程碑更新本文件：准确 HEAD、CI 终态、测试证据、未解决问题和下一条任务。未经验证的工作不能标记完成。
 
 ---
 
