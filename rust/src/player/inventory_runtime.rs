@@ -449,15 +449,13 @@ impl InventoryRuntime {
                 self.set_slot_for_sync(sync_id, slot, stack);
             }
         }
-        if !cursor_observed
-            && let Some(cursor) = initial_cursor
-        {
+        if !cursor_observed && let Some(cursor) = initial_cursor {
             self.cursor = cursor;
         }
         self.sync_cursor_to_windows();
     }
 
-        fn invalidate_pending_actions(
+    fn invalidate_pending_actions(
         &mut self,
         resolution: InventoryActionResolution,
         reason: Option<InventoryActionInvalidation>,
@@ -487,7 +485,7 @@ impl InventoryRuntime {
         self.resync_sync_id = if needs_resync { sync_id } else { None };
     }
 
-        fn maybe_confirm_action_at(&mut self, index: usize) {
+    fn maybe_confirm_action_at(&mut self, index: usize) {
         let complete = self.pending_actions.get(index).is_some_and(|action| {
             action.expected_slots.values().all(|change| change.observed)
                 && (!action.cursor_changed || action.cursor_observed)
@@ -514,7 +512,7 @@ impl InventoryRuntime {
         }
     }
 
-        fn observe_server_slot(&mut self, sync_id: u8, revision: i32, slot: i16, stack: &ItemStack) {
+    fn observe_server_slot(&mut self, sync_id: u8, revision: i32, slot: i16, stack: &ItemStack) {
         self.observe_server_slot_inner(sync_id, Some(revision), slot, stack);
     }
 
@@ -539,31 +537,33 @@ impl InventoryRuntime {
         let is_newer = |action: &PendingInventoryAction| {
             revision.is_none_or(|revision| revision.wrapping_sub(action.baseline_revision) > 0)
         };
-        let matching_action = self
-            .pending_actions
-            .iter()
-            .enumerate()
-            .find_map(|(index, action)| {
-                if action.sync_id != sync_id || !is_newer(action) {
-                    return None;
-                }
-                action
-                    .expected_slots
-                    .get(&slot)
-                    .filter(|change| change.expected == *stack)
-                    .map(|_| index)
-            });
+        let matching_action =
+            self.pending_actions
+                .iter()
+                .enumerate()
+                .find_map(|(index, action)| {
+                    if action.sync_id != sync_id || !is_newer(action) {
+                        return None;
+                    }
+                    action
+                        .expected_slots
+                        .get(&slot)
+                        .filter(|change| change.expected == *stack)
+                        .map(|_| index)
+                });
         let (index, mismatch) = if let Some(index) = matching_action {
             (index, false)
         } else {
-            let corrected_action = self.pending_actions.iter().enumerate().find_map(
-                |(index, action)| {
-                    (action.sync_id == sync_id
-                        && is_newer(action)
-                        && action.expected_slots.contains_key(&slot))
-                    .then_some(index)
-                },
-            );
+            let corrected_action =
+                self.pending_actions
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, action)| {
+                        (action.sync_id == sync_id
+                            && is_newer(action)
+                            && action.expected_slots.contains_key(&slot))
+                        .then_some(index)
+                    });
             let Some(index) = corrected_action else {
                 return;
             };
@@ -584,7 +584,7 @@ impl InventoryRuntime {
         self.maybe_confirm_action_at(index);
     }
 
-        fn observe_server_cursor(&mut self, stack: &ItemStack) {
+    fn observe_server_cursor(&mut self, stack: &ItemStack) {
         let matching_action = self
             .pending_actions
             .iter()
@@ -609,7 +609,7 @@ impl InventoryRuntime {
         self.maybe_confirm_action_at(index);
     }
 
-        fn observe_full_sync(
+    fn observe_full_sync(
         &mut self,
         sync_id: u8,
         revision: i32,
