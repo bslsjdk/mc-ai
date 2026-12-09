@@ -83,6 +83,9 @@ impl ClientState {
                 "tags" => {
                     self.world.apply_tags(data)?;
                     self.recipes.refresh_fuel_items(self.world.registries());
+                    if let Some(fuel_items) = self.recipes.fuel_items() {
+                        self.inventory.set_furnace_fuel_items(fuel_items);
+                    }
                     return Ok(ClientUpdate::TagsUpdated);
                 }
                 "feature_flags" => {
@@ -169,6 +172,11 @@ impl ClientState {
                 }
 
                 let inventory_update = self.inventory.apply_packet(name, data)?;
+                if name == "window_items"
+                    && let Some(fuel_items) = self.recipes.fuel_items()
+                {
+                    self.inventory.set_furnace_fuel_items(fuel_items);
+                }
                 if inventory_update != InventoryUpdate::Ignored {
                     return Ok(ClientUpdate::Inventory(inventory_update));
                 }
