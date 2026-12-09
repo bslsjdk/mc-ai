@@ -17,7 +17,7 @@ use crate::recipe_runtime::{CraftingTakeButton, CraftingTakeError, RecipeRuntime
 
 use super::inventory::{
     ChangedSlot, ClickPacket, ContainerState, InventoryError, ItemStack, SlotClickAction,
-    vanilla_item_id,
+    SlotInsertPredicate, vanilla_item_id,
 };
 
 const CARRIED_ITEM_SYNC_ID: i32 = -1;
@@ -2145,6 +2145,27 @@ impl InventoryRuntime {
                 window.container.rules[2].can_take = false;
                 window.container.rules[2].can_insert = false;
             }
+            Some("minecraft:grindstone") => {
+                const GRINDSTONE_MENU_SLOTS: usize = 39;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != GRINDSTONE_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: GRINDSTONE_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+
+                // GrindstoneInputSlot.canInsert is a component-aware predicate:
+                // damageable OR has enchantments. The result slot's onTakeItem
+                // clears both inputs and spawns server-side XP, so its local
+                // take/insert prediction remains disabled.
+                for rule in window.container.rules.iter_mut().take(2) {
+                    rule.insert_predicate = Some(SlotInsertPredicate::DamageableOrEnchanted);
+                }
+                window.container.rules[2].can_take = false;
+                window.container.rules[2].can_insert = false;
+            }
             Some("minecraft:anvil") => {
                 const ANVIL_MENU_SLOTS: usize = 39;
                 let actual_slots = window.container.slots.len();
@@ -2308,6 +2329,9 @@ impl InventoryRuntime {
             if key == "minecraft:anvil" {
                 return self.anvil_quick_move_targets(source_slot);
             }
+            if key == "minecraft:grindstone" {
+                return self.grindstone_quick_move_targets(source_slot);
+            }
             if key == "minecraft:brewing_stand" {
                 return self.brewing_stand_quick_move_targets(source_slot);
             }
@@ -2396,6 +2420,69 @@ impl InventoryRuntime {
         match source_index {
             0 | 1 => Ok((3..39).collect()),
             2 => Ok((3..39).rev().collect()),
+            3..=38 => Ok(vec![0, 1]),
+            _ => unreachable!("source index was already bounded to 0..38"),
+        }
+    }
+
+    /// Vanilla 1.21.1 GrindstoneScreenHandler.quickMove route.
+    ///
+    /// Input slots 0/1 return to the player tail in forward order; result slot
+    /// 2 returns in reverse order. When both inputs are occupied, player stacks
+    /// shuttle only between main inventory and hotbar. Otherwise vanilla tries
+    /// the two grindstone inputs in order, without a fallback to player storage.
+    pub fn grindstone_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:grindstone") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const GRINDSTONE_MENU_SLOTS: usize = 39;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != GRINDSTONE_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: GRINDSTONE_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        if window.container.slots[source_index].is_empty() {
+            return Ok(Vec::new());
+        }
+
+        match source_index {
+            0 | 1 => Ok((3..39).collect()),
+            2 => Ok((3..39).rev().collect()),
+            3..=29 if !window.container.slots[0].is_empty()
+                && !window.container.slots[1].is_empty() =>
+            {
+                Ok((30..39).collect())
+            }
+            30..=38 if !window.container.slots[0].is_empty()
+                && !window.container.slots[1].is_empty() =>
+            {
+                Ok((3..30).collect())
+            }
             3..=38 => Ok(vec![0, 1]),
             _ => unreachable!("source index was already bounded to 0..38"),
         }
@@ -3901,6 +3988,96 @@ mod tests {
         assert_eq!(super::vanilla_1_21_1_menu_key(-1), None);
         assert_eq!(super::vanilla_1_21_1_menu_key(25), None);
         assert_eq!(super::vanilla_1_21_1_menu_key(77), None);
+    }
+
+    #[test]
+    fn grindstone_menu_configures_component_aware_input_slots() {
+        let inventory = open_generic_window(15, 3);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:grindstone")
+        );
+        let sword = ItemStack::from_wire(&json!({
+            "itemCount": 1,
+            "itemId": super::vanilla_item_id("diamond_sword").unwrap()
+        }))
+        .unwrap();
+        let enchanted_book = ItemStack::from_wire(&json!({
+            "itemCount": 1,
+            "itemId": super::vanilla_item_id("enchanted_book").unwrap(),
+            "components": [{
+                "type": "minecraft:stored_enchantments",
+                "data": { "levels": { "minecraft:sharpness": 1 } }
+            }]
+        }))
+        .unwrap();
+        let stone = ItemStack::from_wire(&json!({
+            "itemCount": 1,
+            "itemId": super::vanilla_item_id("stone").unwrap()
+        }))
+        .unwrap();
+
+        assert!(window.container.rules[0].can_insert_stack(&sword));
+        assert!(window.container.rules[1].can_insert_stack(&enchanted_book));
+        assert!(!window.container.rules[0].can_insert_stack(&stone));
+        assert!(!window.container.rules[1].can_insert_stack(&stone));
+        assert!(!window.container.rules[2].can_take);
+        assert!(!window.container.rules[2].can_insert);
+    }
+
+    #[test]
+    fn grindstone_quick_move_matches_input_output_and_full_input_routes() {
+        let mut inventory = open_generic_window(15, 3);
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::new(1, 1, 64);
+            window.container.slots[2] = ItemStack::new(2, 1, 64);
+            window.container.slots[3] = ItemStack::new(3, 1, 64);
+        }
+
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            (3..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(2).unwrap(),
+            (3..39).rev().collect::<Vec<_>>()
+        );
+        // One input is still free, so player QUICK_MOVE tries both inputs.
+        assert_eq!(inventory.quick_move_targets(3).unwrap(), vec![0, 1]);
+
+        inventory.windows.get_mut(&4).unwrap().container.slots[1] =
+            ItemStack::new(4, 1, 64);
+        assert_eq!(
+            inventory.quick_move_targets(3).unwrap(),
+            (30..39).collect::<Vec<_>>()
+        );
+        inventory.windows.get_mut(&4).unwrap().container.slots[30] =
+            ItemStack::new(5, 1, 64);
+        assert_eq!(
+            inventory.quick_move_targets(30).unwrap(),
+            (3..30).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn grindstone_quick_move_rejects_wrong_layout_and_unknown_source() {
+        let inventory = open_generic_window(15, 2);
+        assert!(matches!(
+            inventory.quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                expected_slots: 39,
+                actual_slots: 38,
+                ..
+            })
+        ));
+
+        let inventory = open_generic_window(15, 3);
+        assert!(matches!(
+            inventory.quick_move_targets(-1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex { .. })
+        ));
     }
 
     #[test]
