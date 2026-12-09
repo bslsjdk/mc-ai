@@ -1,5 +1,123 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 04:39 UTC（09:39 UTC+5）**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`67642e88b41b937a3bec3d224e4892e3308815bf`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 04:39 UTC）
+
+### RecipeRuntime：1.21.1 shaped / shapeless 配方建模已完成基础阶段
+
+本轮主线提交链：
+
+- `b30709d` — 解析并保留 Vanilla shaped / shapeless crafting recipes；增加 shaped offset/mirror、shapeless exact matching、原子替换和测试。
+- `2e0ce15`、`1bc4b36`、`9b1001b` — 依次修复 rustfmt、测试模块 ItemStack 导入、旧测试中的畸形 shaped recipe fixture。错误根因均已由 CI 日志确认。
+- `a965ddd`、`cf79946`、`2b82a4f`、`3820ab8` — 共享 Vanilla item catalog 查询，并增加固定 crafting remainder 的已知/未知建模；最后一次提交只修正 rustfmt。
+- `7f6361b` — 修复 protocol wire matrix 与原版 row-major 配方矩阵之间的方向映射；新增非对称 2×2 回归测试。
+- `67642e8` — 拒绝全空 shaped recipe 与空网格的匹配，并增加回归测试。
+
+实现范围：
+
+1. `RecipeRuntime.apply_declare_recipes` 现在解析并保留 `minecraft:crafting_shaped` 与 `minecraft:crafting_shapeless` 配方的 ID、group、category、ingredient 候选物品和 result ItemStack；原有 smelting/blasting/smoking 集合逻辑保留。
+2. shaped 数据包按 `gridWidth × gridHeight` 分组；实现先按协议实际扁平写入顺序还原 row-major 矩阵，再进行匹配。不能直接把 JSON 外层数组当成 Java 的 y 行数组。
+3. shaped 匹配支持 3×3 工作台的平移、水平镜像、空格约束和网格外多余物品拒绝；所有 ingredient 都为空时永不匹配。
+4. shapeless 通过最多 9 个占用格的子集 DP 做精确二分匹配，状态上限为 (2^9=512)，避免候选集合重叠导致贪心分配失败。
+5. `matching_crafting_recipes` 返回所有匹配项；`unique_crafting_recipe` 仅在恰好一个匹配项时返回，歧义时不猜结果。
+6. 配方快照解析先写入临时集合，所有受支持的 cooking/crafting 数据均解析成功后才整体替换；畸形数据不会污染上一个有效快照。
+7. 新增 `CraftingRemainderKnowledge`：
+   - `KnownNone`：空输入或已知 Vanilla 无固定 remainder 的物品；
+   - `Known(ItemStack)`：有固定 Vanilla remainder 的物品；
+   - `Unknown`：不在 pinned Vanilla 1.21.1 item catalog 中的 ID；可能是 Modded，不能把它当成无 remainder。
+
+### Vanilla 1.21.1 固定 remainder 知识
+
+核对 `Items.java` 中 `Item.Settings.recipeRemainder` 的实际注册，固定物品级映射共五项：
+
+| 输入 | remainder |
+| --- | --- |
+| water_bucket | bucket |
+| lava_bucket | bucket |
+| milk_bucket | bucket |
+| dragon_breath | glass_bottle |
+| honey_bottle | glass_bottle |
+
+remainder stack 的 maxCount 从 pinned `items.json` 读取：bucket 为 16，glass_bottle 为 64。powder_snow_bucket、鱼桶等不能因为外观或行为相似就擅自套用这张表。Modded item 当前返回 Unknown。
+
+相关源码交叉核对：
+- [1.21.1 Items.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/item/Items.java)
+- [1.21.1 Recipe.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/recipe/Recipe.java)
+- [1.21.1 CraftingResultSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/CraftingResultSlot.java)
+- [1.21.1 CraftingScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/CraftingScreenHandler.java)
+- [1.21.1 RawShapedRecipe.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/recipe/RawShapedRecipe.java)
+- [1.21.1 CraftingRecipeInput.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/recipe/input/CraftingRecipeInput.java)
+
+### 当前验证（Rust HEAD `67642e8`）
+
+| 验证 | 结果 | 证据 |
+| --- | --- | --- |
+| Rust Core Format | success | [Core run 48229933036](https://github.com/bslsjdk/mc-ai/actions/runs/48229933036) |
+| Rust 单元测试 | **177 passed, 0 failed** | Core job logs |
+| Rust 其他集成测试 | **3 passed, 0 failed** | Core job logs |
+| Clippy | success | Core run 48229933036 |
+| Live：容器启动与 RCON 就绪 | success | [Live run 48229933023](https://github.com/bslsjdk/mc-ai/actions/runs/48229933023) |
+| Live：Rust protocol integration | success | Live run 48229933023, step 7 |
+| Live：Python reference-client probes | **in progress at checkpoint** | Live run 48229933023, step 8 |
+| Live：container cleanup | pending | Live run 48229933023 |
+| 完整 Live workflow | **not yet concluded** | Python probes and cleanup pending |
+
+重要：旧检查点中的 `87f2e46` Live workflow 现在已经实际完成成功（Rust protocol integration、Python reference probes、cleanup 均通过）。本轮新的 `67642e8` Live workflow 不能提前写成功，必须等 probe 和 cleanup 结果。
+
+CI 失败历史与根因：
+- `b30709d`：Format 失败，rustfmt 指出新增测试与解析函数的排版差异。
+- `2e0ce15`：Format 修复后编译失败，新增 tests module 忘记导入 ItemStack；`1bc4b36` 修复。
+- `1bc4b36`：172 passed、1 failed；旧 cooking test 使用 `data: {}` 的畸形 shaped recipe，严格 parser 正确拒绝；`9b1001b` 修为协议合法 fixture。
+- remainder 知识代码初版：Format 发现两处排版差异；`3820ab8` 修复。
+- `7f6361b`：Core 176 个 library tests + 3 个 integration tests 通过；`67642e8` 增加全空 shaped pattern 测试后，当前 Core 为 177 + 3 全通过。
+- 不隐藏失败尝试；不得把被后续 push 取消的 Live workflow 计为通过。
+
+### 仍未完成：合成结果槽事务预测
+
+当前 `inventory_runtime.rs` 中工作台结果槽点击与 Quick Move 仍明确返回 `CraftingResultPredictionUnavailable`。本轮只完成配方与 remainder 知识层，**没有开放结果槽预测**。
+
+从 1.21.1 `CraftingResultSlot.onTakeItem` 核对出的事务顺序：
+1. 先对结果 ItemStack 执行 onCrafted / 统计合成数量 / 解锁配方。
+2. 将输入库存裁剪成最小的 positioned recipe input。
+3. 取得按 positioned input 顺序排列的 remainder 列表。
+4. 遍历裁剪后的输入位置：每个非空输入消耗 1 个；若原输入在消耗后为空，remainder 放回原输入格。
+5. 若原输入仍有剩余且与 remainder 的 item+components 相同则合并；否则把 remainder 插入 PlayerInventory。
+6. PlayerInventory 放不下 remainder 时，服务端把 remainder 丢到世界中。当前客户端预测器没有完整的世界掉落副作用事务，不能静默丢弃或假装插入成功。
+
+后续实现前还必须确认：
+- shaped 配方必须用 positioned/cropped input 对齐 remainder 序列，不能简单把 9 个输入格与结果 remainder 数组按 1..9 机械对应。
+- Vanilla shaped/shapeless remainder 默认由输入 item 的 `getRecipeRemainder` 决定；Modded recipe 可覆盖行为，所以 Unknown 或特殊 recipe 必须拒绝本地事务预测。
+- 普通 Pickup 与 Quick Move 是两条不同路径。普通结果槽：左键取完整输出；右键取 ceil(outputCount/2)，但都只消费一轮配方输入；光标已有物品时，结果槽不可插入，也不可部分取走。
+- Quick Move：CraftingScreenHandler 先逆序插入玩家槽 10..45；未能完整转移时，如果已转移部分，仍会触发结果槽 onTakeItem，剩余 output 可能掉落；ScreenHandler 还可能重复 Quick Move 以继续合成。不能将它简化成一次普通 pickup。
+- 背包满时 remainder 的掉落需要真实表示；若尚未集成掉落实体/事件状态，先拒绝会造成掉落的本地预测。
+
+下一阶段执行顺序：
+1. 先补 Live run 48229933023 的 Python reference probes 与 cleanup 最终结果，并更新本文件。
+2. 在 inventory runtime 中构建纯函数 crafting transaction planner：输入当前 9 格、cursor、输出、唯一匹配 recipe、remainder knowledge、player inventory snapshot；返回新状态或明确的 Unsupported/WorldDropRequired 原因，不直接写 packet。
+3. 从原版源码实现 remainder 对齐、输入逐格扣除、输入格回填及 PlayerInventory.insertStack 的确切顺序。
+4. 为左/右键、输出堆叠数大于 1、光标容量不足、多个 remainder、背包满、Modded Unknown、ambiguous recipe、shift-click 部分输出分别写单测。
+5. 对 planner 做随机/穷举状态对比：输入格与输出堆叠边界，保证任何拒绝路径不修改原库存；任何成功路径的物品数量守恒（消耗的配方输入、生成的输出、remainder、明确的 world-drop event 分别计数）。
+6. 先通过 Core，再用真实 1.21.1 disposable server + RCON 验证至少普通 plank 和 bucket remainder。通过前不开放结果槽发送。
+7. 后续才做 Throw/Drop、Pickup All 和 inventory reconciliation。
+
+### 固定执行纪律
+
+- 开发只提交到 `rust/core-bootstrap`；交接记录只提交到 `qoder/records`。
+- 每次恢复重新读取 HEAD、源码、最新 Core/Live Actions 和 checkpoint，不依赖聊天推测。
+- 每项可见功能配单测；协议/服务器行为还必须有真实 1.21.1 + RCON 验证。
+- 进度记录保留完整 SHA、CI 证据、测试计数、未完成项与下一条可执行任务。
+- 测试未执行、失败、取消或仍在运行时如实标注；编译成功不等于功能成功。
+- Agent 目标是普通玩家能力与服务器权威兼容，不伪造世界状态，不绕过服务端规则或反作弊。
+
+---
+
+# 历史检查点（按时间倒序保留）
+
 > **恢复/开发检查点：2026-12-09 04:24 UTC（09:24 UTC+5）**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`87f2e46d0dd93003397c524853674d2d33350c68`**
