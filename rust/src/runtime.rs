@@ -325,19 +325,18 @@ impl ClientRuntime {
         Ok(packet)
     }
 
-    /// Shift-click a slot in a supported generic container using the
-    /// vanilla ScreenHandler's traversal order.
+    /// Shift-click a slot using the active vanilla ScreenHandler's rules.
     ///
-    /// Supported handlers are generic_9x1..generic_9x6, generic_3x3, and
-    /// the vanilla hopper. Specialized handlers without a verified adapter
-    /// (including furnace, crafting, merchant, and anvil) are rejected.
-    /// The returned packet confirms only the local socket write; the server
-    /// remains authoritative for acceptance and reconciliation.
+    /// Supported handlers currently include generic containers, Hopper, and
+    /// Furnace/Blast Furnace/Smoker. Furnace routes require synchronized
+    /// declare_recipes and item tags; unsupported or incomplete menu knowledge
+    /// returns an error instead of guessing. The returned packet confirms only
+    /// the local socket write; the server remains authoritative.
     pub async fn quick_move_inventory_slot(
         &mut self,
         source_slot: i16,
     ) -> Result<ClickPacket, ClientRuntimeError> {
-        let targets = self.state.inventory().quick_move_targets(source_slot)?;
+        let targets = self.state.quick_move_inventory_targets(source_slot)?;
         self.click_inventory(source_slot, 0, SlotClickAction::QuickMove, false, &targets)
             .await
     }
