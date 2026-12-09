@@ -42,7 +42,6 @@ pub fn vanilla_item_id(name: &str) -> Option<i32> {
     item_ids.get(name).copied()
 }
 
-
 fn vanilla_item_max_stack_size(item_id: i32) -> i32 {
     let catalog = ITEM_MAX_STACK_SIZES.get_or_init(|| {
         let items: Value =
@@ -242,7 +241,9 @@ impl SlotRule {
         let limit = self
             .max_count_by_item
             .filter(|(item_id, _)| *item_id == stack.item_id)
-            .map_or(self.max_count, |(_, max_count)| self.max_count.min(max_count));
+            .map_or(self.max_count, |(_, max_count)| {
+                self.max_count.min(max_count)
+            });
         limit.min(stack.max_count).max(0)
     }
 }
