@@ -2103,9 +2103,10 @@ impl InventoryRuntime {
                         window.properties.get(&(slot as i16)) == Some(&0);
                 }
 
-                // Slot 45 is a display-only recipe preview. ScreenHandler rejects
-                // all pickup/QUICK_MOVE actions from it and it cannot accept items.
+                // Slot 45 rejects ordinary pickup and insertion, but Vanilla's
+                // CrafterScreenHandler.quickMove still routes it into input slots 0..8.
                 window.container.rules[45].can_take = false;
+                window.container.rules[45].can_quick_move = true;
                 window.container.rules[45].can_insert = false;
             }
             Some("minecraft:beacon") => {
@@ -2554,7 +2555,7 @@ impl InventoryRuntime {
             match window.properties.get(&(slot as i16)) {
                 Some(0 | 1) => {}
                 Some(_) => return Err(InventoryRuntimeError::InvalidField("crafter slot state")),
-                None if (9..45).contains(&source_index) => {
+                None if source_index >= 9 => {
                     return Err(InventoryRuntimeError::CrafterKnowledgeUnavailable);
                 }
                 None => {}
@@ -2564,7 +2565,7 @@ impl InventoryRuntime {
         match source_index {
             0..=8 => Ok((9..45).rev().collect()),
             9..=44 => Ok((0..9).collect()),
-            45 => Ok(Vec::new()),
+            45 => Ok((0..9).collect()),
             _ => unreachable!("source index was already bounded to 0..45"),
         }
     }
@@ -4047,6 +4048,7 @@ mod tests {
                     .all(|rule| rule.can_insert)
             );
             assert!(!window.container.rules[45].can_take);
+            assert!(window.container.rules[45].can_quick_move);
             assert!(!window.container.rules[45].can_insert);
 
             assert_eq!(
@@ -4057,7 +4059,10 @@ mod tests {
                 inventory.crafter_quick_move_targets(9).unwrap(),
                 (0..9).collect::<Vec<_>>()
             );
-            assert!(inventory.crafter_quick_move_targets(45).unwrap().is_empty());
+            assert_eq!(
+                inventory.crafter_quick_move_targets(45).unwrap(),
+                (0..9).collect::<Vec<_>>()
+            );
             assert!(matches!(
                 inventory.crafter_quick_move_targets(46),
                 Err(super::InventoryRuntimeError::InvalidSlotIndex {
@@ -4096,6 +4101,10 @@ mod tests {
             inventory.crafter_quick_move_targets(0).unwrap(),
             (9..45).rev().collect::<Vec<_>>()
         );
+        assert!(matches!(
+            inventory.crafter_quick_move_targets(45),
+            Err(super::InventoryRuntimeError::CrafterKnowledgeUnavailable)
+        ));
     }
 
     #[test]

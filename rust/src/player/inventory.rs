@@ -242,6 +242,8 @@ impl ItemStack {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotRule {
     pub can_take: bool,
+    /// Some vanilla handlers allow QUICK_MOVE from a slot that rejects normal pickup.
+    pub can_quick_move: bool,
     pub can_insert: bool,
     pub max_count: i32,
     /// Optional per-item limit used by special slots such as FurnaceFuelSlot.
@@ -280,6 +282,7 @@ impl Default for SlotRule {
     fn default() -> Self {
         Self {
             can_take: true,
+            can_quick_move: false,
             can_insert: true,
             max_count: 64,
             max_count_by_item: None,
@@ -564,7 +567,9 @@ impl ContainerState {
 
     fn quick_move(&mut self, slot: i16, targets: &[usize]) -> Result<(), InventoryError> {
         let source = self.checked_slot(slot)?;
-        if !self.rules[source].can_take || self.slots[source].is_empty() {
+        if (!self.rules[source].can_take && !self.rules[source].can_quick_move)
+            || self.slots[source].is_empty()
+        {
             return Ok(());
         }
         let mut moving = self.slots[source].clone();
@@ -1032,6 +1037,7 @@ mod tests {
         container.cursor = stack(7, 10);
         container.rules[0] = SlotRule {
             can_take: true,
+            can_quick_move: false,
             can_insert: true,
             max_count: 64,
             max_count_by_item: None,
@@ -1106,6 +1112,22 @@ mod tests {
         assert_eq!(container.slots[2].count, 64);
         assert_eq!(container.slots[4].count, 16);
         assert_eq!(packet.changed_slots.len(), 3);
+    }
+
+    #[test]
+    fn quick_move_can_use_a_non_takeable_source_when_explicitly_allowed() {
+        let mut container = ContainerState::new(0, 1, 2);
+        container.slots[0] = stack(5, 1);
+        container.rules[0].can_take = false;
+        container.rules[0].can_quick_move = true;
+
+        container
+            .click(0, 0, SlotClickAction::QuickMove, false, &mut [], &[1])
+            .unwrap();
+
+        assert!(container.slots[0].is_empty());
+        assert_eq!(container.slots[1].item_id, 5);
+        assert_eq!(container.slots[1].count, 1);
     }
 
     #[test]

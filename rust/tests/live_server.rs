@@ -380,12 +380,12 @@ async fn wait_for_crafter_slot_disabled(
 ) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
-        if client
+        let enabled = client
             .state()
-            .crafter_slot_disabled(slot)
+            .crafter_properties()
             .expect("the active screen remains a Crafter")
-            == Some(expected_disabled)
-        {
+            .and_then(|properties| properties.enabled_slots.get(usize::from(slot)).copied());
+        if enabled == Some(!expected_disabled) {
             return;
         }
 
@@ -6971,12 +6971,12 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "the default Crafter grid starts with all nine slots enabled"
         );
         assert!(!crafter_window.container.rules[45].can_take);
-        assert!(!crafter_window.container.rules[45].can_insert);
         assert!(crafter_window.container.rules[45].can_quick_move);
+        assert!(!crafter_window.container.rules[45].can_insert);
         assert_eq!(
             client.state().crafter_properties().unwrap(),
             Some(mcagent_core::client::CrafterProperties {
-                disabled_slots: [false; 9],
+                enabled_slots: [true; 9],
                 triggered: false
             })
         );
