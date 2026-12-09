@@ -1,6 +1,6 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **恢复/开发检查点：2026-12-09 03:06 UTC+5**
+> **恢复/开发检查点：2026-12-09 03:08 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`076fd14eb89e625aed967d15c6e9fd48e48b6a5d`**
 > **记录分支：`qoder/records`**
@@ -27,7 +27,7 @@
 ### 当前验证（Rust HEAD `076fd14`）
 
 - Rust Core [48218016152](https://github.com/bslsjdk/mc-ai/actions/runs/48218016152)：**success**。Format、Test、Clippy 全通过；144 passed，0 failed。新增/关键用例包括 Hopper ID=16 路由、5+36 布局、未知 ID 拒绝、第一空槽终止、已有堆叠合并不检查 `canInsert`、非法路由无部分变更。
-- Live Server [48218016285](https://github.com/bslsjdk/mc-ai/actions/runs/48218016285)：截至本记录写入时，临时 vanilla 1.21.1 服务端启动与 RCON 准备成功；**Rust live protocol integration success**。测试从真实服务器打开 Hopper，验证 `inventoryType=16`、槽数 41，以及 Hopper→玩家和玩家→Hopper 两个方向；通过 RCON 核对物品源槽清空和目标槽/数量。Python reference-client probes 仍为 **in_progress**，因此整条 Live workflow 尚不能记为 success。
+- Live Server [48218016285](https://github.com/bslsjdk/mc-ai/actions/runs/48218016285)：**success**。临时 vanilla 1.21.1 服务端与 RCON 启动成功；Rust live protocol integration **3 passed, 0 failed**；Python reference-client probes **10/10 passed**；服务器容器与网络清理步骤通过。新增 Hopper 实测从服务端打开窗口，验证 `inventoryType=16`、41 槽同步、Hopper→玩家与玩家→Hopper 的本地预测及 RCON 权威库存结果。
 - 先前 `48213303196` 失败的根因是把 `minecraft:menu` 当成 Configuration 同步注册表；`48217732999` 失败的根因是错误等待客户端发出的 Close Screen 包获得 ACK。两处均已从实现/测试中修正；不得把这两次失败隐去或当成成功。
 
 ### 下一步
