@@ -113,3 +113,26 @@ Client-only rendering and sound are deliberately outside the first headless impl
 6. **Full player parity:** chat/commands, recipes, advancements, scoreboard, maps, trades, books/signs, resource packs and common custom payload handling.
 
 Every milestone gets (a) unit tests, (b) differential vectors from the vanilla 1.21.1 behavior, (c) a live vanilla server probe that verifies the server-side result, and (d) regression coverage. A subprocess exiting successfully is not enough; each probe must assert the feature it claims to test.
+
+
+## ItemEntity stack metadata and drop reconciliation (protocol 767)
+
+The live Vanilla 1.21.1 server confirms the following clientbound sequence and decoded fields:
+
+1. The spawn_entity packet creates the entity with registry type ID **58** for minecraft:item in the pinned 1.21.1 static entity-type table.
+2. The entity_metadata packet contains an entry with key 8, type "item_stack", and a sibling value object holding the normal decoded Slot structure. The type field is not nested inside value.
+3. Entity registers eight base tracked-data entries (indexes 0 through 7); ItemEntity registers its STACK entry immediately after them, therefore metadata index 8.
+4. The Vanilla server used by the live probe did not send minecraft:entity_type as a Configuration registry. ClientState therefore prefers a dynamic minecraft:item registry mapping when present, and otherwise uses the pinned 1.21.1 fallback ID 58. This fallback is version-specific; do not reuse it for another protocol/version.
+5. Item stacks decoded from entity metadata use the same checked-in 1.21.1 item catalogue for intrinsic max stack sizes as inventory stacks, with the explicit max_stack_size component taking precedence.
+
+### Prediction versus observed world drops
+
+InventoryRuntime records newly predicted drops from both crafting side effects and vanilla Throw clicks. A drop event becomes Observed only after a nearby ItemEntity stack update with the same item/component identity and sufficient count is received. The current matching window is an 8-block radius and is bounded by a 10-second observation timeout; unmatched predictions become Unobserved and are removed from the pending list.
+
+This is a proximity-and-stack correlation heuristic, not a server transaction ID. Protocol 767's ItemEntity metadata does not carry a click/action ID or guaranteed thrower identity to this client, so the runtime must not claim a mathematically certain causal link between a particular click and a particular entity. Merged entities can satisfy multiple compatible predictions when the observed count covers their aggregate count. An entity outside the observation radius or with a different stack is not treated as evidence.
+
+### Validation evidence
+
+- Rust Core on code SHA e7c4a9fd7b095ce1e4095fbac3068c185750aef3: Format and Clippy passed; 218 library tests and 3 integration tests passed. [Core Actions run](https://github.com/bslsjdk/mc-ai/actions/runs/48279418858)
+- Rust Live Server integration on the same SHA: the disposable Vanilla 1.21.1 server confirmed single-item Throw (Stone ×1) and full-stack Throw (Dirt ×3), and the client observed the corresponding ItemEntity STACK metadata. [Live Actions run](https://github.com/bslsjdk/mc-ai/actions/runs/48279419057)
+- Python reference-client probes: 10/10 passed in the same Live workflow; container cleanup also passed.
