@@ -1293,6 +1293,26 @@ impl InventoryRuntime {
         creative: bool,
         quick_move_targets: &[usize],
     ) -> Result<ClickPacket, InventoryRuntimeError> {
+        // MerchantScreenHandler.canInsertIntoSlot returns false for every
+        // slot. Vanilla therefore rejects all Quick Craft drag stages on this
+        // menu, even though ordinary left/right pickup into trade inputs works.
+        // Preserve the wire clicks but keep local prediction a strict no-op.
+        if action == SlotClickAction::QuickCraft
+            && let Some(window_id) = self.opened_window
+            && let Some(window) = self.windows.get(&window_id)
+            && window.inventory_type_key.as_deref() == Some("minecraft:merchant")
+        {
+            return Ok(ClickPacket {
+                sync_id: window.container.sync_id,
+                revision: window.container.revision,
+                slot,
+                button,
+                action,
+                changed_slots: Vec::new(),
+                cursor: window.container.cursor.clone(),
+            });
+        }
+
         if let Some(window_id) = self.opened_window
             && let Some(window) = self.windows.get(&window_id)
             && window.inventory_type_key.as_deref() == Some("minecraft:crafting")
@@ -4573,17 +4593,51 @@ mod tests {
         // The trade output is computed and consumed by the server. The client
         // still sends the vanilla click, but must not fabricate local output
         // movement or consume a trade based on incomplete offer state.
+        let output_targets = inventory.quick_move_targets(2).unwrap();
         let packet = inventory
-            .click(
-                2,
-                0,
-                SlotClickAction::QuickMove,
-                false,
-                &inventory.quick_move_targets(2).unwrap(),
-            )
+            .click(2, 0, SlotClickAction::QuickMove, false, &output_targets)
             .unwrap();
         assert!(packet.changed_slots.is_empty());
         assert_eq!(inventory.window(4).unwrap().container.slots[2].count, 2);
+    }
+
+    #[test]
+    fn merchant_quick_craft_drag_is_rejected_but_direct_input_pickup_works() {
+        let mut inventory = open_generic_window(19, 3);
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": -1,
+                    "slot": -1,
+                    "item": plain_stack(16, stone_id)
+                }),
+            )
+            .unwrap();
+
+        for (slot, button) in [(-999, 0), (0, 1), (-999, 2)] {
+            let packet = inventory
+                .click(slot, button, SlotClickAction::QuickCraft, false, &[])
+                .unwrap();
+            assert!(
+                packet.changed_slots.is_empty(),
+                "MerchantScreenHandler forbids Quick Craft at every stage"
+            );
+            assert_eq!(packet.cursor.item_id, stone_id);
+            assert_eq!(packet.cursor.count, 16);
+        }
+        assert!(inventory.window(4).unwrap().container.slots[0].is_empty());
+
+        // The source handler's blanket canInsertIntoSlot(false) only blocks
+        // Quick Craft; the ordinary Slot at trade input 0 still accepts items.
+        let pickup = inventory
+            .click(0, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        assert!(pickup.cursor.is_empty());
+        assert_eq!(inventory.window(4).unwrap().container.slots[0].item_id, stone_id);
+        assert_eq!(inventory.window(4).unwrap().container.slots[0].count, 16);
     }
 
     #[test]
