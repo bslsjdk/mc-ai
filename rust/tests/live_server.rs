@@ -7,7 +7,9 @@ use mcagent_core::{
     net::{MinecraftConnection, TcpTransport},
     player::{
         inventory::{SlotClickAction, vanilla_item_id},
-        inventory_runtime::{InventoryUpdate, PredictedDropResolution},
+        inventory_runtime::{
+            InventoryActionResolution, InventoryUpdate, PredictedDropResolution,
+        },
     },
     protocol::{
         Reader, Writer,
@@ -1737,10 +1739,18 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
-        let throw_one = client
-            .drop_one_inventory_item(33)
+        let (throw_one, throw_one_action_id) = client
+            .click_inventory_tracked(33, 0, SlotClickAction::Throw, false, &[])
             .await
-            .expect("send single-item throw");
+            .expect("send single-item throw with reconciliation tracking");
+        let throw_one_action_id =
+            throw_one_action_id.expect("single-item throw has a predicted state transition");
+        assert!(
+            client
+                .pending_inventory_action_ids()
+                .contains(&throw_one_action_id),
+            "tracked throw action ID must remain pending until authoritative slot state arrives"
+        );
         assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
         let observed_one = wait_for_observed_drop(&mut client, 1, 1).await;
         assert_eq!(observed_one.stack.count, 1);
@@ -1784,6 +1794,20 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+
+        settle_live_screen_updates(&mut client, "single throw authoritative slot update").await;
+        let throw_one_action = client
+            .take_inventory_action_events()
+            .into_iter()
+            .find(|event| event.action_id == throw_one_action_id)
+            .expect("single-item throw must produce a correlated reconciliation event");
+        assert_eq!(
+            throw_one_action.resolution,
+            InventoryActionResolution::Confirmed,
+            "server must confirm the predicted single-item source-slot update: {throw_one_action:?}"
+        );
+        assert_eq!(throw_one_action.changed_slots, vec![33]);
+        assert!(throw_one_action.mismatched_slots.is_empty());
 
         let clear_single_drop = rcon_command(
             &rcon_host,
@@ -1834,10 +1858,18 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
-        let throw_all = client
-            .drop_inventory_stack(33)
+        let (throw_all, throw_all_action_id) = client
+            .click_inventory_tracked(33, 1, SlotClickAction::Throw, false, &[])
             .await
-            .expect("send full-stack throw");
+            .expect("send full-stack throw with reconciliation tracking");
+        let throw_all_action_id =
+            throw_all_action_id.expect("full-stack throw has a predicted state transition");
+        assert!(
+            client
+                .pending_inventory_action_ids()
+                .contains(&throw_all_action_id),
+            "tracked full-stack throw action ID must remain pending until server slot state arrives"
+        );
         assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
         let observed_all = wait_for_observed_drop(&mut client, 28, 3).await;
         assert_eq!(observed_all.stack.count, 3);
@@ -1881,6 +1913,20 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+
+        settle_live_screen_updates(&mut client, "full-stack throw authoritative slot update").await;
+        let throw_all_action = client
+            .take_inventory_action_events()
+            .into_iter()
+            .find(|event| event.action_id == throw_all_action_id)
+            .expect("full-stack throw must produce a correlated reconciliation event");
+        assert_eq!(
+            throw_all_action.resolution,
+            InventoryActionResolution::Confirmed,
+            "server must confirm the predicted full-stack source-slot update: {throw_all_action:?}"
+        );
+        assert_eq!(throw_all_action.changed_slots, vec![33]);
+        assert!(throw_all_action.mismatched_slots.is_empty());
 
         // Pickup All: take a small seed stack, collect partial stacks first,
         // then top up from a full stack, and finally deposit the cursor so the
