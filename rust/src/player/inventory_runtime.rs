@@ -130,7 +130,6 @@ pub enum InventoryActionResolution {
 pub enum InventoryActionInvalidation {
     WindowReplaced,
     WindowClosed,
-    RevisionJump,
     Timeout,
 }
 
@@ -143,6 +142,7 @@ pub struct InventoryActionEvent {
     pub revision: Option<i32>,
     pub changed_slots: Vec<i16>,
     pub mismatched_slots: Vec<i16>,
+    pub cursor_mismatch: bool,
     pub reason: Option<InventoryActionInvalidation>,
 }
 
@@ -354,6 +354,7 @@ impl InventoryRuntime {
                     revision: action.observed_revision,
                     changed_slots: action.expected_slots.keys().copied().collect(),
                     mismatched_slots: Vec::new(),
+                    cursor_mismatch: false,
                     reason: Some(InventoryActionInvalidation::Timeout),
                 });
             } else {
@@ -433,6 +434,8 @@ impl InventoryRuntime {
         &mut self,
         resolution: InventoryActionResolution,
         reason: Option<InventoryActionInvalidation>,
+        mismatched_slots: Vec<i16>,
+        cursor_mismatch: bool,
         rollback: bool,
         needs_resync: bool,
     ) {
@@ -451,14 +454,15 @@ impl InventoryRuntime {
                 resolution,
                 revision: action.observed_revision,
                 changed_slots: action.expected_slots.keys().copied().collect(),
-                mismatched_slots: Vec::new(),
+                mismatched_slots: mismatched_slots.clone(),
+                cursor_mismatch,
                 reason,
             });
         }
         self.resync_sync_id = if needs_resync { sync_id } else { None };
     }
 
-    fn maybe_confirm_action_at(&mut self, index: usize) {
+        fn maybe_confirm_action_at(&mut self, index: usize) {
         let complete = self.pending_actions.get(index).is_some_and(|action| {
             action.expected_slots.values().all(|change| change.observed)
                 && (!action.cursor_changed || action.cursor_observed)
@@ -474,6 +478,7 @@ impl InventoryRuntime {
                 revision: action.observed_revision,
                 changed_slots: action.expected_slots.keys().copied().collect(),
                 mismatched_slots: Vec::new(),
+                cursor_mismatch: false,
                 reason: None,
             });
         }
@@ -538,11 +543,18 @@ impl InventoryRuntime {
                 && action.expected_slots.contains_key(&slot)
         });
         if contradicted {
-            self.invalidate_pending_actions(InventoryActionResolution::Corrected, None, true, true);
+            self.invalidate_pending_actions(
+                InventoryActionResolution::Corrected,
+                None,
+                vec![slot],
+                false,
+                true,
+                true,
+            );
         }
     }
 
-    fn observe_server_cursor(&mut self, stack: &ItemStack) {
+        fn observe_server_cursor(&mut self, stack: &ItemStack) {
         let candidate = self
             .pending_actions
             .iter()
@@ -560,11 +572,18 @@ impl InventoryRuntime {
             .iter()
             .any(|action| action.cursor_changed)
         {
-            self.invalidate_pending_actions(InventoryActionResolution::Corrected, None, true, true);
+            self.invalidate_pending_actions(
+                InventoryActionResolution::Corrected,
+                None,
+                Vec::new(),
+                true,
+                true,
+                true,
+            );
         }
     }
 
-    fn observe_full_sync(
+        fn observe_full_sync(
         &mut self,
         sync_id: u8,
         revision: i32,
@@ -572,9 +591,7 @@ impl InventoryRuntime {
         cursor: &ItemStack,
     ) {
         if self.pending_actions.is_empty()
-            || !self.pending_actions.iter().all(|action| {
-                action.sync_id == sync_id && revision.wrapping_sub(action.baseline_revision) > 0
-            })
+            || !self.pending_actions.iter().all(|action| action.sync_id == sync_id)
         {
             if self.resync_sync_id == Some(sync_id) {
                 self.resync_sync_id = None;
@@ -582,6 +599,9 @@ impl InventoryRuntime {
             return;
         }
 
+        // A full Set Container Content packet is authoritative even when its
+        // state ID equals the click's baseline: this is how a rejected/no-op
+        // action can be reconciled without a revision increment.
         let mut expected_slots = BTreeMap::new();
         let mut expected_cursor = self.cursor.clone();
         for action in &self.pending_actions {
@@ -614,18 +634,26 @@ impl InventoryRuntime {
                 revision: Some(revision),
                 changed_slots: action.expected_slots.keys().copied().collect(),
                 mismatched_slots: mismatched_slots.clone(),
+                cursor_mismatch,
                 reason: None,
             });
         }
         self.resync_sync_id = None;
     }
 
-    fn invalidate_for_window_change(
+        fn invalidate_for_window_change(
         &mut self,
         resolution: InventoryActionResolution,
         reason: InventoryActionInvalidation,
     ) {
-        self.invalidate_pending_actions(resolution, Some(reason), true, false);
+        self.invalidate_pending_actions(
+            resolution,
+            Some(reason),
+            Vec::new(),
+            false,
+            true,
+            false,
+        );
         self.resync_sync_id = None;
     }
 
@@ -4282,7 +4310,7 @@ mod action_reconciliation_tests {
     }
 
     #[test]
-    fn action_timeout_blocks_more_prediction_until_full_sync() {
+    fn action_timeout_marks_prediction_unconfirmed_without_rollback() {
         let inventory = player_inventory(1);
         let (mut predicted, action_id) = predicted_pickup(&inventory);
         predicted.expire_pending_actions(Instant::now() + Duration::from_secs(11));
