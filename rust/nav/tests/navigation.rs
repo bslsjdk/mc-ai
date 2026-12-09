@@ -249,8 +249,10 @@ fn water_is_crossed_when_allowed_and_avoided_when_forbidden() {
         .expect("water can be swum");
     assert_eq!(path.goal(), Some(Node::new(9, 0, 0)));
     assert!(
-        path.edges.iter().any(|edge| (4..=5).contains(&edge.to.x)),
-        "the route must actually cross the water: {:?}",
+        path.nodes
+            .windows(2)
+            .any(|pair| pair[0].x <= 3 && pair[1].x >= 6),
+        "the route must contain a simulated edge crossing the full water channel: {:?}",
         path.nodes
     );
 
