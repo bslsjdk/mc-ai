@@ -1,3 +1,44 @@
+# 最新检查点 — 2026-12-09（主线 Crafter 全绿；Navigation 物理验证修正待 CI）
+
+## 主线已验证
+
+- 主开发分支：`rust/core-bootstrap`
+- 当前 HEAD：`c055436235a8399af67e8ae24201884ea222b19d`（Crafter 行为文档修订）
+- 最近代码验证提交：`d5498d350bab817f8d7601a37fe11d26802cfdae`
+- Core run `48341185440`：success，Format、全部测试、Clippy 全绿。
+- Live run `48341185338`：success，Rust 1.21.1 server integration 与 Python reference-client probes 全绿。
+- Crafter preview slot 45 的 Oak Button 真实结果栈 QUICK_MOVE 已验证：服务端生成 preview、客户端 QUICK_MOVE、结果进入输入 slot 1、preview 清空。
+
+## Crafter 当前语义
+
+- `SlotRule.can_quick_move` 与 `can_take` 分离；Crafter preview slot 45 禁止普通点击拿取/插入，但允许 QUICK_MOVE 来源。
+- preview 45 的目标为输入槽 0..8；disabled 输入格通过正常插入规则过滤。
+- 玩家槽 9..44 和 preview 45 的目标路由依赖九个 enabled 属性全部同步；未同步时 fail-closed。
+- Live 已验证：禁用 slot 0 后玩家 QuickMove 跳过该格放入 slot 1；输入槽 QuickMove 返回 hotbar 最后槽 44；重新启用 slot 0；Oak Planks 生成 Oak Button preview 并从 slot 45 QuickMove 到 slot 1。
+- Vanilla 行为文档已同步上述例外。
+
+## Navigation 独立分支
+
+- 分支：`nav/core`
+- 当前 HEAD：`9b00a287d6c0f020459d880243d93e18864ddaf2`
+- 最近 Navigation run `48342149647`（SHA `708b65a`）：17 项路径规划测试通过；物理数字测试失败 5 项。失败根因已逐项定位：
+  - Fire hazard spot-check 用了 state 2355（torch），真正 fire state 从 2360 开始；测试改为 2360。
+  - walk/sprint 测试读取的是 friction 后的内部 velocity（约 0.1203 / 0.1563），却拿它与实际每 tick 位移（约 0.22 / 0.286）比较。模型的移动顺序是先用未 drag 的速度移动，再乘 friction 保存状态；测试改为测最后一 tick 的 position delta。
+  - `supported()` 把未知方块当作有效地面。碰撞阶段将未知区域当作阻挡是保守正确的，但未知格不能证明脚下有支撑；已改为只接受已知 solid block 作为 ground support。
+  - step-height 测试要求 0.6 step 跨过 1.0 高整方块，违背原版高度约束；GridWorld 只模拟 full cubes，因此测试改为验证 0.6 step 不能跨整方块（必须 jump）。
+- Navigation run `48343485979`（SHA `9b00a28`）当前 queued；Format/Test/Clippy 尚未取得新终态。
+- `snap_to_standing` 已改为垂直双向搜索；未加载区域查询使用 HashSet；水道放在玩家脚部层 y=0，地板在 y=-1。
+
+## 下一步
+
+1. 轮询 Navigation run `48343485979`。若测试失败，按实际 panic 和位置/速度状态修复，不要放宽物理约束。
+2. 如果 walk/sprint 仍偏离，先核对 position delta、post-drag velocity、真实服务端每 tick 位移这三个量，禁止混用。
+3. 若 Navigation 全绿，补真实 1.21.1 服务端移动执行探针，验证规划边可被执行器复现。
+4. 主线继续下一个未覆盖的普通非战斗玩家行为；每项功能保持源码依据、状态模型、单测、真实服务端和 reference-client 验证链路。
+5. 每个里程碑同步 HEAD、CI 终态、测试证据、未解决问题和下一条可执行任务。
+
+---
+
 # 最新检查点 — 2026-12-09（Crafter 实服通过；Navigation 水体测试修正待验证）
 
 ## 主线
