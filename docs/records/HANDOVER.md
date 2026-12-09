@@ -1,5 +1,37 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 02:23 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`8c0e78779e82bf97d10cb0411eb5ad611303120d`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 02:23 UTC+5）
+
+### 已完成并验证：物品堆叠上限真实服务器测试
+
+- Rust Core [48211785120](https://github.com/bslsjdk/mc-ai/actions/runs/48211785120)：**success**，Format、Test、Clippy 全通过；138 passed，0 failed。
+- Live Server [48211785115](https://github.com/bslsjdk/mc-ai/actions/runs/48211785115)：**success**，临时 vanilla 1.21.1 服务端启动、Rust live integration、Python reference probes 及清理步骤全部成功。
+- 新增的 Rust live 断言已在服务器确认：bucket 15+4 合并为 16、cursor 保留 3；water_bucket 的堆叠上限为 1，不能合并/覆盖。Python probes 10/10。
+- 失败的前置尝试 `7e998ae` 因 Clippy `get_first` lint 失败，已由 `8c0e787` 修正；失败历史保留，不将失败提交记作通过。
+
+### 新一轮 Hopper 源码核对（尚未实现）
+
+- 先检查 `mcsrc.dev`，但其页面在当前检索通道没有可读取源码内容；因此本轮补用 1.21.1 deobfuscated 源码镜像进行交叉核验，不能把网站无法读取误称为源码不存在。
+- `HopperScreenHandler` 明确构造 5 个 Hopper 槽，后接玩家主背包 27 格和快捷栏 9 格，总槽位数为 41；索引范围为 Hopper `0..5`、玩家尾部 `5..41`。
+- 原版 `quickMove`：Hopper 槽向玩家槽范围 `[5, 41)` 倒序插入；玩家槽向 Hopper `[0, 5)` 正序插入。
+- 原版 `ScreenHandler.insertItem` 先按给定方向遍历匹配的非空堆叠，再按相同方向寻找空槽；空槽阶段只填充第一个可插入槽后停止。现有 `ContainerState::quick_move` 的第二阶段会继续分散剩余数量，存在差异，需要修正并增加回归测试。
+- ScreenHandler 类型使用 `minecraft:menu` 注册表；不能在有注册表同步数据时只依赖固定 numeric ID 判断 Hopper。当前 inventory runtime 尚未保存 `inventoryType` 对应注册表 key。
+
+### 下一项执行任务
+
+1. 将 `minecraft:menu` registry entry key 从 ClientState 传给打开的 InventoryWindow，使菜单识别不依赖服务器/模组环境下可能变化的数值 ID。
+2. 实现 Hopper adapter：验证 5+36=41 槽位布局，Hopper→玩家逆序、玩家→Hopper正序；未知/专用菜单继续明确拒绝。
+3. 修正快速转移算法，使其与 1.21.1 `ScreenHandler.insertItem` 一致：先合并全部兼容堆叠，再只填充第一个可用空槽；同时在执行前验证目标索引，避免错误目标导致部分变更。
+4. 为 registry key 解析、Hopper 双向路由、错误布局/越界源槽和空槽只填一个分别增加单元测试；再通过真实 vanilla 1.21.1 server + RCON 验证 Hopper 两个方向的最终权威库存。
+5. 功能代码只进入 `rust/core-bootstrap`；本文件只进入 `qoder/records`。任何只通过单元测试或 socket write 的结果都不得标成真实服务器已接受。
+
+---
 > **恢复/开发检查点：2026-12-09 02:18 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`8c0e78779e82bf97d10cb0411eb5ad611303120d`**
