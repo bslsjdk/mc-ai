@@ -1,36 +1,48 @@
-# 最新检查点 — 2026-12-09（Navigation 已合并；Crafter 增量修复 CI 中）
+# 最新检查点 — 2026-12-09（Navigation/Crafter 已合并；Runtime 交互 API 开发中）
 
 ## 默认分支与同步状态
 - GitHub 默认分支：`mc-ai`。
-- PR #3 Navigation 修复已合并：merge commit `cab73f79fd5768fb70b1d028ac05490d70f9e674`。
-- `mc-ai` 与 `main` 均已指向 `cab73f79fd5768fb70b1d028ac05490d70f9e674`；`main` 通过 expected-SHA fast-forward 更新，无 force push。
-- PR #3 三项 CI 均 success：Rust Core `48365952001`、Navigation `48365951679`、Live Minecraft `48365951680`。
+- 当前 `mc-ai` HEAD：`e55364ec68834d150f10a47078f5af48e771e2f5`。
+- `main` 已通过 expected-SHA fast-forward 同步到相同提交 `e55364ec68834d150f10a47078f5af48e771e2f5`；无 force push。
+- Navigation PR #3 merge commit `cab73f79fd5768fb70b1d028ac05490d70f9e674` 已包含在当前主线。
+- 主线额外包含用户/其他 Agent 在 `mc-ai` 上的两个 Navigation commits：`c706e10ad339b8dd97c564bf5742934f24ce19c7` 与 `2bfcd56d50cf0b5c39c51454d2f7b13aed11e428`。Navigation run `48368631623` 在 c706e10 上 success；后一个提交仅做 rustfmt 格式整理。
 - 旧 Python 分支、用户并行分支均保留；不重置、不覆盖、不强推。
 
-## Navigation
-- PR #3：[#3 fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)，已 merged。
-- 已修复 jump test 把最终落地高度误当峰值高度、水中提前退出导致无法完成横渡、以及水道测试错误要求路径节点落在水中的问题。
-- Navigation workflow 的 push trigger 已包含默认分支 `mc-ai`。
-- 合并后默认分支 push run `48367398846` success。
+## Navigation：已集成
+- PR #3：[fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)，已 merged。
+- 修复 jump test 错误使用最终落地高度作为跳跃峰值、水中提前退出、以及水道测试要求路径节点落在水中的问题。
+- Navigation workflow push trigger 已包含默认分支 `mc-ai`。
 
-## Crafter：旧 PR 已审计并拆分
-- PR #4：[feat(crafter): integrate 3x3 crafting grid and slot actions](https://github.com/bslsjdk/mc-ai/pull/4)，已关闭，未合并；源分支 `rust/crafter-3x3` 保留，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9` 未修改。
-- 检查发现当前 `mc-ai` 已有完整 Crafter 3×3 模型：46 槽布局、十项服务端属性、槽位启停、QuickMove 路由、preview slot 45 的 QUICK_MOVE 例外、行为文档及真实 1.21.1 Live probe。旧 PR 与主线大量重复，不应整支合并。
-- 旧 PR 中仍有价值的增量被单独移植到 PR #5：单槽属性到达后即可读取/启停，不必等待其他九个属性；Crafter 属性索引和值严格校验；增加相应单元测试。
-- PR #5：[fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)。
-- 分支 `fix/crafter-partial-property-validation`，当前 HEAD `b85a0b94639e97a9d2be798957be0cd577332c7c`，base `mc-ai`，GitHub 报告 mergeable=true。
-- 首次 Core run `48368165602` / `48368225124` 因 rustfmt 检查失败；根因仅是测试断言的格式，已修正并提交 b85a0b9。
-- 当前最终 SHA 的 Core run `48368333620` 与 Live run `48368333582` 正在运行；必须等两者 success 后才合并 PR #5。不要把旧 SHA 的 format failure 当成最新 SHA 的结果。
+## Crafter：主线实现已完成，增量修复已合并
+- 旧 PR #4 已关闭为 superseded，未合并；source branch `rust/crafter-3x3` 保留，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9` 未改写。
+- 主线已经具备 Crafter 3×3 布局、十项服务端属性、输入槽 enable state、preview slot 45 QUICK_MOVE 例外、完整行为文档和真实 1.21.1 Live probe。旧 PR 大量重复主线代码，不能整支合并。
+- 从旧 PR 提取的有用增量通过 PR #5 合并：[fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)。
+- PR #5 merge commit：`e55364ec68834d150f10a47078f5af48e771e2f5`。
+- Rust Core run `48369012670` success：Format、Tests、Clippy 全绿；268 library tests + 3 integration tests passed。
+- Live Minecraft run `48369012583` success：真实 1.21.1 disposable server integration 通过。
+- 新增能力：可在单个 Crafter slot property 到达后立即读取该槽 enabled state，不必等待其余九项；非法 property index 和非 0/1 value 在状态修改前被拒绝。
+
+## Runtime player interaction API：PR #6 开发中
+- PR：[feat(runtime): expose vanilla mining and interaction actions](https://github.com/bslsjdk/mc-ai/pull/6)。
+- Source branch：`feat/runtime-player-interactions`，HEAD `f17fd9fd4afd62c40298ace5bb717e99ddc9b8e1`；base `mc-ai`，当前 GitHub 报告 mergeable=true。
+- 分支基于 PR #5 head `ff6d34381f36cfc814b57174f5a5db026722c6d6`，比最新 base 落后 3 个 commits，但 GitHub 已确认无冲突；修改仅涉及 `runtime.rs`、`interaction.rs` 和 `tests/live_server.rs`。
+- 新增 ClientRuntime API：`start_mining_block`、`tick_mining_block`、`cancel_mining_block`、`interact_block`、`use_item`、`interact_entity`、`stop_using_item`。
+- 新增 runtime-owned `PendingUpdateSequence`，block-use 与 item-use 共用同一个递增序列；MiningTracker 产生的 START/STOP 使用同一序列，ABORT 保持 Vanilla sequence 0。
+- 新增 selected-hotbar sync tracker，在交互前按需同步并避免重复发送。
+- 新增 Live probe：RCON 将测试玩家切换为 Creative、在邻近位置放置 stone，通过新 runtime mining API 发送 START_DESTROY_BLOCK，再用服务端命令确认该方块变为 air。
+- PR #6 Core run `48370164182`、Live run `48370164172` 正在运行。必须等两者 success，不能仅凭编译或 socket write 合并。
+- 参考 Vanilla 1.21.1 的 `ClientPlayerInteractionManager.attackBlock/updateBlockBreakingProgress/cancelBlockBreaking/interactBlock/interactItem/attackEntity/interactEntity` 调用链；source mirror 为 Soumeh/1.21.1-Deobfuscated。当前 runtime API 明确把 ray targeting、reach/world-border/adventure restrictions、实际 break-delta 和 local prediction 留给调用方，避免伪造客户端物理/方块知识。
 
 ## 并行分支保护
 - 用户的 `nav/core` 曾报告 HEAD `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不得覆盖或重置。
-- `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b7` 等旧分支保留。
+- `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b` 等旧分支保留。
 - PR #4 关闭不等于删除其 source branch。
+- 当前 `main` 与默认分支同步；未来同步仍必须先读取最新 expected SHA，再做 fast-forward。
 
 ## 下一步可执行任务
-1. 轮询 PR #5 的 Core run `48368333620` 和 Live run `48368333582`。失败时先读具体 job log，再修复。
-2. 两项 success 后合并 PR #5 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
-3. 下一项开发：把 `rust/src/player/interaction.rs` 已有的 `MiningTracker`、`BlockUse`、`ItemUse`、`EntityInteraction` 接入 `ClientRuntime`。目前这些模块有 packet/state-machine 模型，但 `ClientRuntime` 公开 API 尚未提供统一的 start/tick/cancel mining、block-use、item-use、entity-interact 操作。必须共享单一 `PendingUpdateSequence`，不能另建网络 reader；先核对 Vanilla 1.21.1 行为，再加 Core + Live probes。
+1. 轮询 PR #6 Core run `48370164182` 和 Live run `48370164172`。失败时读首个 panic/错误日志，修复后对新 HEAD 重新验证。
+2. 两项 success 后合并 PR #6 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
+3. 下一阶段：补充 block-use、item-use、entity interaction 的真实服务器 probes，并完善 MiningTracker 的 held-item identity/change-target 行为，核对 Vanilla 的工具/游戏模式/冷却与预测边界；不要把 caller-supplied break_delta 当作已完成的工具强度计算。
 4. 每个里程碑更新本文件：准确 HEAD、CI 终态、测试证据、未解决问题和下一条任务。未经验证的工作不能标记完成。
 
 ---
