@@ -393,11 +393,11 @@ impl ClientRuntime {
     ///
     /// Supported handlers currently include generic containers, Hopper,
     /// Shulker Box, Anvil, Brewing Stand, Enchanting Table, Merchant, Loom,
-    /// Cartography Table, Furnace, Blast Furnace and Smoker.
-    /// Furnace routes require synchronized recipes and item tags; unsupported
-    /// or incomplete menu knowledge returns an error instead of guessing. The
-    /// returned packet confirms only the local socket write; the server remains
-    /// authoritative.
+    /// Cartography Table, Stonecutter, Furnace, Blast Furnace and Smoker.
+    /// Furnace and Stonecutter player-source routes require synchronized
+    /// recipe knowledge; unsupported or incomplete menu knowledge returns an
+    /// error instead of guessing. The returned packet confirms only the local
+    /// socket write; the server remains authoritative.
     pub async fn quick_move_inventory_slot(
         &mut self,
         source_slot: i16,
