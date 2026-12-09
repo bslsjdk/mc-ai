@@ -328,11 +328,11 @@ impl ClientRuntime {
     /// Shift-click a slot in a supported generic container using the
     /// vanilla ScreenHandler's traversal order.
     ///
-    /// Supported handlers are generic_9x1..generic_9x6 and generic_3x3.
-    /// Furnace, crafting, merchant, anvil, hopper, and other specialized
-    /// handlers are deliberately rejected until their own slot adapters are
-    /// implemented. The returned packet confirms only the local socket write;
-    /// the server remains authoritative for acceptance and reconciliation.
+    /// Supported handlers are generic_9x1..generic_9x6, generic_3x3, and
+    /// the vanilla hopper. Specialized handlers without a verified adapter
+    /// (including furnace, crafting, merchant, and anvil) are rejected.
+    /// The returned packet confirms only the local socket write; the server
+    /// remains authoritative for acceptance and reconciliation.
     pub async fn quick_move_inventory_slot(
         &mut self,
         source_slot: i16,
@@ -340,7 +340,7 @@ impl ClientRuntime {
         let targets = self
             .state
             .inventory()
-            .generic_container_quick_move_targets(source_slot)?;
+            .quick_move_targets(source_slot)?;
         self.click_inventory(source_slot, 0, SlotClickAction::QuickMove, false, &targets)
             .await
     }
