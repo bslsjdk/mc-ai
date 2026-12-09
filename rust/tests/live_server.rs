@@ -356,9 +356,7 @@ async fn rcon_item_entity_total_count(
     password: &str,
     item_id: &str,
 ) -> Option<i32> {
-    let selector = format!(
-        "@e[type=minecraft:item,nbt={{Item:{{id:\"{item_id}\"}}}}]"
-    );
+    let selector = format!("@e[type=minecraft:item,nbt={{Item:{{id:\"{item_id}\"}}}}]");
     rcon_command(
         host,
         port,
