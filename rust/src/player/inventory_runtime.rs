@@ -259,18 +259,24 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         4 => Some("minecraft:generic_9x5"),
         5 => Some("minecraft:generic_9x6"),
         6 => Some("minecraft:generic_3x3"),
+        7 => Some("minecraft:crafter_3x3"),
         8 => Some("minecraft:anvil"),
+        9 => Some("minecraft:beacon"),
         10 => Some("minecraft:blast_furnace"),
         11 => Some("minecraft:brewing_stand"),
         14 => Some("minecraft:furnace"),
+        15 => Some("minecraft:grindstone"),
         16 => Some("minecraft:hopper"),
+        17 => Some("minecraft:lectern"),
         18 => Some("minecraft:loom"),
         19 => Some("minecraft:merchant"),
         12 => Some("minecraft:crafting"),
         13 => Some("minecraft:enchantment"),
         20 => Some("minecraft:shulker_box"),
+        21 => Some("minecraft:smithing"),
         22 => Some("minecraft:smoker"),
         23 => Some("minecraft:cartography_table"),
+        24 => Some("minecraft:stonecutter"),
         _ => None,
     }
 }
@@ -3853,6 +3859,44 @@ mod tests {
             )
             .unwrap();
         inventory
+    }
+
+    #[test]
+    fn vanilla_menu_registry_resolves_all_1_21_1_screen_handler_ids() {
+        let expected = [
+            (0, "minecraft:generic_9x1"),
+            (1, "minecraft:generic_9x2"),
+            (2, "minecraft:generic_9x3"),
+            (3, "minecraft:generic_9x4"),
+            (4, "minecraft:generic_9x5"),
+            (5, "minecraft:generic_9x6"),
+            (6, "minecraft:generic_3x3"),
+            (7, "minecraft:crafter_3x3"),
+            (8, "minecraft:anvil"),
+            (9, "minecraft:beacon"),
+            (10, "minecraft:blast_furnace"),
+            (11, "minecraft:brewing_stand"),
+            (12, "minecraft:crafting"),
+            (13, "minecraft:enchantment"),
+            (14, "minecraft:furnace"),
+            (15, "minecraft:grindstone"),
+            (16, "minecraft:hopper"),
+            (17, "minecraft:lectern"),
+            (18, "minecraft:loom"),
+            (19, "minecraft:merchant"),
+            (20, "minecraft:shulker_box"),
+            (21, "minecraft:smithing"),
+            (22, "minecraft:smoker"),
+            (23, "minecraft:cartography_table"),
+            (24, "minecraft:stonecutter"),
+        ];
+
+        for (id, key) in expected {
+            assert_eq!(super::vanilla_1_21_1_menu_key(id), Some(key), "menu id {id}");
+        }
+        assert_eq!(super::vanilla_1_21_1_menu_key(-1), None);
+        assert_eq!(super::vanilla_1_21_1_menu_key(25), None);
+        assert_eq!(super::vanilla_1_21_1_menu_key(77), None);
     }
 
     #[test]
