@@ -1198,6 +1198,10 @@ impl InventoryRuntime {
         let mut player_inventory = self.player_inventory_snapshot();
         let before = player_inventory.clone();
         let active_window = self.opened_window;
+        let throw_before = (action == SlotClickAction::Throw)
+            .then(|| self.slot_for_sync(active_window.unwrap_or(0), slot))
+            .flatten()
+            .filter(|stack| !stack.is_empty());
 
         let mut packet = if let Some(window_id) = active_window {
             let window = self
@@ -1284,6 +1288,21 @@ impl InventoryRuntime {
                 }
             }
             self.cursor = self.player.cursor.clone();
+        }
+
+        if let Some(mut before_stack) = throw_before {
+            let after_count = changed_slots.get(&slot).map_or(0, |stack| stack.count);
+            let dropped_count = before_stack.count.saturating_sub(after_count);
+            if dropped_count > 0 {
+                before_stack.count = dropped_count;
+                if let Some(window_id) = active_window {
+                    if let Some(window) = self.windows.get_mut(&window_id) {
+                        window.container.pending_drops.push(before_stack);
+                    }
+                } else {
+                    self.player.pending_drops.push(before_stack);
+                }
+            }
         }
 
         packet.changed_slots = changed_slots
