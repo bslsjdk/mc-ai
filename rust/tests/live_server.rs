@@ -6,6 +6,7 @@ use mcagent_core::{
     entity_runtime::EntityUpdate,
     net::{MinecraftConnection, TcpTransport},
     player::{
+        interaction::{BlockPos, Face, MiningMode},
         inventory::{SlotClickAction, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
@@ -7309,6 +7310,101 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(
             !clear_after_crafter.to_ascii_lowercase().contains("error"),
             "RCON failed to clear inventory after Crafter probe: {clear_after_crafter}"
+        );
+
+        // Exercise the high-level mining API against the live server. Creative
+        // mode makes the block break immediate, so the probe isolates packet
+        // ordering/shape rather than estimating tool hardness or tick timing.
+        let creative_mode = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamemode creative mcai_click",
+        )
+        .await;
+        assert!(
+            !creative_mode.to_ascii_lowercase().contains("error"),
+            "RCON failed to switch mining probe to creative: {creative_mode}"
+        );
+        let creative_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while client.state().player().game_mode()
+            != Some(mcagent_core::player::state::GameMode::Creative)
+        {
+            assert!(
+                tokio::time::Instant::now() < creative_deadline,
+                "timed out waiting for authoritative creative game mode"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode creative game-mode update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+            }
+        }
+
+        let set_mining_target = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:stone",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_mining_target.to_ascii_lowercase().contains("error"),
+            "RCON failed to place mining target: {set_mining_target}"
+        );
+        let mining_position = BlockPos::new(
+            chest_position[0],
+            chest_position[1],
+            chest_position[2],
+        );
+        let mining = client
+            .start_mining_block(
+                mining_position,
+                Face::West,
+                MiningMode::Creative,
+                false,
+                1.0,
+            )
+            .await
+            .expect("send Vanilla creative block-break action");
+        assert!(mining.completed);
+        assert_eq!(mining.local_break, Some(mining_position));
+        assert_eq!(mining.packets.len(), 1);
+        assert_eq!(mining.packets[0].status, mcagent_core::player::interaction::DigStatus::Start);
+        assert_eq!(mining.packets[0].sequence, 1);
+
+        let mined_block = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "execute if block {} {} {} minecraft:air run say mcai-mining-confirmed",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            mined_block.to_ascii_lowercase().contains("test passed"),
+            "Vanilla server did not confirm the creative mining action: {mined_block}"
+        );
+        let restore_survival = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamemode survival mcai_click",
+        )
+        .await;
+        assert!(
+            !restore_survival.to_ascii_lowercase().contains("error"),
+            "RCON failed to restore survival after mining probe: {restore_survival}"
         );
 
     })
