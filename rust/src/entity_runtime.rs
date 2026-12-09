@@ -33,6 +33,9 @@ pub enum EntityUpdate {
         entity_id: i32,
         entries: usize,
     },
+    ItemStackChanged {
+        entity_id: i32,
+    },
     EquipmentChanged {
         entity_id: i32,
         slots: usize,
@@ -298,8 +301,10 @@ impl EntityRuntime {
         self.store.apply_metadata(entity_id, updates)?;
         if let Some(stack) = tracked_item_stack {
             self.store.set_item_stack(entity_id, stack)?;
+            Ok(EntityUpdate::ItemStackChanged { entity_id })
+        } else {
+            Ok(EntityUpdate::MetadataChanged { entity_id, entries })
         }
-        Ok(EntityUpdate::MetadataChanged { entity_id, entries })
     }
 
     fn equipment(&mut self, data: &Value) -> Result<EntityUpdate, EntityRuntimeError> {
