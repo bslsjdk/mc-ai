@@ -4004,6 +4004,8 @@ mod tests {
         assert_eq!(inventory.window(7).unwrap().container.cursor.item_id, 14);
     }
 
+}
+
 #[cfg(test)]
 mod action_reconciliation_tests {
     use std::time::{Duration, Instant};
@@ -4093,9 +4095,11 @@ mod action_reconciliation_tests {
         );
 
         assert!(predicted.pending_action_ids().is_empty());
-        assert_eq!(predicted.take_action_events().len(), 1);
-        let event = predicted.take_action_events();
-        assert!(event.is_empty());
+        let events = predicted.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::Confirmed);
+        assert!(events[0].mismatched_slots.is_empty());
     }
 
     #[test]
@@ -4284,6 +4288,4 @@ mod action_reconciliation_tests {
         assert!(super::revision_is_stale(i32::MAX, i32::MIN));
         assert!(!super::revision_is_stale(7, 7));
     }
-}
-
 }
