@@ -1,3 +1,39 @@
+# 最新检查点 — 2026-12-09（Tracked Inventory Action API 独立 PR：Core + Live 全绿，尚未合入主线）
+
+## 本轮独立开发
+
+- 功能分支：`feature/agent-action-reconciliation-api`
+- 当前 HEAD：`cd30dae5931c25f885e25ae3c5c8d0ca8930d6fe`
+- Draft PR：[#1 feat(runtime): expose tracked inventory action reconciliation](https://github.com/bslsjdk/mc-ai/pull/1)
+- PR base：`rust/core-bootstrap`，创建时 base HEAD 为 `c055436235a8399af67e8ae24201884ea222b19d`。
+- **尚未合并**。当前主线 `rust/core-bootstrap` 仍为 `c055436235a8399af67e8ae24201884ea222b19d`；本轮没有写入主线或导航分支。
+
+### 实现内容
+
+- 保留原有 `ClientRuntime::click_inventory` 签名和行为，新增向后兼容的 `click_inventory_tracked`，返回 `(ClickPacket, Option<action_id>)`。
+- 新增 `pending_inventory_action_ids` 和 `take_inventory_action_events`，将既有的 `Confirmed / Corrected / Invalidated / Unconfirmed` 结果暴露给 Agent 调用层。
+- tracked API 不自行读取网络包；调用方继续驱动唯一、有序的 `next_update`，并负责 keep-alive、cookie、resource-pack 等协议控制包。
+- 修复静默 action timeout：`InventoryRuntime::take_action_events()` 在 drain 前检查 deadline。服务器没有回显槽位包时，即使没有新的 inbound packet，Agent 轮询也能得到 `Unconfirmed/Timeout`；该状态不会被解释为拒绝，也不会因沉默回滚本地预测。
+- README 记录 action ID 生命周期和协议边界；Live 测试覆盖单件与整堆丢弃。
+
+### 实际验证证据
+
+- Rust Core run [48347693554](https://github.com/bslsjdk/mc-ai/actions/runs/48347693554)：**success**。Format、Rust tests、Clippy 全绿；测试日志为 267 项 + 3 项，均 0 failures。
+- Live run [48347693507](https://github.com/bslsjdk/mc-ai/actions/runs/48347693507)：**success**。
+  - Rust live integration：3 passed / 0 failed。
+  - Python reference-client probes：10/10 passed；各 probe 的连接统计 `decode_errors=0`。
+- 调试中曾有 Live run [48346899224](https://github.com/bslsjdk/mc-ai/actions/runs/48346899224) 失败。实际包轨迹表明丢弃后客户端收到 ItemEntity 的 velocity/movement/metadata，但没有收到 `Set Slot` 或 `Window Items`；与此同时 RCON 验证源槽数量改变，且客户端观察到掉落实体。原先错误地要求 `Confirmed`，忽略了 1.21.1 这次没有槽位回显。后续改为验证 `Unconfirmed/Timeout`，保留“服务器没有通过客户端库存包确认”这一事实；修正后的 Core 与 Live 均通过。
+- 这条测试明确区分：RCON/ItemEntity 证明服务器执行了丢弃；客户端 action event 的 `Unconfirmed` 只说明客户端没有收到足够的权威库存回显，**不是拒绝或成功的正面协议确认**。
+
+### 下一步与限制
+
+1. PR #1 保持 Draft，不自动合并。评审/合并前，主线仍以 `rust/core-bootstrap` 实际 HEAD 为准。
+2. 后续可以给语义化快捷方法（如 drop、quick-move、hotbar transfer）增加 tracked 变体，避免 Agent 只能通过通用 click API 获得 action ID。
+3. 再将 action ID/event 与上层 Agent 工具命令生命周期关联；不得新增第二个网络 reader，也不能把 socket write 当成服务器接受。
+4. 本检查点记录的是独立 PR 的状态，不能外推为 Rust 主线已经具备这些新增 API。
+
+---
+
 # 最新检查点 — 2026-12-09（主线 Crafter 全绿；Navigation 物理修复隔离分支验证中）
 
 ## 主线已验证
