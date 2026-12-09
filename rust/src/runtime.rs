@@ -53,7 +53,8 @@ pub enum BeaconEffect {
 }
 
 impl BeaconEffect {
-    fn registry_key(self) -> &'static str {
+    /// Namespaced ID of this built-in Beacon effect.
+    pub const fn registry_key(self) -> &'static str {
         match self {
             Self::Speed => "minecraft:speed",
             Self::Haste => "minecraft:haste",
