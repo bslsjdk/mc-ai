@@ -657,7 +657,15 @@ mod tests {
                     {
                         "name": "minecraft:bread",
                         "type": "minecraft:crafting_shaped",
-                        "data": {}
+                        "data": {
+                            "group": "",
+                            "category": 0,
+                            "gridWidth": 1,
+                            "gridHeight": 1,
+                            "ingredients": [[[stack(47)]]],
+                            "result": stack(48),
+                            "showNotification": false
+                        }
                     },
                     {
                         "name": "minecraft:fish_over_campfire",
