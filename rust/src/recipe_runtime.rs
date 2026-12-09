@@ -100,12 +100,310 @@ impl CookingKind {
     }
 }
 
+/// One Vanilla recipe ingredient, represented by the item IDs expanded by the
+/// server in the declare_recipes packet. Components do not participate in
+/// Vanilla Ingredient matching.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CraftingIngredient {
+    item_ids: Vec<i32>,
+}
+
+impl CraftingIngredient {
+    pub fn item_ids(&self) -> &[i32] {
+        &self.item_ids
+    }
+
+    fn is_empty(&self) -> bool {
+        self.item_ids.is_empty()
+    }
+
+    fn matches(&self, stack: &ItemStack) -> bool {
+        !stack.is_empty() && self.item_ids.binary_search(&stack.item_id).is_ok()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CraftingPattern {
+    /// The wire schema encodes the outer array by gridWidth and each inner
+    /// array by gridHeight, so the first index is x and the second is y.
+    Shaped {
+        width: usize,
+        height: usize,
+        ingredients: Vec<Vec<CraftingIngredient>>,
+    },
+    Shapeless {
+        ingredients: Vec<CraftingIngredient>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CraftingRecipe {
+    id: String,
+    group: String,
+    category: i32,
+    pattern: CraftingPattern,
+    result: ItemStack,
+}
+
+impl CraftingRecipe {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn group(&self) -> &str {
+        &self.group
+    }
+
+    pub fn category(&self) -> i32 {
+        self.category
+    }
+
+    pub fn result(&self) -> &ItemStack {
+        &self.result
+    }
+
+    /// Match a vanilla 3x3 crafting grid in row-major slot order.
+    pub fn matches_grid(&self, grid: &[ItemStack]) -> bool {
+        if grid.len() != 9 {
+            return false;
+        }
+        match &self.pattern {
+            CraftingPattern::Shaped {
+                width,
+                height,
+                ingredients,
+            } => {
+                for offset_y in 0..=(3 - height) {
+                    for offset_x in 0..=(3 - width) {
+                        for mirrored in [false, true] {
+                            let mut matches = true;
+                            'cells: for grid_y in 0..3 {
+                                for grid_x in 0..3 {
+                                    let stack = &grid[grid_y * 3 + grid_x];
+                                    let local_x = grid_x.checked_sub(offset_x);
+                                    let local_y = grid_y.checked_sub(offset_y);
+                                    let expected = match (local_x, local_y) {
+                                        (Some(x), Some(y)) if x < *width && y < *height => {
+                                            let recipe_x = if mirrored { width - 1 - x } else { x };
+                                            Some(&ingredients[recipe_x][y])
+                                        }
+                                        _ => None,
+                                    };
+                                    match expected {
+                                        Some(ingredient) if !ingredient.is_empty() => {
+                                            if !ingredient.matches(stack) {
+                                                matches = false;
+                                                break 'cells;
+                                            }
+                                        }
+                                        _ if !stack.is_empty() => {
+                                            matches = false;
+                                            break 'cells;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            if matches {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                false
+            }
+            CraftingPattern::Shapeless { ingredients } => {
+                if ingredients.len() > 9 {
+                    return false;
+                }
+                let occupied = grid
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, stack)| (!stack.is_empty()).then_some(index))
+                    .collect::<Vec<_>>();
+                if occupied.len() != ingredients.len() {
+                    return false;
+                }
+
+                // Exact bipartite matching via a 9-bit subset DP. This avoids
+                // greedy-order failures when ingredient alternatives overlap.
+                let state_count = 1usize << occupied.len();
+                let mut reachable = vec![false; state_count];
+                reachable[0] = true;
+                for ingredient in ingredients {
+                    let mut next = vec![false; state_count];
+                    for mask in 0..state_count {
+                        if !reachable[mask] {
+                            continue;
+                        }
+                        for (occupied_index, grid_index) in occupied.iter().copied().enumerate() {
+                            let bit = 1usize << occupied_index;
+                            if mask & bit == 0 && ingredient.matches(&grid[grid_index]) {
+                                next[mask | bit] = true;
+                            }
+                        }
+                    }
+                    reachable = next;
+                }
+                reachable[state_count - 1]
+            }
+        }
+    }
+}
+
+fn parse_crafting_ingredient(
+    value: &Value,
+    recipe: &str,
+) -> Result<CraftingIngredient, RecipeRuntimeError> {
+    let candidates = value
+        .as_array()
+        .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+            recipe: recipe.to_owned(),
+        })?;
+    let mut item_ids = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let stack = ItemStack::from_wire(candidate)?;
+        if !stack.is_empty() {
+            item_ids.push(stack.item_id);
+        }
+    }
+    item_ids.sort_unstable();
+    item_ids.dedup();
+    Ok(CraftingIngredient { item_ids })
+}
+
+fn parse_crafting_recipe(
+    recipe: &Value,
+    recipe_type: &str,
+) -> Result<CraftingRecipe, RecipeRuntimeError> {
+    let recipe_id = recipe
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+            recipe: "<unnamed>".to_owned(),
+        })?;
+    let data = recipe
+        .get("data")
+        .and_then(Value::as_object)
+        .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+            recipe: recipe_id.to_owned(),
+        })?;
+    let group = data
+        .get("group")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let category = data
+        .get("category")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+            recipe: recipe_id.to_owned(),
+        })?;
+    let result = ItemStack::from_wire(
+        data.get("result")
+            .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+                recipe: recipe_id.to_owned(),
+            })?,
+    )?;
+    if result.is_empty() {
+        return Err(RecipeRuntimeError::InvalidCraftingRecipe {
+            recipe: recipe_id.to_owned(),
+        });
+    }
+
+    let pattern = match recipe_type {
+        "minecraft:crafting_shaped" => {
+            let width = data
+                .get("gridWidth")
+                .and_then(Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .filter(|value| (1..=3).contains(value))
+                .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+                    recipe: recipe_id.to_owned(),
+                })?;
+            let height = data
+                .get("gridHeight")
+                .and_then(Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .filter(|value| (1..=3).contains(value))
+                .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+                    recipe: recipe_id.to_owned(),
+                })?;
+            let columns = data
+                .get("ingredients")
+                .and_then(Value::as_array)
+                .filter(|columns| columns.len() == width)
+                .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+                    recipe: recipe_id.to_owned(),
+                })?;
+            let mut parsed = Vec::with_capacity(width);
+            for column in columns {
+                let cells = column
+                    .as_array()
+                    .filter(|cells| cells.len() == height)
+                    .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+                        recipe: recipe_id.to_owned(),
+                    })?;
+                let mut parsed_column = Vec::with_capacity(height);
+                for cell in cells {
+                    parsed_column.push(parse_crafting_ingredient(cell, recipe_id)?);
+                }
+                parsed.push(parsed_column);
+            }
+            CraftingPattern::Shaped {
+                width,
+                height,
+                ingredients: parsed,
+            }
+        }
+        "minecraft:crafting_shapeless" => {
+            let values = data
+                .get("ingredients")
+                .and_then(Value::as_array)
+                .filter(|values| (1..=9).contains(&values.len()))
+                .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
+                    recipe: recipe_id.to_owned(),
+                })?;
+            let mut parsed = Vec::with_capacity(values.len());
+            for value in values {
+                let ingredient = parse_crafting_ingredient(value, recipe_id)?;
+                if ingredient.is_empty() {
+                    return Err(RecipeRuntimeError::InvalidCraftingRecipe {
+                        recipe: recipe_id.to_owned(),
+                    });
+                }
+                parsed.push(ingredient);
+            }
+            CraftingPattern::Shapeless {
+                ingredients: parsed,
+            }
+        }
+        _ => {
+            return Err(RecipeRuntimeError::InvalidCraftingRecipe {
+                recipe: recipe_id.to_owned(),
+            });
+        }
+    };
+
+    Ok(CraftingRecipe {
+        id: recipe_id.to_owned(),
+        group,
+        category,
+        pattern,
+        result,
+    })
+}
+
 #[derive(Debug, Error)]
 pub enum RecipeRuntimeError {
     #[error("declare_recipes packet is missing a valid recipes array")]
     InvalidRecipes,
     #[error("cooking recipe {recipe} is missing a valid ingredient list")]
     InvalidIngredient { recipe: String },
+    #[error("crafting recipe {recipe} has an invalid or unsupported wire layout")]
+    InvalidCraftingRecipe { recipe: String },
     #[error(transparent)]
     Stack(#[from] InventoryError),
 }
@@ -121,6 +419,7 @@ pub struct RecipeRuntime {
     blasting_inputs: HashSet<i32>,
     smoking_inputs: HashSet<i32>,
     recipes_received: bool,
+    crafting_recipes: Vec<CraftingRecipe>,
     fuel_items: HashSet<i32>,
     fuel_tags_ready: bool,
 }
@@ -144,46 +443,57 @@ impl RecipeRuntime {
         let mut smelting = HashSet::new();
         let mut blasting = HashSet::new();
         let mut smoking = HashSet::new();
+        let mut crafting = Vec::new();
         let mut cooking_recipe_count = 0;
 
         for recipe in recipes {
             let Some(recipe_type) = recipe.get("type").and_then(Value::as_str) else {
                 continue;
             };
-            let Some(kind) = CookingKind::from_recipe_type(recipe_type) else {
-                continue;
-            };
 
-            let recipe_name = recipe
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("<unnamed>")
-                .to_owned();
-            let ingredient = recipe
-                .get("data")
-                .and_then(|data| data.get("ingredient"))
-                .and_then(Value::as_array)
-                .ok_or_else(|| RecipeRuntimeError::InvalidIngredient {
-                    recipe: recipe_name.clone(),
-                })?;
+            if let Some(kind) = CookingKind::from_recipe_type(recipe_type) {
+                let recipe_name = recipe
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("<unnamed>")
+                    .to_owned();
+                let ingredient = recipe
+                    .get("data")
+                    .and_then(|data| data.get("ingredient"))
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| RecipeRuntimeError::InvalidIngredient {
+                        recipe: recipe_name.clone(),
+                    })?;
 
-            let destination = match kind {
-                CookingKind::Smelting => &mut smelting,
-                CookingKind::Blasting => &mut blasting,
-                CookingKind::Smoking => &mut smoking,
-            };
-            for stack in ingredient {
-                let stack = ItemStack::from_wire(stack)?;
-                if !stack.is_empty() {
-                    destination.insert(stack.item_id);
+                let destination = match kind {
+                    CookingKind::Smelting => &mut smelting,
+                    CookingKind::Blasting => &mut blasting,
+                    CookingKind::Smoking => &mut smoking,
+                };
+                for stack in ingredient {
+                    let stack = ItemStack::from_wire(stack)?;
+                    if !stack.is_empty() {
+                        destination.insert(stack.item_id);
+                    }
                 }
+                cooking_recipe_count += 1;
+                continue;
             }
-            cooking_recipe_count += 1;
+
+            if matches!(
+                recipe_type,
+                "minecraft:crafting_shaped" | "minecraft:crafting_shapeless"
+            ) {
+                crafting.push(parse_crafting_recipe(recipe, recipe_type)?);
+            }
         }
 
+        // All packet sections are parsed into temporary collections first.
+        // A malformed entry must not partially replace the previous snapshot.
         self.smelting_inputs = smelting;
         self.blasting_inputs = blasting;
         self.smoking_inputs = smoking;
+        self.crafting_recipes = crafting;
         self.recipes_received = true;
         Ok(cooking_recipe_count)
     }
@@ -232,6 +542,35 @@ impl RecipeRuntime {
 
     pub fn recipes_received(&self) -> bool {
         self.recipes_received
+    }
+
+    pub fn crafting_recipes(&self) -> &[CraftingRecipe] {
+        &self.crafting_recipes
+    }
+
+    pub fn crafting_recipe_count(&self) -> usize {
+        self.crafting_recipes.len()
+    }
+
+    /// Return every recipe matching the supplied 3x3 grid. More than one
+    /// result is treated as ambiguous by callers that need to predict output.
+    pub fn matching_crafting_recipes(&self, grid: &[ItemStack]) -> Vec<&CraftingRecipe> {
+        self.crafting_recipes
+            .iter()
+            .filter(|recipe| recipe.matches_grid(grid))
+            .collect()
+    }
+
+    /// Return a recipe only when the synchronized recipe set has exactly one
+    /// match. This prevents inventing an output when the local knowledge is
+    /// ambiguous or incomplete.
+    pub fn unique_crafting_recipe(&self, grid: &[ItemStack]) -> Option<&CraftingRecipe> {
+        let mut matches = self.matching_crafting_recipes(grid);
+        if matches.len() == 1 {
+            matches.pop()
+        } else {
+            None
+        }
     }
 
     pub fn fuel_tags_ready(&self) -> bool {
@@ -338,6 +677,145 @@ mod tests {
         assert!(recipes.is_smeltable(CookingKind::Blasting, 44));
         assert!(recipes.is_smeltable(CookingKind::Smoking, 45));
         assert!(!recipes.is_smeltable(CookingKind::Smoking, 46));
+    }
+
+    #[test]
+    fn declare_recipes_preserves_shaped_and_shapeless_crafting_recipes() {
+        let mut recipes = RecipeRuntime::new();
+        recipes.apply_declare_recipes(&json!({
+            "recipes": [
+                {
+                    "name": "minecraft:stick",
+                    "type": "minecraft:crafting_shaped",
+                    "data": {
+                        "group": "wooden",
+                        "category": 0,
+                        "gridWidth": 1,
+                        "gridHeight": 2,
+                        "ingredients": [
+                            [ [stack(10)], [stack(10)] ]
+                        ],
+                        "result": stack(11),
+                        "showNotification": true
+                    }
+                },
+                {
+                    "name": "minecraft:torch",
+                    "type": "minecraft:crafting_shapeless",
+                    "data": {
+                        "group": "",
+                        "category": 1,
+                        "ingredients": [ [stack(12), stack(13)], [stack(14)] ],
+                        "result": stack(15)
+                    }
+                }
+            ]
+        })).unwrap();
+
+        assert_eq!(recipes.crafting_recipe_count(), 2);
+        let stick = &recipes.crafting_recipes()[0];
+        assert_eq!(stick.id(), "minecraft:stick");
+        assert_eq!(stick.group(), "wooden");
+        assert_eq!(stick.category(), 0);
+        assert_eq!(stick.result().item_id, 11);
+        assert_eq!(stick.result().count, 1);
+    }
+
+    #[test]
+    fn shaped_recipe_matches_offsets_mirroring_and_empty_cells() {
+        let mut recipes = RecipeRuntime::new();
+        recipes.apply_declare_recipes(&json!({
+            "recipes": [{
+                "name": "minecraft:test_shaped",
+                "type": "minecraft:crafting_shaped",
+                "data": {
+                    "group": "",
+                    "category": 0,
+                    "gridWidth": 2,
+                    "gridHeight": 1,
+                    "ingredients": [
+                        [ [stack(20)] ],
+                        [ [stack(21)] ]
+                    ],
+                    "result": stack(22),
+                    "showNotification": false
+                }
+            }]
+        })).unwrap();
+        let recipe = &recipes.crafting_recipes()[0];
+
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[3] = ItemStack::new(21, 1, 64);
+        grid[4] = ItemStack::new(20, 1, 64);
+        assert!(recipe.matches_grid(&grid));
+
+        grid[0] = ItemStack::new(99, 1, 64);
+        assert!(!recipe.matches_grid(&grid));
+        assert!(!recipe.matches_grid(&grid[..8]));
+    }
+
+    #[test]
+    fn shapeless_matching_uses_exact_assignment_for_overlapping_alternatives() {
+        let mut recipes = RecipeRuntime::new();
+        recipes.apply_declare_recipes(&json!({
+            "recipes": [{
+                "name": "minecraft:test_shapeless",
+                "type": "minecraft:crafting_shapeless",
+                "data": {
+                    "group": "",
+                    "category": 0,
+                    "ingredients": [
+                        [stack(30), stack(31)],
+                        [stack(30)]
+                    ],
+                    "result": stack(32)
+                }
+            }]
+        })).unwrap();
+
+        let mut grid = vec![ItemStack::empty(); 9];
+        grid[0] = ItemStack::new(30, 1, 64);
+        grid[8] = ItemStack::new(31, 1, 64);
+        let matched = recipes.unique_crafting_recipe(&grid).unwrap();
+        assert_eq!(matched.id(), "minecraft:test_shapeless");
+
+        grid[1] = ItemStack::new(30, 1, 64);
+        assert!(recipes.unique_crafting_recipe(&grid).is_none());
+    }
+
+    #[test]
+    fn malformed_crafting_recipe_does_not_replace_previous_snapshot() {
+        let mut recipes = RecipeRuntime::new();
+        recipes.apply_declare_recipes(&json!({
+            "recipes": [{
+                "name": "minecraft:valid",
+                "type": "minecraft:crafting_shapeless",
+                "data": {
+                    "group": "",
+                    "category": 0,
+                    "ingredients": [[stack(40)]],
+                    "result": stack(41)
+                }
+            }]
+        })).unwrap();
+
+        let error = recipes.apply_declare_recipes(&json!({
+            "recipes": [{
+                "name": "minecraft:broken",
+                "type": "minecraft:crafting_shaped",
+                "data": {
+                    "group": "",
+                    "category": 0,
+                    "gridWidth": 2,
+                    "gridHeight": 1,
+                    "ingredients": [[[stack(42)]]],
+                    "result": stack(43)
+                }
+            }]
+        }));
+        assert!(error.is_err());
+        assert_eq!(recipes.crafting_recipe_count(), 1);
+        assert_eq!(recipes.crafting_recipes()[0].id(), "minecraft:valid");
     }
 
     #[test]
