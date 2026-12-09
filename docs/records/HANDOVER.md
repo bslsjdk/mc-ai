@@ -1,18 +1,20 @@
-# 最新检查点 — 2026-12-09（Mining input adapter PR #13 CI 全绿；等待最新 Navigation workflow）
+# 最新检查点 — 2026-12-09（Mining adapter 已合并；雪层碰撞数据 PR #15 验证中）
 
 ## 默认分支与同步状态
 - GitHub 默认分支：`mc-ai`。
-- 当前 `mc-ai` HEAD：`766e0bf7e71e97326f6481985a9d1854e1bd44c6`。
-- 当前 `main` HEAD：`abac2a05fbd340d1ad26854ac90169c6da62bcf7`；待 PR #13 合并后统一 fast-forward。
-- 用户/其他 Agent 并行推进的分支和提交均保留；无 force push。
+- 当前 `mc-ai` 与 `main` 均为 `79bc6d627ef3e66993995c8a270b794f7e629328`。
+- PR #13 合并后，`main` 从 `abac2a05fbd340d1ad26854ac90169c6da62bcf7` 通过 expected-SHA fast-forward 同步到 `79bc6d62`；无 force push。
+- 用户/其他 Agent 并行推进的 Navigation 代码和分支均保留，没有覆盖或重置。
 
-## Navigation：围栏穿透根因已修复并进入默认分支
-- 根因：fence/wall 碰撞 shape 可从所属 block cell 向上延伸至 1.5 格；当玩家脚部进入下一 Y cell 时，原 `collect/free_box` 查询从 `floor(body.min_y)` 开始，漏掉下方所属 cell，导致仍与 fence 上半段重叠的玩家穿透。
-- 其他 Agent 已将修复直接推进默认分支：commit `d3b07daa77c381eed67e84d876a21fd728cff832`，当前 HEAD 后续增加 workflow suite 的提交为 `766e0bf7e71e97326f6481985a9d1854e1bd44c6`。
-- run `48380745827` on `d3b07` success；物理测试、导航测试及相关集成测试全绿。
-- 后续 commit `766e0bf` 将 `collision_shapes` suite 纳入 Navigation workflow；最新 run `48381595460` 正在运行，需等它结束确认新 suite green。
-- 本轮独立验证 PR #14 的相同修复也通过 Navigation CI（run `48380448388`），但 PR #14 已因默认分支先行包含同类修复而关闭为 superseded；分支保留，不重复合并。
-- 原始 fence jump 测试未放宽，未删除。
+## Navigation：围栏碰撞修复已进主线；完整 shape suite 补数据中
+- 围栏穿透根因：fence/wall collision shape 可从所属 block cell 向上延伸到 1.5 格；玩家脚部进入下一 Y cell 后，原 collect/free_box 查询漏掉下方所属 cell。
+- 其他 Agent 已把 overhang fix 推进默认分支：commit `d3b07daa77c381eed67e84d876a21fd728cff832`；Navigation run `48380745827` success。
+- 随后将 `collision_shapes` 纳入 Navigation workflow。首次新 suite run `48381595460` 发现 snow layer test 的预期有误；依据 1.21.1 SnowBlock 源码，layer 1 的 collision shape 确实为空，layers 2..8 高度依次为 4,8,12,16,20,24,28 个 1/32 单位。
+- 当前 PR #15：[fix(nav): restore snow layer collision state mappings](https://github.com/bslsjdk/mc-ai/pull/15)。
+- source branch：`fix/nav-snow-collision-shapes`，head `4f813f9d3783dded3f53508277610632133af804`；创建时 base `f2a44acc28a7683095dba8bfbbd58cbab521f651`，当前默认分支已因 PR #13 合并推进到 `79bc6d62`，合并前需重查 mergeability。
+- PR #15 Core run `48382860886` success；Navigation run `48382861005` 与 Live run `48382861115` 正在运行。
+- 修复状态表：state 5772（1 layer）保持 empty；state 5778（7 layers）从错误的 inset cube 改为 24/32 高度的完整 footprint box；state 5779（8 layers）保持 28/32 高度。shape320 是 flat six-coordinate box，不是嵌套数组。
+- 原始 fence jump test 未放宽、未删除。PR #14 因默认分支先行包含 overhang fix 已关闭为 superseded，分支保留。
 
 ## Navigation 之前已验证的部分
 - PR #3：[fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)，已 merged。
@@ -32,32 +34,29 @@
 
 ## Mining break-delta 公式：PR #9 已合并
 - PR #9：[feat(mining): model vanilla block break delta](https://github.com/bslsjdk/mc-ai/pull/9)，merge commit `abac2a05fbd340d1ad26854ac90169c6da62bcf7`。
-- Core run `48376253752` attempt 2 success：279 tests + 3 integration tests；Live run `48376253719` attempt 2 success。
+- Core run `48376253752` attempt 2 success：279 tests + 3 integration tests passed；Live run `48376253719` attempt 2 success。
 - 公式覆盖 ToolComponent speed、条件 mining efficiency、Haste、Mining Fatigue、block-break-speed、submerged speed、airborne /5、/30 与 /100 divisor；保留硬度 -1、0 的 IEEE-754 边界。
 
-## Mining input adapter：PR #13 Core + Live 全部通过
-- PR #10/#11/#12 因格式或测试迭代关闭为 superseded，source branches 保留。
-- 当前 PR #13：[feat(mining): resolve authoritative break context inputs](https://github.com/bslsjdk/mc-ai/pull/13)。
-- source branch：`feat/mining-input-adapter-verified3`，head `25b54b79411ac4ce1198cf41465cb6cbd350ab3d`；base `mc-ai` 原始 head `1077f4c79fcc353dbe37515aacaf1950cd666364`；GitHub 当前报告 mergeable=true。当前默认分支已前进到 `766e0bf`，新增提交仅涉及 Navigation workflow/code，需合并前再检查 mergeability。
+## Mining input adapter：PR #13 已合并
+- PR #13：[feat(mining): resolve authoritative break context inputs](https://github.com/bslsjdk/mc-ai/pull/13)，merge commit `79bc6d627ef3e66993995c8a270b794f7e629328`。
 - Core run `48379678827` success；Live run `48379678840` attempt 2 success，Rust live protocol integration 与 Python reference-client probes 全绿。
 - 新增 Vanilla 1.21.1 block-state hardness resolver：从 pinned `blocks.json` 构建 OnceLock 排序区间表，parse 一次后用 partition_point 做 O(log N) lookup；未知/Modded state 返回 unknown。
 - 新增 ToolComponent 显式数据解析：ordered rules、defaultMiningSpeed、damagePerBlock、block ID lists 和同步 block tags；speed 与 correctDropForBlocks 使用独立 first-match scans。
 - 新增 PlayerMiningModifiers：从同步 attribute/mob_effect registry IDs 和 PlayerState 解析 mining efficiency、block-break-speed、submerged-mining-speed、Haste、Mining Fatigue。
 - 新增 `build_mining_break_context` 组装公式上下文。
-- 修正 Live test 的竞态：客户端 click 的本地预测不是服务端确认；现在等待服务器 Set Slot / Window Items 对 stash slot 与 cursor 的 authoritative ack 后才发 RCON clear，避免两个独立连接乱序导致清理后物品又被点击包放回。
-- 明确限制：非空物品若无显式 tool component，默认 item component 未物化，返回 `UnknownDefaultToolComponent`；`requires_tool`、submerged、on_ground 仍由调用方提供。当前 block catalog 不包含 Block.Settings.toolRequired 精确标志。
+- 修正 Live test 的竞态：客户端 click 本地预测不是服务端确认；等待 Set Slot / Window Items 对 stash slot 和 cursor 的 authoritative ack 后才发 RCON clear，避免两个独立连接乱序。
 
 ## 并行分支保护
 - 用户的 `nav/core` 曾报告 HEAD `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不得覆盖或重置。
 - `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b` 等旧分支保留。
 - PR #7/#8/#10/#11/#12/#14 关闭不等于删除 source branches。
-- `main` 与 `mc-ai` 当前不同步；同步时必须先读最新 expected SHA，再 fast-forward。
+- `main` 与 `mc-ai` 当前同步；未来同步必须先读最新 expected SHA，再 fast-forward。
 
 ## 下一步可执行任务
-1. 等 Navigation run `48381595460` 完成，确认新纳入的 collision_shapes suite 通过。
-2. 再检查 PR #13 的最新 mergeability/base SHA；若仍 mergeable，按 expected head `25b54b7` 合并到 `mc-ai`，然后把 `main` fast-forward 到 merge SHA。
+1. 轮询 PR #15 Navigation run `48382861005` 与 Live run `48382861115`；失败时读日志，按 SnowBlock 1.21.1 源码校正数据，不放宽测试。
+2. PR #15 全部通过后重查当前 base/mergeability，合并到 `mc-ai`，再将 `main` fast-forward 到最终 merge SHA。
 3. 下一功能线：补完整 Vanilla 默认 ItemStack ToolComponent catalog（pickaxe/axe/shovel/hoe/sword/shears 等），从 1.21.1 ToolMaterials/Items source 精确映射；未知 modded item 继续 fail closed。
-4. 再生成精确 Block.Settings.toolRequired 元数据，并把 submerged/on_ground 从 WorldState/MovementTracker 接入 ClientRuntime mining tick。
+4. 生成精确 Block.Settings.toolRequired 元数据，并把 submerged/on_ground 从 WorldState/MovementTracker 接入 ClientRuntime mining tick。
 5. 补不同工具、Haste/Fatigue、水下/离地的 Live probes。每个里程碑记录准确 HEAD、CI 终态和下一步。
 
 
