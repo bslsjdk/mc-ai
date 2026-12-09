@@ -59,9 +59,9 @@
 | Clippy | success | Core run 48230661299 |
 | Live server setup + RCON ready | success | [Live run 48230661276](https://github.com/bslsjdk/mc-ai/actions/runs/48230661276) |
 | Live Rust protocol integration | success | Live run 48230661276 |
-| Live Python reference-client probes | **in progress at checkpoint** | Live run 48230661276 |
-| Live container cleanup | pending | Live run 48230661276 |
-| Complete Live workflow for HEAD 5c28e58 | **not yet concluded** | wait for probes + cleanup |
+| Live Python reference-client probes | **10/10 passed** | Live run 48230661276 job logs |
+| Live container cleanup | success | Live run 48230661276 |
+| Complete Live workflow for HEAD 5c28e58 | **success** | [Live run 48230661276](https://github.com/bslsjdk/mc-ai/actions/runs/48230661276) |
 
 Previous supported checkpoint:
 - HEAD `67642e88b41b937a3bec3d224e4892e3308815bf` Core run [48229933036](https://github.com/bslsjdk/mc-ai/actions/runs/48229933036) success: 177 library tests + 3 integration tests, Format and Clippy all passed.
