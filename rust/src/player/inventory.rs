@@ -604,9 +604,8 @@ impl ContainerState {
             }
         }
 
-        // Vanilla then places the remainder into the first eligible empty
-        // slot in the same traversal direction and stops. It does not fan a
-        // single source stack out across several empty slots.
+        // Vanilla then walks every destination in order, filling each
+        // eligible empty slot until the source stack is exhausted.
         if !moving.is_empty() {
             for &destination in targets {
                 if destination == source {
@@ -619,8 +618,10 @@ impl ContainerState {
                     let amount = moving.count.min(slot_limit);
                     if amount > 0 {
                         *target = moving.split_off(amount);
-                        break;
                     }
+                }
+                if moving.is_empty() {
+                    break;
                 }
             }
         }
@@ -1108,7 +1109,7 @@ mod tests {
     }
 
     #[test]
-    fn quick_move_fills_only_first_empty_slot_after_merging() {
+    fn quick_move_fills_multiple_empty_slots_after_merging() {
         let stack_with_limit = |count| {
             ItemStack::from_wire(&serde_json::json!({
                 "itemCount": count,
@@ -1139,15 +1140,12 @@ mod tests {
             container.slots[2].count, 64,
             "remainder fills the first empty slot"
         );
-        assert!(
-            container.slots[3].is_empty(),
-            "vanilla does not fan out into later empty slots"
-        );
         assert_eq!(
-            container.slots[0].count, 31,
-            "unmoved remainder stays in the source"
+            container.slots[3].count, 31,
+            "remaining items continue into the next eligible empty slot"
         );
-        assert_eq!(packet.changed_slots.len(), 3);
+        assert!(container.slots[0].is_empty());
+        assert_eq!(packet.changed_slots.len(), 4);
     }
 
     #[test]

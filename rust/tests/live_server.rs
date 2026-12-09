@@ -4112,70 +4112,30 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         // Blaze Powder operations before issuing the first bottle click.
         settle_live_screen_updates(&mut client, "Brewing Stand after Blaze Powder moves").await;
 
-        // BrewingStandScreenHandler uses ScreenHandler.insertItem: it places
-        // into the first eligible empty one-item PotionSlot, then stops. A
-        // stack of three bottles therefore requires three separate QUICK_MOVE
-        // actions instead of being spread across all three slots in one click.
-        for (target_slot, expected_source_count) in [(0_i16, 2_i32), (1, 1), (2, 0)] {
-            let bottle_move = client
-                .quick_move_inventory_slot(34)
-                .await
-                .expect("quick-move one glass bottle into the next Brewing Stand slot");
-            assert_eq!(bottle_move.sync_id, brewing_window_id);
+        // ScreenHandler.insertItem walks every eligible empty slot. Because
+        // each PotionSlot has a maximum of one, one QUICK_MOVE of three
+        // Glass Bottles fills all three slots and empties the source stack.
+        let bottle_move = client
+            .quick_move_inventory_slot(34)
+            .await
+            .expect("quick-move Glass Bottles into Brewing Stand PotionSlots");
+        assert_eq!(bottle_move.sync_id, brewing_window_id);
+        for target_slot in 0_i16..3 {
             assert!(bottle_move.changed_slots.iter().any(|entry| {
                 entry.slot == target_slot
                     && entry.stack.item_id == vanilla_item_id("glass_bottle").unwrap()
                     && entry.stack.count == 1
-            }));
-            settle_live_screen_updates(&mut client, "Brewing Stand after bottle click").await;
-            let source_after = client
-                .state()
-                .inventory()
-                .window(brewing_window_id)
-                .expect("Brewing Stand remains open after bottle QUICK_MOVE")
-                .container
-                .slots[34]
-                .count;
-            let client_bottle_slots = client
-                .state()
-                .inventory()
-                .window(brewing_window_id)
-                .expect("Brewing Stand remains open for bottle diagnostics")
-                .container
-                .slots[0..3]
-                .iter()
-                .map(|stack| (stack.item_id, stack.count))
-                .collect::<Vec<_>>();
-            let server_hotbar_two = rcon_command(
-                &rcon_host,
-                rcon_port,
-                &rcon_password,
-                "data get entity mcai_click Inventory[{Slot:2b}]",
-            )
-            .await;
-            let server_brewing_items = rcon_command(
-                &rcon_host,
-                rcon_port,
-                &rcon_password,
-                &format!(
-                    "data get block {} {} {} Items",
-                    chest_position[0], chest_position[1], chest_position[2]
-                ),
-            )
-            .await;
-            println!(
-                "Brewing bottle sync probe: target_slot={target_slot}, expected_source={expected_source_count}, local_source={source_after}, predicted_changes={:?}, client_bottle_slots={client_bottle_slots:?}, server_hotbar2={server_hotbar_two}, server_block_items={server_brewing_items}",
-                bottle_move.changed_slots
-            );
-            assert_eq!(
-                source_after,
-                expected_source_count,
-                "one QUICK_MOVE must fill exactly one empty PotionSlot"
-            );
-
-            let bottle_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            loop {
-                let block_confirmed = rcon_block_item_slot_matches(
+            }), "one QUICK_MOVE must fill PotionSlot {target_slot}");
+        }
+        assert!(bottle_move.changed_slots.iter().any(|entry| {
+            entry.slot == 34 && entry.stack.is_empty()
+        }));
+        settle_live_screen_updates(&mut client, "Brewing Stand after bottle QUICK_MOVE").await;
+        let bottle_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut all_bottles_confirmed = true;
+            for target_slot in 0_i16..3 {
+                all_bottles_confirmed &= rcon_block_item_slot_matches(
                     &rcon_host,
                     rcon_port,
                     &rcon_password,
@@ -4183,58 +4143,42 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     chest_position,
                     &format!("container.{target_slot}"),
                     "minecraft:glass_bottle[count=1]",
-                )
-                .await;
-                let source_confirmed = if expected_source_count == 0 {
-                    !rcon_item_slot_matches(
-                        &rcon_host,
-                        rcon_port,
-                        &rcon_password,
-                        "mcai_brewing_bottle_source_empty",
-                        "hotbar.2",
-                        "minecraft:glass_bottle",
-                    )
-                    .await
-                } else {
-                    rcon_item_slot_matches(
-                        &rcon_host,
-                        rcon_port,
-                        &rcon_password,
-                        "mcai_brewing_bottle_source_remaining",
-                        "hotbar.2",
-                        &format!("minecraft:glass_bottle[count={expected_source_count}]"),
-                    )
-                    .await
-                };
-                if block_confirmed && source_confirmed {
-                    break;
-                }
-                if tokio::time::Instant::now() >= bottle_deadline {
-                    let player_slot_detail = rcon_command(
-                        &rcon_host,
-                        rcon_port,
-                        &rcon_password,
-                        "data get entity mcai_click Inventory[{Slot:2b}]",
-                    )
-                    .await;
-                    let block_items_detail = rcon_command(
-                        &rcon_host,
-                        rcon_port,
-                        &rcon_password,
-                        &format!(
-                            "data get block {} {} {} Items",
-                            chest_position[0], chest_position[1], chest_position[2]
-                        ),
-                    )
-                    .await;
-                    panic!(
-                        "Vanilla did not confirm Bottle QUICK_MOVE at slot {target_slot} with source count {expected_source_count}; block_ok={block_confirmed}, source_ok={source_confirmed}, player_slot={player_slot_detail}, block_items={block_items_detail}"
-                    );
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                ).await;
             }
-            settle_live_screen_updates(&mut client, "Brewing Stand after bottle QUICK_MOVE").await;
+            let source_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_brewing_bottle_source_empty",
+                "hotbar.2",
+                "minecraft:glass_bottle",
+            ).await;
+            if all_bottles_confirmed && source_empty {
+                break;
+            }
+            if tokio::time::Instant::now() >= bottle_deadline {
+                let player_slot_detail = rcon_command(
+                    &rcon_host,
+                    rcon_port,
+                    &rcon_password,
+                    "data get entity mcai_click Inventory[{Slot:2b}]",
+                ).await;
+                let block_items_detail = rcon_command(
+                    &rcon_host,
+                    rcon_port,
+                    &rcon_password,
+                    &format!(
+                        "data get block {} {} {} Items",
+                        chest_position[0], chest_position[1], chest_position[2]
+                    ),
+                ).await;
+                panic!(
+                    "Vanilla did not confirm three-slot Bottle QUICK_MOVE; all_bottles={all_bottles_confirmed}, source_empty={source_empty}, player_slot={player_slot_detail}, block_items={block_items_detail}"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        settle_live_screen_updates(&mut client, "Brewing Stand after authoritative bottle move").await;
 
         let bottle_back_to_player = client
             .quick_move_inventory_slot(0)

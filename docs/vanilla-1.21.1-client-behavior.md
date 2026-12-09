@@ -171,7 +171,7 @@ The source handler's QUICK_MOVE branch order is:
 4. Potion variants and Glass Bottles go to slots 0..2.
 5. Other items in main inventory slots 5..31 move to hotbar slots 32..40; other items in hotbar slots 32..40 move to main inventory slots 5..31.
 
-This follows both `BrewingStandScreenHandler.quickMove` and `ScreenHandler.insertItem`. In particular, insertion first merges compatible existing stacks across the target range, then places any remainder in the first eligible empty slot and stops. Since PotionSlot has a max count of one, QUICK_MOVE of a stack of three Glass Bottles fills only one empty potion slot per click; it does not fan one stack across all three empty slots in a single operation.
+This follows both `BrewingStandScreenHandler.quickMove` and `ScreenHandler.insertItem`. In particular, insertion first merges compatible existing stacks across the target range, then walks every eligible empty slot in order, placing as much as each slot permits until the source stack is exhausted. Since PotionSlot has a max count of one, QUICK_MOVE of a stack of three Glass Bottles fills all three empty potion slots in one operation.
 
 The Brewing Stand block entity also has a separate fuel state. In Vanilla 1.21.1, on the server tick, when its fuel property is zero and slot 4 contains Blaze Powder, it sets the fuel property to 20 and decrements the slot-4 stack by exactly one item. This is a block-entity side effect, not part of the menu's QUICK_MOVE insertion routine. Therefore a 60-item stack moved into an empty fuel slot is initially predicted locally as 60, but the authoritative server state becomes 59 with fuel=20 after the block-entity tick. The client must accept that authoritative update rather than treating it as a menu-routing mismatch.
 
