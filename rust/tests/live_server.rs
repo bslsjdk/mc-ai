@@ -3284,13 +3284,6 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
-        let lapis_revision_before = client
-            .state()
-            .inventory()
-            .window(enchantment_window_id)
-            .unwrap()
-            .container
-            .revision;
         let lapis_to_enchantment = client
             .quick_move_inventory_slot(29)
             .await
@@ -3330,13 +3323,6 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert_eq!(lapis_window.container.slots[1].count, 5);
         assert!(lapis_window.container.slots[29].is_empty());
 
-        let item_revision_before = client
-            .state()
-            .inventory()
-            .window(enchantment_window_id)
-            .unwrap()
-            .container
-            .revision;
         let item_to_enchantment = client
             .quick_move_inventory_slot(30)
             .await
