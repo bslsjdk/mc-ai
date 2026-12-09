@@ -407,7 +407,7 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         &mut self,
         start: [f64; 3],
         wanted: (f64, f64),
-    ) -> Option<([f64; 3], [f64; 3], bool)>
+    ) -> Option<([f64; 3], [f64; 3], bool)> {
         let mut lift = self.step_height;
         let mut raised = [start[0], start[1] + lift, start[2]];
         if !self.free(raised) {
