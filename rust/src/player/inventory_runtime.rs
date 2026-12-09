@@ -4750,7 +4750,8 @@ mod tests {
             window.container.slots[34] = ItemStack::new(banner_id, 1, 16);
             window.container.slots[35] = ItemStack::new(dye_id, 1, 64);
             window.container.slots[36] = ItemStack::new(pattern_id, 1, 1);
-            window.container.slots[37] = ItemStack::new(stone_id, 4, 64);
+            window.container.slots[30] = ItemStack::new(stone_id, 4, 64);
+            window.container.slots[31] = ItemStack::new(stone_id, 4, 64);
         }
 
         assert_eq!(
@@ -4773,13 +4774,41 @@ mod tests {
         assert_eq!(inventory.quick_move_targets(35).unwrap(), vec![1]);
         assert_eq!(inventory.quick_move_targets(36).unwrap(), vec![2]);
         assert_eq!(
-            inventory.quick_move_targets(37).unwrap(),
+            inventory.quick_move_targets(30).unwrap(),
             (31..40).collect::<Vec<_>>()
         );
         assert_eq!(
             inventory.quick_move_targets(31).unwrap(),
             (4..31).collect::<Vec<_>>()
         );
+
+        // A compatible banner fills the selected input slot; that input then
+        // returns to the first player slot in forward inventory order.
+        let banner_targets = inventory.quick_move_targets(34).unwrap();
+        let to_loom = inventory
+            .click(34, 0, SlotClickAction::QuickMove, false, &banner_targets)
+            .unwrap();
+        assert!(to_loom.changed_slots.iter().any(|change| {
+            change.slot == 34 && change.stack.is_empty()
+        }));
+        assert_eq!(inventory.window(4).unwrap().container.slots[0].count, 2);
+        let input_targets = inventory.quick_move_targets(0).unwrap();
+        let from_loom = inventory
+            .click(0, 0, SlotClickAction::QuickMove, false, &input_targets)
+            .unwrap();
+        assert!(from_loom.changed_slots.iter().any(|change| {
+            change.slot == 0 && change.stack.is_empty()
+        }));
+        assert_eq!(inventory.window(4).unwrap().container.slots[4].count, 2);
+
+        // Output changes are driven by the selected pattern and the server's
+        // component result; do not predict taking or consuming its inputs.
+        let result_targets = inventory.quick_move_targets(3).unwrap();
+        let result_packet = inventory
+            .click(3, 0, SlotClickAction::QuickMove, false, &result_targets)
+            .unwrap();
+        assert!(result_packet.changed_slots.is_empty());
+        assert_eq!(inventory.window(4).unwrap().container.slots[3].count, 1);
 
         // Banner QUICK_MOVE targets only the BannerSlot: it must not fall back
         // to a different inventory section when that predicate rejects it.
