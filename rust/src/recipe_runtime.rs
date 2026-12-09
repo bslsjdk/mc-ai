@@ -1098,6 +1098,16 @@ impl RecipeRuntime {
         self.crafting_recipes.len()
     }
 
+    /// Recipe serializer IDs whose client-side matching behavior is not modeled.
+    pub fn unsupported_crafting_recipe_types(&self) -> &HashSet<String> {
+        &self.unsupported_crafting_recipe_types
+    }
+
+    /// Known hard-coded Vanilla special serializers received from the server.
+    pub fn special_crafting_recipe_types(&self) -> &HashSet<String> {
+        &self.special_crafting_recipe_types
+    }
+
     /// Whether all recipe types relevant to this particular grid are modeled.
     /// Known hard-coded Vanilla recipes are checked with conservative item
     /// predicates; unknown serializers disable prediction on the whole server.
