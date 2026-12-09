@@ -464,9 +464,7 @@ impl ClientState {
                 0 => false,
                 1 => true,
                 _ => {
-                    return Err(
-                        InventoryRuntimeError::InvalidField("crafter slot property").into(),
-                    );
+                    return Err(InventoryRuntimeError::InvalidField("crafter slot property").into());
                 }
             };
         }
@@ -1844,6 +1842,4 @@ mod tests {
         assert!(!window.container.rules[45].can_insert);
         assert!(window.container.rules[45].can_quick_move);
     }
-
-
 }

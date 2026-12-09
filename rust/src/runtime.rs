@@ -1463,6 +1463,4 @@ mod tests {
         let encoded = encode_packet(state, definition, &payload).unwrap();
         assert_eq!(decode_packet(state, definition, &encoded).unwrap(), payload);
     }
-
-
 }

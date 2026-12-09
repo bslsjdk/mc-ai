@@ -1420,6 +1420,4 @@ mod tests {
         assert_eq!(container.slots[45].count, 1);
         assert!(container.cursor.is_empty());
     }
-
-
 }

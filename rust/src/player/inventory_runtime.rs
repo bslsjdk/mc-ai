@@ -1720,10 +1720,14 @@ impl InventoryRuntime {
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
         if window.inventory_type_key.as_deref() == Some("minecraft:crafter_3x3") {
             if !(0..=9).contains(&property) {
-                return Err(InventoryRuntimeError::InvalidField("crafter property index"));
+                return Err(InventoryRuntimeError::InvalidField(
+                    "crafter property index",
+                ));
             }
             if value != 0 && value != 1 {
-                return Err(InventoryRuntimeError::InvalidField("crafter property value"));
+                return Err(InventoryRuntimeError::InvalidField(
+                    "crafter property value",
+                ));
             }
             if (0..9).contains(&property)
                 && let Some(rule) = window.container.rules.get_mut(property as usize)
@@ -7344,7 +7348,6 @@ mod beacon_tests {
     }
 }
 
-
 #[cfg(test)]
 mod crafter_tests {
     use serde_json::json;
@@ -7469,14 +7472,18 @@ mod crafter_tests {
                 "craft_progress_bar",
                 &json!({ "windowId": 4, "property": 10, "value": 0 })
             ),
-            Err(InventoryRuntimeError::InvalidField("crafter property index"))
+            Err(InventoryRuntimeError::InvalidField(
+                "crafter property index"
+            ))
         ));
         assert!(matches!(
             inventory.apply_packet(
                 "craft_progress_bar",
                 &json!({ "windowId": 4, "property": 2, "value": 2 })
             ),
-            Err(InventoryRuntimeError::InvalidField("crafter property value"))
+            Err(InventoryRuntimeError::InvalidField(
+                "crafter property value"
+            ))
         ));
     }
 
@@ -7520,9 +7527,11 @@ mod crafter_tests {
             .unwrap();
         let window = inventory.window(4).unwrap();
         assert!(!window.container.rules[0].can_insert);
-        assert!(window.container.rules[1..9].iter().all(|rule| !rule.can_insert));
+        assert!(
+            window.container.rules[1..9]
+                .iter()
+                .all(|rule| !rule.can_insert)
+        );
     }
-
-
 }
 
