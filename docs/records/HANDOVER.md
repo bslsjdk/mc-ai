@@ -1,3 +1,42 @@
+# 最新检查点 — 2026-12-09（Beacon Core + Live 全绿，转入 Crafter）
+
+## 仓库状态
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`b5032c661fb18ea91253250aa0ac3d6c3c030b45`
+- 进度记录分支：`qoder/records`
+
+## 已验证完成：Beacon
+- Vanilla 1.21.1 ScreenHandler raw ID 9，37 槽：payment 0、玩家 main 1..27、hotbar 28..36。
+- payment 槽上限 1，仅允许同步 `minecraft:item / minecraft:beacon_payment_items` tag 中物品；tag 未同步时 fail-closed。
+- QUICK_MOVE 路由与原版分支顺序一致。
+- 三个服务端属性：0=金字塔等级，1/2=primary/secondary effect raw ID + 1；客户端解码为 zero-based ID。
+- 专用 `set_beacon_effect` 包；payment 消耗和 effect properties 完全由服务端决定。
+- 静态 Vanilla 1.21.1 status-effect registry ID 已核对；四级 secondary 与 primary 相同表示 II，不允许独立选择另一个 secondary。
+- Live 探针实际完成 level-1 Speed 选择和 payment 消耗，再扩建 9x9/7x7/5x5/3x3 金字塔至 level 4，支付第二件物品，选择 Speed + Speed II，并核对服务端属性及 block entity NBT。
+
+## 最终验证证据
+- Core run [48331885982](https://github.com/bslsjdk/mc-ai/actions/runs/48331885982)，SHA `e50441f`：**success**，Format、260 tests、Clippy 全通过。
+- Live run [48331885959](https://github.com/bslsjdk/mc-ai/actions/runs/48331885959)，SHA `e50441f`：**success**，Rust disposable-server integration、Python reference-client probes、容器清理全部通过。
+- 因此 Beacon 可标记为 **Core + Live 已验证**。旧记录中的“Python probes 进行中”已经过期。
+
+## 当前开发任务：Crafter
+已核对 1.21.1 原版源码：
+- ScreenHandler 注册顺序 raw ID 7，菜单 46 槽：输入网格 0..8、玩家 main 9..35、hotbar 36..44、结果预览 45。
+- 属性 delegate 共 10 项：0..8 各输入格 disabled state（0 enabled / 1 disabled），9 表示 triggered。
+- C2S slot-state packet 名为 `set_slot_state`，字段 `slot_id`、`window_id`、`state`；服务端只接受空输入槽的 enable/disable 请求。
+- 输入预览结果由服务器配方管理器计算；结果槽 45 是预览，不允许拿取/插入。
+- QUICK_MOVE：输入格 0..8 → 玩家槽 9..44 逆序；玩家槽 9..44 → 输入格 0..8 正序；输出预览槽不允许拿取。
+- 原版输入槽还有动态堆叠/空槽约束；开发时要检查 `CrafterBlockEntity.isValid/betterSlotExists`，不要把普通九宫格的全部插槽规则直接套用。
+
+## 下一步
+1. 实现 Crafter 的 46 槽布局、10 个属性解析、输入槽禁用状态同步及 `set_slot_state` 动作 API。
+2. 按原版源码实现 QUICK_MOVE，结果槽保持服务端预览/不可取。
+3. Core 测试覆盖属性边界、单槽状态按钮数据包、disabled slot 不可写和槽路由；Live 测试验证 raw menu ID 7、属性同步、关闭/启用输入格、物品移动和服务器配方预览。
+4. 只有当前 SHA 的 Core + Live 都成功后，才标记 Crafter 完成。
+
+
+---
+
 # 最新检查点 — 2026-12-09（Beacon 四级副效果 Live 探针，CI 中）
 
 ## 分支状态
