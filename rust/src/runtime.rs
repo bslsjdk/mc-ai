@@ -309,12 +309,14 @@ impl ClientRuntime {
         creative: bool,
         quick_move_targets: &[usize],
     ) -> Result<ClickPacket, ClientRuntimeError> {
-        let (predicted, packet) = self.state.inventory().predict_click(
+        let (predicted, packet) = self.state.inventory().predict_click_with_crafting(
             slot,
             button,
             action,
             creative,
             quick_move_targets,
+            self.state.recipes(),
+            self.state.player().selected_hotbar_slot(),
         )?;
 
         self.connection
