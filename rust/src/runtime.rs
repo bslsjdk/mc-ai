@@ -1151,12 +1151,36 @@ mod tests {
 
     #[test]
     fn lectern_button_ids_match_vanilla_screen_handler_contract() {
-        assert_eq!(super::LecternButton::PreviousPage.protocol_button_id().unwrap(), 1);
-        assert_eq!(super::LecternButton::NextPage.protocol_button_id().unwrap(), 2);
-        assert_eq!(super::LecternButton::TakeBook.protocol_button_id().unwrap(), 3);
-        assert_eq!(super::LecternButton::JumpToPage(0).protocol_button_id().unwrap(), 100);
-        assert_eq!(super::LecternButton::JumpToPage(17).protocol_button_id().unwrap(), 117);
-        assert!(super::LecternButton::JumpToPage(u32::MAX).protocol_button_id().is_err());
+        assert_eq!(
+            super::LecternButton::PreviousPage
+                .protocol_button_id()
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            super::LecternButton::NextPage.protocol_button_id().unwrap(),
+            2
+        );
+        assert_eq!(
+            super::LecternButton::TakeBook.protocol_button_id().unwrap(),
+            3
+        );
+        assert_eq!(
+            super::LecternButton::JumpToPage(0)
+                .protocol_button_id()
+                .unwrap(),
+            100
+        );
+        assert_eq!(
+            super::LecternButton::JumpToPage(17)
+                .protocol_button_id()
+                .unwrap(),
+            117
+        );
+        assert!(
+            super::LecternButton::JumpToPage(u32::MAX)
+                .protocol_button_id()
+                .is_err()
+        );
     }
-
 }

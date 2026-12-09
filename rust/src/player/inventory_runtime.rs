@@ -297,13 +297,29 @@ pub struct InventoryWindow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InventoryUpdate {
     Ignored,
-    PlayerInventorySynced { slots: usize },
-    WindowSynced { window_id: u8, slots: usize },
-    SlotChanged { window_id: i32, slot: i16 },
+    PlayerInventorySynced {
+        slots: usize,
+    },
+    WindowSynced {
+        window_id: u8,
+        slots: usize,
+    },
+    SlotChanged {
+        window_id: i32,
+        slot: i16,
+    },
     CursorChanged,
-    WindowOpened { window_id: u8 },
-    WindowClosed { window_id: u8 },
-    WindowPropertyChanged { window_id: u8, property: i16, value: i16 },
+    WindowOpened {
+        window_id: u8,
+    },
+    WindowClosed {
+        window_id: u8,
+    },
+    WindowPropertyChanged {
+        window_id: u8,
+        property: i16,
+        value: i16,
+    },
 }
 
 /// Resolution of one locally predicted inventory action.
@@ -6891,7 +6907,6 @@ mod action_reconciliation_tests {
         assert_eq!(inventory.tracked_item_entity_count(), 0);
     }
 
-
     #[test]
     fn lectern_menu_has_one_takeable_non_insertable_book_slot() {
         let inventory = open_generic_window(17, 1);
@@ -6904,7 +6919,10 @@ mod action_reconciliation_tests {
         assert!(!window.container.rules[0].can_insert);
         assert!(window.container.rules[0].can_take);
         assert_eq!(window.container.rules[0].max_count, 1);
-        assert_eq!(inventory.quick_move_targets(0).unwrap(), Vec::<usize>::new());
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            Vec::<usize>::new()
+        );
         assert!(matches!(
             inventory.quick_move_targets(1),
             Err(super::InventoryRuntimeError::InvalidSlotIndex {
