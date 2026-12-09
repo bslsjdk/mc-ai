@@ -41,6 +41,43 @@ pub struct ClientPacketUpdate {
     pub position_correction: Option<CorrectionResponse>,
 }
 
+/// One of the primary and secondary effects available from a Vanilla Beacon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeaconEffect {
+    Speed,
+    Haste,
+    Resistance,
+    JumpBoost,
+    Strength,
+    Regeneration,
+}
+
+impl BeaconEffect {
+    fn registry_key(self) -> &'static str {
+        match self {
+            Self::Speed => "minecraft:speed",
+            Self::Haste => "minecraft:haste",
+            Self::Resistance => "minecraft:resistance",
+            Self::JumpBoost => "minecraft:jump_boost",
+            Self::Strength => "minecraft:strength",
+            Self::Regeneration => "minecraft:regeneration",
+        }
+    }
+
+    fn minimum_level(self) -> i16 {
+        match self {
+            Self::Speed | Self::Haste => 1,
+            Self::Resistance | Self::JumpBoost => 2,
+            Self::Strength => 3,
+            Self::Regeneration => 4,
+        }
+    }
+
+    fn is_secondary_choice(self) -> bool {
+        matches!(self, Self::Speed | Self::Regeneration)
+    }
+}
+
 /// A server-authoritative Lectern screen action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LecternButton {
@@ -85,6 +122,22 @@ pub enum ClientRuntimeError {
     InvalidStonecutterRecipeIndex { index: usize, available: usize },
     #[error("Lectern page index {0} exceeds the protocol button range")]
     InvalidLecternPage(u32),
+    #[error("Beacon properties have not synchronized yet")]
+    BeaconPropertiesUnavailable,
+    #[error("Beacon payment slot must contain exactly one valid payment item")]
+    BeaconPaymentRequired,
+    #[error("Beacon payment item tag has not synchronized yet")]
+    BeaconPaymentKnowledgeUnavailable,
+    #[error("Beacon effect {effect:?} requires level {required_level}, current level is {level}")]
+    BeaconPrimaryEffectLevel {
+        effect: BeaconEffect,
+        required_level: i16,
+        level: i16,
+    },
+    #[error("Beacon secondary effect {0:?} is not available at this Beacon level")]
+    InvalidBeaconSecondaryEffect(BeaconEffect),
+    #[error("Beacon effect {0:?} is missing from the synchronized mob-effect registry")]
+    MissingBeaconEffectRegistryEntry(BeaconEffect),
     #[error("movement cannot be sent before the local player has joined")]
     MissingPlayerEntityId,
     #[error("source inventory slot {0} does not exist in the active screen")]
@@ -473,6 +526,86 @@ impl ClientRuntime {
             )
             .await?;
         Ok(())
+    }
+
+    /// Set the primary and optional secondary effect of an open Beacon.
+    /// Payment consumption and property changes remain server-authoritative.
+    pub async fn set_beacon_effects(
+        &mut self,
+        primary: BeaconEffect,
+        secondary: Option<BeaconEffect>,
+    ) -> Result<(), ClientRuntimeError> {
+        let properties = self
+            .state
+            .beacon_properties()?
+            .ok_or(ClientRuntimeError::BeaconPropertiesUnavailable)?;
+        if properties.level < primary.minimum_level() {
+            return Err(ClientRuntimeError::BeaconPrimaryEffectLevel {
+                effect: primary,
+                required_level: primary.minimum_level(),
+                level: properties.level,
+            });
+        }
+        if let Some(effect) = secondary
+            && (properties.level < 4 || !effect.is_secondary_choice())
+        {
+            return Err(ClientRuntimeError::InvalidBeaconSecondaryEffect(effect));
+        }
+
+        let window_id = self
+            .state
+            .inventory()
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .state
+            .inventory()
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        let payment = window
+            .container
+            .slots
+            .first()
+            .ok_or(ClientRuntimeError::BeaconPaymentRequired)?;
+        let payment_items = self
+            .state
+            .world()
+            .registries()
+            .tag("minecraft:item", "minecraft:beacon_payment_items")
+            .ok_or(ClientRuntimeError::BeaconPaymentKnowledgeUnavailable)?;
+        if payment.count != 1 || !payment_items.contains(&payment.item_id) {
+            return Err(ClientRuntimeError::BeaconPaymentRequired);
+        }
+
+        let registries = self.state.world().registries();
+        let primary_id = registries
+            .registry_id("minecraft:mob_effect", primary.registry_key())
+            .ok_or(ClientRuntimeError::MissingBeaconEffectRegistryEntry(primary))?;
+        let secondary_id = secondary
+            .map(|effect| {
+                registries
+                    .registry_id("minecraft:mob_effect", effect.registry_key())
+                    .ok_or(ClientRuntimeError::MissingBeaconEffectRegistryEntry(effect))
+            })
+            .transpose()?;
+
+        self.connection
+            .send_packet(
+                "set_beacon_effect",
+                &serde_json::json!({
+                    "primary_effect": primary_id,
+                    "secondary_effect": secondary_id
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Read the active Beacon's synchronized level and selected effect IDs.
+    pub fn beacon_properties(
+        &self,
+    ) -> Result<Option<crate::client::BeaconProperties>, ClientRuntimeError> {
+        Ok(self.state.beacon_properties()?)
     }
 
     /// Send a Lectern page/book action through Vanilla's ScreenHandler button packet.
@@ -1183,4 +1316,52 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn beacon_effect_registry_keys_and_minimum_levels_match_vanilla_tiers() {
+        assert_eq!(super::BeaconEffect::Speed.registry_key(), "minecraft:speed");
+        assert_eq!(super::BeaconEffect::Haste.registry_key(), "minecraft:haste");
+        assert_eq!(
+            super::BeaconEffect::Resistance.registry_key(),
+            "minecraft:resistance"
+        );
+        assert_eq!(
+            super::BeaconEffect::JumpBoost.registry_key(),
+            "minecraft:jump_boost"
+        );
+        assert_eq!(
+            super::BeaconEffect::Strength.registry_key(),
+            "minecraft:strength"
+        );
+        assert_eq!(
+            super::BeaconEffect::Regeneration.registry_key(),
+            "minecraft:regeneration"
+        );
+        assert_eq!(super::BeaconEffect::Speed.minimum_level(), 1);
+        assert_eq!(super::BeaconEffect::Resistance.minimum_level(), 2);
+        assert_eq!(super::BeaconEffect::Strength.minimum_level(), 3);
+        assert_eq!(super::BeaconEffect::Regeneration.minimum_level(), 4);
+        assert!(super::BeaconEffect::Speed.is_secondary_choice());
+        assert!(super::BeaconEffect::Regeneration.is_secondary_choice());
+        assert!(!super::BeaconEffect::Haste.is_secondary_choice());
+    }
+
+    #[test]
+    fn beacon_effect_packet_matches_1_21_1_optional_registry_id_schema() {
+        let schema = ProtocolSchema::builtin_1_21_1().expect("load protocol 767 schema");
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .expect("serverbound Play schema");
+        let definition = state
+            .packet_by_name("set_beacon_effect")
+            .expect("Set Beacon Effect packet");
+        for payload in [
+            json!({ "primary_effect": 1, "secondary_effect": null }),
+            json!({ "primary_effect": 1, "secondary_effect": 5 }),
+        ] {
+            let encoded = encode_packet(state, definition, &payload).unwrap();
+            assert_eq!(decode_packet(state, definition, &encoded).unwrap(), payload);
+        }
+    }
+
 }

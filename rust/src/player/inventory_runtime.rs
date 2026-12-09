@@ -442,6 +442,8 @@ pub enum InventoryRuntimeError {
     FurnaceKnowledgeUnavailable,
     #[error("stonecutter quick-move requires synchronized stonecutting recipes")]
     StonecuttingKnowledgeUnavailable,
+    #[error("beacon quick-move requires synchronized beacon payment item tags")]
+    BeaconPaymentKnowledgeUnavailable,
     #[error("crafting result prediction requires recipe remainders and crafting side effects")]
     CraftingResultPredictionUnavailable,
     #[error("crafting result prediction requires a server-confirmed selected hotbar slot")]
@@ -2075,6 +2077,21 @@ impl InventoryRuntime {
                 window.container.rules[1].max_count_by_item = Some((bucket_id, 1));
                 window.container.rules[2].can_insert = false;
             }
+            Some("minecraft:beacon") => {
+                const BEACON_MENU_SLOTS: usize = 37;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != BEACON_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: BEACON_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+                // PaymentSlot accepts only the synchronized beacon payment tag
+                // and holds one item. It stays closed until tag data is known.
+                window.container.rules[0].can_insert = false;
+                window.container.rules[0].max_count = 1;
+            }
             Some("minecraft:lectern") => {
                 const LECTERN_MENU_SLOTS: usize = 1;
                 let actual_slots = window.container.slots.len();
@@ -2303,6 +2320,29 @@ impl InventoryRuntime {
         });
     }
 
+    /// Apply the synchronized minecraft:beacon_payment_items allowlist to
+    /// the active Beacon payment slot. Missing tag data fails closed.
+    pub fn set_beacon_slot_rules(&mut self, payment_items: Option<&[i32]>) {
+        let Some(window_id) = self.opened_window else {
+            return;
+        };
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        if window.inventory_type_key.as_deref() != Some("minecraft:beacon")
+            || window.container.rules.len() != 37
+        {
+            return;
+        }
+
+        let payment_rule = &mut window.container.rules[0];
+        payment_rule.can_insert = payment_items.is_some();
+        payment_rule.max_count = 1;
+        payment_rule.allowed_item_ids = payment_items.map(|items| {
+            Arc::new(items.iter().copied().collect::<HashSet<_>>())
+        });
+    }
+
     /// Return the active window ID without exposing mutable window ownership.
     pub fn opened_window_id(&self) -> Option<u8> {
         self.opened_window
@@ -2403,6 +2443,9 @@ impl InventoryRuntime {
             if key == "minecraft:lectern" {
                 return self.lectern_quick_move_targets(source_slot);
             }
+            if key == "minecraft:beacon" {
+                return self.beacon_quick_move_targets(source_slot, None);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2432,6 +2475,70 @@ impl InventoryRuntime {
         Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
             window.inventory_type,
         ))
+    }
+
+    /// Vanilla 1.21.1 BeaconScreenHandler.quickMove route.
+    ///
+    /// The payment slot is 0; player main inventory is 1..=27 and hotbar is
+    /// 28..=36. A one-item payment-tag stack goes to the payment slot only when
+    /// that slot is empty. Missing synchronized tag knowledge fails closed.
+    pub fn beacon_quick_move_targets(
+        &self,
+        source_slot: i16,
+        payment_items: Option<&[i32]>,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:beacon") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const BEACON_MENU_SLOTS: usize = 37;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != BEACON_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: BEACON_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        let source = &window.container.slots[source_index];
+        if source.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if source_index == 0 {
+            return Ok((1..BEACON_MENU_SLOTS).rev().collect());
+        }
+
+        if window.container.slots[0].is_empty() && source.count == 1 {
+            let payment_items = payment_items
+                .ok_or(InventoryRuntimeError::BeaconPaymentKnowledgeUnavailable)?;
+            if payment_items.contains(&source.item_id) {
+                return Ok(vec![0]);
+            }
+        }
+
+        match source_index {
+            1..=27 => Ok((28..37).collect()),
+            28..=36 => Ok((1..28).collect()),
+            _ => unreachable!("source index was already bounded to 0..36"),
+        }
     }
 
     /// Vanilla 1.21.1 LecternScreenHandler.quickMove route.
@@ -7020,5 +7127,122 @@ mod action_reconciliation_tests {
         assert!(!super::revision_is_stale(i32::MIN, i32::MAX));
         assert!(super::revision_is_stale(i32::MAX, i32::MIN));
         assert!(!super::revision_is_stale(7, 7));
+    }
+}
+
+
+#[cfg(test)]
+mod beacon_tests {
+    use serde_json::json;
+
+    use super::{InventoryRuntime, InventoryRuntimeError};
+    use crate::player::inventory::ItemStack;
+
+    fn open_beacon() -> InventoryRuntime {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 9,
+                    "windowTitle": { "text": "Beacon" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 37],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        inventory
+    }
+
+    #[test]
+    fn beacon_payment_slot_is_single_item_and_fails_closed_until_tags_arrive() {
+        let mut inventory = open_beacon();
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:beacon")
+        );
+        assert_eq!(window.container.slots.len(), 37);
+        assert!(!window.container.rules[0].can_insert);
+        assert!(window.container.rules[0].can_take);
+        assert_eq!(window.container.rules[0].max_count, 1);
+
+        inventory.set_beacon_slot_rules(Some(&[5, 6]));
+        let window = inventory.window(4).unwrap();
+        assert!(window.container.rules[0].can_insert);
+        assert_eq!(window.container.rules[0].max_count, 1);
+        assert!(window.container.rules[0].can_insert_stack(&ItemStack::new(5, 1, 64)));
+        assert!(!window.container.rules[0].can_insert_stack(&ItemStack::new(7, 1, 64)));
+    }
+
+    #[test]
+    fn beacon_quick_move_matches_payment_and_player_slot_ranges() {
+        let mut inventory = open_beacon();
+        inventory.set_beacon_slot_rules(Some(&[5, 6]));
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::new(6, 1, 64);
+            window.container.slots[1] = ItemStack::new(5, 1, 64);
+            window.container.slots[28] = ItemStack::new(7, 1, 64);
+        }
+
+        assert_eq!(
+            inventory.beacon_quick_move_targets(0, Some(&[5, 6])).unwrap(),
+            (1..37).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.beacon_quick_move_targets(1, Some(&[5, 6])).unwrap(),
+            (28..37).collect::<Vec<_>>()
+        );
+
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::empty();
+            window.container.slots[1] = ItemStack::new(5, 1, 64);
+        }
+        assert_eq!(
+            inventory.beacon_quick_move_targets(1, Some(&[5, 6])).unwrap(),
+            vec![0]
+        );
+        assert_eq!(
+            inventory.beacon_quick_move_targets(28, Some(&[5, 6])).unwrap(),
+            (1..28).collect::<Vec<_>>()
+        );
+
+        inventory.windows.get_mut(&4).unwrap().container.slots[1] =
+            ItemStack::new(5, 2, 64);
+        assert_eq!(
+            inventory.beacon_quick_move_targets(1, Some(&[5, 6])).unwrap(),
+            (28..37).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn beacon_quick_move_requires_payment_tag_for_single_stack_and_validates_source() {
+        let mut inventory = open_beacon();
+        inventory.windows.get_mut(&4).unwrap().container.slots[1] =
+            ItemStack::new(5, 1, 64);
+        assert!(matches!(
+            inventory.beacon_quick_move_targets(1, None),
+            Err(InventoryRuntimeError::BeaconPaymentKnowledgeUnavailable)
+        ));
+        assert!(matches!(
+            inventory.beacon_quick_move_targets(37, Some(&[5])),
+            Err(InventoryRuntimeError::InvalidSlotIndex {
+                slot: 37,
+                slot_count: 37,
+                ..
+            })
+        ));
     }
 }

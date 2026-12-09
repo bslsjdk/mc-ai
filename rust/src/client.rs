@@ -31,6 +31,15 @@ pub enum ClientUpdate {
     Inventory(InventoryUpdate),
 }
 
+/// Server-synchronized Beacon menu properties. Effect IDs are zero-based
+/// registry IDs; the wire property uses zero to represent an absent effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BeaconProperties {
+    pub level: i16,
+    pub primary_effect_id: Option<i32>,
+    pub secondary_effect_id: Option<i32>,
+}
+
 #[derive(Debug, Error)]
 pub enum ClientStateError {
     #[error("Join Game packet is missing a valid player entity ID")]
@@ -86,6 +95,7 @@ impl ClientState {
                     self.world.apply_tags(data)?;
                     self.recipes.refresh_fuel_items(self.world.registries());
                     self.refresh_furnace_slot_rules();
+                    self.refresh_beacon_slot_rules();
                     return Ok(ClientUpdate::TagsUpdated);
                 }
                 "feature_flags" => {
@@ -193,6 +203,7 @@ impl ClientState {
                 let inventory_update = self.inventory.apply_packet(name, data)?;
                 if name == "window_items" {
                     self.refresh_furnace_slot_rules();
+                    self.refresh_beacon_slot_rules();
                 }
                 if inventory_update != InventoryUpdate::Ignored {
                     return Ok(ClientUpdate::Inventory(inventory_update));
@@ -282,6 +293,16 @@ impl ClientState {
             return Ok(self
                 .inventory
                 .stonecutter_quick_move_targets(source_slot, is_stonecutting_input)?);
+        }
+
+        if window.inventory_type_key.as_deref() == Some("minecraft:beacon") {
+            let payment_items = self
+                .world
+                .registries()
+                .tag("minecraft:item", "minecraft:beacon_payment_items");
+            return Ok(self
+                .inventory
+                .beacon_quick_move_targets(source_slot, payment_items)?);
         }
 
         let cooking_kind = match window.inventory_type_key.as_deref() {
@@ -390,6 +411,63 @@ impl ClientState {
             .into());
         }
         Ok(window.properties.get(&0).copied())
+    }
+
+    fn refresh_beacon_slot_rules(&mut self) {
+        let payment_items = self
+            .world
+            .registries()
+            .tag("minecraft:item", "minecraft:beacon_payment_items");
+        self.inventory.set_beacon_slot_rules(payment_items);
+    }
+
+    /// Return the active Beacon's synchronized level and selected effects.
+    /// None means one or more of its three ScreenHandler properties have not arrived.
+    pub fn beacon_properties(&self) -> Result<Option<BeaconProperties>, ClientStateError> {
+        let window_id = self
+            .inventory
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:beacon") {
+            return Err(
+                InventoryRuntimeError::UnsupportedQuickMoveHandler(window.inventory_type).into(),
+            );
+        }
+        const BEACON_MENU_SLOTS: usize = 37;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != BEACON_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: BEACON_MENU_SLOTS,
+                actual_slots,
+            }
+            .into());
+        }
+        let (Some(level), Some(primary), Some(secondary)) = (
+            window.properties.get(&0).copied(),
+            window.properties.get(&1).copied(),
+            window.properties.get(&2).copied(),
+        ) else {
+            return Ok(None);
+        };
+        let decode_effect = |value: i16, field: &'static str| -> Result<Option<i32>, ClientStateError> {
+            if value == 0 {
+                Ok(None)
+            } else if value > 0 {
+                Ok(Some(i32::from(value) - 1))
+            } else {
+                Err(InventoryRuntimeError::InvalidField(field).into())
+            }
+        };
+        Ok(Some(BeaconProperties {
+            level,
+            primary_effect_id: decode_effect(primary, "beacon primary-effect property")?,
+            secondary_effect_id: decode_effect(secondary, "beacon secondary-effect property")?,
+        }))
     }
 
     fn refresh_furnace_slot_rules(&mut self) {
@@ -1372,4 +1450,113 @@ mod tests {
         );
         assert_eq!(state.lectern_page().unwrap(), Some(3));
     }
+
+    #[test]
+    fn beacon_payment_tag_controls_quick_move_and_slot_acceptance() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 9,
+                    "windowTitle": { "text": "Beacon" }
+                }),
+            ))
+            .unwrap();
+        let mut items = vec![json!({ "itemCount": 0 }); 37];
+        items[1] = json!({ "itemCount": 1, "itemId": 5 });
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+
+        assert!(matches!(
+            state.quick_move_inventory_targets(1),
+            Err(super::ClientStateError::Inventory(
+                crate::player::inventory_runtime::InventoryRuntimeError::BeaconPaymentKnowledgeUnavailable
+            ))
+        ));
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Configuration,
+                "tags",
+                json!({
+                    "tags": [{
+                        "tagType": "minecraft:item",
+                        "tags": [{
+                            "tagName": "minecraft:beacon_payment_items",
+                            "entries": [5]
+                        }]
+                    }]
+                }),
+            ))
+            .unwrap();
+        assert_eq!(state.quick_move_inventory_targets(1).unwrap(), vec![0]);
+        let window = state.inventory().window(4).unwrap();
+        assert!(window.container.rules[0].can_insert);
+        assert_eq!(window.container.rules[0].max_count, 1);
+        assert!(window.container.rules[0]
+            .can_insert_stack(&crate::player::inventory::ItemStack::new(5, 1, 64)));
+        assert!(!window.container.rules[0]
+            .can_insert_stack(&crate::player::inventory::ItemStack::new(6, 1, 64)));
+    }
+
+    #[test]
+    fn beacon_properties_decode_registry_id_offset_and_wait_for_all_three_values() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 9,
+                    "windowTitle": { "text": "Beacon" }
+                }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 37],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+        assert_eq!(state.beacon_properties().unwrap(), None);
+
+        for (property, value) in [(0, 4), (1, 2), (2, 0)] {
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "craft_progress_bar",
+                    json!({ "windowId": 4, "property": property, "value": value }),
+                ))
+                .unwrap();
+        }
+        assert_eq!(
+            state.beacon_properties().unwrap(),
+            Some(super::BeaconProperties {
+                level: 4,
+                primary_effect_id: Some(1),
+                secondary_effect_id: None,
+            })
+        );
+    }
+
 }
