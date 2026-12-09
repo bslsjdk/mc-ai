@@ -495,13 +495,18 @@ async fn wait_for_beacon_level(
     }
 }
 
-async fn settle_live_screen_updates(client: &mut ClientRuntime, context: &str) {
+async fn settle_live_screen_updates(
+    client: &mut ClientRuntime,
+    context: &str,
+) -> Vec<(String, serde_json::Value)> {
+    let mut observed = Vec::new();
     loop {
         match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
             Err(_) => break,
             Ok(Ok(Some(update))) => {
                 let name = update.packet.name.as_deref().unwrap_or("<unknown>");
                 let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                observed.push((name.to_owned(), data.clone()));
                 if update.packet.state == ProtocolState::Play {
                     answer_play_control(client, name, &data).await;
                     assert_ne!(
@@ -514,6 +519,7 @@ async fn settle_live_screen_updates(client: &mut ClientRuntime, context: &str) {
             Ok(Err(error)) => panic!("failed to drain {context} updates: {error}"),
         }
     }
+    observed
 }
 
 async fn wait_for_observed_drop_total(
@@ -1793,12 +1799,21 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        settle_live_screen_updates(&mut client, "single throw authoritative slot update").await;
-        let throw_one_action = client
-            .take_inventory_action_events()
-            .into_iter()
-            .find(|event| event.action_id == throw_one_action_id)
-            .expect("single-item throw must produce a correlated reconciliation event");
+        let single_throw_packets =
+            settle_live_screen_updates(&mut client, "single throw authoritative slot update").await;
+        let mut single_throw_events = client.take_inventory_action_events();
+        let Some(throw_one_event_index) = single_throw_events
+            .iter()
+            .position(|event| event.action_id == throw_one_action_id)
+        else {
+            panic!(
+                "single-item throw produced no correlated action event:                  target_id={throw_one_action_id}, pending_ids={:?}, player_revision={},                  slot_33={:?}, observed_packets={single_throw_packets:?}, events={single_throw_events:?}",
+                client.pending_inventory_action_ids(),
+                client.state().inventory().player().revision,
+                client.state().inventory().player().slots.get(33)
+            );
+        };
+        let throw_one_action = single_throw_events.remove(throw_one_event_index);
         assert_eq!(
             throw_one_action.resolution,
             InventoryActionResolution::Confirmed,
