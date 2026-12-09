@@ -501,6 +501,29 @@ mod tests {
     }
 
     #[test]
+    fn block_and_item_actions_share_one_monotonic_sequence() {
+        let mut sequence = PendingUpdateSequence::new();
+        let block = BlockUse {
+            hand: Hand::Main,
+            position: pos(),
+            face: Face::Up,
+            cursor: [0.5, 0.5, 0.5],
+            inside_block: false,
+        }
+        .payload(&mut sequence);
+        let item = ItemUse {
+            hand: Hand::Off,
+            yaw: 90.0,
+            pitch: 15.0,
+        }
+        .payload(&mut sequence);
+
+        assert_eq!(block["sequence"], 1);
+        assert_eq!(item["sequence"], 2);
+        assert_eq!(sequence.current(), 2);
+    }
+
+    #[test]
     fn sequence_starts_at_one_and_wraps_like_java_i32() {
         let mut sequence = PendingUpdateSequence::new();
         assert_eq!(sequence.current(), 0);
