@@ -1,3 +1,41 @@
+# 最新检查点 — 2026-12-09（Crafter 实服通过；Navigation 水体测试修正待验证）
+
+## 主线
+
+- 主开发分支：`rust/core-bootstrap`
+- 当前 HEAD：`c055436235a8399af67e8ae24201884ea222b19d`（文档修订）
+- 最近代码验证提交：`d5498d350bab817f8d7601a37fe11d26802cfdae`
+- Core run [48341185440](https://github.com/bslsjdk/mc-ai/actions/runs/48341185440)：**success**，Format、全部测试、Clippy 全绿。
+- Live run [48341185338](https://github.com/bslsjdk/mc-ai/actions/runs/48341185338)：**success**，Rust 1.21.1 server integration + Python reference-client probes 全绿。
+- Crafter preview slot 45 已通过真实服务端生成 Oak Button preview、QUICK_MOVE 到输入格、服务端同步 preview 清空的端到端验证。
+
+## Crafter 核心语义
+
+- `SlotRule.can_quick_move` 与 `can_take` 分离；Crafter preview slot 45 禁止普通点击拿取/插入，但允许 QUICK_MOVE 来源。
+- slot 45 的 QUICK_MOVE 目标是输入槽 0..8；目标 disabled 状态仍通过正常插入规则过滤。
+- 玩家槽 9..44 和 preview 45 的目标路由依赖九个 enabled 属性全部同步；未同步时 fail-closed。
+- 真实服务端探针已验证禁用 slot 0 后物品跳过到 slot 1、输入槽 QUICK_MOVE 返回 hotbar 最后槽 44、重新启用 slot 0，以及 preview 45 的 Oak Button QuickMove。
+- Vanilla 行为文档已同步，不再错误描述 preview 45 没有 QUICK_MOVE 路由。
+
+## Navigation 独立分支
+
+- 分支：`nav/core`
+- 当前 HEAD：`708b65a92230327029cfaa5c9e0f0d48676aa3e3`
+- Navigation run [48340943163](https://github.com/bslsjdk/mc-ai/actions/runs/48340943163)（SHA `4e4f482`）：Format、Clippy 通过；Test 16/17 通过，唯一失败为 water test 无法生成路径，且耗时 320.57 秒。
+- 该失败来自水道测试的高度放置：水在 y=-2，玩家身体从 y=0 开始，测试没有让玩家实际进入液体。已把水道移到玩家脚部层 y=0，地板仍保持 y=-1 实心。
+- `GridWorld.unloaded` 从 Vec 改为 HashSet，避免每次 block_state 查询线性扫描未加载位置列表；未加载位置数量为 k 时，查询从 O(k) 降为平均 O(1)。
+- 修复后的 Navigation run [48342149647](https://github.com/bslsjdk/mc-ai/actions/runs/48342149647)：当前 **in_progress**，Format 和 Clippy 已通过，Test 仍在执行；尚不能标记 Navigation 全绿。
+- `snap_to_standing` 已修复为垂直双向搜索；wall、unloaded、water、budget 测试边界已按已加载区域和真实障碍范围调整。
+
+## 下一步
+
+1. 轮询 Navigation run `48342149647`。如果 water 仍失败，读取精确路径/物理状态，检查水体检测、游泳加速度和站立节点，而不是再改测试断言。
+2. 若 Navigation 全绿，增加真实 1.21.1 服务端移动执行探针，验证规划 edge 与执行器可复现。
+3. 主线继续选择下一个未覆盖的普通非战斗玩家行为；每项功能都要有源码依据、状态模型、单测、真实服务端和 reference-client 证据。
+4. 每个里程碑更新此文件的 HEAD、CI 终态、未解决问题和下一条可执行任务。
+
+---
+
 # 最新检查点 — 2026-12-09（Crafter preview QUICK_MOVE 真实服务器端到端通过）
 
 ## 主线状态
