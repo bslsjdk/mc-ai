@@ -318,6 +318,12 @@ impl InventoryRuntime {
         // After onTakeItem consumes the ingredients, the screen handler
         // recalculates its result slot from the new grid. Refuse ambiguity
         // rather than retaining a stale result or inventing a recipe choice.
+        if !context
+            .recipes
+            .crafting_grid_prediction_safe(&plan.crafting_grid)
+        {
+            return Err(CraftingTakeError::RecipeMatchUnavailable.into());
+        }
         let next_output = match context
             .recipes
             .matching_crafting_recipes(&plan.crafting_grid)
