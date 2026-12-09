@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    tory_packets_update_the_unified_client_state() {
+    fn inventory_packets_update_the_unified_client_state() {
         let mut state = ClientState::new();
         let mut items = vec![json!({ "itemCount": 0 }); 46];
         items[36] = json!({ "itemCount": 3, "itemId": 5 });
