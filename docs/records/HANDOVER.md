@@ -1,36 +1,35 @@
-# 最新检查点 — 2026-12-09 13:53 UTC（Stonecutter Live 探针修正）
+# 最新检查点 — 2026-12-09 13:57 UTC（Stonecutter Live 方块状态修正）
 
 ## 代码分支
 
 - 功能主线：`rust/core-bootstrap`
-- 当前 HEAD：`8024cb6119c537654977a7e8a595d68596b400c6`
+- 当前 HEAD：`ec02a7e64eeb119befc4667499b5285654ef45f9`
 - 进度记录分支：`qoder/records`
 
-## Stonecutter 当前实现
+## Stonecutter 实现
 
-- 服务端 `declare_recipes` 的 `minecraft:stonecutting` 条目被解析为输入物品 ID 集合。
-- 未收到配方快照时，非空玩家来源的 QUICK_MOVE fail-closed。
-- 菜单 ID 24、38 槽；输入 0、输出 1、主背包 2..28、快捷栏 29..37。
-- 输入物品回到玩家区间 2..37 正向，输出区间逆向；有石切配方的玩家物品只尝试输入槽 0；非配方物品在主背包与快捷栏之间互转。
-- 输出槽取出会触发服务端 recipe unlock、输入消耗和结果刷新，本地 take/insert 预测关闭。
-- Core run [48317208419](https://github.com/bslsjdk/mc-ai/actions/runs/48317208419)，SHA `8024cb61`：**success**，Format、Test、Clippy 全部通过。
+- 服务端 `declare_recipes` 的 `minecraft:stonecutting` ingredient 列表同步为输入 item ID 集合。
+- 配方快照未到达时，非空玩家来源 QUICK_MOVE fail-closed。
+- raw menu ID 24、38 槽；输入 0、输出 1、主背包 2..28、快捷栏 29..37。
+- 输入返回玩家区间正向，输出返回玩家区间逆向；有配方的物品只尝试输入槽 0；非配方物品在主背包和快捷栏间互转。
+- 输出槽本地取出/插入预测关闭，recipe unlock、输入消耗和结果刷新由服务端负责。
+- Core run [48317564373](https://github.com/bslsjdk/mc-ai/actions/runs/48317564373)，SHA `9f6ada84`：**success**，Format、Test、Clippy 全部通过。
 
-## Live 失败与本轮修正
+## Live 探针根因与修正
 
-- 上一轮 Live run [48316649166](https://github.com/bslsjdk/mc-ai/actions/runs/48316649166)，SHA `dc20d855)：失败于 Stonecutter 打开阶段，服务端发来的 raw menu ID 是 11，而预期为 24。失败发生在任何 Stonecutter QUICK_MOVE 之前。
-- 该失败尚未证明是菜单映射错误；更可能是前一个 Brewing Stand handler 未关闭或交互目标块未替换成功，需由新探针证据区分。
-- 本轮提交 `8024cb61` 增加两项确定性措施：
-  1. 在替换方块前显式发送 serverbound `close_window`，并排空窗口更新。
-  2. RCON 用 `execute if block ... minecraft:stonecutter` 验证交互目标确实是 Stonecutter；验证失败时立即给出 block-check 结果，不再把后续错误误归因于 menu mapping。
-- 最新 Live run [48317208478](https://github.com/bslsjdk/mc-ai/actions/runs/48317208478)，SHA `8024cb61`：截至本检查点 **in_progress**，容器初始化阶段；Rust live integration 尚未开始。
+- Live run [48317564360](https://github.com/bslsjdk/mc-ai/actions/runs/48317564360)，SHA `9f6ada84`：失败于 Stonecutter block check，未进入菜单交互。
+- 根因已从 1.21.1 `StonecutterBlock.java` 核实：Stonecutter 只有 `FACING` 属性，不存在 `FACE` 属性。测试曾使用无效状态 `[face=floor,facing=north]`，所以方块未按预期放置。
+- 已修正为合法状态 `minecraft:stonecutter[facing=north]`。
+- RCON block check 使用 `execute if block ... minecraft:stonecutter run data get entity mcai_click Pos`，避免 `say` 不返回 RCON 文本造成假阴性。
+- 最新 Core run [48317951673](https://github.com/bslsjdk/mc-ai/actions/runs/48317951673)，SHA `ec02a7e6`：queued。
+- 最新 Live run [48317951854](https://github.com/bslsjdk/mc-ai/actions/runs/48317951854)，SHA `ec02a7e6`：queued。
 
 ## 下一步
 
-1. 等待 `48317208478` 终态。
-2. 若 block check 失败，检查 RCON setblock 参数和目标坐标/支撑状态。
-3. 若 block check 成功但仍收到 ID 11，检查 close_window 处理、交互包时序和服务端实际打开的 handler；不要直接修改 raw ID 映射。
-4. Live 通过后再同步 `rust/src/runtime.rs` 支持清单和 Stonecutter 源码行为文档。
-5. Stonecutter 输出按钮、结果更新、recipe unlock 和输入消耗继续保持服务端权威；下一步单独设计真实 output 选择/取出 probe。
+1. 等待 `48317951673` 与 `48317951854` 终态。
+2. 若 Live 成功，更新 `rust/src/runtime.rs` 支持清单和 `docs/vanilla-1.21.1-client-behavior.md` 的 Stonecutter 行为对账。
+3. 后续单独验证 Stonecutter recipe button 选择与 output take；输出消费、recipe unlock、结果刷新仍保持服务端权威。
+4. 保持源码 → 模型 → 路由 → Core → Live → checkpoint 的验证闭环。
 
 
 ---
