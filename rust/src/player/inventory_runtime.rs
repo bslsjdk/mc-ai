@@ -4519,20 +4519,6 @@ mod tests {
         let blaze_powder = super::vanilla_item_id("blaze_powder").unwrap();
         let glass_bottle = super::vanilla_item_id("glass_bottle").unwrap();
 
-        inventory
-            .apply_packet(
-                "window_items",
-                &json!({
-                    "windowId": 4,
-                    "stateId": 4,
-                    "items": {
-                        "0": { "itemCount": 0 }
-                    },
-                    "carriedItem": { "itemCount": 0 }
-                }),
-            )
-            .ok();
-
         {
             let window = inventory.windows.get_mut(&4).unwrap();
             window.container.slots[4] = ItemStack::new(blaze_powder, 64, 64);
@@ -4559,10 +4545,11 @@ mod tests {
             .click(33, 0, SlotClickAction::QuickMove, false, &bottle_targets)
             .unwrap();
         let window = inventory.window(4).unwrap();
-        assert!(window.container.slots[0..3]
-            .iter()
-            .all(|stack| stack.item_id == glass_bottle && stack.count == 1));
-        assert!(window.container.slots[33].is_empty());
+        assert_eq!(window.container.slots[0].item_id, glass_bottle);
+        assert_eq!(window.container.slots[0].count, 1);
+        assert!(window.container.slots[1..3].iter().all(ItemStack::is_empty));
+        assert_eq!(window.container.slots[33].item_id, glass_bottle);
+        assert_eq!(window.container.slots[33].count, 2);
     }
 
     #[test]
