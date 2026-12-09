@@ -1726,6 +1726,18 @@ impl InventoryRuntime {
             .windows
             .get_mut(&window_id)
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() == Some("minecraft:crafter_3x3") {
+            if !(0..=9).contains(&property) {
+                return Err(InventoryRuntimeError::InvalidField(
+                    "crafter property index",
+                ));
+            }
+            if value != 0 && value != 1 {
+                return Err(InventoryRuntimeError::InvalidField(
+                    "crafter property value",
+                ));
+            }
+        }
         window.properties.insert(property, value);
         if window.inventory_type_key.as_deref() == Some("minecraft:crafter_3x3")
             && (0..9).contains(&property)
@@ -4094,6 +4106,27 @@ mod tests {
             assert!(!inventory.window(4).unwrap().container.rules[3].can_insert);
             assert!(inventory.window(4).unwrap().container.rules[2].can_insert);
         }
+    }
+
+    #[test]
+    fn crafter_property_packets_reject_unknown_indices_and_non_boolean_values() {
+        let mut inventory = open_crafter_window(false);
+        assert!(matches!(
+            inventory.apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 10, "value": 0 }),
+            ),
+            Err(super::InventoryRuntimeError::InvalidField("crafter property index"))
+        ));
+        assert!(matches!(
+            inventory.apply_packet(
+                "craft_progress_bar",
+                &json!({ "windowId": 4, "property": 0, "value": 2 }),
+            ),
+            Err(super::InventoryRuntimeError::InvalidField("crafter property value"))
+        ));
+        assert_eq!(inventory.window(4).unwrap().properties.get(&0), None);
+        assert!(!inventory.window(4).unwrap().container.rules[0].can_insert);
     }
 
     #[test]
