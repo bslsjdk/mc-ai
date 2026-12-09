@@ -83,9 +83,7 @@ impl ClientState {
                 "tags" => {
                     self.world.apply_tags(data)?;
                     self.recipes.refresh_fuel_items(self.world.registries());
-                    if let Some(fuel_items) = self.recipes.fuel_items() {
-                        self.inventory.set_furnace_fuel_items(fuel_items);
-                    }
+                    self.refresh_furnace_slot_rules();
                     return Ok(ClientUpdate::TagsUpdated);
                 }
                 "feature_flags" => {
@@ -168,14 +166,13 @@ impl ClientState {
 
                 if name == "declare_recipes" {
                     let cooking_recipes = self.recipes.apply_declare_recipes(data)?;
+                    self.refresh_furnace_slot_rules();
                     return Ok(ClientUpdate::RecipesUpdated { cooking_recipes });
                 }
 
                 let inventory_update = self.inventory.apply_packet(name, data)?;
-                if name == "window_items"
-                    && let Some(fuel_items) = self.recipes.fuel_items()
-                {
-                    self.inventory.set_furnace_fuel_items(fuel_items);
+                if name == "window_items" {
+                    self.refresh_furnace_slot_rules();
                 }
                 if inventory_update != InventoryUpdate::Ignored {
                     return Ok(ClientUpdate::Inventory(inventory_update));
@@ -271,6 +268,25 @@ impl ClientState {
         Ok(self
             .inventory
             .furnace_quick_move_targets(source_slot, is_smeltable, is_fuel)?)
+    }
+
+    fn refresh_furnace_slot_rules(&mut self) {
+        let Some(window_id) = self.inventory.opened_window_id() else {
+            return;
+        };
+        let Some(window) = self.inventory.window(window_id) else {
+            return;
+        };
+        let cooking_kind = match window.inventory_type_key.as_deref() {
+            Some("minecraft:furnace") => CookingKind::Smelting,
+            Some("minecraft:blast_furnace") => CookingKind::Blasting,
+            Some("minecraft:smoker") => CookingKind::Smoking,
+            _ => return,
+        };
+        let cooking_inputs = self.recipes.cooking_inputs(cooking_kind);
+        let fuel_items = self.recipes.fuel_items();
+        self.inventory
+            .set_furnace_slot_rules(cooking_inputs, fuel_items);
     }
 
     pub fn recipes(&self) -> &RecipeRuntime {
@@ -371,6 +387,74 @@ mod tests {
             ClientUpdate::Player(PlayerUpdate::GameModeChanged(GameMode::Adventure))
         );
         assert_eq!(state.player().game_mode(), Some(GameMode::Adventure));
+    }
+
+    #[test]
+    fn furnace_input_slot_uses_the_matching_synchronized_cooking_recipe_set() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 14,
+                    "windowTitle": { "text": "Furnace" }
+                }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 39],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+        {
+            let window = state.inventory().window(4).unwrap();
+            assert!(!window.container.rules[0].can_insert);
+            assert!(!window.container.rules[1].can_insert);
+        }
+
+        let iron_ore = crate::player::inventory::vanilla_item_id("iron_ore").unwrap();
+        let gold_ore = crate::player::inventory::vanilla_item_id("gold_ore").unwrap();
+        let coal = crate::player::inventory::vanilla_item_id("coal").unwrap();
+        let stone = crate::player::inventory::vanilla_item_id("stone").unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "declare_recipes",
+                json!({
+                    "recipes": [
+                        {
+                            "name": "minecraft:iron_from_iron_ore",
+                            "type": "minecraft:smelting",
+                            "data": { "ingredient": [{ "itemCount": 1, "itemId": iron_ore }] }
+                        },
+                        {
+                            "name": "minecraft:gold_from_gold_ore",
+                            "type": "minecraft:blasting",
+                            "data": { "ingredient": [{ "itemCount": 1, "itemId": gold_ore }] }
+                        }
+                    ]
+                }),
+            ))
+            .unwrap();
+
+        let window = state.inventory().window(4).unwrap();
+        let input = &window.container.rules[0];
+        assert!(input.can_insert_stack(&crate::player::inventory::ItemStack::new(iron_ore, 1, 64)));
+        assert!(!input.can_insert_stack(&crate::player::inventory::ItemStack::new(gold_ore, 1, 64)));
+        assert!(!input.can_insert_stack(&crate::player::inventory::ItemStack::new(stone, 1, 64)));
+        assert!(!window.container.rules[1].can_insert_stack(
+            &crate::player::inventory::ItemStack::new(coal, 1, 64)
+        ));
+        assert!(!window.container.rules[2].can_insert);
     }
 
     #[test]

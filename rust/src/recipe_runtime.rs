@@ -1156,12 +1156,20 @@ impl RecipeRuntime {
         self.fuel_tags_ready.then_some(&self.fuel_items)
     }
 
+    /// Return synchronized item-level inputs for a cooking menu.
+    /// None means declare_recipes has not arrived; an empty set is a known
+    /// recipe snapshot with no inputs for this cooking type.
+    pub fn cooking_inputs(&self, kind: CookingKind) -> Option<&HashSet<i32>> {
+        self.recipes_received.then(|| match kind {
+            CookingKind::Smelting => &self.smelting_inputs,
+            CookingKind::Blasting => &self.blasting_inputs,
+            CookingKind::Smoking => &self.smoking_inputs,
+        })
+    }
+
     pub fn is_smeltable(&self, kind: CookingKind, item_id: i32) -> bool {
-        match kind {
-            CookingKind::Smelting => self.smelting_inputs.contains(&item_id),
-            CookingKind::Blasting => self.blasting_inputs.contains(&item_id),
-            CookingKind::Smoking => self.smoking_inputs.contains(&item_id),
-        }
+        self.cooking_inputs(kind)
+            .is_some_and(|inputs| inputs.contains(&item_id))
     }
 
     /// None means the tag-backed fuel database has not finished synchronizing.

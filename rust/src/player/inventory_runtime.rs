@@ -922,6 +922,8 @@ impl InventoryRuntime {
                     });
                 }
                 let bucket_id = vanilla_item_id("bucket").unwrap_or(908);
+                window.container.rules[0].can_insert = false;
+                window.container.rules[1].can_insert = false;
                 window.container.rules[1].max_count_by_item = Some((bucket_id, 1));
                 window.container.rules[2].can_insert = false;
             }
@@ -948,9 +950,17 @@ impl InventoryRuntime {
         Ok(())
     }
 
-    /// Apply the synchronized fuel-item allowlist to the active Furnace Fuel Slot.
-    /// Empty buckets are also accepted by Vanilla's FurnaceFuelSlot.canInsert.
-    pub fn set_furnace_fuel_items(&mut self, fuel_items: &HashSet<i32>) {
+    /// Apply synchronized recipe and fuel allowlists to the active Furnace slot rules.
+    ///
+    /// Both special slots fail closed until their backing knowledge is ready:
+    /// input slot 0 accepts only items present in the active cooking recipe set;
+    /// fuel slot 1 accepts only synchronized fuels plus the Vanilla empty bucket.
+    /// Output slot 2 remains take-only.
+    pub fn set_furnace_slot_rules(
+        &mut self,
+        cooking_inputs: Option<&HashSet<i32>>,
+        fuel_items: Option<&HashSet<i32>>,
+    ) {
         let Some(window_id) = self.opened_window else {
             return;
         };
@@ -960,14 +970,22 @@ impl InventoryRuntime {
         if !matches!(
             window.inventory_type_key.as_deref(),
             Some("minecraft:furnace") | Some("minecraft:blast_furnace") | Some("minecraft:smoker")
-        ) || window.container.rules.len() <= 1
+        ) || window.container.rules.len() != 39
         {
             return;
         }
 
-        let mut allowed = fuel_items.clone();
-        allowed.insert(vanilla_item_id("bucket").unwrap_or(908));
-        window.container.rules[1].allowed_item_ids = Some(Arc::new(allowed));
+        let input_rule = &mut window.container.rules[0];
+        input_rule.can_insert = cooking_inputs.is_some();
+        input_rule.allowed_item_ids = cooking_inputs.map(|items| Arc::new(items.clone()));
+
+        let fuel_rule = &mut window.container.rules[1];
+        fuel_rule.can_insert = fuel_items.is_some();
+        fuel_rule.allowed_item_ids = fuel_items.map(|items| {
+            let mut allowed = items.clone();
+            allowed.insert(vanilla_item_id("bucket").unwrap_or(908));
+            Arc::new(allowed)
+        });
     }
 
     /// Return the active window ID without exposing mutable window ownership.
@@ -1309,6 +1327,8 @@ fn read_usize(data: &Value, field: &'static str) -> Result<usize, InventoryRunti
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use serde_json::json;
 
     use super::{InventoryRuntime, InventoryUpdate};
@@ -2892,6 +2912,43 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn furnace_slot_rules_gate_input_and_fuel_until_server_knowledge_is_ready() {
+        let mut inventory = open_generic_window(14, 3);
+        let window = inventory.window(4).unwrap();
+        assert!(!window.container.rules[0].can_insert);
+        assert!(!window.container.rules[1].can_insert);
+        assert!(!window.container.rules[2].can_insert);
+
+        let iron_ore = super::vanilla_item_id("iron_ore").unwrap();
+        let coal = super::vanilla_item_id("coal").unwrap();
+        let stone = super::vanilla_item_id("stone").unwrap();
+        let smeltable = HashSet::from([iron_ore]);
+        let fuels = HashSet::from([coal]);
+        inventory.set_furnace_slot_rules(Some(&smeltable), None);
+        let window = inventory.window(4).unwrap();
+        assert!(window.container.rules[0].can_insert_stack(&ItemStack::new(iron_ore, 1, 64)));
+        assert!(!window.container.rules[0].can_insert_stack(&ItemStack::new(stone, 1, 64)));
+        assert!(!window.container.rules[1].can_insert);
+
+        inventory.set_furnace_slot_rules(Some(&smeltable), Some(&fuels));
+        let window = inventory.window(4).unwrap();
+        let fuel_rule = &window.container.rules[1];
+        assert!(fuel_rule.can_insert_stack(&ItemStack::new(coal, 1, 64)));
+        assert!(fuel_rule.can_insert_stack(&ItemStack::new(
+            super::vanilla_item_id("bucket").unwrap(),
+            1,
+            16
+        )));
+        assert!(!fuel_rule.can_insert_stack(&ItemStack::new(iron_ore, 1, 64)));
+        assert!(!window.container.rules[2].can_insert_stack(&ItemStack::new(stone, 1, 64)));
+        assert!(window.container.rules[3].can_insert_stack(&ItemStack::new(stone, 1, 64)));
+        assert_eq!(
+            fuel_rule.max_count_by_item,
+            Some((super::vanilla_item_id("bucket").unwrap(), 1))
+        );
     }
 
     #[test]
