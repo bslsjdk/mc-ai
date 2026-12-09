@@ -3163,10 +3163,148 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
+        // Empty the cursor into the now-empty player hotbar slot 0. This
+        // preserves normal vanilla cursor semantics before the QUICK_MOVE probe.
+        let stash_cursor = client
+            .click_inventory(37, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("place the previously picked-up planks into empty hotbar slot 0");
+        assert!(stash_cursor.cursor.is_empty());
+        assert!(stash_cursor.changed_slots.iter().any(|entry| {
+            entry.slot == 37 && entry.stack.item_id == oak_planks_id && entry.stack.count == 4
+        }));
+
+        let clear_player = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
         assert!(
-            client.quick_move_inventory_slot(0).await.is_err(),
-            "Shift-click crafting output must remain disabled until repeated crafting and drop semantics are modeled"
+            !clear_player.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear player inventory before crafting Shift-Click: {clear_player}"
         );
+
+        // Wait for the server's Set Slot / Window Items updates rather than
+        // trusting the local click prediction or the RCON command response.
+        let cleared_inventory_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .is_some_and(|window| {
+                window.container.slots[10..46]
+                    .iter()
+                    .all(|stack| stack.is_empty())
+                    && client.state().inventory().cursor().is_empty()
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < cleared_inventory_deadline,
+                "timed out waiting for authoritative player-inventory clear"
+            );
+            let remaining = cleared_inventory_deadline
+                .saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, client.next_update())
+                .await
+                .expect("timed out waiting for player-inventory clear updates")
+                .expect("decode player-inventory clear update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during inventory clear: {data}");
+            }
+        }
+
+        let crafting_revision_before_shift = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .expect("crafting window remains open")
+            .container
+            .revision;
+        let crafting_shift = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("shift-click the crafting result through the repeated vanilla loop");
+        assert_eq!(crafting_shift.sync_id, crafting_window_id);
+        assert_eq!(crafting_shift.action, SlotClickAction::QuickMove);
+        assert!(crafting_shift.cursor.is_empty());
+        assert!(crafting_shift.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.is_empty()
+        }));
+        assert!(crafting_shift.changed_slots.iter().any(|entry| {
+            entry.slot == 45 && entry.stack.item_id == oak_planks_id && entry.stack.count == 8
+        }));
+
+        let crafting_shift_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let server_has_eight_planks = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_shift_crafting_output",
+                "hotbar.8",
+                "minecraft:oak_planks[count=8]",
+            )
+            .await;
+            let server_hotbar_zero_has_no_logs = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_shift_crafting_inputs",
+                "hotbar.0",
+                "minecraft:oak_log",
+            )
+            .await;
+            let authoritative_client_state = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .is_some_and(|window| {
+                    window.container.revision > crafting_revision_before_shift
+                        && window.container.slots[0].is_empty()
+                        && window.container.slots[1].is_empty()
+                        && window.container.slots[45].item_id == oak_planks_id
+                        && window.container.slots[45].count == 8
+                        && client.state().inventory().cursor().is_empty()
+                });
+            if server_has_eight_planks
+                && server_hotbar_zero_has_no_logs
+                && authoritative_client_state
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < crafting_shift_deadline,
+                "live crafting Shift-Click mismatch: server_has_eight_planks={server_has_eight_planks}, server_hotbar_zero_has_no_logs={server_hotbar_zero_has_no_logs}, authoritative_client_state={authoritative_client_state}"
+            );
+            let remaining = crafting_shift_deadline
+                .saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, client.next_update())
+                .await
+                .expect("timed out waiting for authoritative crafting Shift-Click updates")
+                .expect("decode crafting Shift-Click update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after crafting Shift-Click: {data}");
+            }
+        }
+
+        assert!(client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .pending_drops
+            .is_empty());
 
 
     })
