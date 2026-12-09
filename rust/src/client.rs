@@ -11,7 +11,7 @@ use crate::{
         state::{PlayerState, PlayerStateError, PlayerUpdate},
     },
     protocol::schema::ProtocolState,
-    recipe_runtime::{RecipeRuntime, RecipeRuntimeError},
+    recipe_runtime::{CookingKind, RecipeRuntime, RecipeRuntimeError},
     world::runtime::{ClientWorld, ClientWorldError, WorldUpdate},
 };
 
@@ -209,6 +209,62 @@ impl ClientState {
 
     pub fn inventory_mut(&mut self) -> &mut InventoryRuntime {
         &mut self.inventory
+    }
+
+    /// Resolve the active screen handler's quick-move route with synchronized
+    /// recipe and fuel knowledge where the vanilla handler requires it.
+    pub fn quick_move_inventory_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, ClientStateError> {
+        let window_id = self
+            .inventory
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .inventory
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+
+        let cooking_kind = match window.inventory_type_key.as_deref() {
+            Some("minecraft:furnace") => Some(CookingKind::Smelting),
+            Some("minecraft:blast_furnace") => Some(CookingKind::Blasting),
+            Some("minecraft:smoker") => Some(CookingKind::Smoking),
+            _ => None,
+        };
+        let Some(cooking_kind) = cooking_kind else {
+            return Ok(self.inventory.quick_move_targets(source_slot)?);
+        };
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < window.container.slots.len())
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: window.container.slots.len(),
+            })?;
+
+        let (is_smeltable, is_fuel) = if source_index < 3 {
+            (false, false)
+        } else {
+            if !self.recipes.recipes_received() || !self.recipes.fuel_tags_ready() {
+                return Err(InventoryRuntimeError::FurnaceKnowledgeUnavailable.into());
+            }
+            let item_id = window.container.slots[source_index].item_id;
+            let is_smeltable = self.recipes.is_smeltable(cooking_kind, item_id);
+            let is_fuel = self
+                .recipes
+                .is_fuel(item_id)
+                .ok_or(InventoryRuntimeError::FurnaceKnowledgeUnavailable)?;
+            (is_smeltable, is_fuel)
+        };
+
+        Ok(self.inventory.furnace_quick_move_targets(
+            source_slot,
+            is_smeltable,
+            is_fuel,
+        )?)
     }
 
     pub fn recipes(&self) -> &RecipeRuntime {
@@ -613,4 +669,139 @@ mod tests {
         assert_eq!(state.player_entity_id(), Some(2));
         assert!(state.player().entity_metadata().is_empty());
     }
+
+    fn full_item_fuel_tags_for_test() -> serde_json::Value {
+        let mut tags = vec![json!({
+            "tagName": "minecraft:non_flammable_wood",
+            "entries": []
+        })];
+        for name in [
+            "minecraft:logs",
+            "minecraft:bamboo_blocks",
+            "minecraft:planks",
+            "minecraft:wooden_stairs",
+            "minecraft:wooden_slabs",
+            "minecraft:wooden_trapdoors",
+            "minecraft:wooden_pressure_plates",
+            "minecraft:wooden_fences",
+            "minecraft:fence_gates",
+            "minecraft:banners",
+            "minecraft:signs",
+            "minecraft:hanging_signs",
+            "minecraft:wooden_doors",
+            "minecraft:boats",
+            "minecraft:wool",
+            "minecraft:wooden_buttons",
+            "minecraft:saplings",
+            "minecraft:wool_carpets",
+        ] {
+            tags.push(json!({ "tagName": name, "entries": [] }));
+        }
+        json!({ "tags": [{ "tagType": "minecraft:item", "tags": tags }] })
+    }
+
+    #[test]
+    fn furnace_quick_move_uses_server_synced_recipe_and_fuel_membership() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Configuration,
+                "tags",
+                full_item_fuel_tags_for_test(),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "declare_recipes",
+                json!({
+                    "recipes": [
+                        {
+                            "name": "minecraft:iron_from_iron_ore",
+                            "type": "minecraft:smelting",
+                            "data": { "ingredient": [{ "itemCount": 1, "itemId": 42 }] }
+                        },
+                        {
+                            "name": "minecraft:coal_recycle_fixture",
+                            "type": "minecraft:smelting",
+                            "data": { "ingredient": [{ "itemCount": 1, "itemId": 803 }] }
+                        }
+                    ]
+                }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 14,
+                    "windowTitle": { "text": "Furnace" }
+                }),
+            ))
+            .unwrap();
+
+        let mut items = vec![json!({ "itemCount": 0 }); 39];
+        items[3] = json!({ "itemCount": 2, "itemId": 42 });
+        items[4] = json!({ "itemCount": 3, "itemId": 81 });
+        items[5] = json!({ "itemCount": 4, "itemId": 1 });
+        items[30] = json!({ "itemCount": 5, "itemId": 1 });
+        items[6] = json!({ "itemCount": 1, "itemId": 803 });
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 7,
+                    "items": items,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+
+        assert_eq!(state.quick_move_inventory_targets(3).unwrap(), vec![0]);
+        assert_eq!(state.quick_move_inventory_targets(4).unwrap(), vec![1]);
+        assert_eq!(state.quick_move_inventory_targets(5).unwrap(), (30..39).collect::<Vec<_>>());
+        assert_eq!(state.quick_move_inventory_targets(30).unwrap(), (3..30).collect::<Vec<_>>());
+        // When an item is both a recipe input and fuel, Vanilla prioritizes input.
+        assert_eq!(state.quick_move_inventory_targets(6).unwrap(), vec![0]);
+    }
+
+    #[test]
+    fn furnace_player_quick_move_refuses_unsynchronized_recipe_or_fuel_state() {
+        let mut state = ClientState::new();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "open_window",
+                json!({
+                    "windowId": 4,
+                    "inventoryType": 14,
+                    "windowTitle": { "text": "Furnace" }
+                }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "window_items",
+                json!({
+                    "windowId": 4,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 39],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            ))
+            .unwrap();
+
+        assert!(matches!(
+            state.quick_move_inventory_targets(3),
+            Err(super::ClientStateError::Inventory(
+                crate::player::inventory_runtime::InventoryRuntimeError::FurnaceKnowledgeUnavailable
+            ))
+        ));
+    }
+
 }
