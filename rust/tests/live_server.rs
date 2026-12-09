@@ -3639,8 +3639,9 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .changed_slots
             .iter()
             .any(|entry| entry.slot == 30 && entry.stack.is_empty()));
-        assert!(
-            !rcon_item_slot_matches(
+        let emerald_source_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_empty = !rcon_item_slot_matches(
                 &rcon_host,
                 rcon_port,
                 &rcon_password,
@@ -3648,9 +3649,26 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "hotbar.0",
                 "minecraft:emerald",
             )
-            .await,
-            "Vanilla must consume the Emerald source after Anvil input QUICK_MOVE"
-        );
+            .await;
+            if source_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < emerald_source_deadline,
+                "Vanilla must consume the Emerald source after Anvil input QUICK_MOVE"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        settle_live_screen_updates(&mut client, "Anvil after Emerald QUICK_MOVE").await;
+        wait_for_crafting_window_slots(
+            &mut client,
+            anvil_window_id,
+            None,
+            &[(0, vanilla_item_id("emerald").unwrap(), 5)],
+            &[30],
+            "authoritative Anvil first input",
+        )
+        .await;
 
         let dirt_to_anvil = client
             .quick_move_inventory_slot(31)
@@ -3666,8 +3684,9 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .changed_slots
             .iter()
             .any(|entry| entry.slot == 31 && entry.stack.is_empty()));
-        assert!(
-            !rcon_item_slot_matches(
+        let dirt_source_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_empty = !rcon_item_slot_matches(
                 &rcon_host,
                 rcon_port,
                 &rcon_password,
@@ -3675,9 +3694,26 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "hotbar.1",
                 "minecraft:dirt",
             )
-            .await,
-            "Vanilla must consume the second player source into Anvil input 1"
-        );
+            .await;
+            if source_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < dirt_source_deadline,
+                "Vanilla must consume the second player source into Anvil input 1"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        settle_live_screen_updates(&mut client, "Anvil after Dirt QUICK_MOVE").await;
+        wait_for_crafting_window_slots(
+            &mut client,
+            anvil_window_id,
+            None,
+            &[(1, vanilla_item_id("dirt").unwrap(), 7)],
+            &[31],
+            "authoritative Anvil second input",
+        )
+        .await;
 
         let blocked_anvil_move = client
             .quick_move_inventory_slot(32)
@@ -3687,8 +3723,9 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             blocked_anvil_move.changed_slots.is_empty(),
             "Anvil QUICK_MOVE must not overwrite either occupied input slot"
         );
-        assert!(
-            rcon_item_slot_matches(
+        let blocked_source_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_retained = rcon_item_slot_matches(
                 &rcon_host,
                 rcon_port,
                 &rcon_password,
@@ -3696,9 +3733,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "hotbar.2",
                 "minecraft:cobblestone[count=11]",
             )
-            .await,
-            "server must retain the third stack when both Anvil input slots are occupied"
-        );
+            .await;
+            if source_retained {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < blocked_source_deadline,
+                "server must retain the third stack when both Anvil input slots are occupied"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
 
         // Replace the Anvil with a Brewing Stand and exercise its five
         // specialized slots against the real Vanilla 1.21.1 server.
