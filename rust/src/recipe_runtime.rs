@@ -226,8 +226,7 @@ impl RecipeRuntime {
             .filter_map(|name| vanilla_item_id(name))
             .collect::<HashSet<_>>();
 
-        let Some(non_flammable_wood) =
-            registries.tag("minecraft:item", NON_FLAMMABLE_WOOD_TAG)
+        let Some(non_flammable_wood) = registries.tag("minecraft:item", NON_FLAMMABLE_WOOD_TAG)
         else {
             self.fuel_items = fuel_items;
             self.fuel_tags_ready = false;
