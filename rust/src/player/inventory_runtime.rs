@@ -421,6 +421,8 @@ pub enum InventoryRuntimeError {
     UnsupportedQuickMoveHandler(Option<i32>),
     #[error("furnace quick-move requires synchronized cooking recipes and item fuel tags")]
     FurnaceKnowledgeUnavailable,
+    #[error("stonecutter quick-move requires synchronized stonecutting recipes")]
+    StonecuttingKnowledgeUnavailable,
     #[error("crafting result prediction requires recipe remainders and crafting side effects")]
     CraftingResultPredictionUnavailable,
     #[error("crafting result prediction requires a server-confirmed selected hotbar slot")]
@@ -2145,6 +2147,22 @@ impl InventoryRuntime {
                 window.container.rules[2].can_take = false;
                 window.container.rules[2].can_insert = false;
             }
+            Some("minecraft:stonecutter") => {
+                const STONECUTTER_MENU_SLOTS: usize = 38;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != STONECUTTER_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: STONECUTTER_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+
+                // Stonecutter output slot 1 runs recipe-unlock, input-consume,
+                // and result-refresh callbacks on take. Keep it server-owned.
+                window.container.rules[1].can_take = false;
+                window.container.rules[1].can_insert = false;
+            }
             Some("minecraft:grindstone") => {
                 const GRINDSTONE_MENU_SLOTS: usize = 39;
                 let actual_slots = window.container.slots.len();
@@ -2422,6 +2440,63 @@ impl InventoryRuntime {
             2 => Ok((3..39).rev().collect()),
             3..=38 => Ok(vec![0, 1]),
             _ => unreachable!("source index was already bounded to 0..38"),
+        }
+    }
+
+    /// Vanilla 1.21.1 StonecutterScreenHandler.quickMove route.
+    ///
+    /// Slot 0 returns to the player tail in forward order; output slot 1
+    /// returns in reverse order. Player items with a synchronized stonecutting
+    /// recipe target only input slot 0; all other player items shuttle between
+    /// main inventory and hotbar without falling back after a recipe-input
+    /// target is rejected.
+    pub fn stonecutter_quick_move_targets(
+        &self,
+        source_slot: i16,
+        is_stonecutting_input: bool,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:stonecutter") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const STONECUTTER_MENU_SLOTS: usize = 38;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != STONECUTTER_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: STONECUTTER_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        if window.container.slots[source_index].is_empty() {
+            return Ok(Vec::new());
+        }
+
+        match source_index {
+            0 => Ok((2..38).collect()),
+            1 => Ok((2..38).rev().collect()),
+            2..=37 if is_stonecutting_input => Ok(vec![0]),
+            2..=28 => Ok((29..38).collect()),
+            29..=37 => Ok((2..29).collect()),
+            _ => unreachable!("source index was already bounded to 0..37"),
         }
     }
 
@@ -3990,6 +4065,81 @@ mod tests {
         assert_eq!(super::vanilla_1_21_1_menu_key(-1), None);
         assert_eq!(super::vanilla_1_21_1_menu_key(25), None);
         assert_eq!(super::vanilla_1_21_1_menu_key(77), None);
+    }
+
+    #[test]
+    fn stonecutter_menu_configures_authoritative_output_slot() {
+        let inventory = open_generic_window(24, 2);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:stonecutter")
+        );
+        assert_eq!(window.container.slots.len(), 38);
+        assert!(window.container.rules[0].can_insert);
+        assert!(!window.container.rules[1].can_take);
+        assert!(!window.container.rules[1].can_insert);
+    }
+
+    #[test]
+    fn stonecutter_quick_move_uses_recipe_input_and_vanilla_slot_ranges() {
+        let mut inventory = open_generic_window(24, 2);
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::new(1, 1, 64);
+            window.container.slots[1] = ItemStack::new(2, 1, 64);
+            window.container.slots[2] = ItemStack::new(3, 1, 64);
+            window.container.slots[29] = ItemStack::new(4, 1, 64);
+        }
+
+        assert_eq!(
+            inventory.stonecutter_quick_move_targets(0, false).unwrap(),
+            (2..38).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.stonecutter_quick_move_targets(1, false).unwrap(),
+            (2..38).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.stonecutter_quick_move_targets(2, true).unwrap(),
+            vec![0]
+        );
+        assert_eq!(
+            inventory.stonecutter_quick_move_targets(2, false).unwrap(),
+            (29..38).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.stonecutter_quick_move_targets(29, false).unwrap(),
+            (2..29).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.stonecutter_quick_move_targets(29, true).unwrap(),
+            vec![0]
+        );
+    }
+
+    #[test]
+    fn stonecutter_quick_move_rejects_invalid_layout_and_source() {
+        let mut malformed = open_generic_window(24, 2);
+        malformed.windows.get_mut(&4).unwrap().container.slots.pop();
+        assert!(matches!(
+            malformed.stonecutter_quick_move_targets(0, false),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                expected_slots: 38,
+                actual_slots: 37,
+                ..
+            })
+        ));
+
+        let inventory = open_generic_window(24, 2);
+        assert!(matches!(
+            inventory.stonecutter_quick_move_targets(38, false),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 38,
+                slot_count: 38,
+                ..
+            })
+        ));
     }
 
     #[test]
