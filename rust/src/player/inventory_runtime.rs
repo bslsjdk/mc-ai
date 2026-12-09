@@ -21,6 +21,25 @@ const PLAYER_TAIL_SLOTS: usize = 36;
 const PLAYER_MAIN_SLOTS: usize = 27;
 const PLAYER_MAIN_BASE: usize = 9;
 const PLAYER_HOTBAR_BASE: usize = 36;
+/// Vanilla Java 1.21.1 ScreenHandlerType raw IDs relevant to this adapter.
+///
+/// The vanilla menu registry is local and is not included in the Configuration
+/// registry-sync packets. IDs follow ScreenHandlerType's static registration
+/// order in the pinned 1.21.1 client/server sources. Unknown IDs are not guessed.
+fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
+    match id {
+        0 => Some("minecraft:generic_9x1"),
+        1 => Some("minecraft:generic_9x2"),
+        2 => Some("minecraft:generic_9x3"),
+        3 => Some("minecraft:generic_9x4"),
+        4 => Some("minecraft:generic_9x5"),
+        5 => Some("minecraft:generic_9x6"),
+        6 => Some("minecraft:generic_3x3"),
+        16 => Some("minecraft:hopper"),
+        _ => None,
+    }
+}
+
 
 /// One open server-side container view.
 #[derive(Debug, Clone)]
@@ -440,7 +459,7 @@ impl InventoryRuntime {
             window_id,
             InventoryWindow {
                 inventory_type: Some(inventory_type),
-                inventory_type_key: None,
+                inventory_type_key: vanilla_1_21_1_menu_key(inventory_type).map(str::to_owned),
                 title,
                 container: ContainerState::new(window_id, 0, 0),
             },
@@ -616,16 +635,6 @@ impl InventoryRuntime {
         }
     }
 
-    /// Attach the resolved minecraft:menu registry key to the active window.
-    /// Numeric IDs are connection-local and may shift on modded servers.
-    pub fn set_opened_window_type_key(&mut self, key: String) {
-        if let Some(window_id) = self.opened_window
-            && let Some(window) = self.windows.get_mut(&window_id)
-        {
-            window.inventory_type_key = Some(key);
-        }
-    }
-
     /// Select a quick-move route using the server-resolved screen-handler key.
     /// Unknown custom handlers are rejected rather than assigned generic rules.
     pub fn quick_move_targets(
@@ -663,7 +672,9 @@ impl InventoryRuntime {
             );
         }
 
-        self.generic_container_quick_move_targets(source_slot)
+        Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+            window.inventory_type,
+        ))
     }
 
     fn quick_move_targets_for_layout(
@@ -1662,19 +1673,14 @@ mod tests {
         );
     }
 
-    fn open_named_window(
-        inventory_type: i32,
-        menu_key: &str,
-        own_slots: usize,
-    ) -> InventoryRuntime {
-        let mut inventory = open_generic_window(inventory_type, own_slots);
-        inventory.set_opened_window_type_key(menu_key.to_owned());
-        inventory
-    }
-
     #[test]
-    fn hopper_quick_move_uses_five_slots_and_vanilla_direction_order() {
-        let inventory = open_named_window(77, "minecraft:hopper", 5);
+    fn hopper_quick_move_uses_pinned_vanilla_menu_id_and_slot_order() {
+        // In pinned 1.21.1 ScreenHandlerType registration order, Hopper is 16.
+        let inventory = open_generic_window(16, 5);
+        assert_eq!(
+            inventory.window(4).unwrap().inventory_type_key.as_deref(),
+            Some("minecraft:hopper")
+        );
         assert_eq!(
             inventory.quick_move_targets(0).unwrap(),
             (5..41).rev().collect::<Vec<_>>()
@@ -1694,12 +1700,12 @@ mod tests {
     }
 
     #[test]
-    fn named_hopper_adapter_rejects_wrong_slot_count() {
-        let inventory = open_named_window(77, "minecraft:hopper", 4);
+    fn hopper_adapter_rejects_wrong_slot_count() {
+        let inventory = open_generic_window(16, 4);
         assert!(matches!(
             inventory.quick_move_targets(0),
             Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
-                inventory_type: 77,
+                inventory_type: 16,
                 expected_slots: 41,
                 actual_slots: 40
             })
@@ -1707,12 +1713,12 @@ mod tests {
     }
 
     #[test]
-    fn registry_key_prevents_guessing_unknown_handler_from_numeric_id() {
-        let inventory = open_named_window(2, "example:custom_menu", 27);
+    fn quick_move_rejects_unknown_menu_id_instead_of_guessing() {
+        let inventory = open_generic_window(77, 5);
         assert!(matches!(
             inventory.quick_move_targets(0),
             Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(
-                Some(2)
+                Some(77)
             ))
         ));
     }
