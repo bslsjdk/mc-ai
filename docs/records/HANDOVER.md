@@ -1,52 +1,37 @@
-# 最新检查点 — 2026-12-09（默认分支已切换；Navigation/Crafter 正在集成）
+# 最新检查点 — 2026-12-09（Navigation 已合并；Crafter 增量修复 CI 中）
 
-## 默认分支与集成基线
+## 默认分支与同步状态
+- GitHub 默认分支：`mc-ai`。
+- PR #3 Navigation 修复已合并：merge commit `cab73f79fd5768fb70b1d028ac05490d70f9e674`。
+- `mc-ai` 与 `main` 均已指向 `cab73f79fd5768fb70b1d028ac05490d70f9e674`；`main` 通过 expected-SHA fast-forward 更新，无 force push。
+- PR #3 三项 CI 均 success：Rust Core `48365952001`、Navigation `48365951679`、Live Minecraft `48365951680`。
+- 旧 Python 分支、用户并行分支均保留；不重置、不覆盖、不强推。
 
-- GitHub 当前默认分支：`mc-ai`（已由仓库所有者设置）。
-- `mc-ai` 与 `main` 当前同步指向 `21fba383c6de30112943368a00b5d8fc592453c3`。
-- 该提交包含导航模块的初始集成；PR #2 已由 fast-forward 同步使其成为已合并状态（merge time 17:43:03Z）。
-- 上一个库存动作 reconciliation PR #1 已合并到 `rust/core-bootstrap`，merge commit 为 `75705e0a9418c3f9eca6f1f2afa6f3a7b79089a7`；`main` / `mc-ai` 均包含该提交。
-- 旧 Python 分支 `qoder/general-session-oqp6b7` 保留，不覆盖、不删除；它与当前默认分支之间的历史应通过后续独立 PR 评估，不直接重置。
+## Navigation
+- PR #3：[#3 fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)，已 merged。
+- 已修复 jump test 把最终落地高度误当峰值高度、水中提前退出导致无法完成横渡、以及水道测试错误要求路径节点落在水中的问题。
+- Navigation workflow 的 push trigger 已包含默认分支 `mc-ai`。
+- 合并后默认分支 push run `48367398846` success。
 
-## Navigation：PR #3 修复验证中
-
-- PR：[fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)
-- 分支：`fix/nav-jump-test`
-- 当前 HEAD：`8791e417e25f415a13280e22e322b72efd685938`
-- Base：`mc-ai`，HEAD base 为 `21fba383c6de30112943368a00b5d8fc592453c3`。
-- 已确认的根因与修复：
-  1. 整方块跳跃测试持续向前模拟 60 tick，却把最终 Y 当作跳跃峰值；现在记录 peak Y，并分别断言越过障碍和最终落回地面。
-  2. 水路模拟在第一次进入水体后就提前结束，之后以无游泳输入的 settle 阶段等待落地，导致永远无法到达对岸；现在在水中继续模拟，直到离开液体并落地，仍受 water-edge tick budget 限制。
-  3. 水道路径测试错误要求 route node 必须落在水中；实际模拟边可以一次穿过两格水道并落到对岸，测试改为检查跨越水道的相邻路径节点对。
-  4. Navigation workflow 的 push trigger 已加入默认分支 `mc-ai`，合并后默认分支提交也会运行导航 CI。
-- 最新验证（HEAD 8791e417）：
-  - Rust Core run `48365952001`：success。
-  - Navigation run `48365951679`：in_progress。
-  - Live Minecraft run `48365951680`：in_progress。
-- 不能在 Navigation 与 Live 都取得成功终态前合并 PR #3。旧 SHA 上的 Navigation 失败记录不代表新 HEAD 已通过。
-
-## Crafter：PR #4 已建立但存在合并冲突
-
-- PR：[feat(crafter): integrate 3x3 crafting grid and slot actions](https://github.com/bslsjdk/mc-ai/pull/4)
-- Source：`rust/crafter-3x3`，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9`。
-- Base：`mc-ai`，HEAD `21fba383c6de30112943368a00b5d8fc592453c3`。
-- Source 相对共同祖先有 6 个 Crafter commits，但比当前默认分支落后 18 个提交；GitHub 报告 `mergeable=false / mergeable_state=dirty`。修改集中于 `client.rs`、`inventory.rs`、`inventory_runtime.rs`、`runtime.rs`、`live_server.rs` 和行为文档，且与主线库存动作跟踪代码有重叠。
-- Source HEAD 上旧 Core run `48337839235` 与 Live run `48337839424` 均 success，但这些不是对当前 base 的合并验证。
-- 不得强行合并 PR #4。下一步应以 `mc-ai` 为基线做三方合并/冲突消解，再运行 Core + Live；保留库存动作 reconciliation 的全部语义和测试。
+## Crafter：旧 PR 已审计并拆分
+- PR #4：[feat(crafter): integrate 3x3 crafting grid and slot actions](https://github.com/bslsjdk/mc-ai/pull/4)，已关闭，未合并；源分支 `rust/crafter-3x3` 保留，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9` 未修改。
+- 检查发现当前 `mc-ai` 已有完整 Crafter 3×3 模型：46 槽布局、十项服务端属性、槽位启停、QuickMove 路由、preview slot 45 的 QUICK_MOVE 例外、行为文档及真实 1.21.1 Live probe。旧 PR 与主线大量重复，不应整支合并。
+- 旧 PR 中仍有价值的增量被单独移植到 PR #5：单槽属性到达后即可读取/启停，不必等待其他九个属性；Crafter 属性索引和值严格校验；增加相应单元测试。
+- PR #5：[fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)。
+- 分支 `fix/crafter-partial-property-validation`，当前 HEAD `b85a0b94639e97a9d2be798957be0cd577332c7c`，base `mc-ai`，GitHub 报告 mergeable=true。
+- 首次 Core run `48368165602` / `48368225124` 因 rustfmt 检查失败；根因仅是测试断言的格式，已修正并提交 b85a0b9。
+- 当前最终 SHA 的 Core run `48368333620` 与 Live run `48368333582` 正在运行；必须等两者 success 后才合并 PR #5。不要把旧 SHA 的 format failure 当成最新 SHA 的结果。
 
 ## 并行分支保护
+- 用户的 `nav/core` 曾报告 HEAD `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不得覆盖或重置。
+- `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b7` 等旧分支保留。
+- PR #4 关闭不等于删除其 source branch。
 
-- 用户正在推进的 `nav/core` 当前 HEAD 已变化至 `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不要重置、快进覆盖或擅自合并该分支。
-- `nav/physics-verified`、`feature/crafter-3x3`、`qoder/general-session-oqp6b7` 等旧分支均保留，先比较差异再决定集成。
-- 每次继续开发先重新读取 default branch、HEAD、PR、CI 与本文件；所有已验证功能尽快合并，但失败测试不得绕过。
-
-## 下一步执行顺序
-
-1. 轮询 PR #3 的 Navigation run `48365951679` 和 Live run `48365951680`；失败时读取首个 panic/错误并修复。
-2. 两项均成功后合并 PR #3 到 `mc-ai`，然后 fast-forward 同步 `main`。
-3. 以 `mc-ai` 为基线处理 Crafter PR #4 的冲突，逐个文件保留两边功能；不要覆盖新库存 reconciliation API。
-4. 完成合并后再次跑 Core、Navigation、Live，记录终态和新的 merge SHA。
-5. 每个功能通过验证后及时合并，并继续下一个普通玩家行为覆盖。
+## 下一步可执行任务
+1. 轮询 PR #5 的 Core run `48368333620` 和 Live run `48368333582`。失败时先读具体 job log，再修复。
+2. 两项 success 后合并 PR #5 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
+3. 下一项开发：把 `rust/src/player/interaction.rs` 已有的 `MiningTracker`、`BlockUse`、`ItemUse`、`EntityInteraction` 接入 `ClientRuntime`。目前这些模块有 packet/state-machine 模型，但 `ClientRuntime` 公开 API 尚未提供统一的 start/tick/cancel mining、block-use、item-use、entity-interact 操作。必须共享单一 `PendingUpdateSequence`，不能另建网络 reader；先核对 Vanilla 1.21.1 行为，再加 Core + Live probes。
+4. 每个里程碑更新本文件：准确 HEAD、CI 终态、测试证据、未解决问题和下一条任务。未经验证的工作不能标记完成。
 
 ---
 
