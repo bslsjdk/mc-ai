@@ -89,6 +89,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         4 => Some("minecraft:generic_9x5"),
         5 => Some("minecraft:generic_9x6"),
         6 => Some("minecraft:generic_3x3"),
+        8 => Some("minecraft:anvil"),
         10 => Some("minecraft:blast_furnace"),
         14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
@@ -1843,6 +1844,23 @@ impl InventoryRuntime {
                 window.container.rules[1].allowed_item_ids =
                     Some(Arc::new(HashSet::from([lapis_id])));
             }
+            Some("minecraft:anvil") => {
+                const ANVIL_MENU_SLOTS: usize = 39;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != ANVIL_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: ANVIL_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+                // The forging output depends on server-computed repair/name/enchantment
+                // state and an XP/creative-mode gate. Do not locally consume the
+                // inputs or invent an output; still allow the original click packet
+                // to reach the server and let authoritative slot updates reconcile it.
+                window.container.rules[2].can_take = false;
+                window.container.rules[2].can_insert = false;
+            }
             Some("minecraft:shulker_box") => {
                 const SHULKER_BOX_SLOTS: usize = 27;
                 const TOTAL_SLOTS: usize = SHULKER_BOX_SLOTS + PLAYER_TAIL_SLOTS;
@@ -1986,6 +2004,9 @@ impl InventoryRuntime {
             if key == "minecraft:enchantment" {
                 return self.enchantment_quick_move_targets(source_slot);
             }
+            if key == "minecraft:anvil" {
+                return self.anvil_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2015,6 +2036,56 @@ impl InventoryRuntime {
         Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
             window.inventory_type,
         ))
+    }
+
+    /// Vanilla 1.21.1 ForgingScreenHandler / AnvilScreenHandler.quickMove route.
+    ///
+    /// Anvil slots are input 0, input 1, result 2, then the 36 player slots.
+    /// Input slots return to the player inventory in forward order; the result
+    /// returns in reverse order (hotbar first). Player sources try both input
+    /// slots in forward order, matching getSlotFor() plus insertItem(0, 2).
+    pub fn anvil_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:anvil") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const ANVIL_MENU_SLOTS: usize = 39;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != ANVIL_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: ANVIL_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+
+        match source_index {
+            0 | 1 => Ok((3..39).collect()),
+            2 => Ok((3..39).rev().collect()),
+            3..=38 => Ok(vec![0, 1]),
+            _ => unreachable!("source index was already bounded to 0..38"),
+        }
     }
 
     /// Vanilla 1.21.1 EnchantmentScreenHandler.quickMove route.
@@ -4058,6 +4129,111 @@ mod tests {
             Err(super::InventoryRuntimeError::InvalidSlotIndex {
                 slot: 38,
                 slot_count: 38,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn anvil_menu_applies_forging_slots_and_defers_output_prediction() {
+        let inventory = open_generic_window(8, 3);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:anvil")
+        );
+        assert_eq!(window.container.slots.len(), 39);
+        assert!(window.container.rules[0].can_insert);
+        assert!(window.container.rules[1].can_insert);
+        assert!(!window.container.rules[2].can_take);
+        assert!(!window.container.rules[2].can_insert);
+    }
+
+    #[test]
+    fn anvil_quick_move_routes_match_forging_handler_source_logic() {
+        let mut inventory = open_generic_window(8, 3);
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+        let dirt_id = super::vanilla_item_id("dirt").unwrap();
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::new(dirt_id, 4, 64);
+            window.container.slots[3] = ItemStack::new(stone_id, 7, 64);
+        }
+
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            (3..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(1).unwrap(),
+            (3..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(2).unwrap(),
+            (3..39).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(inventory.quick_move_targets(3).unwrap(), vec![0, 1]);
+        assert_eq!(inventory.quick_move_targets(38).unwrap(), vec![0, 1]);
+
+        // ForgingScreenHandler tries both inputs in forward order. Since input
+        // 0 contains a different item, the Stone stack is inserted into input 1.
+        let targets = inventory.quick_move_targets(3).unwrap();
+        let packet = inventory
+            .click(3, 0, SlotClickAction::QuickMove, false, &targets)
+            .unwrap();
+        assert!(packet.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == stone_id && entry.stack.count == 7
+        }));
+        assert!(packet
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 3 && entry.stack.is_empty()));
+
+        // The result stack is intentionally not consumed locally: its validity,
+        // XP cost and input consumption are all computed by the server.
+        let output = inventory.windows.get_mut(&4).unwrap();
+        output.container.slots[2] = ItemStack::new(stone_id, 1, 64);
+        let output_targets = inventory.quick_move_targets(2).unwrap();
+        let output_packet = inventory
+            .click(2, 0, SlotClickAction::QuickMove, false, &output_targets)
+            .unwrap();
+        assert!(output_packet.changed_slots.is_empty());
+        assert_eq!(inventory.window(4).unwrap().container.slots[2].count, 1);
+    }
+
+    #[test]
+    fn anvil_routes_reject_wrong_layout_and_out_of_range_source() {
+        let mut wrong_layout = open_generic_window(8, 3);
+        wrong_layout
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .truncate(38);
+        assert!(matches!(
+            wrong_layout.anvil_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 8,
+                expected_slots: 39,
+                actual_slots: 38
+            })
+        ));
+
+        let inventory = open_generic_window(8, 3);
+        assert!(matches!(
+            inventory.anvil_quick_move_targets(39),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 39,
+                slot_count: 39,
+                ..
+            })
+        ));
+        assert!(matches!(
+            inventory.anvil_quick_move_targets(-1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: -1,
+                slot_count: 39,
                 ..
             })
         ));
