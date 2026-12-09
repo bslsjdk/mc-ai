@@ -1,3 +1,39 @@
+# 最新进度检查点 — 2026-12-09 13:16 UTC
+
+## 本轮进展：Brewing QUICK_MOVE 对账修正 + MerchantScreenHandler 接入
+
+功能主线：`rust/core-bootstrap`
+当前代码 HEAD：`372c1a075f1f747ce46911f7adb528476cf00dec`
+进度记录分支：`qoder/records`
+
+### Brewing Stand：插入顺序与返还目标确定性
+
+1. 通用 `ContainerState::quick_move` 先遍历所有目标合并兼容堆叠，再按目标顺序遍历所有空槽，直到源堆叠耗尽。此行为对应 Vanilla 1.21.1 `ScreenHandler.insertItem` 的两阶段插入。对于 maxCount=1 的 PotionSlot，3 个玻璃瓶一次 QUICK_MOVE 会分配到三个空药水槽，不会在第一个空槽后提前停止。
+2. Live 返还槽探针此前在 `02ef3aa` 失败于“必须进入窗口槽 40”的本地预测断言。旧测试没有先保证 hotbar.8 为空，目标槽假设不成立。现在测试先通过 RCON 清空 `hotbar.8`，并等待客户端同步确认窗口槽 40 为空，再执行瓶子返回；断言附带 changed_slots 和玩家 tail 诊断。
+3. 单测现在实际执行从 Brewing slot 0 返回玩家库存，检查逆序目标序列 `(5..41).rev()`，以及一个瓶子进入槽 40、来源槽清空。该测试属于本次 Core 通过的测试集合。
+
+### MerchantScreenHandler：菜单规则与 QUICK_MOVE
+
+1. 根据 pinned Vanilla 1.21.1 `ScreenHandlerType` 注册顺序，raw menu ID 19 映射到 `minecraft:merchant`。窗口固定 39 格：交易输入 0/1、结果 2、主背包 3..29、快捷栏 30..38。
+2. QUICK_MOVE 分支按原版实现区分：输入 0/1 返回玩家区间 3..38 正向遍历；结果 2 返回该区间逆向遍历；主背包 3..29 只转入快捷栏 30..38；快捷栏 30..38 只转入主背包 3..29。玩家物品 shift-click 不会自动填入交易输入槽。
+3. 交易输出使用 `TradeOutputSlot`。其结果依赖交易 offer、剩余次数、输入物品、商人状态，并在取出时扣除购买物品、增加交易统计和商人经验。Rust 客户端将输出槽 2 的本地 take/insert 预测禁用，但仍发送原版点击包，等待服务端权威更新。
+4. `MerchantScreenHandler.canInsertIntoSlot` 对所有槽位返回 false，因此 Quick Craft 拖拽分配的三个阶段必须作为本地预测 no-op；普通左/右键直接放置到两个标准输入 Slot 仍然允许。已增加针对该差异的单测。
+5. `rust/src/player/inventory_runtime.rs` 新增 merchant menu-key、39 格布局校验、专用 QUICK_MOVE 路由与四个 Merchant 专项测试。`rust/src/runtime.rs` 支持列表及 `docs/vanilla-1.21.1-client-behavior.md` 已同步。
+
+### 当前验证状态（必须区分）
+
+- Core run [48309995646](https://github.com/bslsjdk/mc-ai/actions/runs/48309995646)：**success**，对应代码 SHA `372c1a0`。Format、Test、Clippy 均成功；236 个 library tests + 3 个 integration tests 通过。四个 Merchant 专项测试全部为 ok。
+- Live run [48309995433](https://github.com/bslsjdk/mc-ai/actions/runs/48309995433)：**in_progress**，对应同一代码 SHA `372c1a0`。截至本检查点，容器初始化和 Checkout 已成功，Rust setup 正在进行；尚未进入 game port/RCON wait、Rust live integration、Python reference probes，因此不能宣称本轮实服通过。
+- 先前 Live run [48307133728](https://github.com/bslsjdk/mc-ai/actions/runs/48307133728) 在 SHA `02ef3aa` 失败于 Brewing bottle return 本地断言；失败暴露的是测试未清空目标 hotbar.8 的前置条件漏洞。不能将该历史失败覆盖为成功。
+
+### 当前未解决事项与下一条可执行任务
+
+1. 等待并检查 Live run `48309995433` 的 Rust live integration、Python reference-client probes 和 cleanup 终态；若返还瓶子仍不在槽 40，使用失败诊断中的 changed_slots/player_tail 判定是同步、源物品或路由问题。
+2. Merchant 当前已完成源码建模和 Core 单测，但尚无真实 Villager/Merchant 窗口的 Live probe。下一项应建立可重复村民交易场景，先验证 raw menu ID 19、39 格窗口和服务端交互，再验证玩家主背包/快捷栏 QUICK_MOVE 及输入槽返回路径。交易输出取出及经验/交易次数副作用仍必须以服务端权威状态为准。
+3. Merchant Live probe 通过后，再推进下一种专用 ScreenHandler（优先 Loom 或 Horse），每项先锁定 1.21.1 源码的槽位顺序、Slot predicate、quickMove 分支，再写单测和实服探针。
+4. 当前代码仍不应声称 Merchant trade result 在客户端可预测；交易价格/offer 数据的完整 client-side model 与 server reconciliation 不是本轮工作范围。
+
+---
 # 最新进度检查点 — 2026-12-09 12:14 UTC
 
 ## 本轮完成：AnvilScreenHandler 槽位策略、QUICK_MOVE 与 Vanilla 实服验证
