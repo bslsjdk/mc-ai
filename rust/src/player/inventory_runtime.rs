@@ -4111,6 +4111,8 @@ mod tests {
     #[test]
     fn crafter_property_packets_reject_unknown_indices_and_non_boolean_values() {
         let mut inventory = open_crafter_window(false);
+        let original_property = inventory.window(4).unwrap().properties.get(&0).copied();
+        let original_can_insert = inventory.window(4).unwrap().container.rules[0].can_insert;
         assert!(matches!(
             inventory.apply_packet(
                 "craft_progress_bar",
@@ -4129,8 +4131,14 @@ mod tests {
                 "crafter property value"
             ))
         ));
-        assert_eq!(inventory.window(4).unwrap().properties.get(&0), None);
-        assert!(!inventory.window(4).unwrap().container.rules[0].can_insert);
+        assert_eq!(
+            inventory.window(4).unwrap().properties.get(&0).copied(),
+            original_property
+        );
+        assert_eq!(
+            inventory.window(4).unwrap().container.rules[0].can_insert,
+            original_can_insert
+        );
     }
 
     #[test]
