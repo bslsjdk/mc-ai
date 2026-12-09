@@ -30,7 +30,11 @@ const PLAYER_MAIN_BASE: usize = 9;
 const PLAYER_HOTBAR_BASE: usize = 36;
 const MAX_PENDING_INVENTORY_ACTIONS: usize = 256;
 const MAX_INVENTORY_ACTION_EVENTS: usize = 64;
+const MAX_PENDING_DROP_PREDICTIONS: usize = 64;
+const MAX_DROP_RECONCILIATION_EVENTS: usize = 64;
 const INVENTORY_ACTION_TIMEOUT: Duration = Duration::from_secs(10);
+const DROP_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(10);
+const DROP_OBSERVATION_RADIUS_SQUARED: f64 = 64.0;
 
 const VANILLA_SHULKER_BOX_ITEM_NAMES: [&str; 17] = [
     "shulker_box",
@@ -169,6 +173,29 @@ struct PendingInventoryAction {
     deadline: Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PredictedDropResolution {
+    Observed,
+    Unobserved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PredictedDropEvent {
+    pub action_id: u64,
+    pub sync_id: u8,
+    pub stack: ItemStack,
+    pub entity_id: Option<i32>,
+    pub resolution: PredictedDropResolution,
+}
+
+#[derive(Debug, Clone)]
+struct PendingPredictedDrop {
+    action_id: u64,
+    sync_id: u8,
+    stack: ItemStack,
+    deadline: Instant,
+}
+
 /// Inventory packet decoding or synchronization failure.
 #[derive(Debug, Error)]
 pub enum InventoryRuntimeError {
@@ -214,6 +241,8 @@ pub enum InventoryRuntimeError {
     MissingActiveWindow(u8),
     #[error("too many inventory actions are awaiting authoritative reconciliation")]
     TooManyPendingActions,
+    #[error("too many predicted world drops are awaiting entity observations")]
+    TooManyPendingDrops,
     #[error("inventory prediction is blocked until a full authoritative sync arrives")]
     AuthoritativeResyncRequired,
     #[error(transparent)]
@@ -236,6 +265,8 @@ pub struct InventoryRuntime {
     next_action_id: u64,
     pending_actions: VecDeque<PendingInventoryAction>,
     action_events: VecDeque<InventoryActionEvent>,
+    pending_drop_predictions: VecDeque<PendingPredictedDrop>,
+    drop_events: VecDeque<PredictedDropEvent>,
     resync_sync_id: Option<u8>,
 }
 
@@ -249,6 +280,8 @@ impl Default for InventoryRuntime {
             next_action_id: 1,
             pending_actions: VecDeque::new(),
             action_events: VecDeque::new(),
+            pending_drop_predictions: VecDeque::new(),
+            drop_events: VecDeque::new(),
             resync_sync_id: None,
         }
     }
@@ -288,7 +321,8 @@ impl InventoryRuntime {
             }
         }
 
-        if expected_slots.is_empty() && !cursor_changed {
+        let new_drops = self.newly_predicted_drops(before);
+        if expected_slots.is_empty() && !cursor_changed && new_drops.is_empty() {
             // No observable state transition was predicted (e.g. a Quick
             // Craft stage packet). The protocol has no per-click ack packet.
             return Ok(None);
@@ -296,12 +330,25 @@ impl InventoryRuntime {
         if self.pending_actions.len() >= MAX_PENDING_INVENTORY_ACTIONS {
             return Err(InventoryRuntimeError::TooManyPendingActions);
         }
+        if self.pending_drop_predictions.len() + new_drops.len()
+            > MAX_PENDING_DROP_PREDICTIONS
+        {
+            return Err(InventoryRuntimeError::TooManyPendingDrops);
+        }
 
         let baseline_revision = before
             .revision_for_sync(packet.sync_id)
             .unwrap_or(packet.revision);
         let id = self.next_action_id;
         self.next_action_id = self.next_action_id.wrapping_add(1).max(1);
+        for (sync_id, stack) in new_drops {
+            self.pending_drop_predictions.push_back(PendingPredictedDrop {
+                action_id: id,
+                sync_id,
+                stack,
+                deadline: Instant::now() + DROP_OBSERVATION_TIMEOUT,
+            });
+        }
         self.pending_actions.push_back(PendingInventoryAction {
             id,
             sync_id: packet.sync_id,
@@ -317,6 +364,115 @@ impl InventoryRuntime {
             deadline: Instant::now() + INVENTORY_ACTION_TIMEOUT,
         });
         Ok(Some(id))
+    }
+
+    fn newly_predicted_drops(&self, before: &Self) -> Vec<(u8, ItemStack)> {
+        let mut result = Vec::new();
+        append_new_drop_entries(0, &self.player, Some(&before.player), &mut result);
+        for (sync_id, window) in &self.windows {
+            append_new_drop_entries(
+                *sync_id,
+                &window.container,
+                before.windows.get(sync_id).map(|old| &old.container),
+                &mut result,
+            );
+        }
+        result
+    }
+
+    /// Number of predicted drops not yet matched to a nearby authoritative
+    /// ItemEntity update.
+    pub fn pending_drop_prediction_count(&self) -> usize {
+        self.pending_drop_predictions.len()
+    }
+
+    /// Drain world-drop reconciliation events. Observed means a matching
+    /// server ItemEntity stack was received; Unobserved means no matching
+    /// entity update arrived within the bounded observation window.
+    pub fn take_drop_events(&mut self) -> Vec<PredictedDropEvent> {
+        self.drop_events.drain(..).collect()
+    }
+
+    /// Correlate an actual ItemEntity stack update with predicted drops.
+    ///
+    /// Entity metadata updates are only passed here when the server changes
+    /// the ItemEntity tracked STACK field. Position proximity prevents
+    /// unrelated same-item entities elsewhere in the world from being treated
+    /// as evidence. One merged entity may satisfy multiple predictions, but
+    /// only when its count covers their aggregate predicted count.
+    pub(crate) fn observe_item_entity_stack(
+        &mut self,
+        entity_id: i32,
+        actual_stack: &ItemStack,
+        entity_position: [f64; 3],
+        player_position: [f64; 3],
+        now: Instant,
+    ) {
+        if actual_stack.is_empty() {
+            return;
+        }
+        let distance_squared = (0..3)
+            .map(|axis| {
+                let delta = entity_position[axis] - player_position[axis];
+                delta * delta
+            })
+            .sum::<f64>();
+        if !distance_squared.is_finite()
+            || distance_squared > DROP_OBSERVATION_RADIUS_SQUARED
+        {
+            return;
+        }
+
+        let mut aggregate_count = 0_i32;
+        let mut matched_indices = Vec::new();
+        for (index, prediction) in self.pending_drop_predictions.iter().enumerate() {
+            if now >= prediction.deadline || !same_stack_kind(&prediction.stack, actual_stack) {
+                continue;
+            }
+            let next_count = aggregate_count.saturating_add(prediction.stack.count);
+            if next_count > actual_stack.count {
+                break;
+            }
+            aggregate_count = next_count;
+            matched_indices.push(index);
+        }
+        if matched_indices.is_empty() {
+            return;
+        }
+
+        for index in matched_indices.into_iter().rev() {
+            let Some(prediction) = self.pending_drop_predictions.remove(index) else {
+                continue;
+            };
+            self.remove_container_pending_drop(prediction.sync_id, &prediction.stack);
+            self.push_drop_event(PredictedDropEvent {
+                action_id: prediction.action_id,
+                sync_id: prediction.sync_id,
+                stack: prediction.stack,
+                entity_id: Some(entity_id),
+                resolution: PredictedDropResolution::Observed,
+            });
+        }
+    }
+
+    fn remove_container_pending_drop(&mut self, sync_id: u8, stack: &ItemStack) {
+        let drops = if sync_id == 0 {
+            &mut self.player.pending_drops
+        } else if let Some(window) = self.windows.get_mut(&sync_id) {
+            &mut window.container.pending_drops
+        } else {
+            return;
+        };
+        if let Some(index) = drops.iter().position(|candidate| candidate == stack) {
+            drops.remove(index);
+        }
+    }
+
+    fn push_drop_event(&mut self, event: PredictedDropEvent) {
+        if self.drop_events.len() == MAX_DROP_RECONCILIATION_EVENTS {
+            self.drop_events.pop_front();
+        }
+        self.drop_events.push_back(event);
     }
 
     /// IDs of speculative actions still waiting for server-side evidence.
@@ -363,6 +519,26 @@ impl InventoryRuntime {
                 });
             } else {
                 index += 1;
+            }
+        }
+
+        let mut drop_index = 0;
+        while drop_index < self.pending_drop_predictions.len() {
+            if now >= self.pending_drop_predictions[drop_index].deadline {
+                let prediction = self
+                    .pending_drop_predictions
+                    .remove(drop_index)
+                    .expect("drop index is valid");
+                self.remove_container_pending_drop(prediction.sync_id, &prediction.stack);
+                self.push_drop_event(PredictedDropEvent {
+                    action_id: prediction.action_id,
+                    sync_id: prediction.sync_id,
+                    stack: prediction.stack,
+                    entity_id: None,
+                    resolution: PredictedDropResolution::Unobserved,
+                });
+            } else {
+                drop_index += 1;
             }
         }
     }
@@ -1919,6 +2095,35 @@ impl InventoryRuntime {
     #[inline]
     pub fn offhand(&self) -> Option<&ItemStack> {
         self.player.slots.get(45)
+    }
+}
+
+fn same_stack_kind(left: &ItemStack, right: &ItemStack) -> bool {
+    left.item_id == right.item_id
+        && left.max_count == right.max_count
+        && left.added_components == right.added_components
+        && left.removed_components == right.removed_components
+}
+
+fn append_new_drop_entries(
+    sync_id: u8,
+    after: &ContainerState,
+    before: Option<&ContainerState>,
+    output: &mut Vec<(u8, ItemStack)>,
+) {
+    let before_drops = before.map_or(&[][..], |container| container.pending_drops.as_slice());
+    for (index, stack) in after.pending_drops.iter().enumerate() {
+        let after_occurrences = after.pending_drops[..=index]
+            .iter()
+            .filter(|candidate| *candidate == stack)
+            .count();
+        let before_occurrences = before_drops
+            .iter()
+            .filter(|candidate| *candidate == stack)
+            .count();
+        if after_occurrences > before_occurrences {
+            output.push((sync_id, stack.clone()));
+        }
     }
 }
 
