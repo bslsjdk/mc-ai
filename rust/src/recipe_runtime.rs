@@ -396,7 +396,7 @@ mod tests {
         let ids = super::VANILLA_DIRECT_FUELS
             .iter()
             .map(|name| vanilla_item_id(name).unwrap())
-            .collect::<HashSet<_>>();
+            .collect::<std::collections::HashSet<_>>();
         assert_eq!(ids.len(), super::VANILLA_DIRECT_FUELS.len());
     }
 
