@@ -279,3 +279,20 @@ The primary effect tier requirements are Speed/Haste at level 1, Resistance/Jump
 
 Primary source inspection: [BeaconScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/BeaconScreenHandler.java), [BeaconBlockEntity.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/entity/BeaconBlockEntity.java), [BeaconScreen.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/client/gui/screen/ingame/BeaconScreen.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
 
+
+#### CrafterScreenHandler input slots, properties, and recipe preview
+
+Vanilla 1.21.1 registers the Crafter menu as raw ScreenHandler type ID **7**. It has **46** slots: the row-major 3×3 input grid at 0..8, player main inventory at 9..35, hotbar at 36..44, and a display-only recipe preview at slot 45.
+
+Crafter handler properties 0..8 each encode an input slot: **0 = enabled**, **1 = disabled**. Property **9** is the triggered flag. The server sends all ten values through Set Container Property (`craft_progress_bar`); the client exposes them only when all ten have arrived. Property updates also immediately adjust local insertion rules, including when they arrive before the initial full slot snapshot.
+
+The UI changes enabled state through the dedicated 1.21.1 `set_slot_state` packet, with `slot_id`, `window_id`, and `state` fields. The boolean means enabled. Vanilla server-side `CrafterBlockEntity.setSlotEnabled` only changes an empty input slot, so the Rust command API rejects occupied slots and invalid indices before sending. The server property update remains authoritative.
+
+CrafterInputSlot accepts insertion only while its corresponding property is enabled. The result preview at slot 45 is display-only: it cannot be taken, inserted into, or quick-moved. The recipe preview is calculated by the server's active crafting recipe manager, so this client keeps the output server-authoritative rather than inventing a local result.
+
+QUICK_MOVE behavior follows `CrafterScreenHandler.quickMove`: input slots 0..8 route to player slots 9..44 in reverse order; player slots 9..44 route to input slots 0..8 in forward order; result slot 45 has no route because its `CrafterOutputSlot` is not takeable. Disabled input slots remain in the ordered route but reject insertion through their per-slot rules, preserving vanilla destination traversal.
+
+Redstone triggering and crafting are block behaviors, not menu actions. A rising redstone edge sets the triggered state and schedules a server tick; the server resolves the recipe, distributes output/remainders, consumes inputs, and clears the crafting animation state. The Rust menu API exposes the synchronized trigger property but does not predict block-level crafting or output spawning.
+
+Primary source inspection: [CrafterScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/CrafterScreenHandler.java), [CrafterInputSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/CrafterInputSlot.java), [CrafterOutputSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/CrafterOutputSlot.java), [CrafterBlockEntity.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/entity/CrafterBlockEntity.java), [CrafterBlock.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/CrafterBlock.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+

@@ -138,6 +138,12 @@ pub enum ClientRuntimeError {
     InvalidLecternPage(u32),
     #[error("Beacon properties have not synchronized yet")]
     BeaconPropertiesUnavailable,
+    #[error("Crafter properties have not synchronized yet")]
+    CrafterPropertiesUnavailable,
+    #[error("Crafter input slot must be in 0..=8, got {0}")]
+    InvalidCrafterSlot(u8),
+    #[error("Crafter input slot {0} is occupied and cannot change enabled state")]
+    CrafterSlotOccupied(u8),
     #[error("Beacon payment slot must contain exactly one valid payment item")]
     BeaconPaymentRequired,
     #[error("Beacon payment item tag has not synchronized yet")]
@@ -610,6 +616,57 @@ impl ClientRuntime {
         &self,
     ) -> Result<Option<crate::client::BeaconProperties>, ClientRuntimeError> {
         Ok(self.state.beacon_properties()?)
+    }
+
+    /// Set one of the nine Crafter input slots to enabled/disabled.
+    /// The server only accepts state changes for empty input slots; this method
+    /// checks that invariant locally and waits for property packets to confirm.
+    pub async fn set_crafter_slot_enabled(
+        &mut self,
+        slot: u8,
+        enabled: bool,
+    ) -> Result<(), ClientRuntimeError> {
+        if slot >= 9 {
+            return Err(ClientRuntimeError::InvalidCrafterSlot(slot));
+        }
+        let properties = self
+            .state
+            .crafter_properties()?
+            .ok_or(ClientRuntimeError::CrafterPropertiesUnavailable)?;
+        let window_id = self
+            .state
+            .inventory()
+            .opened_window_id()
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .state
+            .inventory()
+            .window(window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if !window.container.slots[usize::from(slot)].is_empty() {
+            return Err(ClientRuntimeError::CrafterSlotOccupied(slot));
+        }
+        if properties.enabled_slots[usize::from(slot)] == enabled {
+            return Ok(());
+        }
+        self.connection
+            .send_packet(
+                "set_slot_state",
+                &serde_json::json!({
+                    "slot_id": i32::from(slot),
+                    "window_id": i32::from(window_id),
+                    "state": enabled
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Return the active Crafter's authoritative ten handler properties.
+    pub fn crafter_properties(
+        &self,
+    ) -> Result<Option<crate::client::CrafterProperties>, ClientRuntimeError> {
+        Ok(self.state.crafter_properties()?)
     }
 
     /// Send a Lectern page/book action through Vanilla's ScreenHandler button packet.
@@ -1367,6 +1424,24 @@ mod tests {
         assert!(!super::BeaconEffect::Speed.can_be_secondary_of(super::BeaconEffect::Haste, 4));
         assert!(!super::BeaconEffect::Speed.can_be_secondary_of(super::BeaconEffect::Speed, 3));
         assert!(!super::BeaconEffect::Haste.can_be_secondary_of(super::BeaconEffect::Speed, 4));
+    }
+
+    #[test]
+    fn crafter_slot_state_packet_matches_vanilla_1_21_1_schema() {
+        let schema = ProtocolSchema::builtin_1_21_1().expect("load 1.21.1 protocol schema");
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .expect("serverbound Play schema");
+        let definition = state
+            .packet_by_name("set_slot_state")
+            .expect("Set Slot State packet");
+        let payload = json!({
+            "slot_id": 7,
+            "window_id": 42,
+            "state": false
+        });
+        let encoded = encode_packet(state, definition, &payload).unwrap();
+        assert_eq!(decode_packet(state, definition, &encoded).unwrap(), payload);
     }
 
     #[test]

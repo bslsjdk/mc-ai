@@ -444,6 +444,8 @@ pub enum InventoryRuntimeError {
     StonecuttingKnowledgeUnavailable,
     #[error("beacon quick-move requires synchronized beacon payment item tags")]
     BeaconPaymentKnowledgeUnavailable,
+    #[error("Crafter quick-move requires synchronized input-slot enabled states")]
+    CrafterKnowledgeUnavailable,
     #[error("crafting result prediction requires recipe remainders and crafting side effects")]
     CraftingResultPredictionUnavailable,
     #[error("crafting result prediction requires a server-confirmed selected hotbar slot")]
@@ -1719,6 +1721,13 @@ impl InventoryRuntime {
             .get_mut(&window_id)
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
         window.properties.insert(property, value);
+        if window.inventory_type_key.as_deref() == Some("minecraft:crafter_3x3")
+            && (0..9).contains(&property)
+        {
+            if let Some(rule) = window.container.rules.get_mut(property as usize) {
+                rule.can_insert = value == 0;
+            }
+        }
         Ok(InventoryUpdate::WindowPropertyChanged {
             window_id,
             property,
@@ -2076,6 +2085,29 @@ impl InventoryRuntime {
                 window.container.rules[1].can_insert = false;
                 window.container.rules[1].max_count_by_item = Some((bucket_id, 1));
                 window.container.rules[2].can_insert = false;
+            }
+            Some("minecraft:crafter_3x3") => {
+                const CRAFTER_MENU_SLOTS: usize = 46;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != CRAFTER_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: CRAFTER_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+
+                // Properties 0..8 are 0=enabled / 1=disabled. Until each
+                // property is received, fail closed and do not predict insertion.
+                for slot in 0..9 {
+                    window.container.rules[slot].can_insert =
+                        window.properties.get(&(slot as i16)) == Some(&0);
+                }
+
+                // Slot 45 is a display-only recipe preview. ScreenHandler rejects
+                // all pickup/QUICK_MOVE actions from it and it cannot accept items.
+                window.container.rules[45].can_take = false;
+                window.container.rules[45].can_insert = false;
             }
             Some("minecraft:beacon") => {
                 const BEACON_MENU_SLOTS: usize = 37;
@@ -2445,6 +2477,9 @@ impl InventoryRuntime {
             if key == "minecraft:beacon" {
                 return self.beacon_quick_move_targets(source_slot, None);
             }
+            if key == "minecraft:crafter_3x3" {
+                return self.crafter_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2474,6 +2509,65 @@ impl InventoryRuntime {
         Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
             window.inventory_type,
         ))
+    }
+
+    /// Vanilla 1.21.1 CrafterScreenHandler.quickMove route.
+    ///
+    /// Crafter slots 0..8 are the input grid, slots 9..44 are the player
+    /// inventory/hotbar, and slot 45 is a non-takeable result preview.
+    /// The input enabled properties are required before routing a player stack
+    /// into the grid; destination acceptance itself is enforced by per-slot rules.
+    pub fn crafter_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:crafter_3x3") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const CRAFTER_MENU_SLOTS: usize = 46;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != CRAFTER_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: CRAFTER_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        for slot in 0..9 {
+            match window.properties.get(&(slot as i16)) {
+                Some(0 | 1) => {}
+                Some(_) => return Err(InventoryRuntimeError::InvalidField("crafter slot state")),
+                None if source_index >= 9 && source_index < 45 => {
+                    return Err(InventoryRuntimeError::CrafterKnowledgeUnavailable);
+                }
+                None => {}
+            }
+        }
+
+        match source_index {
+            0..=8 => Ok((9..45).rev().collect()),
+            9..=44 => Ok((0..9).collect()),
+            45 => Ok(Vec::new()),
+            _ => unreachable!("source index was already bounded to 0..45"),
+        }
     }
 
     /// Vanilla 1.21.1 BeaconScreenHandler.quickMove route.
@@ -3939,6 +4033,66 @@ mod tests {
     }
 
     #[test]
+    fn crafter_layout_rules_and_quick_move_match_vanilla_1_21_1() {
+        for property_first in [false, true] {
+            let mut inventory = open_crafter_window(property_first);
+            let window = inventory.window(4).unwrap();
+            assert_eq!(
+                window.inventory_type_key.as_deref(),
+                Some("minecraft:crafter_3x3")
+            );
+            assert_eq!(window.container.slots.len(), 46);
+            assert!(window.container.rules[0..9].iter().all(|rule| rule.can_insert));
+            assert!(!window.container.rules[45].can_take);
+            assert!(!window.container.rules[45].can_insert);
+
+            assert_eq!(
+                inventory.crafter_quick_move_targets(0).unwrap(),
+                (9..45).rev().collect::<Vec<_>>()
+            );
+            assert_eq!(
+                inventory.crafter_quick_move_targets(9).unwrap(),
+                (0..9).collect::<Vec<_>>()
+            );
+            assert!(inventory.crafter_quick_move_targets(45).unwrap().is_empty());
+            assert!(matches!(
+                inventory.crafter_quick_move_targets(46),
+                Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                    slot: 46,
+                    slot_count: 46,
+                    ..
+                })
+            ));
+
+            assert_eq!(
+                inventory
+                    .apply_packet(
+                        "craft_progress_bar",
+                        &json!({ "windowId": 4, "property": 3, "value": 1 }),
+                    )
+                    .unwrap(),
+                InventoryUpdate::WindowPropertyChanged {
+                    window_id: 4,
+                    property: 3,
+                    value: 1,
+                }
+            );
+            assert!(!inventory.window(4).unwrap().container.rules[3].can_insert);
+            assert!(inventory.window(4).unwrap().container.rules[2].can_insert);
+        }
+    }
+
+    #[test]
+    fn crafter_player_quick_move_requires_synchronized_enabled_states() {
+        let inventory = open_generic_window(7, 10);
+        assert!(matches!(
+            inventory.crafter_quick_move_targets(9),
+            Err(super::InventoryRuntimeError::CrafterKnowledgeUnavailable)
+        ));
+        assert!(inventory.crafter_quick_move_targets(0).unwrap().is_empty());
+    }
+
+    #[test]
     fn player_inventory_sync_id_mirrors_all_36_main_and_hotbar_slots_into_open_window() {
         let mut inventory = InventoryRuntime::default();
         // Establish an independent window-0 revision before opening the chest.
@@ -4122,6 +4276,52 @@ mod tests {
                     if actual == slot
             ));
         }
+    }
+
+    fn open_crafter_window(property_first: bool) -> InventoryRuntime {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 7,
+                    "windowTitle": { "text": "Crafter" }
+                }),
+            )
+            .unwrap();
+        if property_first {
+            for property in 0..10 {
+                inventory
+                    .apply_packet(
+                        "craft_progress_bar",
+                        &json!({ "windowId": 4, "property": property, "value": 0 }),
+                    )
+                    .unwrap();
+            }
+        }
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 3,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        if !property_first {
+            for property in 0..10 {
+                inventory
+                    .apply_packet(
+                        "craft_progress_bar",
+                        &json!({ "windowId": 4, "property": property, "value": 0 }),
+                    )
+                    .unwrap();
+            }
+        }
+        inventory
     }
 
     fn open_generic_window(inventory_type: i32, own_slots: usize) -> InventoryRuntime {
