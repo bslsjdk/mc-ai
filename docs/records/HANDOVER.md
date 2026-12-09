@@ -1,3 +1,41 @@
+# 最新检查点 — 2026-12-09（Lectern 服务端状态断言修正）
+
+## 仓库状态
+- 功能分支：rust/core-bootstrap
+- 当前 HEAD：477e6628a51e10c0b5e88f969f097bcb24f68434
+- 进度记录分支：qoder/records
+
+## 已完成修复
+- 单槽 Lectern QUICK_MOVE 会经过通用库存同步路径；此前 bool::then_some(total - PLAYER_TAIL_SLOTS) 的参数被提前计算，在 total=1 时下溢。
+- 已改为 total.checked_sub(PLAYER_TAIL_SLOTS)，并加入 lectern_quick_move_click_is_a_safe_noop_for_one_slot_window 回归测试。
+- 最新 Core run [48324075717](https://github.com/bslsjdk/mc-ai/actions/runs/48324075717)，SHA 1f965c2：success，Format、Test、Clippy 全通过。
+- Live run [48324075660](https://github.com/bslsjdk/mc-ai/actions/runs/48324075660)，SHA 1f965c2：failure，但已通过 Lectern 打开、页码动作、取书动作并到达清空状态检查；之前下溢已不再发生。
+- 该 Live failure 的断言使用 execute if block ... run say，错误地假定广播文本会成为 RCON 命令响应。服务端日志实际出现 MCAI_LECTERN_EMPTY，说明 has_book=false 条件已成立。
+- 已改用 execute store success score mcai_lectern mcai_probe if block ... minecraft:lectern[has_book=false]，然后通过 scoreboard players get 读取 0/1；避免混淆广播日志与 RCON 响应。
+- 新提交 SHA：477e6628a51e10c0b5e88f969f097bcb24f68434。
+
+## Lectern 覆盖范围
+- Raw menu type ID 17，单槽书本布局。
+- 服务端 property 0 页码同步；旧窗口 property 包丢弃。
+- 按钮 ID 1/2/3/100+pageIndex 对应上一页、下一页、取书、跳页。
+- 真实客户端 Use Item On 放书、空手开屏。
+- 单槽 QUICK_MOVE no-op；取书之后服务器 has_book=false 和玩家物品归还检查。
+- 当前页码变更、跳页、取书路径均已运行到上一轮 Live 的 block-state assertion；RCON scoreboard 断言修正后需重新完整跑通。
+
+## 当前验证
+- Core run [48324612951](https://github.com/bslsjdk/mc-ai/actions/runs/48324612951)，SHA 477e662：in_progress / queued 检查中。
+- Live run [48324613578](https://github.com/bslsjdk/mc-ai/actions/runs/48324613578)，SHA 477e662：in_progress / queued 检查中。
+- 不得将 Lectern 专项标记为 Live 通过，直到上述 Live run 以 success 终态结束。
+
+## 下一步
+1. 检查 Core run 48324612951 与 Live run 48324613578。
+2. 若 Live 再失败，读取最早的 Rust test panic，不用后续容器日志替代失败根因。
+3. 若 scoreboard 的值为 1，继续检查取回书本的 RCON clear 计数与菜单关闭/玩家背包同步。
+4. 所有实服流程成功后才将 Lectern 标记为 Core+Live 验证完成。
+5. 然后再评估下一项普通非战斗交互能力。
+
+---
+
 # 最新检查点 — 2026-12-09（Lectern 单槽 QUICK_MOVE 边界修复）
 
 ## 仓库状态
