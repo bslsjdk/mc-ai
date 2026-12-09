@@ -6,7 +6,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 use serde_json::Value;
@@ -25,6 +25,45 @@ const PLAYER_TAIL_SLOTS: usize = 36;
 const PLAYER_MAIN_SLOTS: usize = 27;
 const PLAYER_MAIN_BASE: usize = 9;
 const PLAYER_HOTBAR_BASE: usize = 36;
+
+const VANILLA_SHULKER_BOX_ITEM_NAMES: [&str; 17] = [
+    "shulker_box",
+    "white_shulker_box",
+    "orange_shulker_box",
+    "magenta_shulker_box",
+    "light_blue_shulker_box",
+    "yellow_shulker_box",
+    "lime_shulker_box",
+    "pink_shulker_box",
+    "gray_shulker_box",
+    "light_gray_shulker_box",
+    "cyan_shulker_box",
+    "purple_shulker_box",
+    "blue_shulker_box",
+    "brown_shulker_box",
+    "green_shulker_box",
+    "red_shulker_box",
+    "black_shulker_box",
+];
+
+fn vanilla_shulker_box_item_ids() -> &'static HashSet<i32> {
+    static ITEM_IDS: OnceLock<HashSet<i32>> = OnceLock::new();
+    ITEM_IDS.get_or_init(|| {
+        let ids: HashSet<i32> = VANILLA_SHULKER_BOX_ITEM_NAMES
+            .iter()
+            .map(|name| {
+                vanilla_item_id(name)
+                    .unwrap_or_else(|| panic!("missing Vanilla 1.21.1 item {name}"))
+            })
+            .collect();
+        assert_eq!(
+            ids.len(),
+            VANILLA_SHULKER_BOX_ITEM_NAMES.len(),
+            "Vanilla shulker-box item catalog must contain 17 unique IDs"
+        );
+        ids
+    })
+}
 /// Vanilla Java 1.21.1 ScreenHandlerType raw IDs relevant to this adapter.
 ///
 /// The vanilla menu registry is local and is not included in the Configuration
@@ -42,6 +81,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         10 => Some("minecraft:blast_furnace"),
         14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
+        20 => Some("minecraft:shulker_box"),
         22 => Some("minecraft:smoker"),
         _ => None,
     }
@@ -662,6 +702,24 @@ impl InventoryRuntime {
                 window.container.rules[1].max_count_by_item = Some((bucket_id, 1));
                 window.container.rules[2].can_insert = false;
             }
+            Some("minecraft:shulker_box") => {
+                const SHULKER_BOX_SLOTS: usize = 27;
+                const TOTAL_SLOTS: usize = SHULKER_BOX_SLOTS + PLAYER_TAIL_SLOTS;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != TOTAL_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: TOTAL_SLOTS,
+                        actual_slots,
+                    });
+                }
+                // ShulkerBoxSlot.canInsert delegates to Item.canBeNested().
+                // The pinned Vanilla catalog has 17 ShulkerBoxBlock item forms.
+                let blocked = Arc::new(vanilla_shulker_box_item_ids().clone());
+                for rule in window.container.rules.iter_mut().take(SHULKER_BOX_SLOTS) {
+                    rule.blocked_item_ids = Some(Arc::clone(&blocked));
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -774,6 +832,7 @@ impl InventoryRuntime {
                 "minecraft:generic_9x6" => 54,
                 "minecraft:generic_3x3" => 9,
                 "minecraft:hopper" => 5,
+                "minecraft:shulker_box" => 27,
                 "minecraft:furnace" | "minecraft:blast_furnace" | "minecraft:smoker" => {
                     return Err(InventoryRuntimeError::FurnaceKnowledgeUnavailable);
                 }
@@ -957,7 +1016,7 @@ mod tests {
     use serde_json::json;
 
     use super::{InventoryRuntime, InventoryUpdate};
-    use crate::player::inventory::SlotClickAction;
+    use crate::player::inventory::{ItemStack, SlotClickAction};
 
     fn stack(count: i32, item_id: i32) -> serde_json::Value {
         json!({
@@ -1826,6 +1885,149 @@ mod tests {
                 inventory_type: 16,
                 expected_slots: 41,
                 actual_slots: 40
+            })
+        ));
+    }
+
+
+    #[test]
+    fn shulker_box_quick_move_uses_63_slot_vanilla_layout_and_direction() {
+        // Shulker Box is raw menu ID 20 in the pinned 1.21.1 registration order.
+        let inventory = open_generic_window(20, 27);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:shulker_box")
+        );
+        assert_eq!(window.container.slots.len(), 63);
+
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            (27..63).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(26).unwrap(),
+            (27..63).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(27).unwrap(),
+            (0..27).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(62).unwrap(),
+            (0..27).collect::<Vec<_>>()
+        );
+        assert!(matches!(
+            inventory.quick_move_targets(63),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 63,
+                slot_count: 63,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn shulker_box_storage_rejects_all_17_vanilla_shulker_items_only() {
+        let inventory = open_generic_window(20, 27);
+        let window = inventory.window(4).unwrap();
+        let blocked_ids = super::vanilla_shulker_box_item_ids();
+        assert_eq!(blocked_ids.len(), 17);
+
+        let stone = ItemStack::new(super::vanilla_item_id("stone").unwrap(), 1, 64);
+        for rule in &window.container.rules[..27] {
+            assert!(rule.blocked_item_ids.is_some());
+            assert!(rule.can_insert_stack(&stone));
+            for item_id in blocked_ids {
+                let nested = ItemStack::new(*item_id, 1, 64);
+                assert!(
+                    !rule.can_insert_stack(&nested),
+                    "Shulker storage accepted nested item ID {item_id}"
+                );
+            }
+        }
+
+        let nested = ItemStack::new(super::vanilla_item_id("shulker_box").unwrap(), 1, 1);
+        for rule in &window.container.rules[27..] {
+            assert!(rule.blocked_item_ids.is_none());
+            assert!(rule.can_insert_stack(&nested));
+        }
+    }
+
+    #[test]
+    fn shulker_quick_move_refuses_nested_boxes_but_accepts_ordinary_items() {
+        let mut inventory = open_generic_window(20, 27);
+        let nested_id = super::vanilla_item_id("red_shulker_box").unwrap();
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+        let mut slots = vec![json!({ "itemCount": 0 }); 63];
+        slots[54] = stack(1, nested_id);
+        slots[55] = stack(4, stone_id);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 4,
+                    "items": slots,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let nested_targets = inventory.quick_move_targets(54).unwrap();
+        let nested_move = inventory
+            .click(54, 0, SlotClickAction::QuickMove, false, &nested_targets)
+            .unwrap();
+        assert!(nested_move.changed_slots.is_empty());
+        let window = inventory.window(4).unwrap();
+        assert_eq!(window.container.slots[54].item_id, nested_id);
+        assert_eq!(window.container.slots[54].count, 1);
+        assert!(window.container.slots[..27].iter().all(ItemStack::is_empty));
+
+        let stone_targets = inventory.quick_move_targets(55).unwrap();
+        let stone_move = inventory
+            .click(55, 0, SlotClickAction::QuickMove, false, &stone_targets)
+            .unwrap();
+        assert!(stone_move.changed_slots.iter().any(|entry| {
+            entry.slot == 55 && entry.stack.is_empty()
+        }));
+        assert!(stone_move.changed_slots.iter().any(|entry| {
+            entry.slot == 0 && entry.stack.item_id == stone_id && entry.stack.count == 4
+        }));
+        let window = inventory.window(4).unwrap();
+        assert_eq!(window.container.slots[0].item_id, stone_id);
+        assert_eq!(window.container.slots[0].count, 4);
+        assert!(window.container.slots[55].is_empty());
+    }
+
+    #[test]
+    fn shulker_box_adapter_rejects_wrong_layout() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 20,
+                    "windowTitle": { "text": "Shulker Box" }
+                }),
+            )
+            .unwrap();
+        let result = inventory.apply_packet(
+            "window_items",
+            &json!({
+                "windowId": 4,
+                "stateId": 3,
+                "items": vec![json!({ "itemCount": 0 }); 62],
+                "carriedItem": { "itemCount": 0 }
+            }),
+        );
+        assert!(matches!(
+            result,
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 20,
+                expected_slots: 63,
+                actual_slots: 62
             })
         ));
     }

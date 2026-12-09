@@ -236,6 +236,8 @@ pub struct SlotRule {
     pub max_count_by_item: Option<(i32, i32)>,
     /// Optional item allowlist for slots whose canInsert predicate is dynamic.
     pub allowed_item_ids: Option<Arc<HashSet<i32>>>,
+    /// Optional item denylist for slots that reject a known set of item types.
+    pub blocked_item_ids: Option<Arc<HashSet<i32>>>,
 }
 
 impl SlotRule {
@@ -245,6 +247,10 @@ impl SlotRule {
                 .allowed_item_ids
                 .as_ref()
                 .is_none_or(|allowed| allowed.contains(&stack.item_id))
+            && self
+                .blocked_item_ids
+                .as_ref()
+                .is_none_or(|blocked| !blocked.contains(&stack.item_id))
     }
 
     pub fn max_count_for(&self, stack: &ItemStack) -> i32 {
@@ -266,6 +272,7 @@ impl Default for SlotRule {
             max_count: 64,
             max_count_by_item: None,
             allowed_item_ids: None,
+            blocked_item_ids: None,
         }
     }
 }
@@ -942,6 +949,28 @@ mod tests {
         assert_eq!(container.cursor.count, 2);
     }
 
+
+    #[test]
+    fn blocked_item_slot_rejects_only_the_configured_ids() {
+        let mut rule = SlotRule::default();
+        rule.blocked_item_ids = Some(std::sync::Arc::new(
+            std::collections::HashSet::from([12, 13]),
+        ));
+
+        assert!(!rule.can_insert_stack(&stack(12, 1)));
+        assert!(!rule.can_insert_stack(&stack(13, 1)));
+        assert!(rule.can_insert_stack(&stack(14, 1)));
+        assert!(rule.can_insert_stack(&stack(1_000_000, 1)));
+
+        rule.allowed_item_ids = Some(std::sync::Arc::new(
+            std::collections::HashSet::from([13, 14]),
+        ));
+        assert!(!rule.can_insert_stack(&stack(12, 1)));
+        assert!(!rule.can_insert_stack(&stack(13, 1)));
+        assert!(rule.can_insert_stack(&stack(14, 1)));
+        assert!(!rule.can_insert_stack(&stack(15, 1)));
+    }
+
     #[test]
     fn furnace_fuel_slot_rejects_items_outside_the_synced_fuel_allowlist() {
         let fuel_id = 803;
@@ -993,6 +1022,7 @@ mod tests {
             max_count: 64,
             max_count_by_item: None,
             allowed_item_ids: None,
+            blocked_item_ids: None,
         };
         container
             .click(0, 0, SlotClickAction::Pickup, false, &mut [], &[])

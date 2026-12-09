@@ -2629,6 +2629,174 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
+        // Shulker boxes use a dedicated 27 + 36 screen handler. Their storage
+        // slots reject all ShulkerBoxBlock items; this is checked both in the
+        // client prediction and against the authoritative live server.
+        let set_shulker = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:shulker_box[facing=north]",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_shulker.to_ascii_lowercase().contains("error"),
+            "RCON failed to replace Furnace with Shulker Box: {set_shulker}"
+        );
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 4
+                }),
+            )
+            .await
+            .expect("interact with the live Shulker Box block");
+
+        let expected_shulker_type = 20_i64;
+        let mut shulker_window_id = None;
+        let mut shulker_content_synced = false;
+        let shulker_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while shulker_window_id.is_none() || !shulker_content_synced {
+            assert!(
+                tokio::time::Instant::now() < shulker_open_deadline,
+                "timed out waiting for server-opened Shulker Box: window={shulker_window_id:?}, synced={shulker_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Shulker Box-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening Shulker Box: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(expected_shulker_type),
+                        "open_window must reference minecraft:shulker_box"
+                    );
+                    shulker_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && shulker_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    shulker_content_synced = true;
+                }
+            }
+        }
+        let shulker_window_id =
+            shulker_window_id.expect("open_window supplied a Shulker Box sync ID");
+        assert_eq!(
+            client
+                .state()
+                .inventory()
+                .window(shulker_window_id)
+                .expect("Shulker Box window is registered")
+                .container
+                .slots
+                .len(),
+            63
+        );
+
+        let nested_box_id = vanilla_item_id("red_shulker_box").unwrap();
+        let seed_nested_box = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:red_shulker_box 1",
+        )
+        .await;
+        assert!(
+            !seed_nested_box.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed nested Shulker Box source: {seed_nested_box}"
+        );
+
+        let nested_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(shulker_window_id)
+            .is_some_and(|window| {
+                window.container.slots.get(54).is_some_and(|stack| {
+                    stack.item_id == nested_box_id && stack.count == 1
+                })
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < nested_seed_deadline,
+                "timed out waiting for nested Shulker Box in the player's hotbar tail"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode nested Shulker Box seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected during Shulker Box seed: {data}");
+            }
+        }
+
+        let nested_move = client
+            .quick_move_inventory_slot(54)
+            .await
+            .expect("attempt to shift-click a Shulker Box into Shulker Box storage");
+        assert_eq!(nested_move.sync_id, shulker_window_id);
+        assert!(
+            nested_move.changed_slots.is_empty(),
+            "client prediction must refuse a nested Shulker Box before reporting slot changes"
+        );
+        let nested_move_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let source_retained = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_nested_shulker_source",
+                "hotbar.0",
+                "minecraft:red_shulker_box[count=1]",
+            )
+            .await;
+            let target_empty = !rcon_block_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_nested_shulker_target",
+                chest_position,
+                "container.0",
+                "minecraft:red_shulker_box",
+            )
+            .await;
+            if source_retained && target_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < nested_move_deadline,
+                "Vanilla Shulker Box accepted a nested box: source_retained={source_retained}, target_empty={target_empty}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+
     })
     .await
     .expect("live inventory click test timed out");
