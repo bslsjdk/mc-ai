@@ -3297,19 +3297,48 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(lapis_to_enchantment.changed_slots.iter().any(|entry| {
             entry.slot == 29 && entry.stack.is_empty()
         }));
-        let server_lapis_source_empty = !rcon_item_slot_matches(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            "mcai_enchantment_lapis_source",
-            "hotbar.0",
-            "minecraft:lapis_lazuli",
-        )
-        .await;
-        assert!(
-            server_lapis_source_empty,
-            "Vanilla server did not consume Lapis from hotbar.0 after EnchantmentScreenHandler QUICK_MOVE"
-        );
+        let lapis_source_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let server_lapis_source_empty = !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_enchantment_lapis_source",
+                "hotbar.0",
+                "minecraft:lapis_lazuli",
+            )
+            .await;
+            if server_lapis_source_empty {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < lapis_source_deadline,
+                "Vanilla server did not consume Lapis from hotbar.0 after EnchantmentScreenHandler QUICK_MOVE"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Reconcile any authoritative slot/revision updates before the next
+        // click. Some handlers emit a slot update after a successful QUICK_MOVE
+        // even when the predicted item contents already match.
+        loop {
+            match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
+                Err(_) => break,
+                Ok(Ok(Some(update))) => {
+                    let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+                    let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                    if update.packet.state == ProtocolState::Play {
+                        answer_play_control(&client, name, &data).await;
+                        assert_ne!(
+                            name, "kick_disconnect",
+                            "server disconnected while reconciling Enchanting Table after Lapis QUICK_MOVE: {data}"
+                        );
+                    }
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(error)) => panic!("failed to drain Enchanting Table Lapis updates: {error}"),
+            }
+        }
 
         // Vanilla may accept an exactly predicted click without sending a
         // redundant slot packet. Verify the server-side source slot with RCON
@@ -3334,19 +3363,26 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(item_to_enchantment.changed_slots.iter().any(|entry| {
             entry.slot == 30 && entry.stack.item_id == enchantment_stone_id && entry.stack.count == 2
         }));
-        let server_stone_remainder = rcon_item_slot_matches(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            "mcai_enchantment_stone_remainder",
-            "hotbar.1",
-            "minecraft:stone[count=2]",
-        )
-        .await;
-        assert!(
-            server_stone_remainder,
-            "Vanilla must move exactly one Stone into the empty Enchanting Table item slot"
-        );
+        let stone_remainder_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let server_stone_remainder = rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_enchantment_stone_remainder",
+                "hotbar.1",
+                "minecraft:stone[count=2]",
+            )
+            .await;
+            if server_stone_remainder {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < stone_remainder_deadline,
+                "Vanilla did not leave exactly two Stone in hotbar.1 after moving one into the Enchanting Table item slot"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         let item_window = client
             .state()
             .inventory()
