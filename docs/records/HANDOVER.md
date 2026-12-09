@@ -18,7 +18,7 @@
 ## 验证状态
 
 - Core run [48319535128](https://github.com/bslsjdk/mc-ai/actions/runs/48319535128)，SHA `3d372ccd`：**success**，Format、Test、Clippy 全部通过。
-- Live run [48319535258](https://github.com/bslsjdk/mc-ai/actions/runs/48319535258)，SHA `3d372ccd`：**in_progress**；容器初始化阶段，Rust live integration 和 Python probes 尚未开始。
+- Live run [48319535258](https://github.com/bslsjdk/mc-ai/actions/runs/48319535258)，SHA `3d372ccd`：**in_progress**；容器、Rust 环境与游戏端口等待已通过；Rust live protocol integration **success**；Python reference-client probes 正在运行，cleanup 尚未结束。
 - 之前基础 Stonecutter 菜单/QUICK_MOVE Live run [48317951854](https://github.com/bslsjdk/mc-ai/actions/runs/48317951854)，SHA `ec02a7e6`：**success**，确认菜单 ID 24、38 槽、Stone 输入路由、Dirt fallback 和输入返回。
 - Stonecutter 源码行为文档已写入 `docs/vanilla-1.21.1-client-behavior.md`；`runtime.rs` 支持清单也已列入 Stonecutter。
 
