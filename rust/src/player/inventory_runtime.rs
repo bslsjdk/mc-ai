@@ -330,9 +330,7 @@ impl InventoryRuntime {
         if self.pending_actions.len() >= MAX_PENDING_INVENTORY_ACTIONS {
             return Err(InventoryRuntimeError::TooManyPendingActions);
         }
-        if self.pending_drop_predictions.len() + new_drops.len()
-            > MAX_PENDING_DROP_PREDICTIONS
-        {
+        if self.pending_drop_predictions.len() + new_drops.len() > MAX_PENDING_DROP_PREDICTIONS {
             return Err(InventoryRuntimeError::TooManyPendingDrops);
         }
 
@@ -342,12 +340,13 @@ impl InventoryRuntime {
         let id = self.next_action_id;
         self.next_action_id = self.next_action_id.wrapping_add(1).max(1);
         for (sync_id, stack) in new_drops {
-            self.pending_drop_predictions.push_back(PendingPredictedDrop {
-                action_id: id,
-                sync_id,
-                stack,
-                deadline: Instant::now() + DROP_OBSERVATION_TIMEOUT,
-            });
+            self.pending_drop_predictions
+                .push_back(PendingPredictedDrop {
+                    action_id: id,
+                    sync_id,
+                    stack,
+                    deadline: Instant::now() + DROP_OBSERVATION_TIMEOUT,
+                });
         }
         self.pending_actions.push_back(PendingInventoryAction {
             id,
@@ -417,9 +416,7 @@ impl InventoryRuntime {
                 delta * delta
             })
             .sum::<f64>();
-        if !distance_squared.is_finite()
-            || distance_squared > DROP_OBSERVATION_RADIUS_SQUARED
-        {
+        if !distance_squared.is_finite() || distance_squared > DROP_OBSERVATION_RADIUS_SQUARED {
             return;
         }
 
