@@ -70,7 +70,9 @@ pub enum ClientRuntimeError {
     SourceAlreadyInHotbar(u8),
     #[error("collecting matching items requires a non-empty cursor stack")]
     EmptyCursorForPickupAll,
-    #[error("inventory state has a partial correction; wait for a full authoritative window snapshot")]
+    #[error(
+        "inventory state has a partial correction; wait for a full authoritative window snapshot"
+    )]
     InventoryResyncRequired,
     #[error("collecting matching items requires an empty slot in the active screen, got {0}")]
     InvalidPickupAllAnchor(i16),
