@@ -26,6 +26,9 @@ const PLAYER_HOTBAR_BASE: usize = 36;
 #[derive(Debug, Clone)]
 pub struct InventoryWindow {
     pub inventory_type: Option<i32>,
+    /// Registry key resolved from the server-synchronized minecraft:menu registry.
+    /// Numeric IDs are connection-local and can shift on modded servers.
+    pub inventory_type_key: Option<String>,
     pub title: Option<Value>,
     pub container: ContainerState,
 }
@@ -319,6 +322,7 @@ impl InventoryRuntime {
                 .entry(window_id)
                 .or_insert_with(|| InventoryWindow {
                     inventory_type: None,
+                    inventory_type_key: None,
                     title: None,
                     container: ContainerState::new(window_id, revision, count),
                 });
@@ -436,6 +440,7 @@ impl InventoryRuntime {
             window_id,
             InventoryWindow {
                 inventory_type: Some(inventory_type),
+                inventory_type_key: None,
                 title,
                 container: ContainerState::new(window_id, 0, 0),
             },
@@ -456,6 +461,7 @@ impl InventoryRuntime {
             window_id,
             InventoryWindow {
                 inventory_type: None,
+                inventory_type_key: None,
                 title: None,
                 container: ContainerState::new(window_id, 0, total_slots),
             },
@@ -610,6 +616,73 @@ impl InventoryRuntime {
         }
     }
 
+    /// Attach the resolved minecraft:menu registry key to the active window.
+    /// Numeric IDs are connection-local and may shift on modded servers.
+    pub fn set_opened_window_type_key(&mut self, key: String) {
+        if let Some(window_id) = self.opened_window
+            && let Some(window) = self.windows.get_mut(&window_id)
+        {
+            window.inventory_type_key = Some(key);
+        }
+    }
+
+    /// Select a quick-move route using the server-resolved screen-handler key.
+    /// Unknown custom handlers are rejected rather than assigned generic rules.
+    pub fn quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self.opened_window.ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self.windows.get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+
+        if let Some(key) = window.inventory_type_key.as_deref() {
+            let own_slots = match key {
+                "minecraft:generic_9x1" => 9,
+                "minecraft:generic_9x2" => 18,
+                "minecraft:generic_9x3" => 27,
+                "minecraft:generic_9x4" => 36,
+                "minecraft:generic_9x5" => 45,
+                "minecraft:generic_9x6" => 54,
+                "minecraft:generic_3x3" => 9,
+                "minecraft:hopper" => 5,
+                _ => return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(window.inventory_type)),
+            };
+            return self.quick_move_targets_for_layout(
+                source_slot, own_slots, window.inventory_type.unwrap_or(-1)
+            );
+        }
+
+        self.generic_container_quick_move_targets(source_slot)
+    }
+
+    fn quick_move_targets_for_layout(
+        &self,
+        source_slot: i16,
+        own_slots: usize,
+        inventory_type: i32,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self.opened_window.ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self.windows.get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        let expected_slots = own_slots + PLAYER_TAIL_SLOTS;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != expected_slots {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type, expected_slots, actual_slots
+            });
+        }
+        let source_index = usize::try_from(source_slot)
+            .ok().filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id), slot: source_slot, slot_count: actual_slots
+            })?;
+        if source_index < own_slots {
+            Ok((own_slots..actual_slots).rev().collect())
+        } else {
+            Ok((0..own_slots).collect())
+        }
+    }
     /// Return the vanilla destination traversal order for a generic 9-slot-row
     /// container (chest-like or 3x3 dispenser/dropper).
     ///
@@ -643,29 +716,7 @@ impl InventoryRuntime {
                 )));
             }
         };
-        let expected_slots = own_slots + PLAYER_TAIL_SLOTS;
-        let actual_slots = window.container.slots.len();
-        if actual_slots != expected_slots {
-            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
-                inventory_type,
-                expected_slots,
-                actual_slots,
-            });
-        }
-        let source_index = usize::try_from(source_slot)
-            .ok()
-            .filter(|index| *index < actual_slots)
-            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
-                window_id: i32::from(window_id),
-                slot: source_slot,
-                slot_count: actual_slots,
-            })?;
-
-        if source_index < own_slots {
-            Ok((own_slots..actual_slots).rev().collect())
-        } else {
-            Ok((0..own_slots).collect())
-        }
+        self.quick_move_targets_for_layout(source_slot, own_slots, inventory_type)
     }
 
     #[inline]
@@ -1591,6 +1642,38 @@ mod tests {
         );
     }
 
+    fn open_named_window(inventory_type: i32, menu_key: &str, own_slots: usize) -> InventoryRuntime {
+        let mut inventory = open_generic_window(inventory_type, own_slots);
+        inventory.set_opened_window_type_key(menu_key.to_owned());
+        inventory
+    }
+
+    #[test]
+    fn hopper_quick_move_uses_five_slots_and_vanilla_direction_order() {
+        let inventory = open_named_window(77, "minecraft:hopper", 5);
+        assert_eq!(inventory.quick_move_targets(0).unwrap(), (5..41).rev().collect::<Vec<_>>());
+        assert_eq!(inventory.quick_move_targets(4).unwrap(), (5..41).rev().collect::<Vec<_>>());
+        assert_eq!(inventory.quick_move_targets(5).unwrap(), (0..5).collect::<Vec<_>>());
+        assert_eq!(inventory.quick_move_targets(40).unwrap(), (0..5).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn named_hopper_adapter_rejects_wrong_slot_count() {
+        let inventory = open_named_window(77, "minecraft:hopper", 4);
+        assert!(matches!(inventory.quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 77, expected_slots: 41, actual_slots: 40
+            })
+        ));
+    }
+
+    #[test]
+    fn registry_key_prevents_guessing_unknown_handler_from_numeric_id() {
+        let inventory = open_named_window(2, "example:custom_menu", 27);
+        assert!(matches!(inventory.quick_move_targets(0),
+            Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(Some(2)))
+        ));
+    }
     #[test]
     fn quick_move_does_not_guess_routes_for_specialized_handlers() {
         let inventory = open_generic_window(14, 3);
