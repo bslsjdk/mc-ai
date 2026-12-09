@@ -265,25 +265,37 @@ fn a_full_block_is_a_wall_and_a_jump_clears_it() {
     // Jumping onto it must work, because that is the only way up a full block.
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0, 0.0, 0.0];
-    let mut jumped = false;
+    let mut peak_y: f64 = position[1];
     for _ in 0..60 {
         let tick = physics.tick(
             position,
             velocity,
             TickInput {
-                jump: !jumped,
+                jump: true,
                 ..walk
             },
         );
-        jumped = true;
         position = tick.position;
         velocity = tick.velocity;
+        peak_y = peak_y.max(position[1]);
     }
+    // The obstacle is isolated on a flat floor. Holding forward for the full
+    // simulation means the player must clear it, continue past it, and land
+    // back on the floor; the final Y coordinate is therefore not the jump apex.
     assert!(
-        position[1] > 0.9,
-        "a jump must land the player on the block: y = {} x = {}",
-        position[1],
+        peak_y > 1.0,
+        "a jump must rise high enough to clear a full block: peak_y = {}",
+        peak_y
+    );
+    assert!(
+        position[0] > 3.2,
+        "a jump must carry the player past the full block: x = {}",
         position[0]
+    );
+    assert!(
+        position[1].abs() < 0.01,
+        "the player must land back on the lower floor: y = {}",
+        position[1]
     );
 }
 
