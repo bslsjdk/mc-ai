@@ -158,6 +158,17 @@ impl ClientState {
                 }
 
                 let inventory_update = self.inventory.apply_packet(name, data)?;
+                if name == "open_window" {
+                    let menu_id = data
+                        .get("inventoryType")
+                        .and_then(Value::as_i64)
+                        .and_then(|value| i32::try_from(value).ok());
+                    if let Some(entry) = menu_id.and_then(|id| {
+                        self.world.registries().registry_entry("minecraft:menu", id)
+                    }) {
+                        self.inventory.set_opened_window_type_key(entry.key.clone());
+                    }
+                }
                 if inventory_update != InventoryUpdate::Ignored {
                     return Ok(ClientUpdate::Inventory(inventory_update));
                 }
@@ -297,7 +308,41 @@ mod tests {
     }
 
     #[test]
-    fn inventory_packets_update_the_unified_client_state() {
+    #[test]
+    fn open_window_resolves_dynamic_menu_registry_key() {
+        let mut state = ClientState::new();
+        let registry = packet(
+            ProtocolState::Configuration,
+            "registry_data",
+            json!({
+                "id": "minecraft:menu",
+                "entries": [
+                    { "key": "minecraft:generic_9x3", "value": {} },
+                    { "key": "minecraft:hopper", "value": {} }
+                ]
+            }),
+        );
+        state.apply_inbound(&registry).unwrap();
+
+        let open = packet(
+            ProtocolState::Play,
+            "open_window",
+            json!({
+                "windowId": 4,
+                "inventoryType": 1,
+                "windowTitle": { "text": "Hopper" }
+            }),
+        );
+        state.apply_inbound(&open).unwrap();
+
+        assert_eq!(
+            state.inventory().window(4).unwrap().inventory_type_key.as_deref(),
+            Some("minecraft:hopper")
+        );
+    }
+
+    #[test]
+    tory_packets_update_the_unified_client_state() {
         let mut state = ClientState::new();
         let mut items = vec![json!({ "itemCount": 0 }); 46];
         items[36] = json!({ "itemCount": 3, "itemId": 5 });
