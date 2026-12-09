@@ -293,11 +293,7 @@ impl EntityStore {
         Ok(())
     }
 
-    pub fn set_item_stack(
-        &mut self,
-        entity_id: i32,
-        stack: ItemStack,
-    ) -> Result<(), EntityError> {
+    pub fn set_item_stack(&mut self, entity_id: i32, stack: ItemStack) -> Result<(), EntityError> {
         let entity = self
             .entities
             .get_mut(&entity_id)
