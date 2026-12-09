@@ -4482,6 +4482,22 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         )
         .await;
 
+        // The Grindstone probe has now verified the return route. Clear its
+        // returned test item so later crafting probes start from a clean
+        // inventory and keep their own destination-slot assumptions stable.
+        let clear_after_grindstone = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_after_grindstone.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory after Grindstone probe: {clear_after_grindstone}"
+        );
+        settle_live_screen_updates(&mut client, "Grindstone after cleanup").await;
+
         let set_crafting_table = rcon_command(
             &rcon_host,
             rcon_port,
