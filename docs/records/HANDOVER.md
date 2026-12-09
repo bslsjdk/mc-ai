@@ -1,3 +1,40 @@
+# 最新检查点 — 2026-12-09（Crafter 主线专项 Live 探针接入）
+
+## 当前分支与提交
+
+- 主开发分支：`rust/core-bootstrap`
+- 当前 HEAD：`918ce44f05e4892abde20a8c863bf185a202b76e`
+- 进度记录分支：`qoder/records`
+
+## 本轮根因修复
+
+- Core run `48336838606` 的 266 项测试中，Crafter QUICK_MOVE 单测有一处方向混淆：玩家背包源槽（9..44）→ 输入格必须等待九个 disabled 状态全部同步；输入格源槽（0..8）→ 玩家背包不依赖 disabled 状态，原版始终允许取出。
+- 原实现已正确区分；失败断言却要求未同步状态时 Crafter 源槽 0 的取出路由为空。修正测试为断言其目标是玩家槽 9..44 的逆序。
+- Clippy 又指出两处可读性规则：合并嵌套 if-let，以及使用 Range::contains。已按建议改写，不改变逻辑。
+- Core run `48339021207`（SHA `0c6d0e6`）最终 success：Format、266 tests、Clippy 全通过。
+
+## Crafter 主线 Live 覆盖
+
+- 独立功能分支 `rust/crafter-3x3` 的 Core run `48337839235` success；Live run `48337839424` success，证明 Crafter 专项实服探针通过。
+- 为避免专项探针只存在于临时功能分支，已将同一探针移入主线 `rust/core-bootstrap`，提交 `918ce44f05e4892abde20a8c863bf185a202b76e`。
+- 新增等待十个 Crafter 属性、等待单槽 disabled 状态的 helper；真实服务器流程验证 raw menu ID 7、46 槽、九个默认启用输入格、preview slot 45 的权限、无效 slot 本地拒绝、服务端禁用 slot 0、玩家 QUICK_MOVE 自动跳过禁用 slot 0 放入 slot 1、Crafter 输入格 QUICK_MOVE 返回 hotbar 最后槽 44、重新启用 slot 0。
+- 本次新提交触发 Core run `48339307207`（queued）与 Live run `48339307326`（pending）；不得提前标记为主线 Live 通过。
+
+## 其他当前状态
+
+- `rust/core-bootstrap` 当前 HEAD 的 Live 基线提交 `df48d70` 已通过完整 Live run `48336838362`（Rust integration + Python reference-client probes）。
+- Lectern 与 Beacon 的专项流程在此前已进入主线 Live 集成；Crafter 探针现在也加入同一主线 live test。
+- 另有独立 Navigation core run `48338810356` 在 SHA `5504a95` 失败；它不属于本轮 Crafter 修改，后续需单独检查该功能分支的首个错误，不能把失败归因到 Crafter。
+
+## 下一步
+
+1. 轮询 Core `48339307207` 与 Live `48339307326`，以 SHA `918ce44` 的最终状态为准。
+2. 若 Core 失败，优先检查 rustfmt / test / clippy 首个错误；若 Live 失败，重点检查 Crafter raw menu、属性顺序、`set_slot_state`、QuickMove 后服务端槽位快照。
+3. 两条流水线全绿后，记录主线 Crafter Core + Live 证据，再选择下一个未覆盖的原版非战斗玩家行为继续开发。
+4. 单独检查 Navigation core run `48338810356` 的失败，确认是否与主线共享代码或仅是功能分支问题。
+
+---
+
 # 最新检查点 — 2026-12-09（Crafter 核心全绿，Live 专项执行中）
 
 ## 分支状态
