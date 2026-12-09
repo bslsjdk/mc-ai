@@ -117,46 +117,112 @@ const SPECIAL_CRAFTING_RECIPE_TYPES: &[&str] = &[
 ];
 
 const DYE_ITEMS: &[&str] = &[
-    "black_dye", "blue_dye", "brown_dye", "cyan_dye", "gray_dye", "green_dye",
-    "light_blue_dye", "light_gray_dye", "lime_dye", "magenta_dye", "orange_dye",
-    "pink_dye", "purple_dye", "red_dye", "white_dye", "yellow_dye",
+    "black_dye",
+    "blue_dye",
+    "brown_dye",
+    "cyan_dye",
+    "gray_dye",
+    "green_dye",
+    "light_blue_dye",
+    "light_gray_dye",
+    "lime_dye",
+    "magenta_dye",
+    "orange_dye",
+    "pink_dye",
+    "purple_dye",
+    "red_dye",
+    "white_dye",
+    "yellow_dye",
 ];
 
 const BANNER_ITEMS: &[&str] = &[
-    "white_banner", "orange_banner", "magenta_banner", "light_blue_banner",
-    "yellow_banner", "lime_banner", "pink_banner", "gray_banner",
-    "light_gray_banner", "cyan_banner", "purple_banner", "blue_banner",
-    "brown_banner", "green_banner", "red_banner", "black_banner",
+    "white_banner",
+    "orange_banner",
+    "magenta_banner",
+    "light_blue_banner",
+    "yellow_banner",
+    "lime_banner",
+    "pink_banner",
+    "gray_banner",
+    "light_gray_banner",
+    "cyan_banner",
+    "purple_banner",
+    "blue_banner",
+    "brown_banner",
+    "green_banner",
+    "red_banner",
+    "black_banner",
 ];
 
 const LEATHER_ARMOR_ITEMS: &[&str] = &[
-    "leather_helmet", "leather_chestplate", "leather_leggings", "leather_boots",
+    "leather_helmet",
+    "leather_chestplate",
+    "leather_leggings",
+    "leather_boots",
 ];
 
 const SHULKER_BOX_ITEMS: &[&str] = &[
-    "shulker_box", "white_shulker_box", "orange_shulker_box",
-    "magenta_shulker_box", "light_blue_shulker_box", "yellow_shulker_box",
-    "lime_shulker_box", "pink_shulker_box", "gray_shulker_box",
-    "light_gray_shulker_box", "cyan_shulker_box", "purple_shulker_box",
-    "blue_shulker_box", "brown_shulker_box", "green_shulker_box",
-    "red_shulker_box", "black_shulker_box",
+    "shulker_box",
+    "white_shulker_box",
+    "orange_shulker_box",
+    "magenta_shulker_box",
+    "light_blue_shulker_box",
+    "yellow_shulker_box",
+    "lime_shulker_box",
+    "pink_shulker_box",
+    "gray_shulker_box",
+    "light_gray_shulker_box",
+    "cyan_shulker_box",
+    "purple_shulker_box",
+    "blue_shulker_box",
+    "brown_shulker_box",
+    "green_shulker_box",
+    "red_shulker_box",
+    "black_shulker_box",
 ];
 
 const SUSPICIOUS_STEW_FLOWERS: &[&str] = &[
-    "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet",
-    "red_tulip", "orange_tulip", "white_tulip", "pink_tulip",
-    "oxeye_daisy", "cornflower", "lily_of_the_valley", "wither_rose",
-    "sunflower", "lilac", "rose_bush", "peony",
+    "dandelion",
+    "poppy",
+    "blue_orchid",
+    "allium",
+    "azure_bluet",
+    "red_tulip",
+    "orange_tulip",
+    "white_tulip",
+    "pink_tulip",
+    "oxeye_daisy",
+    "cornflower",
+    "lily_of_the_valley",
+    "wither_rose",
+    "sunflower",
+    "lilac",
+    "rose_bush",
+    "peony",
 ];
 
 const POTTERY_SHERDS: &[&str] = &[
-    "angler_pottery_sherd", "archer_pottery_sherd", "arms_up_pottery_sherd",
-    "blade_pottery_sherd", "brewer_pottery_sherd", "burn_pottery_sherd",
-    "danger_pottery_sherd", "explorer_pottery_sherd", "flow_pottery_sherd",
-    "friend_pottery_sherd", "guster_pottery_sherd", "heart_pottery_sherd",
-    "heartbreak_pottery_sherd", "howl_pottery_sherd", "miner_pottery_sherd",
-    "mourner_pottery_sherd", "plenty_pottery_sherd", "prize_pottery_sherd",
-    "sheaf_pottery_sherd", "shelter_pottery_sherd", "skull_pottery_sherd",
+    "angler_pottery_sherd",
+    "archer_pottery_sherd",
+    "arms_up_pottery_sherd",
+    "blade_pottery_sherd",
+    "brewer_pottery_sherd",
+    "burn_pottery_sherd",
+    "danger_pottery_sherd",
+    "explorer_pottery_sherd",
+    "flow_pottery_sherd",
+    "friend_pottery_sherd",
+    "guster_pottery_sherd",
+    "heart_pottery_sherd",
+    "heartbreak_pottery_sherd",
+    "howl_pottery_sherd",
+    "miner_pottery_sherd",
+    "mourner_pottery_sherd",
+    "plenty_pottery_sherd",
+    "prize_pottery_sherd",
+    "sheaf_pottery_sherd",
+    "shelter_pottery_sherd",
+    "skull_pottery_sherd",
     "snort_pottery_sherd",
 ];
 
@@ -181,9 +247,7 @@ fn special_crafting_recipe_may_match(recipe_type: &str, grid: &[ItemStack]) -> b
             grid_has_any_named_item(grid, LEATHER_ARMOR_ITEMS)
                 && grid_has_any_named_item(grid, DYE_ITEMS)
         }
-        "minecraft:crafting_special_bannerduplicate" => {
-            grid_has_any_named_item(grid, BANNER_ITEMS)
-        }
+        "minecraft:crafting_special_bannerduplicate" => grid_has_any_named_item(grid, BANNER_ITEMS),
         "minecraft:crafting_special_bookcloning" => {
             grid_has_named_item(grid, "written_book") || grid_has_named_item(grid, "book")
         }
@@ -193,12 +257,10 @@ fn special_crafting_recipe_may_match(recipe_type: &str, grid: &[ItemStack]) -> b
                 && grid_has_named_item(grid, "firework_star")
         }
         "minecraft:crafting_special_firework_star" => {
-            grid_has_named_item(grid, "gunpowder")
-                && grid_has_any_named_item(grid, DYE_ITEMS)
+            grid_has_named_item(grid, "gunpowder") && grid_has_any_named_item(grid, DYE_ITEMS)
         }
         "minecraft:crafting_special_firework_star_fade" => {
-            grid_has_named_item(grid, "firework_star")
-                && grid_has_any_named_item(grid, DYE_ITEMS)
+            grid_has_named_item(grid, "firework_star") && grid_has_any_named_item(grid, DYE_ITEMS)
         }
         "minecraft:crafting_special_mapcloning" => {
             grid_has_named_item(grid, "filled_map") && grid_has_named_item(grid, "map")
@@ -206,18 +268,16 @@ fn special_crafting_recipe_may_match(recipe_type: &str, grid: &[ItemStack]) -> b
         "minecraft:crafting_special_mapextending" => {
             grid_has_named_item(grid, "filled_map") && grid_has_named_item(grid, "paper")
         }
-        "minecraft:crafting_special_repairitem" => {
-            grid.iter().enumerate().any(|(index, first)| {
-                !first.is_empty()
-                    && first.max_count == 1
-                    && grid.iter().skip(index + 1).any(|second| {
-                        !second.is_empty() && second.item_id == first.item_id
-                    })
-            })
-        }
+        "minecraft:crafting_special_repairitem" => grid.iter().enumerate().any(|(index, first)| {
+            !first.is_empty()
+                && first.max_count == 1
+                && grid
+                    .iter()
+                    .skip(index + 1)
+                    .any(|second| !second.is_empty() && second.item_id == first.item_id)
+        }),
         "minecraft:crafting_special_shielddecoration" => {
-            grid_has_named_item(grid, "shield")
-                && grid_has_any_named_item(grid, BANNER_ITEMS)
+            grid_has_named_item(grid, "shield") && grid_has_any_named_item(grid, BANNER_ITEMS)
         }
         "minecraft:crafting_special_shulkerboxcoloring" => {
             grid_has_any_named_item(grid, SHULKER_BOX_ITEMS)
@@ -230,12 +290,10 @@ fn special_crafting_recipe_may_match(recipe_type: &str, grid: &[ItemStack]) -> b
                     || grid_has_named_item(grid, "brown_mushroom"))
         }
         "minecraft:crafting_special_tippedarrow" => {
-            grid_has_named_item(grid, "lingering_potion")
-                && grid_has_named_item(grid, "arrow")
+            grid_has_named_item(grid, "lingering_potion") && grid_has_named_item(grid, "arrow")
         }
         "minecraft:crafting_decorated_pot" => {
-            grid_has_named_item(grid, "brick")
-                || grid_has_any_named_item(grid, POTTERY_SHERDS)
+            grid_has_named_item(grid, "brick") || grid_has_any_named_item(grid, POTTERY_SHERDS)
         }
         _ => true,
     }
@@ -774,7 +832,7 @@ impl RecipeRuntime {
             let Some(recipe_type) = recipe.get("type").and_then(Value::as_str) else {
                 unsupported_crafting_types.insert("<missing recipe type>".to_owned());
                 continue;
-            };;
+            };
 
             if let Some(kind) = CookingKind::from_recipe_type(recipe_type) {
                 let recipe_name = recipe
