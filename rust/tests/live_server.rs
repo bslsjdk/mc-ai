@@ -2289,7 +2289,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 if name == "open_window" {
                     assert_eq!(
                         data["inventoryType"].as_i64(),
-                        Some(i64::from(expected_hopper_type)),
+                        Some(expected_hopper_type),
                         "open_window must reference minecraft:hopper in the synced menu registry"
                     );
                     hopper_window_id = data["windowId"].as_i64().map(|id| id as u8);
