@@ -4184,10 +4184,12 @@ mod tests {
         assert!(packet.changed_slots.iter().any(|entry| {
             entry.slot == 1 && entry.stack.item_id == stone_id && entry.stack.count == 7
         }));
-        assert!(packet
-            .changed_slots
-            .iter()
-            .any(|entry| entry.slot == 3 && entry.stack.is_empty()));
+        assert!(
+            packet
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 3 && entry.stack.is_empty())
+        );
 
         // The result stack is intentionally not consumed locally: its validity,
         // XP cost and input consumption are all computed by the server.
