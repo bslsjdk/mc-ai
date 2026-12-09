@@ -3378,6 +3378,222 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "server must retain the two Stone items after the occupied enchantment input rejects QUICK_MOVE"
         );
 
+        // Replace the Enchanting Table with a real Anvil and verify the
+        // ForgingScreenHandler player-to-input QUICK_MOVE order on Vanilla.
+        let set_anvil = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:anvil",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_anvil.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Anvil: {set_anvil}"
+        );
+
+        let seed_anvil_stone = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:stone 5",
+        )
+        .await;
+        let seed_anvil_dirt = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.1 with minecraft:dirt 7",
+        )
+        .await;
+        let seed_anvil_cobblestone = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.2 with minecraft:cobblestone 11",
+        )
+        .await;
+        for response in [&seed_anvil_stone, &seed_anvil_dirt, &seed_anvil_cobblestone] {
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed Anvil quick-move inputs: {response}"
+            );
+        }
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 6
+                }),
+            )
+            .await
+            .expect("interact with the live Anvil block");
+
+        let mut anvil_window_id = None;
+        let mut anvil_content_synced = false;
+        let anvil_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while anvil_window_id.is_none() || !anvil_content_synced {
+            assert!(
+                tokio::time::Instant::now() < anvil_open_deadline,
+                "timed out waiting for server-opened Anvil: window={anvil_window_id:?}, synced={anvil_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Anvil-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while opening Anvil: {data}");
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(8),
+                        "Vanilla 1.21.1 AnvilScreenHandler uses raw menu ID 8"
+                    );
+                    anvil_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && anvil_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    anvil_content_synced = true;
+                }
+            }
+        }
+
+        let anvil_window_id = anvil_window_id.expect("open_window supplied an Anvil sync ID");
+        let anvil_window = client
+            .state()
+            .inventory()
+            .window(anvil_window_id)
+            .expect("opened Anvil is present in InventoryRuntime");
+        assert_eq!(anvil_window.inventory_type_key.as_deref(), Some("minecraft:anvil"));
+        assert_eq!(anvil_window.container.slots.len(), 39);
+        assert!(!anvil_window.container.rules[2].can_take);
+        assert!(!anvil_window.container.rules[2].can_insert);
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            anvil_window_id,
+            None,
+            &[
+                (30, vanilla_item_id("stone").unwrap(), 5),
+                (31, vanilla_item_id("dirt").unwrap(), 7),
+                (32, vanilla_item_id("cobblestone").unwrap(), 11),
+            ],
+            &[],
+            "authoritative Anvil player-tail inputs",
+        )
+        .await;
+
+        // Settle trailing player-tail updates before using the active revision.
+        loop {
+            match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
+                Err(_) => break,
+                Ok(Ok(Some(update))) => {
+                    let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+                    let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                    if update.packet.state == ProtocolState::Play {
+                        answer_play_control(&client, name, &data).await;
+                        assert_ne!(name, "kick_disconnect", "server disconnected while settling Anvil inventory: {data}");
+                    }
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(error)) => panic!("failed to drain Anvil synchronization: {error}"),
+            }
+        }
+
+        let stone_to_anvil = client
+            .quick_move_inventory_slot(30)
+            .await
+            .expect("quick-move Stone into the first Anvil input slot");
+        assert_eq!(stone_to_anvil.sync_id, anvil_window_id);
+        assert!(stone_to_anvil.changed_slots.iter().any(|entry| {
+            entry.slot == 0
+                && entry.stack.item_id == vanilla_item_id("stone").unwrap()
+                && entry.stack.count == 5
+        }));
+        assert!(stone_to_anvil
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 30 && entry.stack.is_empty()));
+        assert!(
+            !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_anvil_stone_source",
+                "hotbar.0",
+                "minecraft:stone",
+            )
+            .await,
+            "Vanilla must consume the player source after Anvil input QUICK_MOVE"
+        );
+
+        let dirt_to_anvil = client
+            .quick_move_inventory_slot(31)
+            .await
+            .expect("quick-move Dirt into the second Anvil input slot");
+        assert_eq!(dirt_to_anvil.sync_id, anvil_window_id);
+        assert!(dirt_to_anvil.changed_slots.iter().any(|entry| {
+            entry.slot == 1
+                && entry.stack.item_id == vanilla_item_id("dirt").unwrap()
+                && entry.stack.count == 7
+        }));
+        assert!(dirt_to_anvil
+            .changed_slots
+            .iter()
+            .any(|entry| entry.slot == 31 && entry.stack.is_empty()));
+        assert!(
+            !rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_anvil_dirt_source",
+                "hotbar.1",
+                "minecraft:dirt",
+            )
+            .await,
+            "Vanilla must consume the second player source into Anvil input 1"
+        );
+
+        let blocked_anvil_move = client
+            .quick_move_inventory_slot(32)
+            .await
+            .expect("attempt to quick-move a third stack into a full Anvil input pair");
+        assert!(
+            blocked_anvil_move.changed_slots.is_empty(),
+            "Anvil QUICK_MOVE must not overwrite either occupied input slot"
+        );
+        assert!(
+            rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_anvil_blocked_source",
+                "hotbar.2",
+                "minecraft:cobblestone[count=11]",
+            )
+            .await,
+            "server must retain the third stack when both Anvil input slots are occupied"
+        );
+
         let set_crafting_table = rcon_command(
             &rcon_host,
             rcon_port,
@@ -3408,7 +3624,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                     "cursorY": 0.5,
                     "cursorZ": 0.5,
                     "insideBlock": false,
-                    "sequence": 6
+                    "sequence": 7
                 }),
             )
             .await
