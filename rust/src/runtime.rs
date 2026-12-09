@@ -16,7 +16,7 @@ use crate::{
             CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags,
         },
         inventory::{ClickPacket, SlotClickAction},
-        inventory_runtime::{InventoryRuntime, InventoryRuntimeError},
+        inventory_runtime::{CraftingPredictionContext, InventoryRuntime, InventoryRuntimeError},
         movement::{MovementSample, MovementTracker, MovementUpdate},
     },
     protocol::schema::ProtocolState,
@@ -315,8 +315,10 @@ impl ClientRuntime {
             action,
             creative,
             quick_move_targets,
-            self.state.recipes(),
-            self.state.player().selected_hotbar_slot(),
+            CraftingPredictionContext {
+                recipes: self.state.recipes(),
+                selected_hotbar_slot: self.state.player().selected_hotbar_slot(),
+            },
         )?;
 
         self.connection

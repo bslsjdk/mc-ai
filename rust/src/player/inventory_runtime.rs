@@ -159,6 +159,12 @@ pub enum InventoryRuntimeError {
     Stack(#[from] InventoryError),
 }
 
+/// Recipe and player selection state needed for the specialized crafting click.
+pub(crate) struct CraftingPredictionContext<'a> {
+    pub(crate) recipes: &'a RecipeRuntime,
+    pub(crate) selected_hotbar_slot: Option<u8>,
+}
+
 /// The latest server-authoritative view of the player's inventory and windows.
 #[derive(Debug, Clone)]
 pub struct InventoryRuntime {
@@ -220,15 +226,14 @@ impl InventoryRuntime {
     /// Crafting inputs, the visible player tail, the canonical player inventory,
     /// and the carried cursor are updated together in a cloned snapshot. The
     /// server still owns recipe side effects and the authoritative result slot.
-    pub fn predict_click_with_crafting(
+    pub(crate) fn predict_click_with_crafting(
         &self,
         slot: i16,
         button: i8,
         action: SlotClickAction,
         creative: bool,
         quick_move_targets: &[usize],
-        recipes: &RecipeRuntime,
-        selected_hotbar_slot: Option<u8>,
+        context: CraftingPredictionContext<'_>,
     ) -> Result<(Self, ClickPacket), InventoryRuntimeError> {
         let is_result_slot = self
             .opened_window
@@ -252,8 +257,9 @@ impl InventoryRuntime {
         if action != SlotClickAction::Pickup || !matches!(button, 0 | 1) || creative {
             return Err(InventoryRuntimeError::CraftingResultPredictionUnavailable);
         }
-        let selected_hotbar_slot =
-            selected_hotbar_slot.ok_or(InventoryRuntimeError::MissingSelectedHotbarSlot)?;
+        let selected_hotbar_slot = context
+            .selected_hotbar_slot
+            .ok_or(InventoryRuntimeError::MissingSelectedHotbarSlot)?;
         if selected_hotbar_slot > 8 {
             return Err(CraftingTakeError::InvalidSelectedHotbarSlot.into());
         }
@@ -279,7 +285,7 @@ impl InventoryRuntime {
         let current_grid = before_slots[1..10].to_vec();
         let current_output = before_slots[0].clone();
         let current_cursor = window.container.cursor.clone();
-        let plan = recipes.plan_crafting_result_take(
+        let plan = context.recipes.plan_crafting_result_take(
             &current_grid,
             &current_output,
             &current_cursor,
@@ -312,7 +318,8 @@ impl InventoryRuntime {
         // After onTakeItem consumes the ingredients, the screen handler
         // recalculates its result slot from the new grid. Refuse ambiguity
         // rather than retaining a stale result or inventing a recipe choice.
-        let next_output = match recipes
+        let next_output = match context
+            .recipes
             .matching_crafting_recipes(&plan.crafting_grid)
             .as_slice()
         {
@@ -345,11 +352,10 @@ impl InventoryRuntime {
                     expected_slots: CRAFTING_MENU_SLOTS,
                     actual_slots: predicted_window.container.slots.len(),
                 })?;
-            for inventory_index in 0..36 {
+            for (inventory_index, stack) in plan.player_inventory.iter().take(36).enumerate() {
                 let window_slot = active_window_slot(inventory_index, Some(tail_base))
                     .expect("the 36 PlayerInventory main and hotbar slots are visible");
-                predicted_window.container.slots[window_slot] =
-                    plan.player_inventory[inventory_index].clone();
+                predicted_window.container.slots[window_slot] = stack.clone();
             }
         }
 
@@ -365,11 +371,10 @@ impl InventoryRuntime {
             .iter()
             .zip(&predicted_window.container.slots)
             .enumerate()
-            .filter_map(|(index, (before, after))| {
-                (before != after).then(|| ChangedSlot {
-                    slot: index as i16,
-                    stack: after.clone(),
-                })
+            .filter(|(_, (before, after))| before != after)
+            .map(|(index, (_, after))| ChangedSlot {
+                slot: index as i16,
+                stack: after.clone(),
             })
             .collect();
         let packet = ClickPacket {
@@ -2346,8 +2351,10 @@ mod tests {
                 SlotClickAction::Pickup,
                 false,
                 &[],
-                &recipes,
-                Some(2),
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(2),
+                }
             )
             .unwrap();
 
@@ -2381,8 +2388,10 @@ mod tests {
                 SlotClickAction::Pickup,
                 false,
                 &[],
-                &recipes,
-                Some(0),
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                }
             )
             .unwrap();
 
@@ -2420,8 +2429,10 @@ mod tests {
                 SlotClickAction::Pickup,
                 false,
                 &[],
-                &recipes,
-                Some(0),
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                }
             )
             .unwrap();
 
@@ -2448,8 +2459,10 @@ mod tests {
                 SlotClickAction::Pickup,
                 false,
                 &[],
-                &recipes,
-                Some(0),
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                }
             )
             .unwrap();
 
@@ -2486,8 +2499,10 @@ mod tests {
                 SlotClickAction::Pickup,
                 false,
                 &[],
-                &recipes,
-                Some(0),
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                }
             )
             .unwrap();
 
@@ -2525,8 +2540,10 @@ mod tests {
                 SlotClickAction::Pickup,
                 false,
                 &[],
-                &recipes,
-                None
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: None,
+                } 
             ),
             Err(super::InventoryRuntimeError::MissingSelectedHotbarSlot)
         ));
