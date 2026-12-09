@@ -81,6 +81,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         10 => Some("minecraft:blast_furnace"),
         14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
+        12 => Some("minecraft:crafting"),
         20 => Some("minecraft:shulker_box"),
         22 => Some("minecraft:smoker"),
         _ => None,
@@ -136,6 +137,8 @@ pub enum InventoryRuntimeError {
     UnsupportedQuickMoveHandler(Option<i32>),
     #[error("furnace quick-move requires synchronized cooking recipes and item fuel tags")]
     FurnaceKnowledgeUnavailable,
+    #[error("crafting result prediction requires recipe remainders and crafting side effects")]
+    CraftingResultPredictionUnavailable,
     #[error(
         "screen-handler type {inventory_type} expects {expected_slots} slots, but received {actual_slots}"
     )]
@@ -218,6 +221,15 @@ impl InventoryRuntime {
         creative: bool,
         quick_move_targets: &[usize],
     ) -> Result<ClickPacket, InventoryRuntimeError> {
+        if let Some(window_id) = self.opened_window
+            && let Some(window) = self.windows.get(&window_id)
+            && window.inventory_type_key.as_deref() == Some("minecraft:crafting")
+            && slot == 0
+            && window.container.slots.first().is_some_and(|stack| !stack.is_empty())
+        {
+            return Err(InventoryRuntimeError::CraftingResultPredictionUnavailable);
+        }
+
         let mut player_inventory = self.player_inventory_snapshot();
         let before = player_inventory.clone();
         let active_window = self.opened_window;
@@ -687,6 +699,23 @@ impl InventoryRuntime {
         window: &mut InventoryWindow,
     ) -> Result<(), InventoryRuntimeError> {
         match window.inventory_type_key.as_deref() {
+            Some("minecraft:crafting") => {
+                const CRAFTING_MENU_SLOTS: usize = 46;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != CRAFTING_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: CRAFTING_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+                // The result slot is not an ordinary inventory slot. Its
+                // onTakeItem callback consumes recipe inputs and inserts or
+                // drops recipe remainders. Until those effects are modeled,
+                // keep generic click/pickup-all prediction away from slot 0.
+                window.container.rules[0].can_take = false;
+                window.container.rules[0].can_insert = false;
+            }
             Some("minecraft:furnace")
             | Some("minecraft:blast_furnace")
             | Some("minecraft:smoker") => {
@@ -823,6 +852,9 @@ impl InventoryRuntime {
             .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
 
         if let Some(key) = window.inventory_type_key.as_deref() {
+            if key == "minecraft:crafting" {
+                return self.crafting_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -852,6 +884,76 @@ impl InventoryRuntime {
         Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
             window.inventory_type,
         ))
+    }
+
+    /// Vanilla 1.21.1 CraftingScreenHandler.quickMove route.
+    ///
+    /// Slots: result 0, crafting input 1..=9, player main 10..=36,
+    /// hotbar 37..=45. Player stacks first target the crafting grid; only
+    /// when the grid accepts nothing does Vanilla fall back to the opposite
+    /// player-inventory section.
+    pub fn crafting_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:crafting") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const CRAFTING_MENU_SLOTS: usize = 46;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != CRAFTING_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: CRAFTING_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+
+        match source_index {
+            0 => Err(InventoryRuntimeError::CraftingResultPredictionUnavailable),
+            1..=9 => Ok((10..46).rev().collect()),
+            10..=45 => {
+                let source = &window.container.slots[source_index];
+                let grid_accepts = (1..10).any(|index| {
+                    let target = &window.container.slots[index];
+                    let rule = &window.container.rules[index];
+                    if target.is_empty() {
+                        rule.can_insert_stack(source) && rule.max_count_for(source) > 0
+                    } else {
+                        target.same_item_and_components(source)
+                            && rule.max_count_for(target) > target.count
+                    }
+                });
+
+                if grid_accepts {
+                    Ok((1..10).collect())
+                } else if source_index < 37 {
+                    Ok((37..46).collect())
+                } else {
+                    Ok((10..37).collect())
+                }
+            }
+            _ => unreachable!("source index was already bounded to 0..45"),
+        }
     }
 
     fn quick_move_targets_for_layout(
@@ -1885,6 +1987,177 @@ mod tests {
                 inventory_type: 16,
                 expected_slots: 41,
                 actual_slots: 40
+            })
+        ));
+    }
+
+    #[test]
+    fn crafting_handler_routes_player_and_input_slots_using_vanilla_order() {
+        let mut inventory = open_generic_window(12, 10);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:crafting")
+        );
+        assert_eq!(window.container.slots.len(), 46);
+        assert!(!window.container.rules[0].can_take);
+        assert!(!window.container.rules[0].can_insert);
+
+        assert_eq!(
+            inventory.quick_move_targets(1).unwrap(),
+            (10..46).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(10).unwrap(),
+            (1..10).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(37).unwrap(),
+            (1..10).collect::<Vec<_>>()
+        );
+
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+        let dirt_id = super::vanilla_item_id("dirt").unwrap();
+        let mut slots = vec![json!({ "itemCount": 0 }); 46];
+        for slot in 1..10 {
+            slots[slot] = stack(64, stone_id);
+        }
+        slots[10] = stack(1, stone_id);
+        slots[37] = stack(1, dirt_id);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 4,
+                    "items": slots,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        // Vanilla tries the crafting grid first. Only if it accepts nothing
+        // does it fall back from main inventory to hotbar or vice versa.
+        assert_eq!(
+            inventory.quick_move_targets(10).unwrap(),
+            (37..46).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(37).unwrap(),
+            (10..37).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn crafting_input_quick_move_is_predicted_but_result_side_effects_are_rejected() {
+        let mut inventory = open_generic_window(12, 10);
+        let oak_log_id = super::vanilla_item_id("oak_log").unwrap();
+        let oak_planks_id = super::vanilla_item_id("oak_planks").unwrap();
+        let mut slots = vec![json!({ "itemCount": 0 }); 46];
+        slots[37] = stack(3, oak_log_id);
+        slots[0] = stack(4, oak_planks_id);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 5,
+                    "items": slots,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+
+        let targets = inventory.quick_move_targets(37).unwrap();
+        assert_eq!(targets, (1..10).collect::<Vec<_>>());
+        let predicted = inventory
+            .click(37, 0, SlotClickAction::QuickMove, false, &targets)
+            .unwrap();
+        assert!(predicted.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == oak_log_id && entry.stack.count == 3
+        }));
+        assert!(predicted.changed_slots.iter().any(|entry| {
+            entry.slot == 37 && entry.stack.is_empty()
+        }));
+
+        assert!(matches!(
+            inventory.quick_move_targets(0),
+            Err(super::InventoryRuntimeError::CraftingResultPredictionUnavailable)
+        ));
+        assert!(matches!(
+            inventory.click(0, 0, SlotClickAction::Pickup, false, &[]),
+            Err(super::InventoryRuntimeError::CraftingResultPredictionUnavailable)
+        ));
+        assert_eq!(inventory.window(4).unwrap().container.slots[0].count, 4);
+    }
+
+    #[test]
+    fn crafting_pickup_all_excludes_the_result_slot() {
+        let mut inventory = open_generic_window(12, 10);
+        let planks_id = super::vanilla_item_id("oak_planks").unwrap();
+        let mut slots = vec![json!({ "itemCount": 0 }); 46];
+        slots[0] = stack(4, planks_id);
+        slots[11] = stack(4, planks_id);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 6,
+                    "items": slots,
+                    "carriedItem": stack(60, planks_id)
+                }),
+            )
+            .unwrap();
+
+        let packet = inventory
+            .click(10, 0, SlotClickAction::PickupAll, false, &[])
+            .unwrap();
+        assert_eq!(packet.cursor.item_id, planks_id);
+        assert_eq!(packet.cursor.count, 64);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(window.container.slots[0].count, 4);
+        assert!(window.container.slots[11].is_empty());
+    }
+
+    #[test]
+    fn crafting_adapter_rejects_wrong_layout_and_out_of_range_sources() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 12,
+                    "windowTitle": { "text": "Crafting" }
+                }),
+            )
+            .unwrap();
+        let result = inventory.apply_packet(
+            "window_items",
+            &json!({
+                "windowId": 4,
+                "stateId": 3,
+                "items": vec![json!({ "itemCount": 0 }); 45],
+                "carriedItem": { "itemCount": 0 }
+            }),
+        );
+        assert!(matches!(
+            result,
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 12,
+                expected_slots: 46,
+                actual_slots: 45
+            })
+        ));
+
+        let inventory = open_generic_window(12, 10);
+        assert!(matches!(
+            inventory.quick_move_targets(46),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 46,
+                slot_count: 46,
+                ..
             })
         ));
     }
