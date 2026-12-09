@@ -93,6 +93,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         14 => Some("minecraft:furnace"),
         16 => Some("minecraft:hopper"),
         12 => Some("minecraft:crafting"),
+        13 => Some("minecraft:enchantment"),
         20 => Some("minecraft:shulker_box"),
         22 => Some("minecraft:smoker"),
         _ => None,
@@ -1824,6 +1825,24 @@ impl InventoryRuntime {
                 window.container.rules[1].max_count_by_item = Some((bucket_id, 1));
                 window.container.rules[2].can_insert = false;
             }
+            Some("minecraft:enchantment") => {
+                const ENCHANTMENT_MENU_SLOTS: usize = 38;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != ENCHANTMENT_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: ENCHANTMENT_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+                let lapis_id = vanilla_item_id("lapis_lazuli")
+                    .expect("Vanilla 1.21.1 item catalog must contain lapis lazuli");
+                // EnchantmentScreenHandler adds a normal item slot capped at
+                // one, followed by a lapis-only slot.
+                window.container.rules[0].max_count = 1;
+                window.container.rules[1].allowed_item_ids =
+                    Some(Arc::new(HashSet::from([lapis_id])));
+            }
             Some("minecraft:shulker_box") => {
                 const SHULKER_BOX_SLOTS: usize = 27;
                 const TOTAL_SLOTS: usize = SHULKER_BOX_SLOTS + PLAYER_TAIL_SLOTS;
@@ -1964,6 +1983,9 @@ impl InventoryRuntime {
             if key == "minecraft:crafting" {
                 return self.crafting_quick_move_targets(source_slot);
             }
+            if key == "minecraft:enchantment" {
+                return self.enchantment_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -1993,6 +2015,66 @@ impl InventoryRuntime {
         Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
             window.inventory_type,
         ))
+    }
+
+    /// Vanilla 1.21.1 EnchantmentScreenHandler.quickMove route.
+    ///
+    /// Slots 0 and 1 move to the player tail in reverse order. A player lapis
+    /// stack targets slot 1; any other player stack contributes one item to
+    /// slot 0 only while that slot is empty, matching the source handler.
+    pub fn enchantment_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:enchantment") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const ENCHANTMENT_MENU_SLOTS: usize = 38;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != ENCHANTMENT_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: ENCHANTMENT_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+
+        match source_index {
+            0 | 1 => Ok((2..38).rev().collect()),
+            2..=37 => {
+                let source = &window.container.slots[source_index];
+                if source.is_empty() {
+                    return Ok(Vec::new());
+                }
+                if source.item_id == vanilla_item_id("lapis_lazuli").unwrap() {
+                    Ok(vec![1])
+                } else if window.container.slots[0].is_empty() {
+                    Ok(vec![0])
+                } else {
+                    Ok(Vec::new())
+                }
+            }
+            _ => unreachable!("source index was already bounded to 0..37"),
+        }
     }
 
     /// Vanilla 1.21.1 CraftingScreenHandler.quickMove route.
@@ -3893,6 +3975,91 @@ mod tests {
             Err(super::InventoryRuntimeError::UnsupportedQuickMoveHandler(
                 Some(77)
             ))
+        ));
+    }
+
+    #[test]
+    fn enchantment_menu_applies_lapis_and_single_item_slot_rules() {
+        let inventory = open_generic_window(13, 2);
+        let window = inventory.window(4).unwrap();
+        let lapis_id = super::vanilla_item_id("lapis_lazuli").unwrap();
+
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:enchantment")
+        );
+        assert_eq!(window.container.slots.len(), 38);
+        assert_eq!(window.container.rules[0].max_count, 1);
+        assert!(window.container.rules[1]
+            .can_insert_stack(&super::ItemStack::new(lapis_id, 1, 64)));
+        assert!(!window.container.rules[1]
+            .can_insert_stack(&super::ItemStack::new(1, 1, 64)));
+    }
+
+    #[test]
+    fn enchantment_quick_move_routes_match_vanilla_source_logic() {
+        let mut inventory = open_generic_window(13, 2);
+        let lapis_id = super::vanilla_item_id("lapis_lazuli").unwrap();
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[2] = super::ItemStack::new(lapis_id, 12, 64);
+            window.container.slots[3] = super::ItemStack::new(1, 16, 64);
+        }
+
+        assert_eq!(
+            inventory.enchantment_quick_move_targets(0).unwrap(),
+            (2..38).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.enchantment_quick_move_targets(1).unwrap(),
+            (2..38).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.enchantment_quick_move_targets(2).unwrap(),
+            vec![1]
+        );
+        assert_eq!(
+            inventory.enchantment_quick_move_targets(3).unwrap(),
+            vec![0]
+        );
+
+        inventory.windows.get_mut(&4).unwrap().container.slots[0] =
+            super::ItemStack::new(838, 1, 1);
+        assert!(
+            inventory
+                .enchantment_quick_move_targets(3)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn enchantment_quick_move_rejects_invalid_layout_and_source() {
+        let mut wrong_layout = open_generic_window(13, 2);
+        wrong_layout
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .truncate(37);
+        assert!(matches!(
+            wrong_layout.enchantment_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 13,
+                expected_slots: 38,
+                actual_slots: 37
+            })
+        ));
+
+        let inventory = open_generic_window(13, 2);
+        assert!(matches!(
+            inventory.enchantment_quick_move_targets(38),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 38,
+                slot_count: 38,
+                ..
+            })
         ));
     }
 
