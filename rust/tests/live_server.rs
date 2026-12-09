@@ -6199,18 +6199,25 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .expect("send Lectern take-book button");
         settle_live_screen_updates(&mut client, "Lectern book taken").await;
 
-        let lectern_empty_state = rcon_command(
+        rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
             &format!(
-                "execute if block {} {} {} minecraft:lectern[has_book=false] run say MCAI_LECTERN_EMPTY",
+                "execute store success score mcai_lectern mcai_probe if block {} {} {} minecraft:lectern[has_book=false]",
                 chest_position[0], chest_position[1], chest_position[2]
             ),
         )
         .await;
+        let lectern_empty_state = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard players get mcai_lectern mcai_probe",
+        )
+        .await;
         assert!(
-            lectern_empty_state.contains("MCAI_LECTERN_EMPTY"),
+            lectern_empty_state.contains(" has 1 "),
             "take-book button must clear Lectern has_book: {lectern_empty_state}"
         );
         let returned_book_count = rcon_command(
