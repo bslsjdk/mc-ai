@@ -3435,7 +3435,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "item replace entity mcai_click hotbar.0 with minecraft:stone 5",
+            "item replace entity mcai_click hotbar.0 with minecraft:emerald 5",
         )
         .await;
         let seed_anvil_dirt = rcon_command(
@@ -3542,7 +3542,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 &rcon_password,
                 "mcai_anvil_seed_stone",
                 "hotbar.0",
-                "minecraft:stone[count=5]",
+                "minecraft:emerald[count=5]",
             )
             .await,
             rcon_item_slot_matches(
@@ -3578,7 +3578,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             anvil_window_id,
             None,
             &[
-                (30, vanilla_item_id("stone").unwrap(), 5),
+                (30, vanilla_item_id("emerald").unwrap(), 5),
                 (31, vanilla_item_id("dirt").unwrap(), 7),
                 (32, vanilla_item_id("cobblestone").unwrap(), 11),
             ],
@@ -3611,7 +3611,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert_eq!(stone_to_anvil.sync_id, anvil_window_id);
         assert!(stone_to_anvil.changed_slots.iter().any(|entry| {
             entry.slot == 0
-                && entry.stack.item_id == vanilla_item_id("stone").unwrap()
+                && entry.stack.item_id == vanilla_item_id("emerald").unwrap()
                 && entry.stack.count == 5
         }));
         assert!(stone_to_anvil
@@ -3625,10 +3625,10 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 &rcon_password,
                 "mcai_anvil_stone_source",
                 "hotbar.0",
-                "minecraft:stone",
+                "minecraft:emerald",
             )
             .await,
-            "Vanilla must consume the player source after Anvil input QUICK_MOVE"
+            "Vanilla must consume the Emerald source after Anvil input QUICK_MOVE"
         );
 
         let dirt_to_anvil = client

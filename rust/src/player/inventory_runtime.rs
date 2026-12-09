@@ -2228,9 +2228,27 @@ impl InventoryRuntime {
         let blaze_powder =
             vanilla_item_id("blaze_powder").expect("Vanilla blaze powder item must be cataloged");
         if source.item_id == blaze_powder {
-            // Vanilla tries the FuelSlot first. Blaze Powder is also a valid
-            // recipe ingredient, so IngredientSlot is the second candidate.
-            return Ok(vec![4, 3]);
+            // Vanilla's fuel insertion is a short-circuit condition: if it
+            // moves any amount, the ingredient slot is not attempted.
+            // Fall back only when the FuelSlot cannot accept anything.
+            let fuel_slot = &window.container.slots[4];
+            let fuel_rule = &window.container.rules[4];
+            let fuel_accepts = if fuel_slot.is_empty() {
+                fuel_rule.can_insert_stack(source) && fuel_rule.max_count_for(source) > 0
+            } else {
+                fuel_slot.same_item_and_components(source)
+                    && fuel_slot.count < fuel_rule.max_count_for(fuel_slot)
+            };
+            if fuel_accepts {
+                return Ok(vec![4]);
+            }
+
+            let ingredient_rule = &window.container.rules[3];
+            return if ingredient_rule.can_insert_stack(source) {
+                Ok(vec![3])
+            } else {
+                Ok(Vec::new())
+            };
         }
         if vanilla_brewing_ingredient_item_ids().contains(&source.item_id) {
             return Ok(vec![3]);
@@ -4519,16 +4537,30 @@ mod tests {
             window.container.slots[33] = ItemStack::new(glass_bottle, 3, 64);
         }
 
+        // A partially full FuelSlot consumes only the available room and
+        // short-circuits the ingredient fallback, leaving the source remainder.
+        let mut partial_fuel = open_generic_window(11, 5);
+        {
+            let window = partial_fuel.windows.get_mut(&4).unwrap();
+            window.container.slots[4] = ItemStack::new(blaze_powder, 60, 64);
+            window.container.slots[32] = ItemStack::new(blaze_powder, 10, 64);
+        }
+        let partial_targets = partial_fuel.quick_move_targets(32).unwrap();
+        assert_eq!(partial_targets, vec![4]);
+        partial_fuel
+            .click(32, 0, SlotClickAction::QuickMove, false, &partial_targets)
+            .unwrap();
+        let partial_window = partial_fuel.window(4).unwrap();
+        assert_eq!(partial_window.container.slots[4].count, 64);
+        assert!(partial_window.container.slots[3].is_empty());
+        assert_eq!(partial_window.container.slots[32].count, 6);
+
+        // A completely full FuelSlot cannot accept anything, so Vanilla
+        // falls back to the ingredient slot for the same Blaze Powder item.
         let fuel_fallback_targets = inventory.quick_move_targets(32).unwrap();
-        assert_eq!(fuel_fallback_targets, vec![4, 3]);
+        assert_eq!(fuel_fallback_targets, vec![3]);
         inventory
-            .click(
-                32,
-                0,
-                SlotClickAction::QuickMove,
-                false,
-                &fuel_fallback_targets,
-            )
+            .click(32, 0, SlotClickAction::QuickMove, false, &fuel_fallback_targets)
             .unwrap();
         assert_eq!(
             inventory.window(4).unwrap().container.slots[3].item_id,
