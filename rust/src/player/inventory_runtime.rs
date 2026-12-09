@@ -1524,7 +1524,9 @@ impl InventoryRuntime {
                 .get_mut(&window_id)
                 .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
             let total = window.container.slots.len();
-            let tail_base = (total >= PLAYER_TAIL_SLOTS).then_some(total - PLAYER_TAIL_SLOTS);
+            // Option::then_some evaluates its argument eagerly. Use checked_sub
+            // so one-slot handlers (Lectern) do not underflow before yielding None.
+            let tail_base = total.checked_sub(PLAYER_TAIL_SLOTS);
 
             for inventory_index in 0..41 {
                 let player_slot = player_inventory_window_zero_slot(inventory_index);
@@ -6957,6 +6959,30 @@ mod action_reconciliation_tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn lectern_quick_move_click_is_a_safe_noop_for_one_slot_window() {
+        let mut inventory = open_lectern_window();
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": 4,
+                    "stateId": 2,
+                    "slot": 0,
+                    "item": wire_stack(1, 1)
+                }),
+            )
+            .unwrap();
+
+        let packet = inventory
+            .click(0, 0, SlotClickAction::QuickMove, false, &[])
+            .unwrap();
+
+        assert!(packet.changed_slots.is_empty());
+        assert_eq!(inventory.window(4).unwrap().container.slots[0].count, 1);
+        assert!(inventory.cursor().is_empty());
     }
 
     #[test]
