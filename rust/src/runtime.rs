@@ -337,10 +337,7 @@ impl ClientRuntime {
         &mut self,
         source_slot: i16,
     ) -> Result<ClickPacket, ClientRuntimeError> {
-        let targets = self
-            .state
-            .inventory()
-            .quick_move_targets(source_slot)?;
+        let targets = self.state.inventory().quick_move_targets(source_slot)?;
         self.click_inventory(source_slot, 0, SlotClickAction::QuickMove, false, &targets)
             .await
     }
