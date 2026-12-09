@@ -1,5 +1,103 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **最新检查点：2026-12-09 04:45 UTC（09:45 UTC+5）**
+> **开发分支：`rust/core-bootstrap`**
+> **当前 HEAD：`5c28e58438d2ceac9b269346a18b1887c68815f8`**
+> **记录分支：`qoder/records`**
+> **Oracle 分支：`qoder/general-session-oqp6b7`**
+
+## 0. 本轮最新进度（2026-12-09 04:45 UTC）
+
+### 0.1 已完成：RecipeRuntime 基础配方知识和匹配
+
+当前版本继承的实现：
+
+- 解析 Vanilla 1.21.1 `minecraft:crafting_shaped` 和 `minecraft:crafting_shapeless` 的 ID、group、category、ingredients 和 result。
+- shaped 模式把 wire 的 `gridWidth × gridHeight` 分组正确还原为原版 `RawShapedRecipe` 行优先布局；支持 3×3 平移、水平镜像和空格约束。
+- shapeless 模式用至多 9 格的子集 DP 精确分配候选 ingredient，最多 (2^9=512) 状态，避免贪心误配。
+- 只在唯一配方匹配时返回结果；畸形配方不会部分覆盖之前的有效配方快照。
+- 全空 shaped recipe 不匹配空工作台。
+
+固定 Vanilla 1.21.1 remainder knowledge：
+- water_bucket → bucket
+- lava_bucket → bucket
+- milk_bucket → bucket
+- dragon_breath → glass_bottle
+- honey_bottle → glass_bottle
+
+分类为 `KnownNone`、`Known(ItemStack)`、`Unknown`；非 pinned Vanilla ID 不会被错误判为“无 remainder”。bucket max stack 16、glass bottle max stack 64，从 1.21.1 item catalog 取得。
+
+### 0.2 本轮新增：单次 crafting result Pickup 纯事务规划器
+
+新增主线提交：
+
+- `cba29d8b6f1f0eb11d475942d4ebe56a04ef2900` — `feat(recipes): plan single crafting result pickups`
+- `a4b5177bd79ffc3b04871ea71e609a353da4a7c6` — rustfmt 格式修正
+- `5c28e58438d2ceac9b269346a18b1887c68815f8` — 去掉不稳定的 `i32::div_ceil`，使用兼容表达式 `n / 2 + n % 2`，并移除未使用导入。
+
+`RecipeRuntime::plan_crafting_result_take` 是纯函数式事务规划，不直接发包，也不修改调用方快照：
+- 要求 9 格工作台、41 格 PlayerInventory 快照和有效 selected hotbar index。
+- 要求当前工作台恰好匹配一个已同步 shaped/shapeless recipe；要求服务器当前结果与同步 recipe result 的物品/组件/数量一致。
+- 左键移动完整输出；右键空光标时移动 (lceil outputCount/2 ceil)。无论拿到完整或半组，都只执行一轮配方输入消耗。
+- 光标已有同类物品时，结果槽禁止部分拿取，必须完整容纳输出，否则返回 no-op；不同类光标也返回 no-op。
+- 对输入逐格消费 1 个物品；若输入格被消耗空，则 remainder 放回原输入格；若输入格还剩相同 item+components，则按原版合并；否则进入玩家背包。
+- 玩家背包插入顺序按 1.21.1 `PlayerInventory.insertStack` 建模：当前快捷栏格 → 副手 → 主背包中已有可堆叠物品 → 第一个空主背包格；不把盔甲格当作普通物品存放位。
+- remainder 行为 Unknown 时拒绝； remainder 无法放入背包、原版将会丢弃到世界时，返回 `WorldDropRequired`，不静默抛弃物品。
+- 所有事务先在克隆状态上模拟，错误不会改变原始输入数据。
+
+**当前没有把这个 planner 接入 `InventoryRuntime.click` 或 `ClientRuntime.click_inventory`。** 工作台结果槽点击仍由 `CraftingResultPredictionUnavailable` 安全拒绝。该 planner 只覆盖单次普通左/右键 Pickup，不覆盖 Shift-Click 的反复合成循环、creative 模式、副作用统计/配方解锁或掉落实体。
+
+### 0.3 当前验证状态
+
+当前 Rust HEAD `5c28e58438d2ceac9b269346a18b1887c68815f8`：
+
+| 验证 | 状态 | 证据 |
+| --- | --- | --- |
+| Rust Core Format | success | [Core run 48230661299](https://github.com/bslsjdk/mc-ai/actions/runs/48230661299) |
+| Rust library tests | **182 passed, 0 failed** | Core job log |
+| Rust additional integration tests | **3 passed, 0 failed** | Core job log |
+| Clippy | success | Core run 48230661299 |
+| Live server setup + RCON ready | success | [Live run 48230661276](https://github.com/bslsjdk/mc-ai/actions/runs/48230661276) |
+| Live Rust protocol integration | success | Live run 48230661276 |
+| Live Python reference-client probes | **in progress at checkpoint** | Live run 48230661276 |
+| Live container cleanup | pending | Live run 48230661276 |
+| Complete Live workflow for HEAD 5c28e58 | **not yet concluded** | wait for probes + cleanup |
+
+Previous supported checkpoint:
+- HEAD `67642e88b41b937a3bec3d224e4892e3308815bf` Core run [48229933036](https://github.com/bslsjdk/mc-ai/actions/runs/48229933036) success: 177 library tests + 3 integration tests, Format and Clippy all passed.
+- Same HEAD Live run [48229933023](https://github.com/bslsjdk/mc-ai/actions/runs/48229933023) full success: Rust live protocol integration passed; Python reference-client probes **10/10 passed**; post steps and Stop containers passed.
+- Earlier HEAD `87f2e46` Live run [48227864404](https://github.com/bslsjdk/mc-ai/actions/runs/48227864404) also completed successfully.
+
+Recent CI failure history:
+- `b30709d` failed Format; fixed by `2e0ce15`.
+- `2e0ce15` compiled tests without a local ItemStack test import; fixed by `1bc4b36`.
+- `1bc4b36` had 172 pass / 1 fail because an old test passed malformed `crafting_shaped data: {}`; parser rejection was correct; fixture fixed in `9b1001b`.
+- `cf79946` remainder additions initially failed rustfmt; fixed in `3820ab8`.
+- `cba29d8` initially failed rustfmt; fixed in `a4b5177`. Its follow-up compile then revealed unstable `i32::div_ceil` and one unused test import; fixed in `5c28e58`.
+- `5c28e58` Core now passes 182 + 3 and Clippy. No failed test remains in current Core run.
+- Live workflows canceled by newer pushes are not counted as success.
+
+### 0.4 接入前的阻断点与下一步
+
+架构检查确认：
+- `ClientState` 已同时拥有 `InventoryRuntime`、`RecipeRuntime` 和 `PlayerState`。
+- `PlayerState` 已从 `held_item_slot` 包记录 `selected_hotbar_slot`。
+- 但是 `ClientRuntime.click_inventory` 当前直接调用 `InventoryRuntime.predict_click`；这个路径没有把 recipe snapshot 和 selected hotbar context 传给 inventory predictor。
+- `InventoryRuntime.click` 仍在 crafting result slot 0 有输出时提前返回 `CraftingResultPredictionUnavailable`。
+
+接入 result Pickup 前要补齐：
+1. 在 `ClientState` / `ClientRuntime` 增加显式上下文转接，缺少 selected-hotbar 权威值时拒绝，不默认为 0。
+2. 明确支持的 click mode/button 范围：只允许普通 Pickup 左/右键；Quick Move、Swap、Throw、Quick Craft 暂不放开。
+3. planner 还要能生成完整的下一帧 screen-handler 差异，包括 crafting result slot 在输入扣除后的重新计算。若后续结果不唯一、存在未建模特殊/模组 recipe type 或输出不明，则拒绝整个本地预测。
+4. 处理 46 槽工作台布局、player inventory tail 与 canonical player inventory 的镜像；Click Container changedSlots 只能包含当前 ScreenHandler 可见槽，offhand / armor 不能假装是当前窗口槽。
+5. 对 server 同步结果槽、cursor、输入格及背包 tail 做原子状态更新；packet socket 写入成功后才提交本地副本，保持当前架构约束。
+6. 先用单测比较 exact expected packet payload，再通过 Vanilla 1.21.1 disposable server + RCON 验证普通原料、water bucket 和 honey bottle remainder；通过前不拆除现有安全拒绝。
+7. 后续另做 Shift-Click 输出事务：逆序插入 10..45、可能部分输出、onTakeItem 副作用、剩余输出掉落和 ScreenHandler 自动重复 crafting 循环；不得套用普通 Pickup planner。
+
+---
+
+# 历史检查点（按时间倒序保留）
+
 > **恢复/开发检查点：2026-12-09 04:39 UTC（09:39 UTC+5）**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`67642e88b41b937a3bec3d224e4892e3308815bf`**
