@@ -39,6 +39,23 @@ server-confirmed state machine: send one vanilla action, wait for authoritative
 slot/cursor updates and the next revision, then continue. Never assume that a
 successful TCP write means the server accepted an action.
 
+For callers that need to correlate a command with its eventual outcome,
+`ClientRuntime::click_inventory_tracked` returns both the Click Container
+payload and an optional action ID. The ID is absent for no-op or intermediate
+actions with no observable predicted state transition. After each
+`next_update`, callers can inspect `pending_inventory_action_ids` and drain
+`take_inventory_action_events`:
+
+- `Confirmed`: all predicted slot/cursor fields matched authoritative updates.
+- `Corrected`: the server supplied a different value for one or more fields.
+- `Invalidated`: the active container was replaced or closed.
+- `Unconfirmed`: the bounded observation deadline elapsed without conclusive
+  evidence; this is not proof of rejection.
+
+The tracked API never reads packets behind the caller's back. Keep the single
+ordered reader and continue handling keep-alives, cookies, resource-pack
+requests and other application-level control packets in the normal loop.
+
 Inventory synchronization follows the pinned Protocol 767 rules for
 special Set Slot sync IDs: `-1` updates the carried cursor item, while `-2`
 updates a PlayerInventory index (0..=40) independently of the active container.
