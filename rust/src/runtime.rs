@@ -753,14 +753,15 @@ impl ClientRuntime {
         if slot > 8 {
             return Err(ClientRuntimeError::InvalidHotbarSlot(slot));
         }
-        if self.selected_slot_tracker.last_sent() != Some(slot) {
+        let current = self.state.player().selected_hotbar_slot();
+        if current != Some(slot) || self.selected_slot_tracker.last_sent() != Some(slot) {
             self.connection
                 .send_packet(
                     "held_item_slot",
                     &serde_json::json!({ "slotId": i16::from(slot) }),
                 )
                 .await?;
-            self.selected_slot_tracker.update(slot);
+            let _ = self.selected_slot_tracker.update(slot);
         }
         self.state.player_mut().set_selected_hotbar_slot(slot);
         Ok(())
@@ -781,7 +782,7 @@ impl ClientRuntime {
                     &serde_json::json!({ "slotId": i16::from(slot) }),
                 )
                 .await?;
-            self.selected_slot_tracker.update(slot);
+            let _ = self.selected_slot_tracker.update(slot);
         }
         Ok(())
     }
