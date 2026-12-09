@@ -5040,6 +5040,89 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             entry.slot == 37 && entry.stack.item_id == oak_planks_id && entry.stack.count == 4
         }));
 
+        // The click result above is speculative. Wait for the server's actual
+        // Set Slot / Window Items acknowledgement before issuing RCON clear;
+        // otherwise the independent RCON and client sockets can race, letting
+        // the click arrive after clear and repopulate the hotbar.
+        let stash_ack_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut stash_slot_confirmed = false;
+        let mut stash_cursor_confirmed = false;
+        while !(stash_slot_confirmed && stash_cursor_confirmed) {
+            assert!(
+                tokio::time::Instant::now() < stash_ack_deadline,
+                "timed out waiting for authoritative stash-cursor acknowledgement: slot={stash_slot_confirmed}, cursor={stash_cursor_confirmed}"
+            );
+            let remaining = stash_ack_deadline
+                .saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, client.next_update())
+                .await
+                .expect("timed out waiting for stash-cursor acknowledgement packet")
+                .expect("decode stash-cursor acknowledgement packet")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected after stash-cursor click: {data}");
+                match name {
+                    "set_slot" => {
+                        let window_id = data.get("windowId").and_then(serde_json::Value::as_i64);
+                        let slot = data.get("slot").and_then(serde_json::Value::as_i64);
+                        let item = data.get("item");
+                        if (window_id == Some(-2) && slot == Some(0))
+                            || (window_id == Some(0) && slot == Some(36))
+                            || (window_id == Some(i64::from(crafting_window_id)) && slot == Some(37))
+                        {
+                            stash_slot_confirmed = item
+                                .and_then(|value| value.get("itemId"))
+                                .and_then(serde_json::Value::as_i64)
+                                == Some(i64::from(oak_planks_id))
+                                && item
+                                    .and_then(|value| value.get("itemCount"))
+                                    .and_then(serde_json::Value::as_i64)
+                                    == Some(4);
+                        }
+                        if window_id == Some(-1) {
+                            stash_cursor_confirmed = item
+                                .and_then(|value| value.get("itemCount"))
+                                .and_then(serde_json::Value::as_i64)
+                                .unwrap_or(0)
+                                == 0;
+                        }
+                    }
+                    "window_items" => {
+                        let window_id = data.get("windowId").and_then(serde_json::Value::as_i64);
+                        let items = data.get("items").and_then(serde_json::Value::as_array);
+                        let slot_index = if window_id == Some(0) {
+                            Some(36usize)
+                        } else if window_id == Some(i64::from(crafting_window_id)) {
+                            Some(37usize)
+                        } else {
+                            None
+                        };
+                        if let (Some(items), Some(slot_index)) = (items, slot_index) {
+                            let item = items.get(slot_index);
+                            stash_slot_confirmed = item
+                                .and_then(|value| value.get("itemId"))
+                                .and_then(serde_json::Value::as_i64)
+                                == Some(i64::from(oak_planks_id))
+                                && item
+                                    .and_then(|value| value.get("itemCount"))
+                                    .and_then(serde_json::Value::as_i64)
+                                    == Some(4);
+                            stash_cursor_confirmed = data
+                                .get("carriedItem")
+                                .and_then(|value| value.get("itemCount"))
+                                .and_then(serde_json::Value::as_i64)
+                                .unwrap_or(0)
+                                == 0;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         let clear_player = rcon_command(
             &rcon_host,
             rcon_port,
@@ -5047,6 +5130,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "clear mcai_click",
         )
         .await;
+        eprintln!("MCAI inventory clear response: {clear_player}");
         assert!(
             !clear_player.to_ascii_lowercase().contains("error"),
             "RCON failed to clear player inventory before crafting Shift-Click: {clear_player}"
