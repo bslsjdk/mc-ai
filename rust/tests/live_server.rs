@@ -3020,9 +3020,11 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 tokio::time::Instant::now() < crafting_pickup_deadline,
                 "timed out waiting for authoritative crafting input and cursor updates"
             );
-            let update = client
-                .next_update()
+            let remaining = crafting_pickup_deadline
+                .saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, client.next_update())
                 .await
+                .expect("timed out waiting for authoritative crafting result pickup updates")
                 .expect("decode crafting result pickup update")
                 .expect("server connection remains open");
             let name = update.packet.name.as_deref().unwrap_or("<unknown>");
