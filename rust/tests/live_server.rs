@@ -4396,20 +4396,20 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .changed_slots
             .iter()
             .any(|entry| entry.slot == 30 && entry.stack.is_empty()));
-        settle_live_screen_updates(&mut client, "Grindstone after damageable input move").await;
-        let sword_move_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let sword_in_input = rcon_block_item_slot_matches(
-                &rcon_host,
-                rcon_port,
-                &rcon_password,
-                "mcai_grindstone_sword_input",
-                chest_position,
-                "container.0",
-                "minecraft:diamond_sword[count=1]",
-            )
-            .await;
-            let source_empty = !rcon_item_slot_matches(
+        // Grindstone's two inputs live in the handler's private
+        // SimpleInventory, not in a block entity. Verify them through the
+        // authoritative window packets and verify the source through RCON.
+        wait_for_crafting_window_slots(
+            &mut client,
+            grindstone_window_id,
+            None,
+            &[(0, vanilla_item_id("diamond_sword").unwrap(), 1)],
+            &[30],
+            "authoritative Grindstone damageable input and emptied hotbar source",
+        )
+        .await;
+        assert!(
+            !rcon_item_slot_matches(
                 &rcon_host,
                 rcon_port,
                 &rcon_password,
@@ -4417,16 +4417,9 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "hotbar.0",
                 "minecraft:diamond_sword",
             )
-            .await;
-            if sword_in_input && source_empty {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < sword_move_deadline,
-                "Vanilla did not accept the damageable sword into Grindstone input 0"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+            .await,
+            "Vanilla must consume the player hotbar source after moving the sword into Grindstone"
+        );
 
         let rejected_stone = client
             .quick_move_inventory_slot(31)
