@@ -4586,7 +4586,11 @@ mod tests {
         // stacks into the trade inputs. It only shuttles main inventory and
         // hotbar items between their respective sections.
         assert!(
-            inventory.quick_move_targets(3).unwrap().iter().all(|slot| *slot >= 30),
+            inventory
+                .quick_move_targets(3)
+                .unwrap()
+                .iter()
+                .all(|slot| *slot >= 30),
             "main-inventory QUICK_MOVE must target only the hotbar"
         );
 
@@ -4636,7 +4640,10 @@ mod tests {
             .click(0, 0, SlotClickAction::Pickup, false, &[])
             .unwrap();
         assert!(pickup.cursor.is_empty());
-        assert_eq!(inventory.window(4).unwrap().container.slots[0].item_id, stone_id);
+        assert_eq!(
+            inventory.window(4).unwrap().container.slots[0].item_id,
+            stone_id
+        );
         assert_eq!(inventory.window(4).unwrap().container.slots[0].count, 16);
     }
 
