@@ -71,6 +71,21 @@ For `CraftingScreenHandler.quickMove` on result slot 0:
 
 The Rust planner models the whole loop as one local transaction and sends one vanilla QUICK_MOVE packet. It uses a bounded iteration guard, refuses unknown recipe serializers and unknown remainder behavior, records predicted output/remainder drops separately, and waits for server updates to establish the authoritative result. A successful socket write is not evidence that the server accepted the click.
 
+#### Anvil / ForgingScreenHandler QUICK_MOVE and result authority
+
+Vanilla 1.21.1 registers the Anvil menu as raw ScreenHandler type ID 8. Its 39 slots are input 0, input 1, output 2, and the 36 player slots 3..38.
+
+The source handler is the shared `ForgingScreenHandler`:
+
+1. QUICK_MOVE from either input slot scans player slots 3..38 in forward order (main inventory, then hotbar).
+2. QUICK_MOVE from output slot 2 scans player slots 3..38 in reverse order (hotbar, then main inventory).
+3. A player-inventory source scans input slots 0 then 1. Both Anvil inputs accept normal items; the shared handler asks `getSlotFor` for the first input slot and then calls `insertItem` over the half-open range `[0, 2)`, allowing the second input only when the first cannot accept the stack.
+4. Anvil output is not an ordinary takeable slot. `AnvilScreenHandler.canTakeOutput` requires a positive level cost and either creative mode or enough experience levels. `onTakeOutput` consumes the first input, consumes the appropriate repair-material count from the second input (or clears it), subtracts XP outside creative mode, and applies the Anvil durability/damage chance.
+
+The Rust adapter validates the 39-slot layout and models the three QUICK_MOVE routes. It disables local take/insert prediction for output slot 2 because the output stack, level cost, repair-material usage, and Anvil side effect are server-computed. This does **not** suppress the vanilla click packet: the action is sent, and the server's authoritative window updates decide whether it succeeded. Do not treat the unchanged local prediction as a server rejection.
+
+Primary source inspection: [ForgingScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ForgingScreenHandler.java), [AnvilScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/AnvilScreenHandler.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+
 Primary source inspection: [CraftingScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/CraftingScreenHandler.java), [ScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandler.java), [CraftingResultSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/CraftingResultSlot.java), and [PlayerInventory.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/entity/player/PlayerInventory.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
 
 ## Capability target
