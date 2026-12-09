@@ -1,73 +1,78 @@
 # MC-AI 长期交接记录（当前状态）
 
-> **恢复/开发检查点：2026-12-09 03:59 UTC（08:59 UTC+5）**
+> **恢复/开发检查点：2026-12-09 04:24 UTC（09:24 UTC+5）**
 > **Rust 主线：`rust/core-bootstrap`**
-> **Rust HEAD：`ab49426f73b8ae38017cab27bb69984d6df00746`**
+> **Rust HEAD：`87f2e46d0dd93003397c524853674d2d33350c68`**
 > **记录分支：`qoder/records`**
 > **Python Oracle：`qoder/general-session-oqp6b7`**
 
-## 0. 最新检查点（2026-12-09 03:59 UTC）
+## 0. 最新检查点（2026-12-09 04:24 UTC）
 
-### Shulker Box 专用库存规则与 Quick Move 已实现并通过完整 CI
+### CraftingScreenHandler 专用 Quick Move 已实现；Core 与 Rust Live 集成通过
 
-代码分支最近三个提交：
+代码分支本轮提交：
 
-- `6a4c4314b32e866f9873c0a4054d7ce4dd912f18` — `feat(inventory): model vanilla shulker box slot rules`
-- `12d5ee22e02c3822239253ebe85bc836efcee2cd` — `style(rust): apply rustfmt to shulker inventory changes`
-- `ab49426f73b8ae38017cab27bb69984d6df00746` — `test(inventory): satisfy clippy default initialization rule`
+- `aef8dde322d1085790d5d601eec5ad72890d1626` — 初版 CraftingScreenHandler adapter 与 4 个单测。
+- `42429f4a50c6ff7f3de5ab404d34384c0fe24f28` — rustfmt 修正。
+- `3ff014ac4bd9e7b14e73b8453e0abf0600642948` — 增加真实 1.21.1 工作台集成测试，并修复 Clippy 的 range-loop lint。
+- `87f2e46d0dd93003397c524853674d2d33350c68` — 对照原版 1.21.1 源码修正 crafting input → player inventory 的遍历方向。
 
 实现范围：
 
-1. `SlotRule` 增加 `blocked_item_ids` 负向规则，与现有 `allowed_item_ids` 正向 allowlist 同时生效；默认不限制任何新增/未知物品 ID。
-2. 按锁定的 Vanilla 1.21.1 菜单注册顺序，将 raw menu ID 20 映射为 `minecraft:shulker_box`。
-3. Shulker Box handler 只接受 63 槽布局：27 个容器槽 + 27 个玩家主背包槽 + 9 个快捷栏槽；布局不匹配会返回明确错误，不猜测。
-4. 玩家物品 → Shulker Box 容器槽按 0..27 正序扫描；Shulker Box 容器槽 → 玩家物品按 62..27 逆序扫描，复用既有 Vanilla Quick Move 插入逻辑。
-5. 仅对 Shulker Box 的 27 个容器槽施加禁止嵌套规则；玩家自身尾部 36 槽仍可以存放 Shulker Box。
-6. 通过 pinned 1.21.1 item catalog 解析 17 种 Vanilla Shulker Box item ID（普通盒及 16 种染色盒），并用 `OnceLock<HashSet<i32>>` 只解析一次，27 个槽位共享 Arc。
+1. Vanilla Java 1.21.1 的 `ScreenHandlerType.CRAFTING` raw menu ID 为 **12**；工作台布局固定验证为 **46 槽**：结果 0、输入 1..=9、玩家主背包 10..=36、快捷栏 37..=45。
+2. 输入槽 1..=9 → 玩家背包 10..=45：**正序**。
+3. 玩家主背包/快捷栏 10..=45 → 合成输入槽 1..=9：先尝试输入网格；只有网格完全不能接收时才回退到另一玩家背包区域。若网格能接收，即使只接收部分，也不再执行 fallback，匹配 Vanilla 的 `insertItem` 返回语义。
+4. 玩家主背包 10..=36 无法放入输入网格时 → 快捷栏 37..=45 正序；快捷栏 37..=45 无法放入输入网格时 → 主背包 10..=36 正序。
+5. 结果槽 0 的 Quick Move 明确拒绝；结果槽有非空输出时，通用 click prediction 也明确拒绝。结果槽规则同时禁止通用 QuickCraft 插入和 Pickup All 误收集。
+6. **没有伪造合成结果预测。** `CraftingResultSlot.onTakeItem` 会触发配方材料消耗、剩余物品处理、放回输入格/玩家背包以及溢出掉落；这些行为尚未完整建模，因此当前不允许客户端本地预测取出结果槽。
+7. 未知菜单和错误槽位布局继续明确拒绝；raw ID 映射只保证 Vanilla Java 1.21.1，不宣称兼容任意 Mod 注册表顺序。
 
-新增 5 个回归测试：
+新增 4 个工作台单元测试：
 
-- `blocked_item_slot_rejects_only_the_configured_ids`：负向规则、未知 ID 默认放行、与正向 allowlist 组合。
-- `shulker_box_quick_move_uses_63_slot_vanilla_layout_and_direction`：63 槽布局、双向遍历顺序、越界拒绝。
-- `shulker_box_storage_rejects_all_17_vanilla_shulker_items_only`：17 个 Vanilla Shulker item 均被容器槽拒绝，普通物品可插入，玩家背包尾部仍可存放 Shulker。
-- `shulker_quick_move_refuses_nested_boxes_but_accepts_ordinary_items`：预测层拒绝嵌套盒，普通石头可正常 Quick Move。
-- `shulker_box_adapter_rejects_wrong_layout`：62 槽错误布局被拒绝。
+- `crafting_handler_routes_player_and_input_slots_using_vanilla_order`：46 槽布局、输入槽正序、玩家→网格优先级、网格满时的 main/hotbar fallback。
+- `crafting_input_quick_move_is_predicted_but_result_side_effects_are_rejected`：输入转移预测、结果 Quick Move 与结果 Pickup 的拒绝。
+- `crafting_pickup_all_excludes_the_result_slot`：双击收集不会错误吸走合成结果。
+- `crafting_adapter_rejects_wrong_layout_and_out_of_range_sources`：45 槽错误布局和越界来源拒绝。
 
-真实服务器测试扩展了 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state`：临时 Vanilla 1.21.1 服务端打开 Shulker Box，核对 menu ID 20 与 63 槽同步；用 RCON 在玩家 hotbar.0 放入红色潜影盒，执行容器 Quick Move，再由 RCON 断言源物品保留且 Shulker Box 的 container.0 仍为空。
+真实 1.21.1 服务器测试扩展 `runtime_inventory_clicks_match_live_server_slot_and_cursor_state`：
+
+- 服务端打开工作台，确认 raw menu ID 12、46 槽同步。
+- RCON 将 3 个橡木原木放入玩家 hotbar.0。
+- 客户端 Quick Move 将其移入输入槽 1。
+- 服务端重新计算出 4 个橡木木板结果，客户端收到的权威窗口状态与预测输入一致。
+- 客户端尝试对结果槽 Quick Move 时，本地在发送前拒绝预测。
 
 ### 最新 CI（必须以当前 HEAD 为准）
 
 | 验证 | Commit | 结果 | 证据 |
 | --- | --- | --- | --- |
-| Rust Core Format/Test/Clippy | `ab49426` | **success** | [Core run 48224647386](https://github.com/bslsjdk/mc-ai/actions/runs/48224647386) |
-| Rust 单元测试 | `ab49426` | **165 passed, 0 failed** | Core job logs |
-| Rust live protocol integration | `ab49426` | **3 passed, 0 failed** | [Live run 48224646822](https://github.com/bslsjdk/mc-ai/actions/runs/48224646822), step 7 |
-| Python reference-client probes | `ab49426` | **10/10 passed** | Live run 48224646822, step 8 |
-| 完整 Live Server workflow | `ab49426` | **success** | Live run 48224646822；容器清理成功 |
+| Rust Core Format/Test/Clippy | `87f2e46` | **success** | [Core run 48227864232](https://github.com/bslsjdk/mc-ai/actions/runs/48227864232) |
+| Rust 单元测试 | `87f2e46` | **169 passed, 0 failed** | Core job logs |
+| Clippy | `87f2e46` | **success** | Core run 48227864232 |
+| Rust Live protocol integration | `87f2e46` | **step success** | [Live run 48227864404](https://github.com/bslsjdk/mc-ai/actions/runs/48227864404), step 7 |
+| Python reference-client probes | `87f2e46` | **in progress at checkpoint** | Live run 48227864404, step 8 |
+| 完整 Live Server workflow | `87f2e46` | **not yet concluded** | Python probes and container cleanup pending |
 
-失败尝试透明记录：
+失败/中断尝试透明记录：
 
-- `6a4c431` 首轮 Core CI 由于 rustfmt 未通过，Test/Lint 未执行。
-- `12d5ee2` 格式检查与 165 项单测通过，但 Clippy 报告一处测试里的 `field_reassign_with_default`。
-- `ab49426` 改为结构体初始化后，Format、Test、Clippy 全部通过；对应完整 Live workflow 也成功。不要把前两次失败提交误记为成功。
+- `aef8dde`：首次 Format 检查指出两处 rustfmt 差异；单测已通过，但 Clippy 指出 `needless_range_loop`。
+- `42429f4`：修复格式后，169 项单测通过；Clippy 的 range-loop lint 仍失败。
+- `3ff014a`：修复 Clippy 并加入真实工作台测试；Core CI 通过，但该提交对应的 Live workflow 在 Rust Live 阶段前被后续提交取消。
+- `87f2e46`：修正输入槽到玩家背包的遍历方向后，Core Format/Test/Clippy 全部通过，169 项单测通过；最新 Live workflow 的 Rust 集成步骤成功，Python probes 尚未结束。
+- 不得把 `87f2e46` 的完整 Live workflow 记为成功，除非 step 8 和容器清理最终通过。
 
-### 适用范围与已知限制
+### 下一阶段：合成结果的可验证建模
 
-- 当前菜单 ID 与 17 种物品清单是 **Vanilla Java 1.21.1 专用映射**，不保证任意 Minecraft 版本的 raw menu ID 一致。
-- 当前禁止嵌套列表覆盖 Vanilla 的 17 种 Shulker Box item；尚未通过模组注册表/物品到方块语义识别 modded ShulkerBoxBlock。未知 modded item ID 不会被负向名单误伤，但也不能声称已阻止模组潜影盒嵌套。
-- 这项功能实现的是库存规则、Quick Move 预测和真实服行为验证；服务端仍是权威状态。socket 写成功不等于服务端接受，后续仍需继续完善拒绝/纠正后的 reconciliation。
-- Raw menu ID 映射没有被描述成 modded menu 通用方案；未知菜单仍应明确拒绝，而不是套用 Generic handler。
+当前 `RecipeRuntime` 只保留 smelting/blasting/smoking 输入集合；`declare_recipes` 中的 `crafting_shaped` / `crafting_shapeless` 当前被忽略。因此不能仅凭结果槽同步的 ItemStack 就安全预测取出行为。
 
-### 下一步任务（按依赖排序）
+下一步按依赖顺序：
 
-1. **CraftingScreenHandler 专用 Quick Move**：先核对 1.21.1 源码里的结果槽 `CraftingResultSlot.onTakeItem/onTake`、配方消耗、容器剩余物、结果重算和玩家背包目标遍历；结果槽不能当作普通槽复制。为无法完整预测的副作用明确拒绝，不做虚假成功预测。参考 Yarn 1.21.1 API：
-   - https://maven.fabricmc.net/docs/yarn-1.21.1+build.1/net/minecraft/screen/CraftingScreenHandler.html
-   - https://maven.fabricmc.net/docs/yarn-1.21.1+build.3/net/minecraft/screen/slot/CraftingResultSlot.html
-2. Throw / Drop：分别验证单件与整堆丢弃，检查源槽数量、生成的 item entity 与服务端权威更新。
-3. Pickup All：验证跨多个 partial stack 收集到 cursor 的顺序、数量上限与服务端结果。
-4. Inventory reconciliation：服务端拒绝/纠正、迟到 Set Slot、revision mismatch、窗口关闭竞态。
-5. Agent observation 与运行时 actor：聚合 PlayerState、InventoryRuntime、WorldState、EntityRuntime；随后实现有界 command queue、单一网络 reader 和命令生命周期。
-6. 完整普通玩家能力：配方/合成、导航、战斗、生存、载具、在线认证/secure profile、聊天签名和模组扩展。
+1. 扩展 `RecipeRuntime`，保留 1.21.1 crafting shaped/shapeless 配方的 ID、输入形状/匹配规则和结果。
+2. 核对协议 `declare_recipes` 对 ingredients、result、recipe type 的实际结构；配方匹配必须处理空格、shaped pattern 平移、shapeless 多重集合和 item components。
+3. 建立 recipe remainder 知识来源。先覆盖有确定 Vanilla remainder 规则的物品；未知/Modded remainder 不得猜测。
+4. 建立合成结果槽事务预测：按配方消耗每个输入、计算 remainder、尝试回填输入槽、再按 Vanilla 顺序插入玩家背包，空间不足时模拟服务端丢弃副作用；任何无法完整计算的配方继续拒绝。
+5. 用真实 1.21.1 服务端测试普通木板、工作台、工具耐久/桶类 remainder 等场景，再开放结果槽 Quick Move 与 Pickup。
+6. 之后进入 Throw/Drop 单件与整堆真实服验证、Pickup All 真实服验证、inventory reconciliation。
 
 ### 固定执行纪律
 
@@ -75,7 +80,6 @@
 - 每个功能必须配套单测；涉及协议/服务端行为时必须有真实 1.21.1 + RCON 验证。
 - 每次恢复先查 Rust HEAD、代码、最新 Core/Live Actions 和本文件，不从聊天记录推断当前进度。
 - 测试尚未执行、跳过或正在运行时，必须如实记录；不能把编译成功等同于功能成功。
-
 
 ---
 > **恢复/开发检查点：2026-12-09 03:08 UTC+5**
