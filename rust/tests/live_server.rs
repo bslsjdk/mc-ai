@@ -3488,6 +3488,55 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(!anvil_window.container.rules[2].can_take);
         assert!(!anvil_window.container.rules[2].can_insert);
 
+        let anvil_hotbar_snapshot = {
+            let window = client
+                .state()
+                .inventory()
+                .window(anvil_window_id)
+                .expect("Anvil window remains available before slot verification");
+            [30_usize, 31, 32].map(|slot| {
+                let stack = &window.container.slots[slot];
+                (slot, stack.item_id, stack.count)
+            })
+        };
+        let anvil_rcon_hotbar = [
+            rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_anvil_seed_stone",
+                "hotbar.0",
+                "minecraft:stone[count=5]",
+            )
+            .await,
+            rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_anvil_seed_dirt",
+                "hotbar.1",
+                "minecraft:dirt[count=7]",
+            )
+            .await,
+            rcon_item_slot_matches(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "mcai_anvil_seed_cobblestone",
+                "hotbar.2",
+                "minecraft:cobblestone[count=11]",
+            )
+            .await,
+        ];
+        println!(
+            "Anvil seed verification: RCON={anvil_rcon_hotbar:?}, client_slots={anvil_hotbar_snapshot:?}"
+        );
+        assert_eq!(
+            anvil_rcon_hotbar,
+            [true, true, true],
+            "Anvil test seed did not reach all three server hotbar slots"
+        );
+
         wait_for_crafting_window_slots(
             &mut client,
             anvil_window_id,
