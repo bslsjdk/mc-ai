@@ -182,9 +182,9 @@ fn enchantment_component_has_entries(value: &Value) -> bool {
             if let Some(levels) = fields.get("levels") {
                 return match levels {
                     Value::Array(entries) => !entries.is_empty(),
-                    Value::Object(entries) => entries.values().any(|level| {
-                        level.as_i64().is_some_and(|value| value > 0)
-                    }),
+                    Value::Object(entries) => entries
+                        .values()
+                        .any(|level| level.as_i64().is_some_and(|value| value > 0)),
                     _ => false,
                 };
             }
@@ -192,8 +192,7 @@ fn enchantment_component_has_entries(value: &Value) -> bool {
                 return enchantment_component_has_entries(enchantments);
             }
             fields.iter().any(|(key, level)| {
-                key != "show_in_tooltip"
-                    && level.as_i64().is_some_and(|value| value > 0)
+                key != "show_in_tooltip" && level.as_i64().is_some_and(|value| value > 0)
             })
         }
         _ => false,
@@ -440,9 +439,13 @@ impl SlotRule {
                 .blocked_item_ids
                 .as_ref()
                 .is_none_or(|blocked| !blocked.contains(&stack.item_id))
-            && self.insert_predicate.is_none_or(|predicate| match predicate {
-                SlotInsertPredicate::DamageableOrEnchanted => stack.is_damageable_or_enchanted(),
-            })
+            && self
+                .insert_predicate
+                .is_none_or(|predicate| match predicate {
+                    SlotInsertPredicate::DamageableOrEnchanted => {
+                        stack.is_damageable_or_enchanted()
+                    }
+                })
     }
 
     pub fn max_count_for(&self, stack: &ItemStack) -> i32 {
