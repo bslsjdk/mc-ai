@@ -3800,10 +3800,21 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "item replace entity mcai_click hotbar.2 with minecraft:glass_bottle 3",
         )
         .await;
+        // The return-route probe intentionally checks the first reverse-order
+        // destination. Clear it explicitly so earlier test stages or a server
+        // spawn inventory cannot make the expected destination nondeterministic.
+        let clear_brewing_return_target = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.8 with minecraft:air",
+        )
+        .await;
         for response in [
             &seed_brewing_fuel,
             &seed_brewing_fuel_fallback,
             &seed_brewing_bottles,
+            &clear_brewing_return_target,
         ] {
             assert!(
                 !response.to_ascii_lowercase().contains("error"),
@@ -3905,8 +3916,8 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 (33, vanilla_item_id("blaze_powder").unwrap(), 10),
                 (34, vanilla_item_id("glass_bottle").unwrap(), 3),
             ],
-            &[],
-            "authoritative Brewing Stand player-tail inputs",
+            &[40],
+            "authoritative Brewing Stand player-tail inputs and empty hotbar.8 return target",
         )
         .await;
 
@@ -4189,11 +4200,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             .changed_slots
             .iter()
             .any(|entry| entry.slot == 0 && entry.stack.is_empty()));
-        assert!(bottle_back_to_player.changed_slots.iter().any(|entry| {
-            entry.slot == 40
-                && entry.stack.item_id == vanilla_item_id("glass_bottle").unwrap()
-                && entry.stack.count == 1
-        }));
+        assert!(
+            bottle_back_to_player.changed_slots.iter().any(|entry| {
+                entry.slot == 40
+                    && entry.stack.item_id == vanilla_item_id("glass_bottle").unwrap()
+                    && entry.stack.count == 1
+            }),
+            "reverse-order QUICK_MOVE should use the empty hotbar.8 slot first; changed_slots={:?}, player_tail={:?}",
+            bottle_back_to_player.changed_slots,
+            client.state().inventory().window(brewing_window_id).unwrap().container.slots[32..41]
+        );
         assert!(
             !rcon_block_item_slot_matches(
                 &rcon_host,
