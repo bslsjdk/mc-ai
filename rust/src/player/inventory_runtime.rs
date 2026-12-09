@@ -28,7 +28,7 @@ const PLAYER_TAIL_SLOTS: usize = 36;
 const PLAYER_MAIN_SLOTS: usize = 27;
 const PLAYER_MAIN_BASE: usize = 9;
 const PLAYER_HOTBAR_BASE: usize = 36;
-const MAX_PENDING_INVENTORY_ACTIONS: usize = 32;
+const MAX_PENDING_INVENTORY_ACTIONS: usize = 256;
 const MAX_INVENTORY_ACTION_EVENTS: usize = 64;
 const INVENTORY_ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -122,7 +122,7 @@ pub enum InventoryActionResolution {
     Confirmed,
     Corrected,
     Invalidated,
-    TimedOut,
+    Unconfirmed,
 }
 
 /// Why an optimistic inventory action could no longer be correlated safely.
@@ -259,6 +259,7 @@ impl InventoryRuntime {
         before: &Self,
         packet: &ClickPacket,
     ) -> Result<Option<u64>, InventoryRuntimeError> {
+        self.expire_pending_actions(Instant::now());
         if self.resync_sync_id.is_some() {
             return Err(InventoryRuntimeError::TooManyPendingActions);
         }
@@ -344,7 +345,7 @@ impl InventoryRuntime {
                 self.push_action_event(InventoryActionEvent {
                     action_id: action.id,
                     sync_id: action.sync_id,
-                    resolution: InventoryActionResolution::TimedOut,
+                    resolution: InventoryActionResolution::Unconfirmed,
                     revision: action.observed_revision,
                     changed_slots: action.expected_slots.keys().copied().collect(),
                     mismatched_slots: Vec::new(),
@@ -474,10 +475,34 @@ impl InventoryRuntime {
     }
 
     fn observe_server_slot(&mut self, sync_id: u8, revision: i32, slot: i16, stack: &ItemStack) {
+        self.observe_server_slot_inner(sync_id, Some(revision), slot, stack);
+    }
+
+    /// Window ID -2 carries a PlayerInventory index and has no ScreenHandler
+    /// revision. It can safely correlate with window 0 only when the player
+    /// screen is active; while another handler is open it remains a global
+    /// inventory update, not proof about that handler's click sequence.
+    fn observe_player_inventory_slot(&mut self, inventory_index: usize, stack: &ItemStack) {
+        if self.opened_window.is_none() {
+            let screen_slot = player_inventory_window_zero_slot(inventory_index);
+            self.observe_server_slot_inner(0, None, screen_slot as i16, stack);
+        }
+    }
+
+    fn observe_server_slot_inner(
+        &mut self,
+        sync_id: u8,
+        revision: Option<i32>,
+        slot: i16,
+        stack: &ItemStack,
+    ) {
+        let is_newer = |action: &PendingInventoryAction| {
+            revision.is_none_or(|revision| {
+                revision.wrapping_sub(action.baseline_revision) > 0
+            })
+        };
         let candidate = self.pending_actions.iter().enumerate().find_map(|(index, action)| {
-            if action.sync_id != sync_id
-                || revision.wrapping_sub(action.baseline_revision) <= 0
-            {
+            if action.sync_id != sync_id || !is_newer(action) {
                 return None;
             }
             action.expected_slots.get(&slot)
@@ -489,7 +514,7 @@ impl InventoryRuntime {
                 if let Some(change) = action.expected_slots.get_mut(&slot) {
                     change.observed = true;
                 }
-                action.observed_revision = Some(revision);
+                action.observed_revision = revision;
             }
             self.maybe_confirm_action_at(index);
             return;
@@ -500,7 +525,7 @@ impl InventoryRuntime {
         // pending prediction are evidence of a correction/rejection.
         let contradicted = self.pending_actions.iter().any(|action| {
             action.sync_id == sync_id
-                && revision.wrapping_sub(action.baseline_revision) > 0
+                && is_newer(action)
                 && action.expected_slots.contains_key(&slot)
         });
         if contradicted {
@@ -513,7 +538,7 @@ impl InventoryRuntime {
         }
     }
 
-    fn observe_server_cursor(&mut self, stack: &ItemStack) {
+        fn observe_server_cursor(&mut self, stack: &ItemStack) {
         let candidate = self.pending_actions.iter().rposition(|action| {
             action.cursor_changed && action.expected_cursor == *stack
         });
@@ -1169,6 +1194,7 @@ impl InventoryRuntime {
                 .filter(|index| *index < PLAYER_INVENTORY_SIZE)
                 .ok_or(InventoryRuntimeError::InvalidPlayerInventorySlot(slot))?;
             let player_screen_slot = player_inventory_window_zero_slot(inventory_index);
+            self.observe_player_inventory_slot(inventory_index, &stack);
             self.player.slots[player_screen_slot] = stack;
             if let Some(active_window) = self.opened_window {
                 self.sync_window_slot_from_player_slot(active_window, player_screen_slot);
