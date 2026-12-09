@@ -338,6 +338,79 @@ async fn wait_for_lectern_page(client: &mut ClientRuntime, expected_page: i16, d
     }
 }
 
+async fn wait_for_crafter_properties(client: &mut ClientRuntime, description: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        if client
+            .state()
+            .crafter_properties()
+            .expect("the active screen remains a Crafter")
+            .is_some()
+        {
+            return;
+        }
+
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {description}"
+        );
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let update = tokio::time::timeout(remaining, client.next_update())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {description}"))
+            .expect("decode Crafter property update")
+            .expect("server connection remains open during Crafter property update");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play {
+            answer_play_control(client, name, &data).await;
+            assert_ne!(
+                name, "kick_disconnect",
+                "server disconnected during {description}: {data}"
+            );
+        }
+    }
+}
+
+async fn wait_for_crafter_slot_disabled(
+    client: &mut ClientRuntime,
+    slot: u8,
+    expected_disabled: bool,
+    description: &str,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if client
+            .state()
+            .crafter_slot_disabled(slot)
+            .expect("the active screen remains a Crafter")
+            == Some(expected_disabled)
+        {
+            return;
+        }
+
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {description}: slot={slot}, expected_disabled={expected_disabled}"
+        );
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let update = tokio::time::timeout(remaining, client.next_update())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {description}"))
+            .expect("decode Crafter slot-state update")
+            .expect("server connection remains open during Crafter slot-state update");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play {
+            answer_play_control(client, name, &data).await;
+            assert_ne!(
+                name, "kick_disconnect",
+                "server disconnected during {description}: {data}"
+            );
+        }
+    }
+}
+
 async fn wait_for_beacon_properties(
     client: &mut ClientRuntime,
     expected_level: i16,
@@ -6795,6 +6868,278 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(
             !clear_after_beacon.to_ascii_lowercase().contains("error"),
             "RCON failed to clear inventory after level-4 Beacon probe: {clear_after_beacon}"
+        );
+
+        // Exercise the specialized 3x3 Crafter screen handler against Vanilla
+        // 1.21.1. The initial property values gate the grid slot rules, and
+        // slot toggles are server-authoritative Set Slot State packets.
+        const CRAFTER_SEQUENCE: i32 = 14;
+        let set_crafter = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:crafter",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_crafter.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Crafter: {set_crafter}"
+        );
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": CRAFTER_SEQUENCE
+                }),
+            )
+            .await
+            .expect("interact with the live Crafter block");
+
+        let mut crafter_window_id = None;
+        let mut crafter_content_synced = false;
+        let crafter_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while crafter_window_id.is_none() || !crafter_content_synced {
+            assert!(
+                tokio::time::Instant::now() < crafter_open_deadline,
+                "timed out waiting for server-opened Crafter: window={crafter_window_id:?}, synced={crafter_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Crafter-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while opening Crafter: {data}"
+                );
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(7),
+                        "Vanilla 1.21.1 CrafterScreenHandler uses raw menu ID 7"
+                    );
+                    crafter_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && crafter_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    crafter_content_synced = true;
+                }
+            }
+        }
+
+        let crafter_window_id =
+            crafter_window_id.expect("open_window supplied a Crafter sync ID");
+        wait_for_crafter_properties(&mut client, "all ten initial Crafter properties").await;
+        let crafter_window = client
+            .state()
+            .inventory()
+            .window(crafter_window_id)
+            .expect("opened Crafter is present in InventoryRuntime");
+        assert_eq!(
+            crafter_window.inventory_type_key.as_deref(),
+            Some("minecraft:crafter_3x3")
+        );
+        assert_eq!(crafter_window.container.slots.len(), 46);
+        assert_eq!(
+            crafter_window
+                .container
+                .rules
+                .iter()
+                .take(9)
+                .filter(|rule| rule.can_insert)
+                .count(),
+            9,
+            "the default Crafter grid starts with all nine slots enabled"
+        );
+        assert!(!crafter_window.container.rules[45].can_take);
+        assert!(!crafter_window.container.rules[45].can_insert);
+        assert!(crafter_window.container.rules[45].can_quick_move);
+        assert_eq!(
+            client.state().crafter_properties().unwrap(),
+            Some(mcagent_core::client::CrafterProperties {
+                disabled_slots: [false; 9],
+                triggered: false
+            })
+        );
+
+        let invalid_crafter_slot = client.set_crafter_slot_enabled(9, false).await;
+        assert!(
+            invalid_crafter_slot.is_err(),
+            "Crafter slot indices outside 0..=8 must be rejected locally"
+        );
+
+        client
+            .set_crafter_slot_enabled(0, false)
+            .await
+            .expect("disable empty Crafter input slot zero");
+        wait_for_crafter_slot_disabled(
+            &mut client,
+            0,
+            true,
+            "server disabling Crafter input slot zero",
+        )
+        .await;
+        assert!(
+            !client
+                .state()
+                .inventory()
+                .window(crafter_window_id)
+                .unwrap()
+                .container
+                .rules[0]
+                .can_insert,
+            "disabled input property must close the local insertion rule"
+        );
+
+        let stone_id = vanilla_item_id("stone").unwrap();
+        let seed_crafter_stone = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:stone 1",
+        )
+        .await;
+        assert!(
+            !seed_crafter_stone.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed Crafter input item: {seed_crafter_stone}"
+        );
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafter_window_id,
+            None,
+            &[(36, stone_id, 1)],
+            &[],
+            "authoritative Crafter hotbar item seed",
+        )
+        .await;
+
+        // The first grid slot is disabled. Vanilla QUICK_MOVE checks empty
+        // input slots in ascending order and therefore inserts into slot 1.
+        let crafter_input_move = client
+            .quick_move_inventory_slot(36)
+            .await
+            .expect("quick-move Stone into the first enabled Crafter input");
+        assert_eq!(crafter_input_move.sync_id, crafter_window_id);
+        assert!(crafter_input_move.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == stone_id && entry.stack.count == 1
+        }));
+        assert!(
+            crafter_input_move
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 36 && entry.stack.is_empty())
+        );
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafter_window_id,
+            None,
+            &[(1, stone_id, 1)],
+            &[0, 36],
+            "authoritative Crafter input routing past disabled slot zero",
+        )
+        .await;
+
+        // Input-slot QUICK_MOVE returns items to the player tail in reverse
+        // order, so the first empty destination is the last hotbar slot.
+        let crafter_return_move = client
+            .quick_move_inventory_slot(1)
+            .await
+            .expect("quick-move Crafter input back to player inventory");
+        assert_eq!(crafter_return_move.sync_id, crafter_window_id);
+        assert!(crafter_return_move.changed_slots.iter().any(|entry| {
+            entry.slot == 44 && entry.stack.item_id == stone_id && entry.stack.count == 1
+        }));
+        assert!(
+            crafter_return_move
+                .changed_slots
+                .iter()
+                .any(|entry| entry.slot == 1 && entry.stack.is_empty())
+        );
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafter_window_id,
+            None,
+            &[(44, stone_id, 1)],
+            &[0, 1],
+            "authoritative Crafter input return to last hotbar slot",
+        )
+        .await;
+
+        client
+            .set_crafter_slot_enabled(0, true)
+            .await
+            .expect("re-enable empty Crafter input slot zero");
+        wait_for_crafter_slot_disabled(
+            &mut client,
+            0,
+            false,
+            "server re-enabling Crafter input slot zero",
+        )
+        .await;
+        assert!(
+            client
+                .state()
+                .inventory()
+                .window(crafter_window_id)
+                .unwrap()
+                .container
+                .rules[0]
+                .can_insert,
+            "enabled input property must reopen the local insertion rule"
+        );
+
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": crafter_window_id }),
+            )
+            .await
+            .expect("close Crafter after live interaction probe");
+        settle_live_screen_updates(&mut client, "Crafter closed after live probe").await;
+
+        let remove_crafter = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:air",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !remove_crafter.to_ascii_lowercase().contains("error"),
+            "RCON failed to remove Crafter after probe: {remove_crafter}"
+        );
+        let clear_after_crafter = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_after_crafter.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory after Crafter probe: {clear_after_crafter}"
         );
 
     })
