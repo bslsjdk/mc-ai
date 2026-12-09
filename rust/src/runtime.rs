@@ -20,7 +20,8 @@ use crate::{
         },
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{
-            CraftingPredictionContext, InventoryRuntime, InventoryRuntimeError, PredictedDropEvent,
+            CraftingPredictionContext, InventoryActionEvent, InventoryRuntime,
+            InventoryRuntimeError, PredictedDropEvent,
         },
         movement::{MovementSample, MovementTracker, MovementUpdate},
     },
@@ -463,6 +464,32 @@ impl ClientRuntime {
         creative: bool,
         quick_move_targets: &[usize],
     ) -> Result<ClickPacket, ClientRuntimeError> {
+        let (packet, _) = self
+            .click_inventory_tracked(slot, button, action, creative, quick_move_targets)
+            .await?;
+        Ok(packet)
+    }
+
+    /// Predict and send one inventory click while retaining its reconciliation ID.
+    ///
+    /// The returned ID is present only when the prediction has an observable
+    /// slot/cursor/drop transition. After the caller continues driving next_update,
+    /// the corresponding event can be retrieved through
+    /// take_inventory_action_events. This does not create an acknowledgement the
+    /// protocol lacks: events are emitted only from authoritative server updates,
+    /// window invalidation, or the bounded timeout.
+    ///
+    /// The method deliberately does not read inbound packets itself. The runtime
+    /// has one ordered reader and callers must still process control packets such
+    /// as keep-alives, cookies and resource-pack requests.
+    pub async fn click_inventory_tracked(
+        &mut self,
+        slot: i16,
+        button: i8,
+        action: SlotClickAction,
+        creative: bool,
+        quick_move_targets: &[usize],
+    ) -> Result<(ClickPacket, Option<u64>), ClientRuntimeError> {
         if self.state.inventory().needs_authoritative_resync() {
             return Err(ClientRuntimeError::InventoryResyncRequired);
         }
@@ -478,14 +505,14 @@ impl ClientRuntime {
             },
         )?;
 
-        predicted.register_predicted_action(self.state.inventory(), &packet)?;
+        let action_id = predicted.register_predicted_action(self.state.inventory(), &packet)?;
 
         self.connection
             .send_packet(packet.packet_name(), &packet.payload())
             .await?;
 
         *self.state.inventory_mut() = predicted;
-        Ok(packet)
+        Ok((packet, action_id))
     }
 
     /// Shift-click a slot using the active vanilla ScreenHandler's rules.
@@ -891,6 +918,21 @@ impl ClientRuntime {
     /// Drain reconciled inventory world-drop predictions.
     pub fn take_inventory_drop_events(&mut self) -> Vec<PredictedDropEvent> {
         self.state.inventory_mut().take_drop_events()
+    }
+
+    /// IDs of inventory clicks still awaiting authoritative reconciliation.
+    pub fn pending_inventory_action_ids(&self) -> Vec<u64> {
+        self.state.inventory().pending_action_ids()
+    }
+
+    /// Drain inventory action outcomes produced while processing inbound packets.
+    ///
+    /// Confirmed means every predicted slot/cursor field matched server state;
+    /// Corrected means the server supplied a different authoritative value;
+    /// Invalidated means the active window changed; Unconfirmed means the bounded
+    /// observation deadline elapsed without conclusive server evidence.
+    pub fn take_inventory_action_events(&mut self) -> Vec<InventoryActionEvent> {
+        self.state.inventory_mut().take_action_events()
     }
 
     #[inline]
