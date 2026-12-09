@@ -2338,9 +2338,8 @@ impl InventoryRuntime {
         let payment_rule = &mut window.container.rules[0];
         payment_rule.can_insert = payment_items.is_some();
         payment_rule.max_count = 1;
-        payment_rule.allowed_item_ids = payment_items.map(|items| {
-            Arc::new(items.iter().copied().collect::<HashSet<_>>())
-        });
+        payment_rule.allowed_item_ids =
+            payment_items.map(|items| Arc::new(items.iter().copied().collect::<HashSet<_>>()));
     }
 
     /// Return the active window ID without exposing mutable window ownership.
@@ -2527,8 +2526,8 @@ impl InventoryRuntime {
         }
 
         if window.container.slots[0].is_empty() && source.count == 1 {
-            let payment_items = payment_items
-                .ok_or(InventoryRuntimeError::BeaconPaymentKnowledgeUnavailable)?;
+            let payment_items =
+                payment_items.ok_or(InventoryRuntimeError::BeaconPaymentKnowledgeUnavailable)?;
             if payment_items.contains(&source.item_id) {
                 return Ok(vec![0]);
             }
@@ -7130,7 +7129,6 @@ mod action_reconciliation_tests {
     }
 }
 
-
 #[cfg(test)]
 mod beacon_tests {
     use serde_json::json;
@@ -7197,11 +7195,15 @@ mod beacon_tests {
         }
 
         assert_eq!(
-            inventory.beacon_quick_move_targets(0, Some(&[5, 6])).unwrap(),
+            inventory
+                .beacon_quick_move_targets(0, Some(&[5, 6]))
+                .unwrap(),
             (1..37).rev().collect::<Vec<_>>()
         );
         assert_eq!(
-            inventory.beacon_quick_move_targets(1, Some(&[5, 6])).unwrap(),
+            inventory
+                .beacon_quick_move_targets(1, Some(&[5, 6]))
+                .unwrap(),
             (28..37).collect::<Vec<_>>()
         );
 
@@ -7211,18 +7213,23 @@ mod beacon_tests {
             window.container.slots[1] = ItemStack::new(5, 1, 64);
         }
         assert_eq!(
-            inventory.beacon_quick_move_targets(1, Some(&[5, 6])).unwrap(),
+            inventory
+                .beacon_quick_move_targets(1, Some(&[5, 6]))
+                .unwrap(),
             vec![0]
         );
         assert_eq!(
-            inventory.beacon_quick_move_targets(28, Some(&[5, 6])).unwrap(),
+            inventory
+                .beacon_quick_move_targets(28, Some(&[5, 6]))
+                .unwrap(),
             (1..28).collect::<Vec<_>>()
         );
 
-        inventory.windows.get_mut(&4).unwrap().container.slots[1] =
-            ItemStack::new(5, 2, 64);
+        inventory.windows.get_mut(&4).unwrap().container.slots[1] = ItemStack::new(5, 2, 64);
         assert_eq!(
-            inventory.beacon_quick_move_targets(1, Some(&[5, 6])).unwrap(),
+            inventory
+                .beacon_quick_move_targets(1, Some(&[5, 6]))
+                .unwrap(),
             (28..37).collect::<Vec<_>>()
         );
     }
@@ -7230,8 +7237,7 @@ mod beacon_tests {
     #[test]
     fn beacon_quick_move_requires_payment_tag_for_single_stack_and_validates_source() {
         let mut inventory = open_beacon();
-        inventory.windows.get_mut(&4).unwrap().container.slots[1] =
-            ItemStack::new(5, 1, 64);
+        inventory.windows.get_mut(&4).unwrap().container.slots[1] = ItemStack::new(5, 1, 64);
         assert!(matches!(
             inventory.beacon_quick_move_targets(1, None),
             Err(InventoryRuntimeError::BeaconPaymentKnowledgeUnavailable)

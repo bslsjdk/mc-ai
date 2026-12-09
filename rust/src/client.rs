@@ -454,15 +454,16 @@ impl ClientState {
         ) else {
             return Ok(None);
         };
-        let decode_effect = |value: i16, field: &'static str| -> Result<Option<i32>, ClientStateError> {
-            if value == 0 {
-                Ok(None)
-            } else if value > 0 {
-                Ok(Some(i32::from(value) - 1))
-            } else {
-                Err(InventoryRuntimeError::InvalidField(field).into())
-            }
-        };
+        let decode_effect =
+            |value: i16, field: &'static str| -> Result<Option<i32>, ClientStateError> {
+                if value == 0 {
+                    Ok(None)
+                } else if value > 0 {
+                    Ok(Some(i32::from(value) - 1))
+                } else {
+                    Err(InventoryRuntimeError::InvalidField(field).into())
+                }
+            };
         Ok(Some(BeaconProperties {
             level,
             primary_effect_id: decode_effect(primary, "beacon primary-effect property")?,
@@ -1506,10 +1507,14 @@ mod tests {
         let window = state.inventory().window(4).unwrap();
         assert!(window.container.rules[0].can_insert);
         assert_eq!(window.container.rules[0].max_count, 1);
-        assert!(window.container.rules[0]
-            .can_insert_stack(&crate::player::inventory::ItemStack::new(5, 1, 64)));
-        assert!(!window.container.rules[0]
-            .can_insert_stack(&crate::player::inventory::ItemStack::new(6, 1, 64)));
+        assert!(
+            window.container.rules[0]
+                .can_insert_stack(&crate::player::inventory::ItemStack::new(5, 1, 64))
+        );
+        assert!(
+            !window.container.rules[0]
+                .can_insert_stack(&crate::player::inventory::ItemStack::new(6, 1, 64))
+        );
     }
 
     #[test]
@@ -1558,5 +1563,4 @@ mod tests {
             })
         );
     }
-
 }

@@ -580,7 +580,9 @@ impl ClientRuntime {
         let registries = self.state.world().registries();
         let primary_id = registries
             .registry_id("minecraft:mob_effect", primary.registry_key())
-            .ok_or(ClientRuntimeError::MissingBeaconEffectRegistryEntry(primary))?;
+            .ok_or(ClientRuntimeError::MissingBeaconEffectRegistryEntry(
+                primary,
+            ))?;
         let secondary_id = secondary
             .map(|effect| {
                 registries
@@ -1363,5 +1365,4 @@ mod tests {
             assert_eq!(decode_packet(state, definition, &encoded).unwrap(), payload);
         }
     }
-
 }
