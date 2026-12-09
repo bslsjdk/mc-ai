@@ -249,7 +249,7 @@ impl MiningTracker {
             return update;
         }
 
-        if break_delta.is_finite() && break_delta >= 1.0 {
+        if break_delta >= 1.0 {
             // Vanilla's attackBlock fast path breaks immediately but still
             // sends only START_DESTROY_BLOCK; STOP is reserved for a later
             // updateBlockBreakingProgress completion.
@@ -614,7 +614,7 @@ mod tests {
             Face::North,
             MiningMode::Survival,
             false,
-            1.0,
+            f32::INFINITY,
         );
         assert_eq!(
             update
