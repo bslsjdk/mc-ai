@@ -259,15 +259,20 @@ async fn wait_for_crafting_window_slots(
             .inventory()
             .window(window_id)
             .is_some_and(|window| {
-                revision_change_from
-                    .is_none_or(|revision| window.container.revision != revision)
+                revision_change_from.is_none_or(|revision| window.container.revision != revision)
                     && expected_slots.iter().all(|(slot, item_id, count)| {
-                        window.container.slots.get(*slot).is_some_and(|stack| {
-                            stack.item_id == *item_id && stack.count == *count
-                        })
+                        window
+                            .container
+                            .slots
+                            .get(*slot)
+                            .is_some_and(|stack| stack.item_id == *item_id && stack.count == *count)
                     })
                     && empty_slots.iter().all(|slot| {
-                        window.container.slots.get(*slot).is_some_and(|stack| stack.is_empty())
+                        window
+                            .container
+                            .slots
+                            .get(*slot)
+                            .is_some_and(|stack| stack.is_empty())
                     })
             });
         if ready {
