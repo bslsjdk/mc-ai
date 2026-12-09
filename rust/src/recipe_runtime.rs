@@ -220,7 +220,8 @@ fn insert_crafting_remainder_into_player_inventory(
                     && existing.count < existing.max_count.min(INVENTORY_STACK_LIMIT)
             });
 
-        let target = merge_target.or_else(|| inventory[..MAIN_SLOTS].iter().position(ItemStack::is_empty));
+        let target =
+            merge_target.or_else(|| inventory[..MAIN_SLOTS].iter().position(ItemStack::is_empty));
         let Some(target) = target else {
             return false;
         };
@@ -742,9 +743,7 @@ impl RecipeRuntime {
         let recipe = self
             .unique_crafting_recipe(crafting_grid)
             .ok_or(CraftingTakeError::RecipeMatchUnavailable)?;
-        if !recipe.result.same_item_and_components(output)
-            || recipe.result.count != output.count
-        {
+        if !recipe.result.same_item_and_components(output) || recipe.result.count != output.count {
             return Err(CraftingTakeError::OutputMismatch);
         }
 
@@ -1282,7 +1281,11 @@ mod tests {
         );
     }
 
-    fn crafting_recipe_runtime(input_item: i32, output_item: i32, output_count: i32) -> RecipeRuntime {
+    fn crafting_recipe_runtime(
+        input_item: i32,
+        output_item: i32,
+        output_count: i32,
+    ) -> RecipeRuntime {
         let mut recipes = RecipeRuntime::new();
         recipes
             .apply_declare_recipes(&json!({
@@ -1371,7 +1374,10 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        assert_eq!(plan.crafting_grid[2].item_id, vanilla_item_id("bucket").unwrap());
+        assert_eq!(
+            plan.crafting_grid[2].item_id,
+            vanilla_item_id("bucket").unwrap()
+        );
         assert_eq!(plan.crafting_grid[2].count, 1);
         assert!(plan.player_inventory.iter().all(ItemStack::is_empty));
     }
