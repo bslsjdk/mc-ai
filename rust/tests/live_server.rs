@@ -15,7 +15,7 @@ use mcagent_core::{
         schema::{Direction, ProtocolSchema, ProtocolState},
     },
     recipe_runtime::CookingKind,
-    runtime::ClientRuntime,
+    runtime::{ClientRuntime, LecternButton},
     world::runtime::ClientWorld,
 };
 use tokio::{
@@ -293,6 +293,43 @@ async fn wait_for_crafting_window_slots(
             })
             .expect("decode crafting window synchronization")
             .expect("server connection remains open during crafting probe");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play {
+            answer_play_control(client, name, &data).await;
+            assert_ne!(
+                name, "kick_disconnect",
+                "server disconnected during {description}: {data}"
+            );
+        }
+    }
+}
+
+async fn wait_for_lectern_page(
+    client: &mut ClientRuntime,
+    expected_page: i16,
+    description: &str,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let actual = client
+            .state()
+            .lectern_page()
+            .expect("the active screen remains a Lectern");
+        if actual == Some(expected_page) {
+            return;
+        }
+
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {description}: expected page {expected_page}, actual={actual:?}"
+        );
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let update = tokio::time::timeout(remaining, client.next_update())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {description}"))
+            .expect("decode Lectern page update")
+            .expect("server connection remains open during Lectern page update");
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
         if update.packet.state == ProtocolState::Play {
@@ -5952,6 +5989,256 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             Some(0),
             "RCON must confirm the destroyed ItemEntity no longer exists"
         );
+
+        // The lectern is not a conventional container: place a real writable
+        // book through the block's item-use path, then open its one-slot menu
+        // with an empty hand. This exercises the authoritative server flow.
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": crafting_window_id }),
+            )
+            .await
+            .expect("close the crafting table before opening Lectern");
+        settle_live_screen_updates(&mut client, "crafting table closed before Lectern").await;
+
+        let clear_before_lectern = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_before_lectern.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory before Lectern probe: {clear_before_lectern}"
+        );
+
+        let set_lectern = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "setblock {} {} {} minecraft:lectern[facing=north]",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            !set_lectern.to_ascii_lowercase().contains("error"),
+            "RCON failed to place Lectern: {set_lectern}"
+        );
+
+        let seed_lectern_book = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click weapon.mainhand with minecraft:writable_book[minecraft:writable_book_content={pages:['first page','second page']}] 1",
+        )
+        .await;
+        assert!(
+            !seed_lectern_book.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed writable book for Lectern: {seed_lectern_book}"
+        );
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 10
+                }),
+            )
+            .await
+            .expect("place the writable book onto the Lectern");
+
+        settle_live_screen_updates(&mut client, "writable book inserted into Lectern").await;
+        let stored_lectern_book = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "data get block {} {} {} Book",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            stored_lectern_book.contains("minecraft:writable_book"),
+            "Lectern block entity must contain the seeded writable book: {stored_lectern_book}"
+        );
+
+        client
+            .send_packet(
+                "block_place",
+                &serde_json::json!({
+                    "hand": 0,
+                    "location": {
+                        "x": chest_position[0],
+                        "z": chest_position[2],
+                        "y": chest_position[1]
+                    },
+                    "direction": 4,
+                    "cursorX": 0.0,
+                    "cursorY": 0.5,
+                    "cursorZ": 0.5,
+                    "insideBlock": false,
+                    "sequence": 11
+                }),
+            )
+            .await
+            .expect("open the Lectern with an empty hand");
+
+        let mut lectern_window_id = None;
+        let mut lectern_content_synced = false;
+        let lectern_open_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while lectern_window_id.is_none() || !lectern_content_synced {
+            assert!(
+                tokio::time::Instant::now() < lectern_open_deadline,
+                "timed out waiting for server-opened Lectern: window={lectern_window_id:?}, synced={lectern_content_synced}"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode Lectern-open update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while opening Lectern: {data}"
+                );
+                if name == "open_window" {
+                    assert_eq!(
+                        data["inventoryType"].as_i64(),
+                        Some(17),
+                        "Vanilla 1.21.1 LecternScreenHandler uses raw menu ID 17"
+                    );
+                    lectern_window_id = data["windowId"].as_i64().map(|id| id as u8);
+                } else if name == "window_items"
+                    && lectern_window_id == data["windowId"].as_i64().map(|id| id as u8)
+                {
+                    lectern_content_synced = true;
+                }
+            }
+        }
+
+        let lectern_window_id =
+            lectern_window_id.expect("open_window supplied a Lectern sync ID");
+        let lectern_window = client
+            .state()
+            .inventory()
+            .window(lectern_window_id)
+            .expect("opened Lectern is present in InventoryRuntime");
+        let writable_book_id = vanilla_item_id("writable_book").unwrap();
+        assert_eq!(
+            lectern_window.inventory_type_key.as_deref(),
+            Some("minecraft:lectern")
+        );
+        assert_eq!(lectern_window.container.slots.len(), 1);
+        assert_eq!(lectern_window.container.slots[0].item_id, writable_book_id);
+        assert_eq!(lectern_window.container.slots[0].count, 1);
+        assert!(!lectern_window.container.rules[0].can_insert);
+        assert!(lectern_window.container.rules[0].can_take);
+        assert_eq!(client.state().lectern_page().unwrap(), Some(0));
+
+        // Vanilla quickMove for Lectern always returns EMPTY: a shift-click
+        // on the only slot must leave the book in the Lectern.
+        let lectern_quick_move = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("send Lectern's no-destination QUICK_MOVE");
+        assert_eq!(lectern_quick_move.sync_id, lectern_window_id);
+        assert!(lectern_quick_move.changed_slots.is_empty());
+        settle_live_screen_updates(&mut client, "Lectern no-op QUICK_MOVE").await;
+        let book_after_quick_move = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "data get block {} {} {} Book",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            book_after_quick_move.contains("minecraft:writable_book"),
+            "Lectern QUICK_MOVE must not remove its book: {book_after_quick_move}"
+        );
+
+        client
+            .click_lectern_button(LecternButton::NextPage)
+            .await
+            .expect("send Lectern next-page button");
+        wait_for_lectern_page(&mut client, 1, "Lectern next page").await;
+
+        client
+            .click_lectern_button(LecternButton::PreviousPage)
+            .await
+            .expect("send Lectern previous-page button");
+        wait_for_lectern_page(&mut client, 0, "Lectern previous page").await;
+
+        client
+            .click_lectern_button(LecternButton::JumpToPage(1))
+            .await
+            .expect("send Lectern jump-to-page button");
+        wait_for_lectern_page(&mut client, 1, "Lectern jump to page one").await;
+
+        client
+            .click_lectern_button(LecternButton::TakeBook)
+            .await
+            .expect("send Lectern take-book button");
+        settle_live_screen_updates(&mut client, "Lectern book taken").await;
+
+        let lectern_empty_state = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "execute if block {} {} {} minecraft:lectern[has_book=false] run say MCAI_LECTERN_EMPTY",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            lectern_empty_state.contains("MCAI_LECTERN_EMPTY"),
+            "take-book button must clear Lectern has_book: {lectern_empty_state}"
+        );
+        let returned_book_count = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click minecraft:writable_book 0",
+        )
+        .await;
+        assert!(
+            returned_book_count.contains("Found 1"),
+            "taking the Lectern book must return it to player inventory: {returned_book_count}"
+        );
+        let clear_after_lectern = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_after_lectern.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory after Lectern probe: {clear_after_lectern}"
+        );
+        settle_live_screen_updates(&mut client, "Lectern cleanup").await;
     })
     .await
     .expect("live inventory click test timed out");
