@@ -861,7 +861,9 @@ impl ClientRuntime {
     pub async fn use_item(&mut self, action: ItemUse) -> Result<(), ClientRuntimeError> {
         self.sync_selected_hotbar_slot().await?;
         let payload = action.payload(&mut self.interaction_sequence);
-        self.connection.send_packet(action.packet_name(), &payload).await?;
+        self.connection
+            .send_packet(action.packet_name(), &payload)
+            .await?;
         Ok(())
     }
 
@@ -875,7 +877,9 @@ impl ClientRuntime {
     ) -> Result<(), ClientRuntimeError> {
         self.sync_selected_hotbar_slot().await?;
         let payload = action.payload(entity_id, sneaking);
-        self.connection.send_packet(action.packet_name(), &payload).await?;
+        self.connection
+            .send_packet(action.packet_name(), &payload)
+            .await?;
         Ok(())
     }
 
