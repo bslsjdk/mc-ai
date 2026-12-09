@@ -1060,7 +1060,12 @@ mod tests {
                         "metadata": [{
                             "key": 8,
                             "type": "item_stack",
-                            "value": { "itemCount": 3, "itemId": stone_id }
+                            "value": {
+                                "itemCount": 3,
+                                "itemId": stone_id,
+                                "components": [],
+                                "removeComponents": []
+                            }
                         }]
                     }),
                 ))
