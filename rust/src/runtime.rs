@@ -73,8 +73,8 @@ impl BeaconEffect {
         }
     }
 
-    fn is_secondary_choice(self) -> bool {
-        matches!(self, Self::Speed | Self::Regeneration)
+    fn can_be_secondary_of(self, primary: Self, beacon_level: i16) -> bool {
+        beacon_level >= 4 && self == primary
     }
 }
 
@@ -548,7 +548,7 @@ impl ClientRuntime {
             });
         }
         if let Some(effect) = secondary
-            && (properties.level < 4 || !effect.is_secondary_choice())
+            && !effect.can_be_secondary_of(primary, properties.level)
         {
             return Err(ClientRuntimeError::InvalidBeaconSecondaryEffect(effect));
         }
@@ -1344,9 +1344,10 @@ mod tests {
         assert_eq!(super::BeaconEffect::Resistance.minimum_level(), 2);
         assert_eq!(super::BeaconEffect::Strength.minimum_level(), 3);
         assert_eq!(super::BeaconEffect::Regeneration.minimum_level(), 4);
-        assert!(super::BeaconEffect::Speed.is_secondary_choice());
-        assert!(super::BeaconEffect::Regeneration.is_secondary_choice());
-        assert!(!super::BeaconEffect::Haste.is_secondary_choice());
+        assert!(super::BeaconEffect::Speed.can_be_secondary_of(super::BeaconEffect::Speed, 4));
+        assert!(!super::BeaconEffect::Speed.can_be_secondary_of(super::BeaconEffect::Haste, 4));
+        assert!(!super::BeaconEffect::Speed.can_be_secondary_of(super::BeaconEffect::Speed, 3));
+        assert!(!super::BeaconEffect::Haste.can_be_secondary_of(super::BeaconEffect::Speed, 4));
     }
 
     #[test]
