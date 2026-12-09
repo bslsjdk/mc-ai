@@ -272,9 +272,7 @@ impl ClientRuntime {
             self.has_authoritative_position = false;
         }
 
-        if let ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id }) = update
-            && self.has_authoritative_position
-        {
+        if let ClientUpdate::Entity(EntityUpdate::ItemStackChanged { entity_id }) = update {
             // Copy the tracked payload before mutably borrowing inventory state.
             // EntityStore and InventoryRuntime are separate owned subsystems.
             let item_entity = self
@@ -290,13 +288,19 @@ impl ClientRuntime {
                 });
             if let Some((stack, entity_position)) = item_entity {
                 let movement = self.kinematics.movement;
-                self.state.inventory_mut().observe_item_entity_stack(
-                    entity_id,
-                    &stack,
-                    entity_position,
-                    [movement.x, movement.y, movement.z],
-                    Instant::now(),
-                );
+                let inventory = self.state.inventory_mut();
+                // Lifecycle tracking does not require player position. Drop
+                // prediction matching remains gated on an authoritative one.
+                inventory.track_item_entity_stack(entity_id, &stack);
+                if self.has_authoritative_position {
+                    inventory.observe_item_entity_stack(
+                        entity_id,
+                        &stack,
+                        entity_position,
+                        [movement.x, movement.y, movement.z],
+                        Instant::now(),
+                    );
+                }
             }
         }
 
