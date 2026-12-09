@@ -290,15 +290,21 @@ impl EntityRuntime {
                 .get(entity_id)
                 .is_some_and(|entity| entity.entity_type == item_type_id)
         }) {
-            updates
+            metadata
                 .iter()
-                .find(|(key, _)| *key == ITEM_ENTITY_STACK_METADATA_INDEX)
-                .and_then(|(_, value)| {
-                    (value.get("type").and_then(Value::as_str) == Some("item_stack"))
-                        .then(|| value.get("value"))
-                        .flatten()
+                .find(|entry| {
+                    entry
+                        .get("key")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|key| key == u64::from(ITEM_ENTITY_STACK_METADATA_INDEX))
+                        && entry.get("type").and_then(Value::as_str) == Some("item_stack")
                 })
-                .map(parse_item_stack)
+                .map(|entry| {
+                    let value = entry
+                        .get("value")
+                        .ok_or(EntityRuntimeError::InvalidField("metadata[].value"))?;
+                    parse_item_stack(value)
+                })
                 .transpose()?
         } else {
             None
@@ -659,7 +665,8 @@ mod tests {
             "entityId": 42,
             "metadata": [{
                 "key": ITEM_ENTITY_STACK_METADATA_INDEX,
-                "value": { "type": "item_stack", "value": stack }
+                "type": "item_stack",
+                "value": stack
             }]
         });
         runtime
@@ -689,7 +696,8 @@ mod tests {
                     "entityId": 42,
                     "metadata": [{
                         "key": ITEM_ENTITY_STACK_METADATA_INDEX,
-                        "value": { "type": "item_stack", "value": stack }
+                        "type": "item_stack",
+                "value": stack
                     }]
                 }),
                 Some(501),
