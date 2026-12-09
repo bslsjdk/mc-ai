@@ -2354,7 +2354,7 @@ mod tests {
                 super::CraftingPredictionContext {
                     recipes: &recipes,
                     selected_hotbar_slot: Some(2),
-                }
+                },
             )
             .unwrap();
 
@@ -2391,7 +2391,7 @@ mod tests {
                 super::CraftingPredictionContext {
                     recipes: &recipes,
                     selected_hotbar_slot: Some(0),
-                }
+                },
             )
             .unwrap();
 
@@ -2432,7 +2432,7 @@ mod tests {
                 super::CraftingPredictionContext {
                     recipes: &recipes,
                     selected_hotbar_slot: Some(0),
-                }
+                },
             )
             .unwrap();
 
@@ -2462,7 +2462,7 @@ mod tests {
                 super::CraftingPredictionContext {
                     recipes: &recipes,
                     selected_hotbar_slot: Some(0),
-                }
+                },
             )
             .unwrap();
 
@@ -2502,7 +2502,7 @@ mod tests {
                 super::CraftingPredictionContext {
                     recipes: &recipes,
                     selected_hotbar_slot: Some(0),
-                }
+                },
             )
             .unwrap();
 
@@ -2543,7 +2543,7 @@ mod tests {
                 super::CraftingPredictionContext {
                     recipes: &recipes,
                     selected_hotbar_slot: None,
-                } 
+                },
             ),
             Err(super::InventoryRuntimeError::MissingSelectedHotbarSlot)
         ));
@@ -2554,8 +2554,10 @@ mod tests {
                 SlotClickAction::QuickMove,
                 false,
                 &[],
-                &recipes,
-                Some(0)
+                super::CraftingPredictionContext {
+                    recipes: &recipes,
+                    selected_hotbar_slot: Some(0),
+                },
             ),
             Err(super::InventoryRuntimeError::CraftingResultPredictionUnavailable)
         ));
