@@ -1,35 +1,33 @@
-# 最新检查点 — 2026-12-09 13:57 UTC（Stonecutter Live 方块状态修正）
+# 最新检查点 — 2026-12-09 14:05 UTC（Stonecutter 配方选择与结果取出）
 
 ## 代码分支
 
 - 功能主线：`rust/core-bootstrap`
-- 当前 HEAD：`ec02a7e64eeb119befc4667499b5285654ef45f9`
+- 当前 HEAD：`3d372ccda5fc46c82944e33fb1e4c632f76bf70f`
 - 进度记录分支：`qoder/records`
 
-## Stonecutter 实现
+## Stonecutter 当前能力
 
-- 服务端 `declare_recipes` 的 `minecraft:stonecutting` ingredient 列表同步为输入 item ID 集合。
-- 配方快照未到达时，非空玩家来源 QUICK_MOVE fail-closed。
-- raw menu ID 24、38 槽；输入 0、输出 1、主背包 2..28、快捷栏 29..37。
-- 输入返回玩家区间正向，输出返回玩家区间逆向；有配方的物品只尝试输入槽 0；非配方物品在主背包和快捷栏间互转。
-- 输出槽本地取出/插入预测关闭，recipe unlock、输入消耗和结果刷新由服务端负责。
-- Core run [48317564373](https://github.com/bslsjdk/mc-ai/actions/runs/48317564373)，SHA `9f6ada84`：**success**，Format、Test、Clippy 全部通过。
+- `RecipeRuntime` 保留服务端 `declare_recipes` 中 Stonecutting 配方的声明顺序、输入 item IDs 和结果 ItemStack。
+- `ClientState::stonecutter_recipe_candidates()` 根据当前输入槽返回有序候选。
+- `ClientRuntime::select_stonecutter_recipe(index)` 使用 1.21.1 的通用 ScreenHandler button-click 包（协议名 `enchant_item`，字段 `windowId` + `enchantment`）选择结果；不本地伪造输出。
+- Stonecutter 输出槽保持服务端权威。取出时由服务端处理配方解锁、输入消耗、结果刷新和声音。
+- Live 探针扩展为：放入 Stone、从服务端候选中选择第一个配方、核对输出 item ID 与结果数量、QUICK_MOVE 取出结果、确认输入被消耗，再验证 Dirt 的普通背包路由。
+- 结果数量从服务器声明的 recipe result 读取，不硬编码为 1。
 
-## Live 探针根因与修正
+## 验证状态
 
-- Live run [48317564360](https://github.com/bslsjdk/mc-ai/actions/runs/48317564360)，SHA `9f6ada84`：失败于 Stonecutter block check，未进入菜单交互。
-- 根因已从 1.21.1 `StonecutterBlock.java` 核实：Stonecutter 只有 `FACING` 属性，不存在 `FACE` 属性。测试曾使用无效状态 `[face=floor,facing=north]`，所以方块未按预期放置。
-- 已修正为合法状态 `minecraft:stonecutter[facing=north]`。
-- RCON block check 使用 `execute if block ... minecraft:stonecutter run data get entity mcai_click Pos`，避免 `say` 不返回 RCON 文本造成假阴性。
-- 最新 Core run [48317951673](https://github.com/bslsjdk/mc-ai/actions/runs/48317951673)，SHA `ec02a7e6`：queued。
-- 最新 Live run [48317951854](https://github.com/bslsjdk/mc-ai/actions/runs/48317951854)，SHA `ec02a7e6`：queued。
+- Core run [48319535128](https://github.com/bslsjdk/mc-ai/actions/runs/48319535128)，SHA `3d372ccd`：**success**，Format、Test、Clippy 全部通过。
+- Live run [48319535258](https://github.com/bslsjdk/mc-ai/actions/runs/48319535258)，SHA `3d372ccd`：**in_progress**；容器初始化阶段，Rust live integration 和 Python probes 尚未开始。
+- 之前基础 Stonecutter 菜单/QUICK_MOVE Live run [48317951854](https://github.com/bslsjdk/mc-ai/actions/runs/48317951854)，SHA `ec02a7e6`：**success**，确认菜单 ID 24、38 槽、Stone 输入路由、Dirt fallback 和输入返回。
+- Stonecutter 源码行为文档已写入 `docs/vanilla-1.21.1-client-behavior.md`；`runtime.rs` 支持清单也已列入 Stonecutter。
 
 ## 下一步
 
-1. 等待 `48317951673` 与 `48317951854` 终态。
-2. 若 Live 成功，更新 `rust/src/runtime.rs` 支持清单和 `docs/vanilla-1.21.1-client-behavior.md` 的 Stonecutter 行为对账。
-3. 后续单独验证 Stonecutter recipe button 选择与 output take；输出消费、recipe unlock、结果刷新仍保持服务端权威。
-4. 保持源码 → 模型 → 路由 → Core → Live → checkpoint 的验证闭环。
+1. 等待 Live run `48319535258` 终态。
+2. 若失败，先检查服务端 `declare_recipes` 的候选顺序与 `ButtonClickC2SPacket` 索引是否一致，再检查输出数量和目标槽位；不要猜测或本地强制修改结果。
+3. Live 通过后，Stonecutter 可标记为端到端验证完成。
+4. 后续优先推进 Lectern 或其他非战斗类菜单，继续按源码、数据模型、协议动作、Core、Live 闭环推进。
 
 
 ---
