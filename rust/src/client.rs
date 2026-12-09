@@ -1372,5 +1372,4 @@ mod tests {
         );
         assert_eq!(state.lectern_page().unwrap(), Some(3));
     }
-
 }
