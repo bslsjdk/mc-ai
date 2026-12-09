@@ -10,7 +10,7 @@ use crate::{
         AttributeModifier, AttributeOperation, AttributeState, AttributeUpdate, EntityEffect,
         EntityError, EntitySpawn, EntityStore, EntityTransform, RelativeEntityMove,
     },
-    player::inventory::ItemStack,
+    player::inventory::{ItemStack, vanilla_item_max_stack_size},
 };
 
 /// ItemEntity inherits eight Entity tracked-data fields; its STACK field is
@@ -467,7 +467,7 @@ fn parse_item_stack(value: &Value) -> Result<ItemStack, EntityRuntimeError> {
         .ok_or(EntityRuntimeError::InvalidField("item.removeComponents"))?;
     let mut added_components = BTreeMap::new();
     let mut removed_components = BTreeSet::new();
-    let mut max_count = 64;
+    let mut max_count = vanilla_item_max_stack_size(item_id);
     for component in components {
         let name = field_str(component, "type")?.to_owned();
         let data = component
@@ -619,6 +619,19 @@ mod tests {
             "objectData": 0,
             "velocity": { "x": 8000, "y": -4000, "z": 0 }
         })
+    }
+
+    #[test]
+    fn decoded_entity_item_stacks_use_vanilla_intrinsic_max_count() {
+        let stack = super::parse_item_stack(&json!({
+            "itemCount": 1,
+            "itemId": 838,
+            "components": [],
+            "removeComponents": []
+        }))
+        .unwrap();
+        assert_eq!(stack.item_id, 838);
+        assert_eq!(stack.max_count, 1);
     }
 
     #[test]
