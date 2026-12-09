@@ -1,57 +1,66 @@
-# 最新检查点 — 2026-12-09（Runtime 交互已合并；Mining delta 公式层验证中）
+# 最新检查点 — 2026-12-09（Mining delta 公式 PR #9 验证中）
 
 ## 默认分支与同步状态
 - GitHub 默认分支：`mc-ai`。
-- 当前 `mc-ai` HEAD 与 `main` 同步：`b7f195c63658503e1f568766b409573a774c4b51`。
-- `main` 通过 expected-SHA fast-forward 从 `e55364e` 更新至 `b7f195c`，无 force push。
-- 旧 Python 分支、用户并行分支均保留；不重置、不覆盖、不强推。
+- 当前 `mc-ai` HEAD：`327a0834fc3c2693ce57f1491f3d6216affa1746`。
+- `main` 已通过 expected-SHA fast-forward 同步到同一提交 `327a0834fc3c2693ce57f1491f3d6216affa1746`；更新前 main HEAD 为 `b7f195c63658503e1f568766b409573a774c4b51`，compare 确认 mc-ai ahead 6 / behind 0。
+- 没有 force push；旧 Python 分支、用户并行分支和其他功能分支均保留。
+- Navigation 的其他 Agent 已把新物理/碰撞代码直接推进 mc-ai；本轮没有覆盖这些改动。
 
-## Navigation：已集成
+## Navigation：最新围栏碰撞测试尚未通过
+- 最近一次 Navigation run：`48376065164`，测试失败，head `b44cc0f5ee6528c3ffb96609d94b3efb2eaf6003`。
+- 失败项：`a_fence_is_taller_than_a_jump_so_it_cannot_be_crossed`，期望 x<2.0，实测 60 tick 后 x=13.034170027727694；其余该 suite 18 项通过。
+- Navigation workflow 的 Format step 自动提交了 rustfmt commit `327a0834fc3c2693ce57f1491f3d6216affa1746`，因此当前默认分支 HEAD 已格式化，但这个自动格式化提交没有触发新 Actions run。**不能将当前 327a HEAD 的 Navigation 状态标记为通过**。
+- 失败日志显示角色越过了预期的 fence wall；需要沿 fence shape lookup、AABB collision clipping、jump/grounded tick transition 查根因，不要只把断言改宽或删除测试。
+- 本轮未修改 `rust/nav/**`，避免和其他 Agent 并行修改冲突。
+
+## Navigation 之前已验证的部分
 - PR #3：[fix(nav): validate jump clearance and water crossings](https://github.com/bslsjdk/mc-ai/pull/3)，已 merged。
-- 修复 jump test 把最终落地高度误当峰值、水中提前退出、以及水道测试要求路径节点落在水中的问题。
-- Navigation workflow push trigger 已包含默认分支 `mc-ai`。
-- 后续 Navigation commits `c706e10ad339b8dd97c564bf5742934f24ce19c7`、`2bfcd56d50cf0b5c39c51454d2f7b13aed11e428` 也已在主线。
+- jump peak、water traversal、water-edge path assertion 的早期修复已合入。
+- Navigation push trigger 已包含默认分支 `mc-ai`。
+- 后续 Navigation commits `c706e10ad339b8dd97c564bf5742934f24ce19c7`、`2bfcd56d50cf0b5c39c51454d2f7b13aed11e428` 已在主线。
 
 ## Crafter：主线实现与增量修复均已合并
-- 旧 PR #4 已关闭为 superseded，未合并；source branch `rust/crafter-3x3` 保留，HEAD `390d2151e00911b488d5c9ada3a64934f1d9cda9` 未改写。
-- 主线已有 Crafter 3×3 布局、十项服务端属性、输入槽 enable state、preview slot 45 QUICK_MOVE 例外、行为文档及真实 1.21.1 Live probe。
-- 有价值增量经 PR #5 合并：[#5 fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)，merge commit `e55364ec68834d150f10a47078f5af48e771e2f5`。
-- Core run `48369012670` success：268 library tests + 3 integration tests passed，Format/Clippy 全绿。
+- 旧 PR #4 已关闭为 superseded，source branch `rust/crafter-3x3` 保留。
+- 主线已有 Crafter 3×3 布局、十项服务端属性、输入槽 enable state、preview slot 45 QUICK_MOVE exception、行为文档和真实 1.21.1 Live probe。
+- PR #5：[fix(crafter): validate and expose partial slot properties](https://github.com/bslsjdk/mc-ai/pull/5)，merge commit `e55364ec68834d150f10a47078f5af48e771e2f5`。
+- Core run `48369012670` success：268 library tests + 3 integration tests，Format/Clippy 全绿。
 - Live run `48369012583` success：Rust live protocol integration 与 Python reference-client probes 全绿。
 - 新增单槽属性即时读取；非法 Crafter property index/value 在修改状态前拒绝。
 
 ## Runtime player interaction API：已合并
 - PR #6：[feat(runtime): expose vanilla mining and interaction actions](https://github.com/bslsjdk/mc-ai/pull/6)，已 merged。
-- Merge commit：`b7f195c63658503e1f568766b409573a774c4b51`。
-- Core run `48373113996` success：270 unit tests + 3 integration tests passed，Format/Clippy 全绿。
+- merge commit `b7f195c63658503e1f568766b409573a774c4b51`。
+- Core run `48373113996` success：270 unit tests + 3 integration tests，Format/Clippy 全绿。
 - Live run `48373113994` success：Rust live protocol integration 和 Python reference-client probes 全绿。
 - ClientRuntime 新增 `start_mining_block`、`tick_mining_block`、`cancel_mining_block`、`interact_block`、`use_item`、`interact_entity`、`stop_using_item`。
-- runtime 持有唯一 `PendingUpdateSequence`；block-use/item-use 共用序列，Mining START/STOP 使用同一序列，ABORT sequence 0；selected hotbar sync 按需发送并去重。
-- 对照 Vanilla 1.21.1 修正 survival instant-break：初始 delta >=1 时只发 START 并立即预测 break，不发 STOP、不设置额外五 tick cooldown。
-- 零硬度 block 的公式结果是 +Infinity；MiningTracker 现在保留 +Infinity 作为即时挖掘条件，tick 中 +Infinity 也会完成挖掘。
+- runtime 持有唯一 `PendingUpdateSequence`；block-use/item-use 共用序列，Mining START/STOP 共用序列，ABORT sequence 0；selected hotbar sync 按需发送并去重。
 
-## Mining break-delta 公式：PR #7 验证中
-- PR：[feat(mining): model vanilla block break delta](https://github.com/bslsjdk/mc-ai/pull/7)。
-- Source branch：`feat/mining-break-delta`，HEAD `a212f92c5dab7385934d5378491c7d7ee3812a25`；base `mc-ai`，GitHub 报告 mergeable=true。
-- 分支从 PR #6 head `085af74eafeeadfbee568adfafa814f0d359a8bd` 派生，PR #6 已合并，因此 PR #7 只增加 `rust/src/player/mining.rs` 和 `player/mod.rs` 的导出。
-- 新模块实现 1.21.1 的纯数学公式：tool component speed；仅当 base speed >1 时增加 mining efficiency；Haste；Mining Fatigue (0.3/0.09/0.0027/0.00081)；PLAYER_BLOCK_BREAK_SPEED；水下 PLAYER_SUBMERGED_MINING_SPEED；离地 /5；最后按 canHarvest 选择 /30 或 /100。
-- 保留边界：hardness=-1 返回0；hardness=0 且速度正数返回 +Infinity；0/0 保留 NaN；未被 Vanilla 读取的条件属性不会被错误校验。
-- 依据 1.21.1 Soumeh deobfuscated source：`AbstractBlock.calcBlockBreakingDelta`、`PlayerEntity.getBlockBreakingSpeed`、`PlayerInventory.getBlockBreakingSpeed`、`ToolComponent.getSpeed/isCorrectForDrops`、`ItemStack.isSuitableFor`。
-- 该 PR 只实现纯公式层，不伪造缺失输入。当前 World 仅提供 block-state ID，尚未提供完整硬度/needs-tool manifest；ItemStack 组件保留 JSON，但 ToolComponent 规则尚未转为语义模型；水下/grounded 状态也需要 adapter。
-- PR #7 Core run `48374245315`、Live run `48374245488` 正在运行；必须等两项 success 后才合并。
+## Mining break-delta 公式：PR #9 当前验证
+- 原 PR #7（`feat/mining-break-delta`）落后并 diverged 8 commits；保留分支，不强行合并。
+- PR #8 因 base 继续前进而关闭为 superseded；保留 `integrate/mining-break-delta` 分支。
+- 当前 PR #9：[feat(mining): model vanilla block break delta](https://github.com/bslsjdk/mc-ai/pull/9)。
+- source branch：`integrate/mining-break-delta-current`，head `2f780afff9c1be9d62437c07796e753a9a18501a`；base `mc-ai` head `327a0834fc3c2693ce57f1491f3d6216affa1746`；GitHub 报告 mergeable=true。
+- Core run `48376253752` 当前 attempt 2 success：279 tests + 3 integration tests passed，Format/Clippy 全绿。
+- Live run `48376253719` 当前 attempt 2 正在跑 Python reference-client probes；Rust live protocol integration 已 success。必须等 Live workflow 最终 success 后才合并。
+- 新增 `rust/src/player/mining.rs`：精确复刻 1.21.1 的公式顺序：tool component speed；仅 base speed>1 时加 mining efficiency；Haste；Mining Fatigue multipliers 0.3/0.09/0.0027/0.00081；PLAYER_BLOCK_BREAK_SPEED；submerged attribute；离地 /5；按 canHarvest 选 /30 或 /100。
+- IEEE-754 边界保留：hardness=-1 返回 0；hardness=0 且正速度返回 +Infinity；0/0 返回 NaN；只校验 Vanilla 实际读取的条件属性。
+- 对照 Soumeh 1.21.1 deobfuscated source：`ToolComponent.getSpeed/isCorrectForDrops`、`PlayerEntity.getBlockBreakingSpeed`、`AbstractBlock.calcBlockBreakingDelta`。
+- 当前仅完成纯数学层。下一步要把 `ToolComponent` 的 first-matching rule/tag semantics、block hardness/tool-required metadata、PlayerState attributes/effects、water submersion 和 grounded state 接入 typed adapter；未知 modded metadata 必须显式 unknown，不能猜。
 
 ## 并行分支保护
 - 用户的 `nav/core` 曾报告 HEAD `e41c6b1fd256bbe469856842e0b9e306a07c7096`；不得覆盖或重置。
 - `nav/physics-verified`、`feature/crafter-3x3`、`rust/crafter-3x3`、`qoder/general-session-oqp6b` 等旧分支保留。
-- PR #4 关闭不等于删除其 source branch。
-- `main` 与默认分支同步；未来同步必须先读取最新 expected SHA，再 fast-forward。
+- PR #7/#8 关闭不等于删除 source branches。
+- `main` 与 `mc-ai` 当前同步；未来同步必须先读最新 expected SHA，再 fast-forward。
 
 ## 下一步可执行任务
-1. 轮询 PR #7 Core run `48374245315` 和 Live run `48374245488`。失败时读取具体错误并修复最新 HEAD。
-2. 两项 success 后合并 PR #7 到 `mc-ai`，读取 merge SHA，再以 expected SHA fast-forward 同步 `main`。
-3. 下一阶段实现输入适配器：解析 ToolComponent 的 block/tag rules、correct_for_drops/default speed；从 registry tags 解析块集合；建立精确的 vanilla 1.21.1 hardness + requires_tool 数据表；从 PlayerState attributes/effects 读取 mining efficiency、Haste、Mining Fatigue、block-break-speed；补充 fluid submersion 与 on-ground 数据。未知 modded block hardness 必须返回 unknown，不能猜。
-4. 再将 MiningBreakContext 接入 ClientRuntime，并增加不同工具/状态效果/水下/离地的 Live probes。
-5. 每个里程碑更新本文件：准确 HEAD、CI 终态、测试证据、未解决问题和下一条任务。未经验证的工作不能标记完成。
+1. 轮询 PR #9 Live run `48376253719`；若失败，读取失败日志并定位根因，修复后对新 HEAD 重新跑 Core + Live。
+2. Live success 后合并 PR #9 到 `mc-ai`，再以 expected SHA 同步 `main`。
+3. 下一条功能线：实现 `MiningBreakContext` 输入 adapter。ToolComponent 规则按 Vanilla 列表顺序 first-match，speed 与 correct_for_drops 是两套独立 optional rule；block/tag matching 要用同步 registry tags。不能把旧 `harvestTools` 当成 1.21.1 ToolComponent 的替代品。
+4. adapter 接好后再接 ClientRuntime mining tick，并做不同工具/状态效果/水下/离地的验证；未知硬度或组件数据时返回 unknown，不发出猜测的挖掘 delta。
+5. Navigation fence failure 独立修复；不要把测试放宽当作修复。每个里程碑记录准确 HEAD、CI 终态、测试证据和下一步。
+
 
 ---
 
