@@ -194,3 +194,44 @@ Notably, shift-clicking a player item does **not** autofill either merchant inpu
 The trade output is not an ordinary takeable inventory slot. It is a `TradeOutputSlot`: it cannot accept inserted items, and taking it calls `TradeOffer.depleteBuyItems`, updates merchant trade usage/statistics, and awards merchant experience. The actual result stack depends on the selected offer, its current uses, the two input stacks, and server merchant state. The Rust adapter therefore validates the 39-slot layout, leaves the two normal input slots usable, disables speculative take/insert for output slot 2, and makes Merchant Quick Craft a local no-op while still allowing the original vanilla click packets to reach the server. It does not fabricate a trade result or decrement trade inputs locally.
 
 Primary source inspection: [MerchantScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/MerchantScreenHandler.java), [TradeOutputSlot.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/slot/TradeOutputSlot.java), [MerchantInventory.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/village/MerchantInventory.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+#### LoomScreenHandler slot rules and QUICK_MOVE
+
+Vanilla 1.21.1 registers Loom as raw ScreenHandler type ID **18**. The menu has 40 slots: banner input 0, dye input 1, banner-pattern item input 2, result 3, player main inventory 4..30, and hotbar 31..39.
+
+The three input slots are class-restricted: slot 0 accepts `BannerItem`, slot 1 accepts `DyeItem`, and slot 2 accepts `BannerPatternItem`. For the pinned Vanilla 1.21.1 catalog, these correspond to 16 banner item IDs, 16 dye IDs, and 8 banner-pattern item IDs. The Rust adapter builds these allowlists from the exact versioned item catalog; it does not treat any max-stack-one item as a banner pattern.
+
+The QUICK_MOVE branches are:
+
+1. Input slots 0..2 return to player slots 4..39 in forward order.
+2. Output slot 3 returns to player slots 4..39 in reverse order.
+3. A player `BannerItem`, `DyeItem`, or `BannerPatternItem` targets only its corresponding input slot (0, 1, or 2). If that slot is occupied or rejects the stack, the handler does not fall back to the general inventory transfer.
+4. Other player items in main-inventory slots 4..30 move to hotbar 31..39; items in hotbar 31..39 move to main inventory 4..30.
+
+The output stack is derived from the chosen banner pattern and is created by adding a `BannerPatterns` data component to a copy of the banner. Taking the output consumes one banner and one dye and may reset the selected pattern. The adapter therefore keeps output take/insert prediction disabled and waits for the server's authoritative component-bearing result and input updates. The ordinary input slots remain directly usable; unlike Merchant, Loom does not blanket-reject Quick Craft, so its per-slot predicates remain the relevant constraint.
+
+Primary source inspection: [LoomScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/LoomScreenHandler.java), [BannerPatternItem.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/item/BannerPatternItem.java), [DyeItem.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/item/DyeItem.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+
+#### CartographyTableScreenHandler slot rules and QUICK_MOVE
+
+Vanilla 1.21.1 registers Cartography Table as raw ScreenHandler type ID **23**. Its 39 slots are filled-map input 0, material input 1, result 2, player main inventory 3..29, and hotbar 30..38.
+
+Input slot 0 accepts only `FilledMapItem`. Input slot 1 accepts only Paper, an empty Map item, or Glass Pane. The output slot cannot accept input, and the handler's `canInsertIntoSlot` rejects Quick Craft onto the result inventory while leaving the two normal input slots available.
+
+The QUICK_MOVE branches are:
+
+1. Input slots 0 and 1 return to player slots 3..38 in forward order.
+2. Output slot 2 returns to player slots 3..38 in reverse order.
+3. A player Filled Map targets only input slot 0.
+4. A player Paper, empty Map, or Glass Pane targets only input slot 1.
+5. Other main-inventory items in slots 3..29 move to hotbar 30..38; other hotbar items in slots 30..38 move to main inventory 3..29.
+
+The result is not determined by item IDs alone. The handler reads the server-side `MapState`: Paper scales an unlocked map only while its scale is below the maximum; Glass Pane locks an unlocked map; an empty Map creates a two-map copy. The result also carries map post-processing data components. Taking the result consumes one item from each input. The Rust adapter therefore accepts the specialized input classes and models source routing, but leaves result creation, result extraction, and input consumption authoritative to the server.
+
+Primary source inspection: [CartographyTableScreenHandler.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/CartographyTableScreenHandler.java), [FilledMapItem.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/item/FilledMapItem.java), and [ScreenHandlerType.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/screen/ScreenHandlerType.java). These are decompiled community reference sources for the pinned 1.21.1 target, not an official Mojang source distribution.
+
+#### Current implementation evidence
+
+- Core run [48312094445](https://github.com/bslsjdk/mc-ai/actions/runs/48312094445) on code SHA `d8cdb3b`: Format, 242 library tests, 3 integration tests, and Clippy all passed. Merchant, Loom, and Cartography focused tests passed.
+- Live run [48312094522](https://github.com/bslsjdk/mc-ai/actions/runs/48312094522) on the same code SHA: Rust live protocol integration, Python reference-client probes, and container cleanup all passed.
+- The Live workflows above exercise the existing end-to-end client/server suite; they are not dedicated click-through probes for every newly modeled menu. Brewing has its own server-side menu probe; Merchant, Loom, and Cartography still need individual open-window/slot-action probes before their menu-specific server behavior can be called live-verified.
+
