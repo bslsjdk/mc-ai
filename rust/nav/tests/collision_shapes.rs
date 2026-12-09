@@ -54,11 +54,10 @@ fn boxes(table: &BlockTable, state: i32) -> Vec<[i8; 6]> {
 fn the_table_carries_a_shape_for_every_state() {
     let table = table();
     assert_eq!(table.max_state(), 26_683);
-    // 320 distinct shapes and 702 boxes is what the pinned 1.20.5 dump yields for
-    // 1.21.1. Pinning the counts means a silent regeneration against different
-    // data cannot slip through.
-    assert_eq!(table.shape_count(), 320, "distinct collision shapes");
-    assert_eq!(table.box_count(), 702, "collision boxes across all shapes");
+    // The corrected seven-layer snow state adds one distinct one-box shape
+    // to the pinned Vanilla 1.21.1 table.
+    assert_eq!(table.shape_count(), 321, "distinct collision shapes");
+    assert_eq!(table.box_count(), 703, "collision boxes across all shapes");
 }
 
 #[test]
