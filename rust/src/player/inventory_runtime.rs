@@ -4003,4 +4003,287 @@ mod tests {
         assert_eq!(inventory.player().cursor.item_id, 14);
         assert_eq!(inventory.window(7).unwrap().container.cursor.item_id, 14);
     }
+
+#[cfg(test)]
+mod action_reconciliation_tests {
+    use std::time::{Duration, Instant};
+
+    use serde_json::json;
+
+    use super::{
+        InventoryActionInvalidation, InventoryActionResolution, InventoryRuntime,
+        InventoryUpdate,
+    };
+    use crate::player::inventory::SlotClickAction;
+
+    fn wire_stack(count: i64, item_id: i64) -> serde_json::Value {
+        if count == 0 {
+            json!({ "itemCount": 0 })
+        } else {
+            json!({ "itemCount": count, "itemId": item_id })
+        }
+    }
+
+    fn player_inventory(revision: i64) -> InventoryRuntime {
+        let mut items = vec![wire_stack(0, 0); 46];
+        items[36] = wire_stack(5, 1);
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": revision,
+                    "items": items,
+                    "carriedItem": wire_stack(0, 0)
+                }),
+            )
+            .unwrap();
+        inventory
+    }
+
+    fn predicted_pickup(inventory: &InventoryRuntime) -> (InventoryRuntime, u64) {
+        let (mut predicted, packet) = inventory
+            .predict_click(36, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        let action_id = predicted
+            .register_predicted_action(inventory, &packet)
+            .unwrap()
+            .expect("pickup changes the source slot and cursor");
+        (predicted, action_id)
+    }
+
+    #[test]
+    fn action_is_confirmed_only_after_slot_and_cursor_are_authoritative() {
+        let inventory = player_inventory(1);
+        let (mut predicted, action_id) = predicted_pickup(&inventory);
+        assert_eq!(predicted.pending_action_ids(), vec![action_id]);
+
+        assert_eq!(
+            predicted
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": -1,
+                        "stateId": 0,
+                        "slot": -1,
+                        "item": wire_stack(5, 1)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::CursorChanged
+        );
+        assert_eq!(predicted.pending_action_ids(), vec![action_id]);
+        assert_eq!(
+            predicted
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 2,
+                        "slot": 36,
+                        "item": wire_stack(0, 0)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::SlotChanged {
+                window_id: 0,
+                slot: 36
+            }
+        );
+
+        assert!(predicted.pending_action_ids().is_empty());
+        assert_eq!(predicted.take_action_events().len(), 1);
+        let event = predicted.take_action_events();
+        assert!(event.is_empty());
+    }
+
+    #[test]
+    fn mismatching_slot_rolls_back_unobserved_cursor_and_requires_full_sync() {
+        let inventory = player_inventory(1);
+        let (mut predicted, action_id) = predicted_pickup(&inventory);
+
+        predicted
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 2,
+                    "slot": 36,
+                    "item": wire_stack(5, 1)
+                }),
+            )
+            .unwrap();
+
+        assert!(predicted.pending_action_ids().is_empty());
+        assert!(predicted.needs_authoritative_resync());
+        assert_eq!(predicted.hotbar_slot(0).unwrap().count, 5);
+        assert!(predicted.cursor().is_empty());
+        let events = predicted.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::Corrected);
+        assert_eq!(events[0].mismatched_slots, vec![36]);
+
+        let mut items = vec![wire_stack(0, 0); 46];
+        items[36] = wire_stack(5, 1);
+        assert_eq!(
+            predicted
+                .apply_packet(
+                    "window_items",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 3,
+                        "items": items,
+                        "carriedItem": wire_stack(0, 0)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::PlayerInventorySynced { slots: 46 }
+        );
+        assert!(!predicted.needs_authoritative_resync());
+    }
+
+    #[test]
+    fn stale_set_slot_and_full_content_do_not_rewind_revision_or_items() {
+        let mut inventory = player_inventory(5);
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "set_slot",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 4,
+                        "slot": 36,
+                        "item": wire_stack(1, 2)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::Ignored
+        );
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 1);
+        assert_eq!(inventory.player().revision, 5);
+
+        let mut stale_items = vec![wire_stack(0, 0); 46];
+        stale_items[36] = wire_stack(1, 2);
+        assert_eq!(
+            inventory
+                .apply_packet(
+                    "window_items",
+                    &json!({
+                        "windowId": 0,
+                        "stateId": 3,
+                        "items": stale_items,
+                        "carriedItem": wire_stack(0, 0)
+                    }),
+                )
+                .unwrap(),
+            InventoryUpdate::Ignored
+        );
+        assert_eq!(inventory.hotbar_slot(0).unwrap().item_id, 1);
+        assert_eq!(inventory.player().revision, 5);
+    }
+
+    #[test]
+    fn replacing_a_window_invalidates_and_rolls_back_its_pending_action() {
+        let mut inventory = player_inventory(1);
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 7,
+                    "inventoryType": 2,
+                    "windowTitle": { "text": "Chest" }
+                }),
+            )
+            .unwrap();
+        let mut items = vec![wire_stack(0, 0); 63];
+        items[54] = wire_stack(3, 4);
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 7,
+                    "stateId": 1,
+                    "items": items,
+                    "carriedItem": wire_stack(0, 0)
+                }),
+            )
+            .unwrap();
+
+        let (mut predicted, packet) = inventory
+            .predict_click(54, 0, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        let action_id = predicted
+            .register_predicted_action(&inventory, &packet)
+            .unwrap()
+            .unwrap();
+        assert!(predicted.window(7).unwrap().container.slots[54].is_empty());
+        assert_eq!(predicted.cursor().count, 3);
+
+        predicted
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 8,
+                    "inventoryType": 2,
+                    "windowTitle": { "text": "Replacement" }
+                }),
+            )
+            .unwrap();
+        assert_eq!(predicted.opened_window(), Some(8));
+        assert!(predicted.window(7).is_none());
+        assert!(predicted.cursor().is_empty());
+        assert!(predicted.pending_action_ids().is_empty());
+        let events = predicted.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::Invalidated);
+        assert_eq!(
+            events[0].reason,
+            Some(InventoryActionInvalidation::WindowReplaced)
+        );
+    }
+
+    #[test]
+    fn action_timeout_blocks_more_prediction_until_full_sync() {
+        let inventory = player_inventory(1);
+        let (mut predicted, action_id) = predicted_pickup(&inventory);
+        predicted.expire_pending_actions(Instant::now() + Duration::from_secs(11));
+
+        assert!(predicted.pending_action_ids().is_empty());
+        assert!(predicted.needs_authoritative_resync());
+        let events = predicted.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::TimedOut);
+        assert_eq!(
+            events[0].reason,
+            Some(InventoryActionInvalidation::Timeout)
+        );
+
+        let mut items = vec![wire_stack(0, 0); 46];
+        items[36] = wire_stack(5, 1);
+        predicted
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 2,
+                    "items": items,
+                    "carriedItem": wire_stack(0, 0)
+                }),
+            )
+            .unwrap();
+        assert!(!predicted.needs_authoritative_resync());
+    }
+
+    #[test]
+    fn revision_comparison_handles_java_int_wraparound() {
+        assert!(!super::revision_is_stale(i32::MIN, i32::MAX));
+        assert!(super::revision_is_stale(i32::MAX, i32::MIN));
+        assert!(!super::revision_is_stale(7, 7));
+    }
+}
+
 }
