@@ -450,7 +450,11 @@ impl ClientState {
         let triggered = match triggered {
             0 => false,
             1 => true,
-            _ => return Err(InventoryRuntimeError::InvalidField("crafter triggered property").into()),
+            _ => {
+                return Err(
+                    InventoryRuntimeError::InvalidField("crafter triggered property").into(),
+                );
+            }
         };
 
         Ok(Some(CrafterProperties {

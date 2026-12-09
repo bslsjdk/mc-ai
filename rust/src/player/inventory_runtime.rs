@@ -4042,7 +4042,11 @@ mod tests {
                 Some("minecraft:crafter_3x3")
             );
             assert_eq!(window.container.slots.len(), 46);
-            assert!(window.container.rules[0..9].iter().all(|rule| rule.can_insert));
+            assert!(
+                window.container.rules[0..9]
+                    .iter()
+                    .all(|rule| rule.can_insert)
+            );
             assert!(!window.container.rules[45].can_take);
             assert!(!window.container.rules[45].can_insert);
 
