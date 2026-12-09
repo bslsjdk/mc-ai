@@ -13,6 +13,11 @@ use crate::{
     player::inventory::{ItemStack, vanilla_item_max_stack_size},
 };
 
+/// ItemEntity's registry ID in the pinned Vanilla 1.21.1 / protocol 767
+/// static entity-type table. Vanilla does not send this static registry in
+/// Configuration, so ClientRuntime uses this only when no dynamic mapping exists.
+pub const VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID: i32 = 58;
+
 /// ItemEntity inherits eight Entity tracked-data fields; its STACK field is
 /// the first subclass field in the Vanilla 1.21.1 metadata table.
 pub const ITEM_ENTITY_STACK_METADATA_INDEX: u8 = 8;
