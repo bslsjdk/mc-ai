@@ -22,7 +22,7 @@ static VANILLA_ITEM_IDS_BY_NAME: OnceLock<HashMap<String, i32>> = OnceLock::new(
 fn vanilla_item_id(name: &str) -> Option<i32> {
     let item_ids = VANILLA_ITEM_IDS_BY_NAME.get_or_init(|| {
         let items: Value =
-            serde_json::from_str(include_str!("../mcagent/data/pc/1.21.1/items.json"))
+            serde_json::from_str(include_str!("../../mcagent/data/pc/1.21.1/items.json"))
                 .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
         items
             .as_array()
