@@ -7,12 +7,12 @@ use mcagent_core::{
         inventory::{SlotClickAction, vanilla_item_id},
         inventory_runtime::InventoryUpdate,
     },
-    recipe_runtime::CookingKind,
     protocol::{
         Reader, Writer,
         codec::{decode_packet, encode_packet},
         schema::{Direction, ProtocolSchema, ProtocolState},
     },
+    recipe_runtime::CookingKind,
     runtime::ClientRuntime,
     world::runtime::ClientWorld,
 };
