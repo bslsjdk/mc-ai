@@ -4,7 +4,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::{
-    entity_runtime::{EntityRuntime, EntityRuntimeError, EntityUpdate},
+    entity_runtime::{
+        EntityRuntime, EntityRuntimeError, EntityUpdate, VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID,
+    },
     net::InboundPacket,
     player::{
         inventory_runtime::{InventoryRuntime, InventoryRuntimeError, InventoryUpdate},
@@ -157,7 +159,8 @@ impl ClientState {
                 let item_entity_type_id = self
                     .world
                     .registries()
-                    .registry_id("minecraft:entity_type", "minecraft:item");
+                    .registry_id("minecraft:entity_type", "minecraft:item")
+                    .or(Some(VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID));
                 let entity_update = self.entities.apply_packet_with_item_entity_type(
                     name,
                     data,
