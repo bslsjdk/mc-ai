@@ -1301,7 +1301,10 @@ mod tests {
     use serde_json::json;
 
     use super::{InventoryRuntime, InventoryUpdate};
-    use crate::player::inventory::{ItemStack, SlotClickAction};
+    use crate::{
+        player::inventory::{ItemStack, SlotClickAction},
+        recipe_runtime::RecipeRuntime,
+    };
 
     fn plain_stack(count: i32, item_id: i32) -> serde_json::Value {
         json!({ "itemCount": count, "itemId": item_id })
