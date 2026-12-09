@@ -586,29 +586,6 @@ mod tests {
     }
 
     #[test]
-    fn survival_instant_break_uses_start_without_stop_or_cooldown() {
-        let mut sequence = PendingUpdateSequence::new();
-        let mut mining = MiningTracker::default();
-        let update = mining.start(
-            &mut sequence,
-            pos(),
-            Face::North,
-            MiningMode::Survival,
-            false,
-            1.0,
-        );
-
-        assert_eq!(update.packets.len(), 1);
-        assert_eq!(update.packets[0].status, DigStatus::Start);
-        assert_eq!(update.packets[0].sequence, 1);
-        assert_eq!(sequence.current(), 1);
-        assert_eq!(update.local_break, Some(pos()));
-        assert!(update.completed);
-        assert_eq!(mining.cooldown_ticks(), 0);
-        assert_eq!(mining.target(), None);
-    }
-
-    #[test]
     fn creative_breaks_immediately_and_uses_start_sequence_only() {
         let mut sequence = PendingUpdateSequence::new();
         let mut mining = MiningTracker::default();
@@ -628,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn instant_survival_break_sends_start_and_stop() {
+    fn instant_survival_break_sends_start_only_without_cooldown() {
         let mut sequence = PendingUpdateSequence::new();
         let mut mining = MiningTracker::default();
         let update = mining.start(
@@ -645,9 +622,14 @@ mod tests {
                 .iter()
                 .map(|packet| packet.status)
                 .collect::<Vec<_>>(),
-            vec![DigStatus::Start, DigStatus::Stop]
+            vec![DigStatus::Start]
         );
-        assert_eq!(sequence.current(), 2);
+        assert_eq!(sequence.current(), 1);
+        assert_eq!(update.local_break, Some(pos()));
+        assert_eq!(update.progress, Some(1.0));
+        assert!(update.completed);
+        assert_eq!(mining.cooldown_ticks(), 0);
+        assert_eq!(mining.target(), None);
     }
 
     #[test]
