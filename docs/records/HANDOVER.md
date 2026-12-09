@@ -26,9 +26,9 @@
 - 提交 `d7c171a` 的 Core run `48313742011`：失败原因仅为新测试的一行断言未通过 rustfmt；Format 阶段发现换行要求，Test/Clippy 被跳过。该失败不表示功能测试失败。
 - 提交 `d7c171a` 的 Live run `48313742235`：因后续 push 和 concurrency cancel，未执行服务器测试。
 - 修正格式后的 HEAD `357c41a`：
-  - Core run `48313829986`：进行中；Format 已成功，Test 正在运行，Clippy 尚未开始。
-  - Live run `48313829897`：进行中；容器初始化阶段，尚未进入 Rust live integration / Python probes。
-- 不能将当前提交标记为 Core 或 Live 通过，等待以上两个 run 终态后再更新。
+  - Core run `48313829986`：**success**；Format、Test、Clippy 全部通过。
+  - Live run `48313829897`：仍 **in_progress**；容器已启动，Rust live protocol integration 正在运行；Python reference probes 尚未开始。
+- 当前提交只可标记 Core 通过，Live 仍待终态；不能把通用 Live 回归提前写成通过。
 
 ## 下一项工程任务
 
