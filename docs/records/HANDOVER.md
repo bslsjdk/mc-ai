@@ -1,3 +1,37 @@
+# 最新检查点 — 2026-12-09（Beacon 四级副效果 Live 探针，CI 中）
+
+## 分支状态
+- 功能分支：`rust/core-bootstrap`
+- 当前 HEAD：`b5032c661fb18ea91253250aa0ac3d6c3c030b45`
+- 进度记录分支：`qoder/records`
+
+## 已验证基线
+- Beacon 基础路径提交 `e50441fdbdddba934e5a3a31be2d6f6b779d02e2)：Core [48331885982](https://github.com/bslsjdk/mc-ai/actions/runs/48331885982) **success**，Live [48331885959](https://github.com/bslsjdk/mc-ai/actions/runs/48331885959) **success**。Live 包含 Rust 1.21.1 服务端集成、Python reference-client probes、容器清理。
+- Beacon 静态效果 raw ID 使用原版 1.21.1 注册顺序：Speed=0、Haste=2、Strength=4、Jump Boost=7、Regeneration=9、Resistance=10；效果属性同步值为 raw ID+1。
+- Lectern Core + Live 在提交 `477e6628a51e10c0b5e88f969f097bcb24f68434` 已成功。
+
+## 新增四级 Beacon 覆盖
+- Live 测试从现有 level-1 Beacon 状态开始，先关闭旧窗口，再通过 RCON 分层添加铁块：底层 9×9（y-4）、下一层 7×7（y-3）、再上层 5×5（y-2），保留原有 3×3（y-1）。
+- 通过服务端 block entity `Levels` NBT 和 scoreboard polling 等待实际 pyramid level=4，不假设方块更新后立即完成扫描。
+- 重新放入 emerald、重新打开 Beacon、验证 raw menu ID 9 / 37 槽和已保存 primary Speed。
+- QUICK_MOVE 放入一件支付物品，再调用 `set_beacon_effects(Speed, Some(Speed)))。
+- 期望服务端同步属性：level=4、primary=Speed raw ID 0、secondary=Speed raw ID 0（ScreenHandler 属性 wire value 两者均为 1）。
+- 交叉检查 payment 被消费、客户端 property 0/1/2 的值，以及 Beacon block entity 的 `primary_effect` 和 `secondary_effect` NBT 都为 `minecraft:speed`。
+- 本轮新增功能提交：`04c40cffaf945092f77e89218684056581c9721b`；随后去除旧 Beacon window 的重复 close，最新 HEAD 为上方 `b5032c66`。
+
+## 当前 CI
+- Core run [48333114986](https://github.com/bslsjdk/mc-ai/actions/runs/48333114986)，当前 HEAD：queued / 尚未启动。
+- Live run [48333114820](https://github.com/bslsjdk/mc-ai/actions/runs/48333114820)，当前 HEAD：in_progress / 初始化阶段。
+- 该四级副效果探针尚未取得 CI 证据，不得标记为通过。
+
+## 下一步
+1. 检查 Core `48333114986`：先看 Format、Test、Clippy 是否全绿。
+2. 检查 Live `48333114820`：Rust disposable-server integration、Python reference-client probes 和 cleanup 全部成功后才算四级 Beacon 闭环。
+3. 若 Live 失败，按最早 panic 定位，重点检查 4 层基座坐标/方块层、Beacon level 更新时机、重新打开窗口同步、支付重新插入、属性 1/2 以及 NBT secondary effect。
+4. 全绿后将 Beacon 标记为 Core + Live 完成，再从已检查的普通非战斗菜单继续。
+
+---
+
 # 最新检查点 — 2026-12-09（Beacon 静态效果 ID 修复，Core 全绿，Live Python 探针中）
 
 ## 当前分支
