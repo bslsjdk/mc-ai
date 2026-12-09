@@ -4,7 +4,10 @@
 //! final 36 player slots (27 main-inventory slots, then 9 hotbar slots); updates
 //! in that tail are mirrored into window 0 so observations stay consistent.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use serde_json::Value;
 use thiserror::Error;
@@ -662,6 +665,28 @@ impl InventoryRuntime {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Apply the synchronized fuel-item allowlist to the active Furnace Fuel Slot.
+    /// Empty buckets are also accepted by Vanilla's FurnaceFuelSlot.canInsert.
+    pub fn set_furnace_fuel_items(&mut self, fuel_items: &HashSet<i32>) {
+        let Some(window_id) = self.opened_window else {
+            return;
+        };
+        let Some(window) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        if !matches!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:furnace") | Some("minecraft:blast_furnace") | Some("minecraft:smoker")
+        ) || window.container.rules.len() <= 1
+        {
+            return;
+        }
+
+        let mut allowed = fuel_items.clone();
+        allowed.insert(vanilla_item_id("bucket").unwrap_or(908));
+        window.container.rules[1].allowed_item_ids = Some(Arc::new(allowed));
     }
 
     /// Return the active window ID without exposing mutable window ownership.
