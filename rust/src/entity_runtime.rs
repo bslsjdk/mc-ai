@@ -598,7 +598,7 @@ fn field_f64(value: &Value, field: &'static str) -> Result<f64, EntityRuntimeErr
 mod tests {
     use serde_json::json;
 
-    use super::{EntityRuntime, EntityUpdate};
+    use super::{EntityRuntime, EntityUpdate, ITEM_ENTITY_STACK_METADATA_INDEX};
 
     fn spawn_packet() -> serde_json::Value {
         json!({
@@ -614,6 +614,65 @@ mod tests {
             "objectData": 0,
             "velocity": { "x": 8000, "y": -4000, "z": 0 }
         })
+    }
+
+    #[test]
+    fn item_entity_stack_metadata_is_decoded_only_for_synchronized_item_type() {
+        let mut runtime = EntityRuntime::new();
+        let mut spawn = spawn_packet();
+        spawn["type"] = json!(501);
+        runtime.apply_packet("spawn_entity", &spawn).unwrap();
+
+        let stack = json!({
+            "itemCount": 3,
+            "itemId": 42,
+            "components": [
+                { "type": "max_stack_size", "data": 16 },
+                { "type": "custom_name", "data": { "text": "Tagged drop" } }
+            ],
+            "removeComponents": []
+        });
+        let metadata = json!({
+            "entityId": 42,
+            "metadata": [{
+                "key": ITEM_ENTITY_STACK_METADATA_INDEX,
+                "value": { "type": "item_stack", "value": stack }
+            }]
+        });
+        runtime
+            .apply_packet_with_item_entity_type("entity_metadata", &metadata, Some(501))
+            .unwrap();
+
+        let entity = runtime.store().get(42).unwrap();
+        let tracked = entity.item_stack.as_ref().unwrap();
+        assert_eq!(tracked.item_id, 42);
+        assert_eq!(tracked.count, 3);
+        assert_eq!(tracked.max_count, 16);
+        assert_eq!(
+            tracked.added_components.get("custom_name"),
+            Some(&json!({ "text": "Tagged drop" }))
+        );
+
+        // The same metadata index is just an opaque metadata value on every
+        // other entity type; never infer a dropped stack from the index alone.
+        let mut non_item_runtime = EntityRuntime::new();
+        non_item_runtime
+            .apply_packet("spawn_entity", &spawn_packet())
+            .unwrap();
+        non_item_runtime
+            .apply_packet_with_item_entity_type(
+                "entity_metadata",
+                &json!({
+                    "entityId": 42,
+                    "metadata": [{
+                        "key": ITEM_ENTITY_STACK_METADATA_INDEX,
+                        "value": { "type": "item_stack", "value": stack }
+                    }]
+                }),
+                Some(501),
+            )
+            .unwrap();
+        assert!(non_item_runtime.store().get(42).unwrap().item_stack.is_none());
     }
 
     #[test]
