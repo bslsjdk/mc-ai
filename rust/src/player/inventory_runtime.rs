@@ -4792,17 +4792,23 @@ mod tests {
         let to_loom = inventory
             .click(34, 0, SlotClickAction::QuickMove, false, &banner_targets)
             .unwrap();
-        assert!(to_loom.changed_slots.iter().any(|change| {
-            change.slot == 34 && change.stack.is_empty()
-        }));
+        assert!(
+            to_loom
+                .changed_slots
+                .iter()
+                .any(|change| { change.slot == 34 && change.stack.is_empty() })
+        );
         assert_eq!(inventory.window(4).unwrap().container.slots[0].count, 2);
         let input_targets = inventory.quick_move_targets(0).unwrap();
         let from_loom = inventory
             .click(0, 0, SlotClickAction::QuickMove, false, &input_targets)
             .unwrap();
-        assert!(from_loom.changed_slots.iter().any(|change| {
-            change.slot == 0 && change.stack.is_empty()
-        }));
+        assert!(
+            from_loom
+                .changed_slots
+                .iter()
+                .any(|change| { change.slot == 0 && change.stack.is_empty() })
+        );
         assert_eq!(inventory.window(4).unwrap().container.slots[4].count, 2);
 
         // Output changes are driven by the selected pattern and the server's
