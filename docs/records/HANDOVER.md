@@ -1,5 +1,46 @@
 # MC-AI 长期交接记录（当前状态）
 
+> **恢复/开发检查点：2026-12-09 03:34 UTC+5**
+> **Rust 主线：`rust/core-bootstrap`**
+> **Rust HEAD：`d30d8821655afdb86315239eadc26816f57e4ea7`**
+> **记录分支：`qoder/records`**
+> **Python Oracle：`qoder/general-session-oqp6b7`**
+
+## 0. 最新检查点（2026-12-09 03:34 UTC+5）
+
+### Furnace / Blast Furnace / Smoker 专用 Quick Move 已实现；Furnace 已通过真实服务端测试
+
+- `4b7b0b0`：新增 RecipeRuntime，解析 1.21.1 `declare_recipes` 中 `minecraft:smelting` / `blasting` / `smoking` 的 ingredient 展开 ItemStack，分别保存输入物品 ID 集合。Vanilla Ingredient matching 按 Item identity 判断，因此 ID 集合足以做本地分类。
+- `3223536` / `037d7a4`：将 RecipeRuntime 接入 ClientState，Play 的 `declare_recipes` 更新配方快照；Configuration `tags` 更新 item tag 燃料信息。
+- `b9f15d1`：统一复用 1.21.1 item catalog 的 `vanilla_item_id` 查询，避免 RecipeRuntime 与 Inventory 各自维护重复映射。
+- `e200d119` / `77f856d` / `d5e7f73`：扩展 SlotRule，支持每槽物品专属数量上限和动态 allowlist。Furnace Fuel Slot 允许当前同步的 Vanilla fuel IDs 以及空桶；空桶单件上限为 1。Furnace Output Slot 禁止插入。
+- `e34dc2e` / `3e8a236` / `2ef51d9`：为 Furnace、Blast Furnace、Smoker 增加独立路由及 ClientState/Agent 语义入口。1.21.1 raw menu IDs：Blast Furnace=10、Furnace=14、Smoker=22。每种 handler 都校验 39 槽布局；未知菜单或 recipe/fuel 知识未同步时拒绝猜测。
+- Furnace 路由依据 `AbstractFurnaceScreenHandler.quickMove`：输入/燃料源槽 0/1 → 玩家槽 `[3,39)` 正序；输出 2 → 玩家槽 `[3,39)` 逆序；玩家源槽如果是对应 recipe type 的可熔炼物，优先 `[0,1)`；否则 fuel 进入 `[1,2)`；其余 main inventory `[3,30)` 与 hotbar `[30,39)` 相互转移。
+- `f57d9a9`：静态 1.21.1 直连燃料清单由 `filter_map` 改为强校验；任意条目在 item catalog 中缺失会明确失败，不再静默漏燃料。41 个直连名称已通过本地独立核对：41/41 可解析、41 个唯一 ID；该约束也有单测。
+
+### 源码核对边界
+
+- `AbstractFurnaceScreenHandler` 使用 3 个专用槽 + 玩家 36 槽，共 39。输出槽不能插入；燃料槽 `canInsert` 依赖 `AbstractFurnaceBlockEntity.isFuel` 或空桶，空桶最大数量 1。
+- Vanilla 燃料集合由 41 个静态直连条目以及 18 个 item tags 构成。标签同步尚不完整时 `is_fuel()` 返回 `None`，不推断为 false；tag 派生条目排除 `minecraft:non_flammable_wood`。
+- 菜单 ID 映射是锁定 1.21.1 Vanilla `ScreenHandlerType` 静态注册顺序；`minecraft:menu` 不在 Configuration Registry Data 同步列表中。不能推广成任意 modded menu registry 映射。未知 ID 继续拒绝。
+- `declare_recipes` 的 `minecraft_smelting_format` 中 ingredient 使用协议 `ingredient` 类型（Slot 数组）；数据模型按 item ID 匹配。当前不是 Java 配方执行器，也不模拟服务端 recipe result 生成；只为 shift-click 分类提供足够知识。
+
+### 当前验证
+
+- Rust Core [48221503859](https://github.com/bslsjdk/mc-ai/actions/runs/48221503859)：**success**。Format、Test、Clippy 全通过；**160 passed, 0 failed**。
+- Live Server [48220861950](https://github.com/bslsjdk/mc-ai/actions/runs/48220861950)：**success**。临时 Vanilla 1.21.1 server/RCON 启动成功；Rust live protocol integration **3 passed, 0 failed**；Python reference-client probes **10/10 passed**；容器清理成功。该 run 包含 Furnace 实测新增：服务器打开 `inventoryType=14` 的 Furnace、39 槽同步，客户端确认同步到铁矿石 smelting recipe 和 coal fuel 语义，铁矿石 Shift-click 到 `container.0`、煤炭 Shift-click 到 `container.1`；RCON 验证玩家 hotbar 源槽清空及 Furnace 目标槽数量正确。
+- 更新 HEAD `d30d882` 的 Live 回归 [48221503889](https://github.com/bslsjdk/mc-ai/actions/runs/48221503889)：截至检查点，临时服务器与 RCON 启动通过、Rust live protocol integration **success**（包含 Furnace + Hopper + bucket/water bucket 断言）；Python reference-client probes 仍 **in_progress**。之前完整成功的 `48220861950` 已经给出 10/10 Python 参考探针证据；新 run 只待相同探针回归完成。
+- 失败尝试保持透明：`48220300024` / `48220675648` / `48220794200` / `48220861945` 先后由 syntax/导入排序/测试作用域问题触发；根因逐项修复。最新 `d30d882` Core 全绿，不把这些失败尝试误记为成功。
+
+### 下一步
+
+1. 检查 [48221503889](https://github.com/bslsjdk/mc-ai/actions/runs/48221503889) 的 Python probe 最终状态；若 10/10 通过，记录完整 workflow success。
+2. 下一类容器：Shulker Box。1.21.1 `ShulkerBoxScreenHandler` 是 27 容器槽 + 36 玩家槽，总 63，quickMove 遍历与 Generic 9x3 一样；但 `ShulkerBoxSlot.canInsert` 调用 `Item.canBeNested()`，且 `BlockItem.canBeNested` 会排除所有 ShulkerBoxBlock。需实现 ShulkerBox 专用 blocked-item 规则（17 种 Vanilla shulker box item），不能只复用普通箱子。
+3. 随后研究 CraftingScreenHandler；结果槽 shift-click 会触发 recipe/craft side effects，不能简单把其 46 槽路由当成 generic container。需在真实源代码基础上处理 output slot/ingredient decrement 或在能力不足时明确拒绝该操作。
+4. 持续补 inventory reconciliation：服务端拒绝/纠正、迟到 Set Slot、revision mismatch、窗口关闭竞态；并推进 block/entity semantic interaction。
+5. 所有功能只进入 `rust/core-bootstrap`；本文件只进入 `qoder/records`。每项功能记录 commit SHA、真实测试证据、适用版本/限制和下一任务。
+
+---
 > **恢复/开发检查点：2026-12-09 03:08 UTC+5**
 > **Rust 主线：`rust/core-bootstrap`**
 > **Rust HEAD：`076fd14eb89e625aed967d15c6e9fd48e48b6a5d`**
