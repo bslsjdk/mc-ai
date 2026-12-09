@@ -7357,27 +7357,48 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         );
         assert_eq!(mining.packets[0].sequence, 1);
 
-        let mined_block = rcon_command(
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard objectives add mcai_mining dummy",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard players set #state mcai_mining 0",
+        )
+        .await;
+        rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
             &format!(
-                "execute if block {} {} {} minecraft:air run setblock {} {} {} minecraft:stone",
-                chest_position[0],
-                chest_position[1],
-                chest_position[2],
-                chest_position[0],
-                chest_position[1],
-                chest_position[2]
+                "execute if block {} {} {} minecraft:air run scoreboard players set #state mcai_mining 1",
+                chest_position[0], chest_position[1], chest_position[2]
             ),
         )
         .await;
-        let mined_block_lower = mined_block.to_ascii_lowercase();
+        let mined_state = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard players get #state mcai_mining",
+        )
+        .await;
         assert!(
-            mined_block_lower.contains("changed the block")
-                || mined_block_lower.contains("block placed"),
-            "Vanilla server did not confirm survival mining changed the target to air: {mined_block}"
+            mined_state.contains("has 1"),
+            "Vanilla server did not confirm survival mining changed the target to air: {mined_state}"
         );
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard objectives remove mcai_mining",
+        )
+        .await;
 
     })
     .await
