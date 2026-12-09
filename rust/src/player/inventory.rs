@@ -182,18 +182,14 @@ fn enchantment_component_has_entries(value: &Value) -> bool {
             if let Some(levels) = fields.get("levels") {
                 return match levels {
                     Value::Array(entries) => !entries.is_empty(),
-                    Value::Object(entries) => entries
-                        .values()
-                        .any(|level| level.as_i64().is_some_and(|value| value > 0)),
+                    Value::Object(entries) => !entries.is_empty(),
                     _ => false,
                 };
             }
             if let Some(enchantments) = fields.get("enchantments") {
                 return enchantment_component_has_entries(enchantments);
             }
-            fields.iter().any(|(key, level)| {
-                key != "show_in_tooltip" && level.as_i64().is_some_and(|value| value > 0)
-            })
+            fields.keys().any(|key| key != "show_in_tooltip")
         }
         _ => false,
     }
@@ -1158,9 +1154,21 @@ mod tests {
         }))
         .unwrap();
 
+        let zero_level_entry = ItemStack::from_wire(&serde_json::json!({
+            "itemCount": 1,
+            "itemId": book_id,
+            "components": [{
+                "type": "minecraft:stored_enchantments",
+                "data": { "levels": { "minecraft:sharpness": 0 }, "show_in_tooltip": true }
+            }]
+        }))
+        .unwrap();
+
         assert!(normal.has_enchantments());
         assert!(stored.has_enchantments());
         assert!(!empty.has_enchantments());
+        // ItemEnchantmentsComponent.isEmpty checks map cardinality, not levels.
+        assert!(zero_level_entry.has_enchantments());
         assert!(stored.is_damageable_or_enchanted());
     }
 
