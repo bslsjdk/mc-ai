@@ -5,7 +5,7 @@
 //! in that tail are mirrored into window 0 so observations stay consistent.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -32,6 +32,7 @@ const MAX_PENDING_INVENTORY_ACTIONS: usize = 256;
 const MAX_INVENTORY_ACTION_EVENTS: usize = 64;
 const MAX_PENDING_DROP_PREDICTIONS: usize = 64;
 const MAX_DROP_RECONCILIATION_EVENTS: usize = 64;
+const MAX_ITEM_ENTITY_REMOVAL_EVENTS: usize = 256;
 const INVENTORY_ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 const DROP_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(10);
 const DROP_OBSERVATION_RADIUS_SQUARED: f64 = 64.0;
@@ -188,6 +189,21 @@ pub struct PredictedDropEvent {
     pub resolution: PredictedDropResolution,
 }
 
+/// The entity_destroy packet does not identify whether an ItemEntity was
+/// picked up, merged, expired, or removed for another server-side reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemEntityRemovalCause {
+    Undetermined,
+}
+
+/// Last known non-empty stack for an ItemEntity removed from the client world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemEntityRemovedEvent {
+    pub entity_id: i32,
+    pub stack: ItemStack,
+    pub cause: ItemEntityRemovalCause,
+}
+
 #[derive(Debug, Clone)]
 struct PendingPredictedDrop {
     action_id: u64,
@@ -267,6 +283,8 @@ pub struct InventoryRuntime {
     action_events: VecDeque<InventoryActionEvent>,
     pending_drop_predictions: VecDeque<PendingPredictedDrop>,
     drop_events: VecDeque<PredictedDropEvent>,
+    tracked_item_entities: HashMap<i32, ItemStack>,
+    item_entity_removed_events: VecDeque<ItemEntityRemovedEvent>,
     resync_sync_id: Option<u8>,
 }
 
@@ -282,6 +300,8 @@ impl Default for InventoryRuntime {
             action_events: VecDeque::new(),
             pending_drop_predictions: VecDeque::new(),
             drop_events: VecDeque::new(),
+            tracked_item_entities: HashMap::new(),
+            item_entity_removed_events: VecDeque::new(),
             resync_sync_id: None,
         }
     }
@@ -390,6 +410,47 @@ impl InventoryRuntime {
     /// entity update arrived within the bounded observation window.
     pub fn take_drop_events(&mut self) -> Vec<PredictedDropEvent> {
         self.drop_events.drain(..).collect()
+    }
+
+    /// Remember the latest non-empty stack payload for lifecycle reporting.
+    ///
+    /// This is independent of drop prediction matching: ItemEntities are
+    /// tracked even before the player position is authoritative or when they
+    /// are too far away to confirm a local drop prediction.
+    pub(crate) fn track_item_entity_stack(&mut self, entity_id: i32, stack: &ItemStack) {
+        if !stack.is_empty() {
+            self.tracked_item_entities.insert(entity_id, stack.clone());
+        }
+    }
+
+    /// Forget an ItemEntity after the server removes it from the world.
+    ///
+    /// Protocol 767 supplies only entity IDs in entity_destroy; it does not
+    /// say whether removal was caused by pickup, merge, despawn, or another
+    /// server-side action. Callers must not infer a specific cause.
+    pub(crate) fn observe_item_entity_removed(&mut self, entity_id: i32) {
+        let Some(stack) = self.tracked_item_entities.remove(&entity_id) else {
+            return;
+        };
+        if self.item_entity_removed_events.len() == MAX_ITEM_ENTITY_REMOVAL_EVENTS {
+            self.item_entity_removed_events.pop_front();
+        }
+        self.item_entity_removed_events
+            .push_back(ItemEntityRemovedEvent {
+                entity_id,
+                stack,
+                cause: ItemEntityRemovalCause::Undetermined,
+            });
+    }
+
+    /// Drain ItemEntity removal notifications in server packet order.
+    pub fn take_item_entity_removed_events(&mut self) -> Vec<ItemEntityRemovedEvent> {
+        self.item_entity_removed_events.drain(..).collect()
+    }
+
+    /// Number of ItemEntity stacks retained for later lifecycle notifications.
+    pub fn tracked_item_entity_count(&self) -> usize {
+        self.tracked_item_entities.len()
     }
 
     /// Correlate an actual ItemEntity stack update with predicted drops.
@@ -4872,6 +4933,51 @@ mod action_reconciliation_tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].action_id, first_action);
         assert_eq!(events[0].stack.count, 5);
+    }
+
+    #[test]
+    fn item_entity_destroy_emits_last_stack_and_forgets_entity() {
+        let mut inventory = InventoryRuntime::default();
+        let stack = ItemStack::new(1, 3, 64);
+        inventory.track_item_entity_stack(77, &stack);
+
+        assert_eq!(inventory.tracked_item_entity_count(), 1);
+        inventory.observe_item_entity_removed(77);
+
+        assert_eq!(inventory.tracked_item_entity_count(), 0);
+        assert_eq!(
+            inventory.take_item_entity_removed_events(),
+            vec![ItemEntityRemovedEvent {
+                entity_id: 77,
+                stack,
+                cause: ItemEntityRemovalCause::Undetermined,
+            }]
+        );
+    }
+
+    #[test]
+    fn empty_item_entity_metadata_preserves_last_non_empty_lifecycle_stack() {
+        let mut inventory = InventoryRuntime::default();
+        let stack = ItemStack::new(1, 2, 64);
+        inventory.track_item_entity_stack(78, &stack);
+        inventory.track_item_entity_stack(78, &ItemStack::empty());
+
+        inventory.observe_item_entity_removed(78);
+
+        let events = inventory.take_item_entity_removed_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].entity_id, 78);
+        assert_eq!(events[0].stack, stack);
+        assert_eq!(events[0].cause, ItemEntityRemovalCause::Undetermined);
+    }
+
+    #[test]
+    fn destroying_an_untracked_entity_does_not_emit_an_item_lifecycle_event() {
+        let mut inventory = InventoryRuntime::default();
+        inventory.observe_item_entity_removed(999);
+
+        assert!(inventory.take_item_entity_removed_events().is_empty());
+        assert_eq!(inventory.tracked_item_entity_count(), 0);
     }
 
     #[test]
