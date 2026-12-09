@@ -4253,6 +4253,18 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "RCON failed to place Grindstone: {set_grindstone}"
         );
 
+        let clear_grindstone_inventory = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_grindstone_inventory.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear player inventory before Grindstone probe: {clear_grindstone_inventory}"
+        );
+
         let seed_grindstone_sword = rcon_command(
             &rcon_host,
             rcon_port,
