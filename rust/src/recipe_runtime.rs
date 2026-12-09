@@ -301,12 +301,11 @@ fn parse_crafting_recipe(
         .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
             recipe: recipe_id.to_owned(),
         })?;
-    let result = ItemStack::from_wire(
-        data.get("result")
-            .ok_or_else(|| RecipeRuntimeError::InvalidCraftingRecipe {
-                recipe: recipe_id.to_owned(),
-            })?,
-    )?;
+    let result = ItemStack::from_wire(data.get("result").ok_or_else(|| {
+        RecipeRuntimeError::InvalidCraftingRecipe {
+            recipe: recipe_id.to_owned(),
+        }
+    })?)?;
     if result.is_empty() {
         return Err(RecipeRuntimeError::InvalidCraftingRecipe {
             recipe: recipe_id.to_owned(),
@@ -682,35 +681,37 @@ mod tests {
     #[test]
     fn declare_recipes_preserves_shaped_and_shapeless_crafting_recipes() {
         let mut recipes = RecipeRuntime::new();
-        recipes.apply_declare_recipes(&json!({
-            "recipes": [
-                {
-                    "name": "minecraft:stick",
-                    "type": "minecraft:crafting_shaped",
-                    "data": {
-                        "group": "wooden",
-                        "category": 0,
-                        "gridWidth": 1,
-                        "gridHeight": 2,
-                        "ingredients": [
-                            [ [stack(10)], [stack(10)] ]
-                        ],
-                        "result": stack(11),
-                        "showNotification": true
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [
+                    {
+                        "name": "minecraft:stick",
+                        "type": "minecraft:crafting_shaped",
+                        "data": {
+                            "group": "wooden",
+                            "category": 0,
+                            "gridWidth": 1,
+                            "gridHeight": 2,
+                            "ingredients": [
+                                [ [stack(10)], [stack(10)] ]
+                            ],
+                            "result": stack(11),
+                            "showNotification": true
+                        }
+                    },
+                    {
+                        "name": "minecraft:torch",
+                        "type": "minecraft:crafting_shapeless",
+                        "data": {
+                            "group": "",
+                            "category": 1,
+                            "ingredients": [ [stack(12), stack(13)], [stack(14)] ],
+                            "result": stack(15)
+                        }
                     }
-                },
-                {
-                    "name": "minecraft:torch",
-                    "type": "minecraft:crafting_shapeless",
-                    "data": {
-                        "group": "",
-                        "category": 1,
-                        "ingredients": [ [stack(12), stack(13)], [stack(14)] ],
-                        "result": stack(15)
-                    }
-                }
-            ]
-        })).unwrap();
+                ]
+            }))
+            .unwrap();
 
         assert_eq!(recipes.crafting_recipe_count(), 2);
         let stick = &recipes.crafting_recipes()[0];
@@ -724,24 +725,26 @@ mod tests {
     #[test]
     fn shaped_recipe_matches_offsets_mirroring_and_empty_cells() {
         let mut recipes = RecipeRuntime::new();
-        recipes.apply_declare_recipes(&json!({
-            "recipes": [{
-                "name": "minecraft:test_shaped",
-                "type": "minecraft:crafting_shaped",
-                "data": {
-                    "group": "",
-                    "category": 0,
-                    "gridWidth": 2,
-                    "gridHeight": 1,
-                    "ingredients": [
-                        [ [stack(20)] ],
-                        [ [stack(21)] ]
-                    ],
-                    "result": stack(22),
-                    "showNotification": false
-                }
-            }]
-        })).unwrap();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [{
+                    "name": "minecraft:test_shaped",
+                    "type": "minecraft:crafting_shaped",
+                    "data": {
+                        "group": "",
+                        "category": 0,
+                        "gridWidth": 2,
+                        "gridHeight": 1,
+                        "ingredients": [
+                            [ [stack(20)] ],
+                            [ [stack(21)] ]
+                        ],
+                        "result": stack(22),
+                        "showNotification": false
+                    }
+                }]
+            }))
+            .unwrap();
         let recipe = &recipes.crafting_recipes()[0];
 
         let mut grid = vec![ItemStack::empty(); 9];
@@ -757,21 +760,23 @@ mod tests {
     #[test]
     fn shapeless_matching_uses_exact_assignment_for_overlapping_alternatives() {
         let mut recipes = RecipeRuntime::new();
-        recipes.apply_declare_recipes(&json!({
-            "recipes": [{
-                "name": "minecraft:test_shapeless",
-                "type": "minecraft:crafting_shapeless",
-                "data": {
-                    "group": "",
-                    "category": 0,
-                    "ingredients": [
-                        [stack(30), stack(31)],
-                        [stack(30)]
-                    ],
-                    "result": stack(32)
-                }
-            }]
-        })).unwrap();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [{
+                    "name": "minecraft:test_shapeless",
+                    "type": "minecraft:crafting_shapeless",
+                    "data": {
+                        "group": "",
+                        "category": 0,
+                        "ingredients": [
+                            [stack(30), stack(31)],
+                            [stack(30)]
+                        ],
+                        "result": stack(32)
+                    }
+                }]
+            }))
+            .unwrap();
 
         let mut grid = vec![ItemStack::empty(); 9];
         grid[0] = ItemStack::new(30, 1, 64);
@@ -786,18 +791,20 @@ mod tests {
     #[test]
     fn malformed_crafting_recipe_does_not_replace_previous_snapshot() {
         let mut recipes = RecipeRuntime::new();
-        recipes.apply_declare_recipes(&json!({
-            "recipes": [{
-                "name": "minecraft:valid",
-                "type": "minecraft:crafting_shapeless",
-                "data": {
-                    "group": "",
-                    "category": 0,
-                    "ingredients": [[stack(40)]],
-                    "result": stack(41)
-                }
-            }]
-        })).unwrap();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [{
+                    "name": "minecraft:valid",
+                    "type": "minecraft:crafting_shapeless",
+                    "data": {
+                        "group": "",
+                        "category": 0,
+                        "ingredients": [[stack(40)]],
+                        "result": stack(41)
+                    }
+                }]
+            }))
+            .unwrap();
 
         let error = recipes.apply_declare_recipes(&json!({
             "recipes": [{
