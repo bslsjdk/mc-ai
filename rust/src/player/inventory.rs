@@ -521,7 +521,7 @@ impl ContainerState {
             }
             let target = &mut self.slots[destination];
             let rule = self.rules[destination];
-            if !rule.can_insert || target.is_empty() || !target.same_item_and_components(&moving) {
+            if target.is_empty() || !target.same_item_and_components(&moving) {
                 continue;
             }
 
@@ -1013,6 +1013,27 @@ mod tests {
             "unmoved remainder stays in the source"
         );
         assert_eq!(packet.changed_slots.len(), 3);
+    }
+
+    #[test]
+    fn quick_move_merges_existing_stack_without_can_insert_gate() {
+        let mut container = ContainerState::new(0, 1, 3);
+        container.slots[0] = stack(1, 8);
+        container.slots[1] = stack(1, 60);
+        container.rules[1].can_insert = false;
+        container.rules[1].max_count = 64;
+        container.rules[2].can_insert = true;
+        container.rules[2].max_count = 64;
+
+        container
+            .click(0, 0, SlotClickAction::QuickMove, false, &mut [], &[1, 2])
+            .unwrap();
+
+        // Vanilla merges into an existing matching stack regardless of
+        // canInsert, then applies canInsert when considering empty slots.
+        assert_eq!(container.slots[1].count, 64);
+        assert_eq!(container.slots[2].count, 4);
+        assert!(container.slots[0].is_empty());
     }
 
     #[test]
