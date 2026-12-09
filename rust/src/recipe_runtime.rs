@@ -249,7 +249,9 @@ fn special_crafting_recipe_may_match(recipe_type: &str, grid: &[ItemStack]) -> b
                 && grid_has_any_named_item(grid, DYE_ITEMS)
         }
         "minecraft:crafting_special_bannerduplicate" => grid_has_any_named_item(grid, BANNER_ITEMS),
-        "minecraft:crafting_special_banneraddpattern" => grid_has_any_named_item(grid, BANNER_ITEMS),
+        "minecraft:crafting_special_banneraddpattern" => {
+            grid_has_any_named_item(grid, BANNER_ITEMS)
+        }
         "minecraft:crafting_special_bookcloning" => {
             grid_has_named_item(grid, "written_book") || grid_has_named_item(grid, "book")
         }
