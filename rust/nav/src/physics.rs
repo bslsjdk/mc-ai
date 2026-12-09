@@ -162,7 +162,13 @@ pub fn input_vector(yaw: f64, forward: f64, strafe: f64) -> (f64, f64) {
 ///
 /// `grounded` decides the friction and acceleration constants; the caller has
 /// already decided whether the player is in liquid.
-fn integrate(velocity: [f64; 3], ax: f64, az: f64, grounded: bool, input: &TickInput) -> [f64; 3] {
+fn integrate(
+    velocity: [f64; 3],
+    ax: f64,
+    az: f64,
+    grounded: bool,
+    input: &TickInput,
+) -> [f64; 3] {
     let friction = if grounded {
         DRAG_GROUND_XZ
     } else {
@@ -653,10 +659,27 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
             // The move was cut short, so the player is walking into something. If
             // that something is a slab or a stair, vanilla lifts them onto it
             // instead of stopping; anything taller needs a jump.
-            if let Some((stepped, stepped_velocity)) =
+            if let Some((raised, raised_velocity)) =
                 self.try_step_up(position, [vx, 0.0, vz], (dx, dz), (sweep_x, sweep_z))
             {
-                return (stepped, stepped_velocity, true);
+                return (raised, raised_velocity, true);
+            }
+        }
+        // Invariant: a tick may never end with the body deeper inside geometry
+        // than it started. Vanilla gets this for free because its clip resolves
+        // against the swept box and the box never begins inside anything; this
+        // model also has step-up snaps and float dust from previous clips, and a
+        // body that has drifted 0.08 into a fence is reported by `clip` as "not
+        // wholly beyond the face" — so the collider is skipped and the player
+        // walks through the fence, which is exactly what happened.
+        //
+        // The check only runs when something actually blocked the move: an
+        // unclipped translation cannot end inside geometry that it started outside
+        // of, and skipping the common case keeps A* affordable.
+        if blocked_x || blocked_z {
+            let ended = self.box_at(moved);
+            if !self.free_box(ended) && self.free_box(self.box_at(position)) {
+                return (position, [0.0, clipped_y, 0.0], landed);
             }
         }
 
