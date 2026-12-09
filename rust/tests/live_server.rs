@@ -4236,6 +4236,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "Vanilla must prefer the last hotbar slot for menu-to-player QUICK_MOVE"
         );
 
+        // Close the previous handler explicitly before replacing its block.
+        client
+            .send_packet(
+                "close_window",
+                &serde_json::json!({ "windowId": brewing_window_id }),
+            )
+            .await
+            .expect("close the Brewing Stand before opening Stonecutter");
+        settle_live_screen_updates(&mut client, "Brewing Stand closed before Stonecutter").await;
+
         // Exercise Stonecutter recipe-aware QUICK_MOVE against Vanilla 1.21.1.
         let set_stonecutter = rcon_command(
             &rcon_host,
@@ -4250,6 +4260,20 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(
             !set_stonecutter.to_ascii_lowercase().contains("error"),
             "RCON failed to place Stonecutter: {set_stonecutter}"
+        );
+        let stonecutter_block_check = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "execute if block {} {} {} minecraft:stonecutter run say mcai-stonecutter-confirmed",
+                chest_position[0], chest_position[1], chest_position[2]
+            ),
+        )
+        .await;
+        assert!(
+            stonecutter_block_check.contains("mcai-stonecutter-confirmed"),
+            "Stonecutter block was not present at the interaction target: {stonecutter_block_check}"
         );
 
         let clear_stonecutter_inventory = rcon_command(
