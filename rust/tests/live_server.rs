@@ -4243,7 +4243,7 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             rcon_port,
             &rcon_password,
             &format!(
-                "setblock {} {} {} minecraft:grindstone",
+                "setblock {} {} {} minecraft:grindstone[face=floor,facing=north]",
                 chest_position[0], chest_position[1], chest_position[2]
             ),
         )
