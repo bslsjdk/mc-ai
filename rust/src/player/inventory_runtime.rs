@@ -464,7 +464,7 @@ impl InventoryRuntime {
         self.resync_sync_id = if needs_resync { sync_id } else { None };
     }
 
-        fn maybe_confirm_action_at(&mut self, index: usize) {
+    fn maybe_confirm_action_at(&mut self, index: usize) {
         let complete = self.pending_actions.get(index).is_some_and(|action| {
             action.expected_slots.values().all(|change| change.observed)
                 && (!action.cursor_changed || action.cursor_observed)
@@ -556,7 +556,7 @@ impl InventoryRuntime {
         }
     }
 
-        fn observe_server_cursor(&mut self, stack: &ItemStack) {
+    fn observe_server_cursor(&mut self, stack: &ItemStack) {
         let candidate = self
             .pending_actions
             .iter()
@@ -585,7 +585,7 @@ impl InventoryRuntime {
         }
     }
 
-        fn observe_full_sync(
+    fn observe_full_sync(
         &mut self,
         sync_id: u8,
         revision: i32,
@@ -593,7 +593,10 @@ impl InventoryRuntime {
         cursor: &ItemStack,
     ) {
         if self.pending_actions.is_empty()
-            || !self.pending_actions.iter().all(|action| action.sync_id == sync_id)
+            || !self
+                .pending_actions
+                .iter()
+                .all(|action| action.sync_id == sync_id)
         {
             if self.resync_sync_id == Some(sync_id) {
                 self.resync_sync_id = None;
@@ -643,19 +646,12 @@ impl InventoryRuntime {
         self.resync_sync_id = None;
     }
 
-        fn invalidate_for_window_change(
+    fn invalidate_for_window_change(
         &mut self,
         resolution: InventoryActionResolution,
         reason: InventoryActionInvalidation,
     ) {
-        self.invalidate_pending_actions(
-            resolution,
-            Some(reason),
-            Vec::new(),
-            false,
-            true,
-            false,
-        );
+        self.invalidate_pending_actions(resolution, Some(reason), Vec::new(), false, true, false);
         self.resync_sync_id = None;
     }
 
