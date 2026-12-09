@@ -7365,11 +7365,8 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             !set_mining_target.to_ascii_lowercase().contains("error"),
             "RCON failed to place mining target: {set_mining_target}"
         );
-        let mining_position = BlockPos::new(
-            chest_position[0],
-            chest_position[1],
-            chest_position[2],
-        );
+        let mining_position =
+            BlockPos::new(chest_position[0], chest_position[1], chest_position[2]);
         let mining = client
             .start_mining_block(
                 mining_position,
@@ -7383,7 +7380,10 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(mining.completed);
         assert_eq!(mining.local_break, Some(mining_position));
         assert_eq!(mining.packets.len(), 1);
-        assert_eq!(mining.packets[0].status, mcagent_core::player::interaction::DigStatus::Start);
+        assert_eq!(
+            mining.packets[0].status,
+            mcagent_core::player::interaction::DigStatus::Start
+        );
         assert_eq!(mining.packets[0].sequence, 1);
 
         let mined_block = rcon_command(
@@ -7411,7 +7411,6 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             !restore_survival.to_ascii_lowercase().contains("error"),
             "RCON failed to restore survival after mining probe: {restore_survival}"
         );
-
     })
     .await
     .expect("live inventory click test timed out");
