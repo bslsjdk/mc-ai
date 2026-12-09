@@ -1,3 +1,43 @@
+# 最新检查点 — 2026-12-09（Crafter 预览槽 QUICK_MOVE 原版语义修复，主线 Core + Live 全绿）
+
+## 主线状态
+
+- 主开发分支：`rust/core-bootstrap`
+- 当前 HEAD：`bc758f082728c793c23e994e07df3998d4a383cf`
+- 进度记录分支：`qoder/records`
+- Core run [48340113373](https://github.com/bslsjdk/mc-ai/actions/runs/48340113373)：**success**，Format、全部测试、Clippy 全通过。
+- Live run [48340113370](https://github.com/bslsjdk/mc-ai/actions/runs/48340113370)：**success**，Rust 1.21.1 disposable-server integration、Python reference-client probes 和清理步骤全通过。
+
+## 本轮 Crafter 修正
+
+- 先修正 QUICK_MOVE 单测方向混淆：玩家背包源槽（9..44）→ Crafter 输入格需要九个输入格 enabled 属性全部同步；Crafter 输入源槽（0..8）→ 玩家背包不依赖这些属性。
+- 主线专项 Live 探针最初直接从功能分支复制，编译暴露出两条分支 API 不一致：主线的 `CrafterProperties` 使用 `enabled_slots`，而功能分支使用 `disabled_slots`；主线尚无 `can_quick_move`。
+- 对照 Vanilla 1.21.1 `CrafterScreenHandler.quickMove` 和 `CrafterOutputSlot` 后，确认 preview slot 45 虽然拒绝普通 pickup/take 和 insertion，但原版 QUICK_MOVE 仍把它当来源，将预览物品路由到输入槽 0..8。
+- 已在主线 `SlotRule` 增加独立的 `can_quick_move` 权限；普通槽默认 false，Crafter preview slot 45 显式 true。容器 QuickMove 源校验现在允许 `can_take || can_quick_move`，不会因此放开普通点击。
+- Crafter source slot 45 的 QuickMove 目标修正为 0..8；如果输入格 enabled 状态尚未全部同步，玩家源槽和 preview 源槽均 fail-closed。
+- 新增非 takeable 但允许 QUICK_MOVE 的 ContainerState 单测；更新 Crafter 布局/路由单测与主线 Live 属性探针；文档同步原版例外语义。
+- 主线提交 `bc758f0` 的 Core 与 Live 均全绿，当前 Crafter 专项探针覆盖 raw menu ID 7、46 槽、十个属性、禁用/重新启用 slot 0、跳过禁用格插入、输入槽逆序取回、preview slot 的 QUICK_MOVE 权限与目标路由。
+
+## 其他已验证功能
+
+- Lectern、Beacon（含 level-4 secondary effect）和 Stonecutter 的原版菜单/动作探针已集成在主线 Live 测试中；对应行为仍由服务端权威快照确认。
+- 独立 Crafter 功能分支 `rust/crafter-3x3`：Core run `48337839235` success、Live run `48337839424` success；主线现在也有独立完整证据。
+
+## Navigation 独立分支
+
+- 导航实现位于独立 `nav/core` 分支和 `rust/nav` crate，不属于主线 Core/Live workflow。
+- 初始 Navigation 测试暴露了测试边界问题和一个真实 bug：`snap_to_standing` 只向上搜索，无法把目标位置吸附到其下方的合法站立格。
+- 后续提交已将吸附搜索改为垂直双向，并正在调整有限障碍/未加载区测试边界；最近的 Navigation run `48340726625` 在 rustfmt 阶段失败，已修正格式，当前分支 HEAD 为 `4e4f482c054f4d4e89e06c9c57e74a291a4f50ec`，需要继续检查新 CI 的 Test 结果。
+- 早期 Navigation 失败还包括墙体/水道/未加载区只覆盖有限宽度，A* 合法绕行；预算测试的 goal 超出已加载平地范围。修正测试时必须保留真实的 fail-closed 语义，不要把这些问题改成宽松通过。
+
+## 下一步
+
+1. 轮询 `nav/core` 当前 HEAD `4e4f482` 的 Navigation CI；如果 Test 仍失败，逐项检查剩余根因，不以修改断言掩盖导航碰撞错误。
+2. 主线下一步可继续增加 Crafter preview slot 45 的实际结果栈 QUICK_MOVE 服务端探针：用一项原版配方生成 preview，再验证它被 QUICK_MOVE 插入输入格并由服务器同步。
+3. 随后继续评估尚未覆盖的普通非战斗玩家行为；每项功能必须遵循源码核对、状态模型、协议动作、单测、真实服务器和 reference-client 验证链路。
+
+---
+
 # 最新检查点 — 2026-12-09（Crafter 主线专项 Live 探针接入）
 
 ## 当前分支与提交
