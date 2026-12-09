@@ -338,7 +338,6 @@ async fn wait_for_lectern_page(client: &mut ClientRuntime, expected_page: i16, d
     }
 }
 
-
 async fn wait_for_beacon_properties(
     client: &mut ClientRuntime,
     expected_level: i16,
