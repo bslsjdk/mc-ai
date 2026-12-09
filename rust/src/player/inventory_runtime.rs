@@ -252,8 +252,113 @@ impl InventoryRuntime {
             return self.predict_click(slot, button, action, creative, quick_move_targets);
         }
 
-        // CraftingResultSlot has specialized vanilla semantics. Do not route
-        // unsupported click modes or creative actions through generic pickup.
+        if action == SlotClickAction::QuickMove {
+            if !matches!(button, 0 | 1) || creative {
+                return Err(InventoryRuntimeError::CraftingResultPredictionUnavailable);
+            }
+            let selected_hotbar_slot = context
+                .selected_hotbar_slot
+                .ok_or(InventoryRuntimeError::MissingSelectedHotbarSlot)?;
+            if selected_hotbar_slot > 8 {
+                return Err(CraftingTakeError::InvalidSelectedHotbarSlot.into());
+            }
+
+            let window_id = self
+                .opened_window
+                .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+            let window = self
+                .windows
+                .get(&window_id)
+                .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+            const CRAFTING_MENU_SLOTS: usize = 46;
+            let actual_slots = window.container.slots.len();
+            if actual_slots != CRAFTING_MENU_SLOTS {
+                return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                    inventory_type: window.inventory_type.unwrap_or(-1),
+                    expected_slots: CRAFTING_MENU_SLOTS,
+                    actual_slots,
+                });
+            }
+
+            let before_slots = window.container.slots.clone();
+            let current_grid = before_slots[1..10].to_vec();
+            let current_output = before_slots[0].clone();
+            let current_cursor = window.container.cursor.clone();
+            let plan = context.recipes.plan_crafting_result_quick_move(
+                &current_grid,
+                &current_output,
+                &self.player_inventory_snapshot(),
+                usize::from(selected_hotbar_slot),
+            )?;
+
+            let mut predicted = self.clone();
+            for (inventory_index, stack) in plan.player_inventory.iter().enumerate() {
+                predicted.player.slots[player_inventory_window_zero_slot(inventory_index)] =
+                    stack.clone();
+            }
+
+            {
+                let predicted_window = predicted
+                    .windows
+                    .get_mut(&window_id)
+                    .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+                predicted_window.container.slots[0] = plan.next_output;
+                predicted_window.container.slots[1..10].clone_from_slice(&plan.crafting_grid);
+
+                let tail_base = predicted_window
+                    .container
+                    .slots
+                    .len()
+                    .checked_sub(PLAYER_TAIL_SLOTS)
+                    .ok_or(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: predicted_window.inventory_type.unwrap_or(-1),
+                        expected_slots: CRAFTING_MENU_SLOTS,
+                        actual_slots: predicted_window.container.slots.len(),
+                    })?;
+                for (inventory_index, stack) in plan.player_inventory.iter().take(36).enumerate() {
+                    let window_slot = active_window_slot(inventory_index, Some(tail_base))
+                        .expect("the 36 PlayerInventory main and hotbar slots are visible");
+                    predicted_window.container.slots[window_slot] = stack.clone();
+                }
+                // These are authoritative side effects of vanilla's
+                // partial-result and crafting-remainder insertion paths.
+                predicted_window
+                    .container
+                    .pending_drops
+                    .extend(plan.world_drops);
+            }
+
+            predicted.cursor = current_cursor;
+            predicted.sync_cursor_to_windows();
+
+            let predicted_window = predicted
+                .windows
+                .get(&window_id)
+                .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+            let changed_slots = before_slots
+                .iter()
+                .zip(&predicted_window.container.slots)
+                .enumerate()
+                .filter(|(_, (before, after))| before != after)
+                .map(|(index, (_, after))| ChangedSlot {
+                    slot: index as i16,
+                    stack: after.clone(),
+                })
+                .collect();
+            let packet = ClickPacket {
+                sync_id: predicted_window.container.sync_id,
+                revision: predicted_window.container.revision,
+                slot,
+                button,
+                action,
+                changed_slots,
+                cursor: predicted_window.container.cursor.clone(),
+            };
+            return Ok((predicted, packet));
+        }
+
+        // CraftingResultSlot has specialized vanilla pickup semantics. Do not
+        // route unsupported click modes or creative actions through generic pickup.
         if action != SlotClickAction::Pickup || !matches!(button, 0 | 1) || creative {
             return Err(InventoryRuntimeError::CraftingResultPredictionUnavailable);
         }
@@ -1141,7 +1246,10 @@ impl InventoryRuntime {
             })?;
 
         match source_index {
-            0 => Err(InventoryRuntimeError::CraftingResultPredictionUnavailable),
+            // The result slot's exact traversal is handled by the specialized
+            // crafting QUICK_MOVE planner, but expose vanilla's route so the
+            // semantic runtime entry point can validate the source normally.
+            0 => Ok((10..46).rev().collect()),
             1..=9 => Ok((10..46).collect()),
             10..=45 => {
                 let source = &window.container.slots[source_index];
