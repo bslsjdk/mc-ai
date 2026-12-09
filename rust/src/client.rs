@@ -11,6 +11,7 @@ use crate::{
         state::{PlayerState, PlayerStateError, PlayerUpdate},
     },
     protocol::schema::ProtocolState,
+    recipe_runtime::{RecipeRuntime, RecipeRuntimeError},
     world::runtime::{ClientWorld, ClientWorldError, WorldUpdate},
 };
 
@@ -20,6 +21,7 @@ pub enum ClientUpdate {
     RegistryUpdated { is_dimension_registry: bool },
     TagsUpdated,
     FeatureFlagsUpdated,
+    RecipesUpdated { cooking_recipes: usize },
     PlayerJoined { entity_id: i32, dimension_id: i32 },
     World(WorldUpdate),
     Entity(EntityUpdate),
@@ -39,6 +41,8 @@ pub enum ClientStateError {
     Player(#[from] PlayerStateError),
     #[error(transparent)]
     Inventory(#[from] InventoryRuntimeError),
+    #[error(transparent)]
+    Recipes(#[from] RecipeRuntimeError),
 }
 
 /// Long-lived state snapshot for one connected Minecraft client.
@@ -51,6 +55,7 @@ pub struct ClientState {
     entities: EntityRuntime,
     player: PlayerState,
     inventory: InventoryRuntime,
+    recipes: RecipeRuntime,
 }
 
 impl ClientState {
@@ -77,6 +82,7 @@ impl ClientState {
                 }
                 "tags" => {
                     self.world.apply_tags(data)?;
+                    self.recipes.refresh_fuel_items(self.world.registries());
                     return Ok(ClientUpdate::TagsUpdated);
                 }
                 "feature_flags" => {
@@ -157,6 +163,11 @@ impl ClientState {
                     return Ok(ClientUpdate::Player(player_update));
                 }
 
+                if name == "declare_recipes" {
+                    let cooking_recipes = self.recipes.apply_declare_recipes(data)?;
+                    return Ok(ClientUpdate::RecipesUpdated { cooking_recipes });
+                }
+
                 let inventory_update = self.inventory.apply_packet(name, data)?;
                 if inventory_update != InventoryUpdate::Ignored {
                     return Ok(ClientUpdate::Inventory(inventory_update));
@@ -198,6 +209,10 @@ impl ClientState {
 
     pub fn inventory_mut(&mut self) -> &mut InventoryRuntime {
         &mut self.inventory
+    }
+
+    pub fn recipes(&self) -> &RecipeRuntime {
+        &self.recipes
     }
 
     pub fn player_entity_id(&self) -> Option<i32> {
@@ -294,6 +309,58 @@ mod tests {
             ClientUpdate::Player(PlayerUpdate::GameModeChanged(GameMode::Adventure))
         );
         assert_eq!(state.player().game_mode(), Some(GameMode::Adventure));
+    }
+
+    #[test]
+    fn declare_recipes_are_dispatched_into_client_state() {
+        let mut state = ClientState::new();
+        let update = state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "declare_recipes",
+                json!({
+                    "recipes": [{
+                        "name": "minecraft:iron_from_iron_ore",
+                        "type": "minecraft:smelting",
+                        "data": {
+                            "ingredient": [
+                                { "itemCount": 1, "itemId": 42 },
+                                { "itemCount": 1, "itemId": 43 }
+                            ]
+                        }
+                    }]
+                }),
+            ))
+            .unwrap();
+
+        assert_eq!(update, ClientUpdate::RecipesUpdated { cooking_recipes: 1 });
+        assert!(state.recipes().recipes_received());
+        assert!(state
+            .recipes()
+            .is_smeltable(crate::recipe_runtime::CookingKind::Smelting, 42));
+    }
+
+    #[test]
+    fn item_tags_refresh_fuel_knowledge_during_configuration() {
+        let mut state = ClientState::new();
+        let mut item_tags = vec![json!({
+            "tagName": "minecraft:non_flammable_wood",
+            "entries": [999]
+        })];
+        for name in crate::recipe_runtime::VANILLA_FUEL_TAGS_FOR_TEST {
+            item_tags.push(json!({ "tagName": name, "entries": [803] }));
+        }
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Configuration,
+                "tags",
+                json!({ "tags": [{ "tagType": "minecraft:item", "tags": item_tags }] }),
+            ))
+            .unwrap();
+
+        assert!(state.recipes().fuel_tags_ready());
+        assert_eq!(state.recipes().is_fuel(803), Some(true));
     }
 
     #[test]
