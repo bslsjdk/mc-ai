@@ -283,18 +283,24 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
     /// box can straddle two columns, so both are checked.
     pub fn supported(&self, position: [f64; 3]) -> bool {
         let probe_y = position[1] - 0.03;
-        let cell_y = probe_y.floor() as i32;
-        let x0 = (position[0] - self.width / 2.0).floor() as i32;
-        let x1 = (position[0] + self.width / 2.0 - EPSILON).floor() as i32;
-        let z0 = (position[2] - self.width / 2.0).floor() as i32;
-        let z1 = (position[2] + self.width / 2.0 - EPSILON).floor() as i32;
-        for x in x0..=x1 {
-            for z in z0..=z1 {
-                let solid = match self.world.block_state(x, cell_y, z) {
-                    None => true,
-                    Some(state) => self.table.is_solid(state),
-                };
-                if solid {
+        let support_y = probe_y.floor() as i32;
+        if (f64::from(support_y + 1) - probe_y).abs() >= 0.031 {
+            return false;
+        }
+
+        let half_width = self.width / 2.0;
+        let min_x = (position[0] - half_width).floor() as i32;
+        let max_x = (position[0] + half_width - EPSILON).floor() as i32;
+        let min_z = (position[2] - half_width).floor() as i32;
+        let max_z = (position[2] + half_width - EPSILON).floor() as i32;
+
+        // Unknown cells are collision barriers, but they are not proof of a
+        // supporting floor. Only a known solid block can report on_ground.
+        for x in min_x..=max_x {
+            for z in min_z..=max_z {
+                if let Some(state) = self.world.block_state(x, support_y, z)
+                    && self.table.is_solid(state)
+                {
                     return true;
                 }
             }
@@ -387,16 +393,21 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         let (moved, dz) = self.move_axis(moved, [0.0, 0.0, vz], 2, &boxes);
         self.buffer_horizontal = boxes;
 
-        if landed && blocked((vx, vz), (dx, dz)) {
-            if let Some(stepped) = self.try_step(position, (vx, vz)) {
-                return stepped;
-            }
+        if landed
+            && blocked((vx, vz), (dx, dz))
+            && let Some(stepped) = self.try_step(position, (vx, vz))
+        {
+            return stepped;
         }
         (moved, [dx, clipped_y, dz], landed)
     }
 
     /// Lift, walk, and settle — one `step_height` is all vanilla grants.
-    fn try_step(&mut self, start: [f64; 3], wanted: (f64, f64)) -> Option<([f64; 3], [f64; 3], bool)> {
+    fn try_step(
+        &mut self,
+        start: [f64; 3],
+        wanted: (f64, f64),
+    ) -> Option<([f64; 3], [f64; 3], bool)>
         let mut lift = self.step_height;
         let mut raised = [start[0], start[1] + lift, start[2]];
         if !self.free(raised) {

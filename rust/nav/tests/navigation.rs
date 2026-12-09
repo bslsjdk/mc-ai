@@ -233,8 +233,7 @@ fn water_is_crossed_when_allowed_and_avoided_when_forbidden() {
     let mut world = flat();
     // A water channel spanning the whole loaded area, with no bridge: the only
     // way across is to swim.
-    world.fill((4, -1, -64), (5, -1, 64), 0);
-    world.fill((4, -2, -64), (5, -2, 64), WATER);
+    world.fill((4, 0, -64), (5, 0, 64), WATER);
 
     let mut allowed = Navigator::new(&world, &table);
     let path = allowed

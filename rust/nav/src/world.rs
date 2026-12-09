@@ -5,7 +5,7 @@
 //! and into the void, and treating it as solid hides genuine paths. So the trait
 //! reports `None` and every consumer here fails closed on it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::blocks::{BlockInfo, BlockTable};
 
@@ -54,7 +54,7 @@ pub const PLAYER_BLOCK_HEIGHT: i32 = 2;
 pub struct GridWorld {
     blocks: HashMap<(i32, i32, i32), i32>,
     /// Positions explicitly marked unloaded, to test the fail-closed paths.
-    unloaded: Vec<(i32, i32, i32)>,
+    unloaded: HashSet<(i32, i32, i32)>,
     pub min_y: i32,
     pub height: i32,
 }
@@ -63,7 +63,7 @@ impl GridWorld {
     pub fn new(min_y: i32, height: i32) -> Self {
         Self {
             blocks: HashMap::new(),
-            unloaded: Vec::new(),
+            unloaded: HashSet::new(),
             min_y,
             height,
         }
@@ -88,7 +88,7 @@ impl GridWorld {
 
     /// Mark a column as not loaded so the fail-closed behaviour can be asserted.
     pub fn mark_unloaded(&mut self, x: i32, y: i32, z: i32) -> &mut Self {
-        self.unloaded.push((x, y, z));
+        self.unloaded.insert((x, y, z));
         self
     }
 

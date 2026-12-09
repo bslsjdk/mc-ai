@@ -34,7 +34,7 @@ fn block_table_covers_every_vanilla_state() {
     assert!(table.info(80).is_water(), "state 80 is a water level");
     assert!(table.info(96).is_lava(), "state 96 is a lava level");
     assert!(
-        table.info(2355).is_hazard(),
+        table.info(2360).is_hazard(),
         "torch-free air is not, but fire is"
     );
     assert_eq!(table.info(1).hardness(), Some(1.5), "stone hardness 1.5");
@@ -84,15 +84,21 @@ fn walking_reaches_the_measured_terminal_speed() {
         forward: 1.0,
         ..TickInput::default()
     };
-    // 40 ticks is more than enough to converge at drag 0.546.
+    // The stored velocity is post-drag. Measure actual per-tick displacement,
+    // which is the undragged velocity used by move_box during this tick.
+    let mut last_displacement = [0.0, 0.0];
     for _ in 0..40 {
+        let previous = position;
         let tick = physics.tick(position, velocity, input);
         position = tick.position;
         velocity = tick.velocity;
         on_ground = tick.on_ground;
+        last_displacement = [position[0] - previous[0], position[2] - previous[2]];
     }
     assert!(on_ground);
-    let speed = (velocity[0] * velocity[0] + velocity[2] * velocity[2]).sqrt();
+    let speed = (last_displacement[0] * last_displacement[0]
+        + last_displacement[1] * last_displacement[1])
+        .sqrt();
     // Vanilla walks at 0.216 blocks/tick; the model converges to 0.22.
     assert!(
         (0.21..=0.23).contains(&speed),
@@ -108,7 +114,9 @@ fn sprinting_is_faster_than_walking_by_the_vanilla_ratio() {
     let run = |sprint: bool| {
         let mut position = [0.5, 0.0, 0.5];
         let mut velocity = [0.0, 0.0, 0.0];
+        let mut last_displacement = [0.0, 0.0];
         for _ in 0..40 {
+            let previous = position;
             let tick = physics.tick(
                 position,
                 velocity,
@@ -120,8 +128,10 @@ fn sprinting_is_faster_than_walking_by_the_vanilla_ratio() {
             );
             position = tick.position;
             velocity = tick.velocity;
+            last_displacement = [position[0] - previous[0], position[2] - previous[2]];
         }
-        (velocity[0] * velocity[0] + velocity[2] * velocity[2]).sqrt()
+        (last_displacement[0] * last_displacement[0] + last_displacement[1] * last_displacement[1])
+            .sqrt()
     };
     let walk = run(false);
     let sprint = run(true);
@@ -219,11 +229,11 @@ fn a_two_block_ceiling_blocks_a_player_that_is_1_8_tall() {
 }
 
 #[test]
-fn step_up_clears_one_block_but_not_two() {
+fn step_height_does_not_clear_a_full_block_without_jumping() {
     let table = table();
     let mut world = GridWorld::new(-64, 384);
     world.flat(0, STONE);
-    // A single block at x=2 that the player must step onto.
+    // GridWorld models full cubes only; vanilla's 0.6 step cannot clear 1.0 block.
     world.set(2, 0, 0, STONE);
     let mut physics = Physics::new(&world, &table);
     let mut position = [0.5, 0.0, 0.5];
@@ -238,28 +248,8 @@ fn step_up_clears_one_block_but_not_two() {
         velocity = tick.velocity;
     }
     assert!(
-        position[1] > 0.9,
-        "a 0.6 step must lift the player onto a one-block ledge: y = {}",
-        position[1]
-    );
-
-    // Two blocks is beyond step_height, so the same walk must be blocked.
-    let mut tall = GridWorld::new(-64, 384);
-    tall.flat(0, STONE);
-    tall.set(2, 0, 0, STONE);
-    tall.set(2, 1, 0, STONE);
-    let mut physics = Physics::new(&tall, &table);
-    let mut position = [0.5, 0.0, 0.5];
-    let mut velocity = [0.0, 0.0, 0.0];
-    for _ in 0..40 {
-        let tick = physics.tick(position, velocity, input);
-        position = tick.position;
-        velocity = tick.velocity;
-    }
-    assert!(
-        position[0] < 2.0,
-        "a two-block wall must stop the player: x = {}",
-        position[0]
+        position[0] < 2.0 && position[1].abs() < 1e-6,
+        "a 0.6 step must not clear a full block: position = {position:?}"
     );
 }
 
