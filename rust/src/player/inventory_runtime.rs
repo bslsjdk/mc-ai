@@ -37,6 +37,33 @@ const INVENTORY_ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 const DROP_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(10);
 const DROP_OBSERVATION_RADIUS_SQUARED: f64 = 64.0;
 
+fn vanilla_cartography_filled_map_item_id() -> i32 {
+    static ITEM_ID: OnceLock<i32> = OnceLock::new();
+    *ITEM_ID.get_or_init(|| {
+        vanilla_item_id("filled_map")
+            .expect("Vanilla 1.21.1 item catalog must contain filled map")
+    })
+}
+
+fn vanilla_cartography_material_item_ids() -> &'static HashSet<i32> {
+    static ITEM_IDS: OnceLock<HashSet<i32>> = OnceLock::new();
+    ITEM_IDS.get_or_init(|| {
+        let ids: HashSet<i32> = ["paper", "map", "glass_pane"]
+            .iter()
+            .map(|name| {
+                vanilla_item_id(name)
+                    .unwrap_or_else(|| panic!("missing Vanilla 1.21.1 cartography item {name}"))
+            })
+            .collect();
+        assert_eq!(
+            ids.len(),
+            3,
+            "Vanilla cartography material IDs must be unique"
+        );
+        ids
+    })
+}
+
 const VANILLA_LOOM_BANNER_ITEM_NAMES: [&str; 16] = [
     "white_banner",
     "orange_banner",
@@ -244,6 +271,7 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
         13 => Some("minecraft:enchantment"),
         20 => Some("minecraft:shulker_box"),
         22 => Some("minecraft:smoker"),
+        23 => Some("minecraft:cartography_table"),
         _ => None,
     }
 }
@@ -2047,6 +2075,28 @@ impl InventoryRuntime {
                 window.container.rules[4].allowed_item_ids =
                     Some(Arc::new(HashSet::from([blaze_powder])));
             }
+            Some("minecraft:cartography_table") => {
+                const CARTOGRAPHY_MENU_SLOTS: usize = 39;
+                let actual_slots = window.container.slots.len();
+                if actual_slots != CARTOGRAPHY_MENU_SLOTS {
+                    return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                        inventory_type: window.inventory_type.unwrap_or(-1),
+                        expected_slots: CARTOGRAPHY_MENU_SLOTS,
+                        actual_slots,
+                    });
+                }
+
+                // MapSlot only accepts FilledMapItem; MaterialSlot accepts
+                // Paper, MapItem, or GlassPane. Result metadata depends on the
+                // live map state and is kept server-authoritative.
+                window.container.rules[0].allowed_item_ids = Some(Arc::new(HashSet::from([
+                    vanilla_cartography_filled_map_item_id(),
+                ])));
+                window.container.rules[1].allowed_item_ids =
+                    Some(Arc::clone(vanilla_cartography_material_item_ids()));
+                window.container.rules[2].can_take = false;
+                window.container.rules[2].can_insert = false;
+            }
             Some("minecraft:loom") => {
                 const LOOM_MENU_SLOTS: usize = 40;
                 let actual_slots = window.container.slots.len();
@@ -2262,6 +2312,9 @@ impl InventoryRuntime {
             if key == "minecraft:loom" {
                 return self.loom_quick_move_targets(source_slot);
             }
+            if key == "minecraft:cartography_table" {
+                return self.cartography_quick_move_targets(source_slot);
+            }
             let own_slots = match key {
                 "minecraft:generic_9x1" => 9,
                 "minecraft:generic_9x2" => 18,
@@ -2340,6 +2393,70 @@ impl InventoryRuntime {
             2 => Ok((3..39).rev().collect()),
             3..=38 => Ok(vec![0, 1]),
             _ => unreachable!("source index was already bounded to 0..38"),
+        }
+    }
+
+    /// Vanilla 1.21.1 CartographyTableScreenHandler.quickMove route.
+    ///
+    /// Cartography slots are filled-map input 0, material input 1, output 2,
+    /// then player main inventory 3..29 and hotbar 30..38. Result creation
+    /// depends on the server's map state (scale/locked status) and components.
+    pub fn cartography_quick_move_targets(
+        &self,
+        source_slot: i16,
+    ) -> Result<Vec<usize>, InventoryRuntimeError> {
+        let window_id = self
+            .opened_window
+            .ok_or(InventoryRuntimeError::NoActiveWindow)?;
+        let window = self
+            .windows
+            .get(&window_id)
+            .ok_or(InventoryRuntimeError::MissingActiveWindow(window_id))?;
+        if window.inventory_type_key.as_deref() != Some("minecraft:cartography_table") {
+            return Err(InventoryRuntimeError::UnsupportedQuickMoveHandler(
+                window.inventory_type,
+            ));
+        }
+
+        const CARTOGRAPHY_MENU_SLOTS: usize = 39;
+        let actual_slots = window.container.slots.len();
+        if actual_slots != CARTOGRAPHY_MENU_SLOTS {
+            return Err(InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: window.inventory_type.unwrap_or(-1),
+                expected_slots: CARTOGRAPHY_MENU_SLOTS,
+                actual_slots,
+            });
+        }
+
+        let source_index = usize::try_from(source_slot)
+            .ok()
+            .filter(|index| *index < actual_slots)
+            .ok_or(InventoryRuntimeError::InvalidSlotIndex {
+                window_id: i32::from(window_id),
+                slot: source_slot,
+                slot_count: actual_slots,
+            })?;
+        if window.container.slots[source_index].is_empty() {
+            return Ok(Vec::new());
+        }
+
+        match source_index {
+            0 | 1 => Ok((3..39).collect()),
+            2 => Ok((3..39).rev().collect()),
+            _ => {
+                let source = &window.container.slots[source_index];
+                if source.item_id == vanilla_cartography_filled_map_item_id() {
+                    Ok(vec![0])
+                } else if vanilla_cartography_material_item_ids().contains(&source.item_id) {
+                    Ok(vec![1])
+                } else {
+                    match source_index {
+                        3..=29 => Ok((30..39).collect()),
+                        30..=38 => Ok((3..30).collect()),
+                        _ => unreachable!("source index was already bounded to 0..38"),
+                    }
+                }
+            }
         }
     }
 
@@ -4705,6 +4822,144 @@ mod tests {
         ));
         assert!(matches!(
             inventory.anvil_quick_move_targets(-1),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: -1,
+                slot_count: 39,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn cartography_menu_applies_vanilla_layout_and_item_class_rules() {
+        let inventory = open_generic_window(23, 3);
+        let window = inventory.window(4).unwrap();
+        assert_eq!(
+            window.inventory_type_key.as_deref(),
+            Some("minecraft:cartography_table")
+        );
+        assert_eq!(window.container.slots.len(), 39);
+
+        let filled_map = ItemStack::new(super::vanilla_item_id("filled_map").unwrap(), 1, 1);
+        let paper = ItemStack::new(super::vanilla_item_id("paper").unwrap(), 1, 64);
+        let map = ItemStack::new(super::vanilla_item_id("map").unwrap(), 1, 64);
+        let glass_pane = ItemStack::new(super::vanilla_item_id("glass_pane").unwrap(), 1, 64);
+        let stone = ItemStack::new(super::vanilla_item_id("stone").unwrap(), 1, 64);
+
+        assert!(window.container.rules[0].can_insert_stack(&filled_map));
+        assert!(!window.container.rules[0].can_insert_stack(&paper));
+        assert!(window.container.rules[1].can_insert_stack(&paper));
+        assert!(window.container.rules[1].can_insert_stack(&map));
+        assert!(window.container.rules[1].can_insert_stack(&glass_pane));
+        assert!(!window.container.rules[1].can_insert_stack(&stone));
+        assert!(!window.container.rules[2].can_take);
+        assert!(!window.container.rules[2].can_insert);
+    }
+
+    #[test]
+    fn cartography_quick_move_routes_special_items_and_preserves_vanilla_ranges() {
+        let mut inventory = open_generic_window(23, 3);
+        let filled_map_id = super::vanilla_item_id("filled_map").unwrap();
+        let paper_id = super::vanilla_item_id("paper").unwrap();
+        let map_id = super::vanilla_item_id("map").unwrap();
+        let pane_id = super::vanilla_item_id("glass_pane").unwrap();
+        let stone_id = super::vanilla_item_id("stone").unwrap();
+        {
+            let window = inventory.windows.get_mut(&4).unwrap();
+            window.container.slots[0] = ItemStack::new(filled_map_id, 1, 1);
+            window.container.slots[1] = ItemStack::new(paper_id, 4, 64);
+            window.container.slots[2] = ItemStack::new(filled_map_id, 1, 1);
+            window.container.slots[3] = ItemStack::new(filled_map_id, 1, 1);
+            window.container.slots[4] = ItemStack::new(paper_id, 4, 64);
+            window.container.slots[5] = ItemStack::new(map_id, 4, 64);
+            window.container.slots[6] = ItemStack::new(pane_id, 4, 64);
+            window.container.slots[7] = ItemStack::new(stone_id, 4, 64);
+            window.container.slots[30] = ItemStack::new(stone_id, 4, 64);
+        }
+
+        assert_eq!(
+            inventory.quick_move_targets(0).unwrap(),
+            (3..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(1).unwrap(),
+            (3..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(2).unwrap(),
+            (3..39).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(inventory.quick_move_targets(3).unwrap(), vec![0]);
+        assert_eq!(inventory.quick_move_targets(4).unwrap(), vec![1]);
+        assert_eq!(inventory.quick_move_targets(5).unwrap(), vec![1]);
+        assert_eq!(inventory.quick_move_targets(6).unwrap(), vec![1]);
+        assert_eq!(
+            inventory.quick_move_targets(7).unwrap(),
+            (30..39).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            inventory.quick_move_targets(30).unwrap(),
+            (3..30).collect::<Vec<_>>()
+        );
+
+        // Filled maps and materials target only their specialized input slot.
+        // If that slot is already occupied at its item limit, there is no
+        // fallback into the main-inventory/hotbar shuttle range.
+        let mut occupied = open_generic_window(23, 3);
+        occupied.windows.get_mut(&4).unwrap().container.slots[0] =
+            ItemStack::new(filled_map_id, 1, 1);
+        occupied.windows.get_mut(&4).unwrap().container.slots[3] =
+            ItemStack::new(filled_map_id, 1, 1);
+        assert_eq!(occupied.quick_move_targets(3).unwrap(), vec![0]);
+        let packet = occupied
+            .click(3, 0, SlotClickAction::QuickMove, false, &[0])
+            .unwrap();
+        assert!(packet.changed_slots.is_empty());
+        assert_eq!(occupied.window(4).unwrap().container.slots[3].count, 1);
+
+        // Cartography output is server-computed from the actual map state.
+        // Do not predict output extraction or consume the input stacks locally.
+        let mut output = open_generic_window(23, 3);
+        output.windows.get_mut(&4).unwrap().container.slots[2] =
+            ItemStack::new(filled_map_id, 1, 1);
+        let targets = output.quick_move_targets(2).unwrap();
+        let packet = output
+            .click(2, 0, SlotClickAction::QuickMove, false, &targets)
+            .unwrap();
+        assert!(packet.changed_slots.is_empty());
+        assert_eq!(output.window(4).unwrap().container.slots[2].count, 1);
+    }
+
+    #[test]
+    fn cartography_quick_move_rejects_wrong_layout_and_invalid_sources() {
+        let mut wrong_layout = open_generic_window(23, 3);
+        wrong_layout
+            .windows
+            .get_mut(&4)
+            .unwrap()
+            .container
+            .slots
+            .truncate(38);
+        assert!(matches!(
+            wrong_layout.cartography_quick_move_targets(0),
+            Err(super::InventoryRuntimeError::InvalidQuickMoveLayout {
+                inventory_type: 23,
+                expected_slots: 39,
+                actual_slots: 38
+            })
+        ));
+
+        let inventory = open_generic_window(23, 3);
+        assert!(matches!(
+            inventory.cartography_quick_move_targets(39),
+            Err(super::InventoryRuntimeError::InvalidSlotIndex {
+                slot: 39,
+                slot_count: 39,
+                ..
+            })
+        ));
+        assert!(matches!(
+            inventory.cartography_quick_move_targets(-1),
             Err(super::InventoryRuntimeError::InvalidSlotIndex {
                 slot: -1,
                 slot_count: 39,
