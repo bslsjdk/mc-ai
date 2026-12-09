@@ -333,21 +333,30 @@ impl InventoryRuntime {
     /// conservative: pending predictions are rolled back and further clicks
     /// are blocked until a full Set Container Content snapshot arrives.
     pub(crate) fn expire_pending_actions(&mut self, now: Instant) {
-        if self
-            .pending_actions
-            .front()
-            .is_some_and(|action| now >= action.deadline)
-        {
-            self.invalidate_pending_actions(
-                InventoryActionResolution::TimedOut,
-                Some(InventoryActionInvalidation::Timeout),
-                true,
-                true,
-            );
+        // Protocol 767 has no positive acknowledgement for a successful
+        // Click Container. Silence is therefore not evidence of rejection:
+        // retain the optimistic state, but retire stale correlation records as
+        // timed out so routine play cannot deadlock after many valid clicks.
+        let mut index = 0;
+        while index < self.pending_actions.len() {
+            if now >= self.pending_actions[index].deadline {
+                let action = self.pending_actions.remove(index).expect("index is valid");
+                self.push_action_event(InventoryActionEvent {
+                    action_id: action.id,
+                    sync_id: action.sync_id,
+                    resolution: InventoryActionResolution::TimedOut,
+                    revision: action.observed_revision,
+                    changed_slots: action.expected_slots.keys().copied().collect(),
+                    mismatched_slots: Vec::new(),
+                    reason: Some(InventoryActionInvalidation::Timeout),
+                });
+            } else {
+                index += 1;
+            }
         }
     }
 
-    fn push_action_event(&mut self, event: InventoryActionEvent) {
+        fn push_action_event(&mut self, event: InventoryActionEvent) {
         if self.action_events.len() == MAX_INVENTORY_ACTION_EVENTS {
             self.action_events.pop_front();
         }
@@ -443,15 +452,15 @@ impl InventoryRuntime {
         self.resync_sync_id = if needs_resync { sync_id } else { None };
     }
 
-    fn maybe_confirm_front_action(&mut self) {
-        let complete = self.pending_actions.front().is_some_and(|action| {
+    fn maybe_confirm_action_at(&mut self, index: usize) {
+        let complete = self.pending_actions.get(index).is_some_and(|action| {
             action.expected_slots.values().all(|change| change.observed)
                 && (!action.cursor_changed || action.cursor_observed)
         });
         if !complete {
             return;
         }
-        if let Some(action) = self.pending_actions.pop_front() {
+        if let Some(action) = self.pending_actions.remove(index) {
             self.push_action_event(InventoryActionEvent {
                 action_id: action.id,
                 sync_id: action.sync_id,
@@ -465,72 +474,68 @@ impl InventoryRuntime {
     }
 
     fn observe_server_slot(&mut self, sync_id: u8, revision: i32, slot: i16, stack: &ItemStack) {
-        let Some(front) = self.pending_actions.front() else {
-            return;
-        };
-        if front.sync_id != sync_id {
-            return;
-        }
-        let revision_delta = revision.wrapping_sub(front.baseline_revision);
-        if revision_delta <= 0 {
-            return;
-        }
-        if revision_delta > 1 {
-            self.invalidate_pending_actions(
-                InventoryActionResolution::Invalidated,
-                Some(InventoryActionInvalidation::RevisionJump),
-                true,
-                true,
-            );
+        let candidate = self.pending_actions.iter().enumerate().find_map(|(index, action)| {
+            if action.sync_id != sync_id
+                || revision.wrapping_sub(action.baseline_revision) <= 0
+            {
+                return None;
+            }
+            action.expected_slots.get(&slot)
+                .filter(|change| change.expected == *stack)
+                .map(|_| index)
+        });
+        if let Some(index) = candidate {
+            if let Some(action) = self.pending_actions.get_mut(index) {
+                if let Some(change) = action.expected_slots.get_mut(&slot) {
+                    change.observed = true;
+                }
+                action.observed_revision = Some(revision);
+            }
+            self.maybe_confirm_action_at(index);
             return;
         }
 
-        let Some(change) = self
-            .pending_actions
-            .front_mut()
-            .and_then(|action| action.expected_slots.get_mut(&slot))
-        else {
-            return;
-        };
-        change.observed = true;
-        let mismatch = change.expected != *stack;
-        if let Some(action) = self.pending_actions.front_mut() {
-            action.observed_revision = Some(revision);
-        }
-        if mismatch {
+        // An exact value expected by a later click is a valid intermediate
+        // state in the ordered action stream. Only values that match no
+        // pending prediction are evidence of a correction/rejection.
+        let contradicted = self.pending_actions.iter().any(|action| {
+            action.sync_id == sync_id
+                && revision.wrapping_sub(action.baseline_revision) > 0
+                && action.expected_slots.contains_key(&slot)
+        });
+        if contradicted {
             self.invalidate_pending_actions(
                 InventoryActionResolution::Corrected,
                 None,
                 true,
                 true,
             );
-        } else {
-            self.maybe_confirm_front_action();
         }
     }
 
     fn observe_server_cursor(&mut self, stack: &ItemStack) {
-        let Some(front) = self.pending_actions.front_mut() else {
-            return;
-        };
-        if !front.cursor_changed {
+        let candidate = self.pending_actions.iter().rposition(|action| {
+            action.cursor_changed && action.expected_cursor == *stack
+        });
+        if let Some(index) = candidate {
+            if let Some(action) = self.pending_actions.get_mut(index) {
+                action.cursor_observed = true;
+            }
+            self.maybe_confirm_action_at(index);
             return;
         }
-        front.cursor_observed = true;
-        let mismatch = front.expected_cursor != *stack;
-        if mismatch {
+
+        if self.pending_actions.iter().any(|action| action.cursor_changed) {
             self.invalidate_pending_actions(
                 InventoryActionResolution::Corrected,
                 None,
                 true,
                 true,
             );
-        } else {
-            self.maybe_confirm_front_action();
         }
     }
 
-    fn observe_full_sync(
+        fn observe_full_sync(
         &mut self,
         sync_id: u8,
         revision: i32,
