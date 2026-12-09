@@ -1342,10 +1342,22 @@ mod tests {
         );
         assert_eq!(super::BeaconEffect::Speed.vanilla_1_21_1_registry_id(), 0);
         assert_eq!(super::BeaconEffect::Haste.vanilla_1_21_1_registry_id(), 2);
-        assert_eq!(super::BeaconEffect::Strength.vanilla_1_21_1_registry_id(), 4);
-        assert_eq!(super::BeaconEffect::JumpBoost.vanilla_1_21_1_registry_id(), 7);
-        assert_eq!(super::BeaconEffect::Regeneration.vanilla_1_21_1_registry_id(), 9);
-        assert_eq!(super::BeaconEffect::Resistance.vanilla_1_21_1_registry_id(), 10);
+        assert_eq!(
+            super::BeaconEffect::Strength.vanilla_1_21_1_registry_id(),
+            4
+        );
+        assert_eq!(
+            super::BeaconEffect::JumpBoost.vanilla_1_21_1_registry_id(),
+            7
+        );
+        assert_eq!(
+            super::BeaconEffect::Regeneration.vanilla_1_21_1_registry_id(),
+            9
+        );
+        assert_eq!(
+            super::BeaconEffect::Resistance.vanilla_1_21_1_registry_id(),
+            10
+        );
         assert_eq!(super::BeaconEffect::Speed.minimum_level(), 1);
         assert_eq!(super::BeaconEffect::Resistance.minimum_level(), 2);
         assert_eq!(super::BeaconEffect::Strength.minimum_level(), 3);
