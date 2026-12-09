@@ -39,7 +39,12 @@ fn boxes(table: &BlockTable, state: i32) -> Vec<[i8; 6]> {
         .iter()
         .map(|piece| {
             [
-                piece.min_x, piece.min_y, piece.min_z, piece.max_x, piece.max_y, piece.max_z,
+                piece.min_x,
+                piece.min_y,
+                piece.min_z,
+                piece.max_x,
+                piece.max_y,
+                piece.max_z,
             ]
         })
         .collect()
@@ -164,7 +169,9 @@ fn snow_depth_follows_the_layers_property() {
         "four layers is 3/8 of a block"
     );
     // Layer counts must be monotonic: 1 layer is 2 units, 8 layers is 16.
-    let heights: Vec<i8> = (0..8).map(|index| table.shape(5_772 + index)[0].max_y).collect();
+    let heights: Vec<i8> = (0..8)
+        .map(|index| table.shape(5_772 + index)[0].max_y)
+        .collect();
     assert_eq!(heights, vec![2, 4, 6, 8, 10, 12, 14, 16]);
 }
 
