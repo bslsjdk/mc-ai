@@ -1028,6 +1028,78 @@ mod tests {
     }
 
     #[test]
+    fn entity_destroy_publishes_the_last_item_entity_stack_lifecycle_event() {
+        let mut state = ClientState::new();
+        let item_entity_id = 77;
+        let stone_id = crate::player::inventory::vanilla_item_id("stone").unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "spawn_entity",
+                json!({
+                    "entityId": item_entity_id,
+                    "objectUUID": "00000000-0000-0000-0000-000000000077",
+                    "type": crate::entity_runtime::VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID,
+                    "x": 1.0,
+                    "y": 70.0,
+                    "z": 2.0,
+                    "pitch": 0,
+                    "yaw": 0,
+                    "headPitch": 0,
+                    "objectData": 0,
+                    "velocity": { "x": 0, "y": 0, "z": 0 }
+                }),
+            ))
+            .unwrap();
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "entity_metadata",
+                    json!({
+                        "entityId": item_entity_id,
+                        "metadata": [{
+                            "key": 8,
+                            "type": "item_stack",
+                            "value": { "itemCount": 3, "itemId": stone_id }
+                        }]
+                    }),
+                ))
+                .unwrap(),
+            ClientUpdate::Entity(EntityUpdate::ItemStackChanged {
+                entity_id: item_entity_id
+            })
+        );
+        state.inventory_mut().track_item_entity_stack(
+            item_entity_id,
+            &crate::player::inventory::ItemStack::new(stone_id, 3, 64),
+        );
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "entity_destroy",
+                    json!({ "entityIds": [item_entity_id, 999] }),
+                ))
+                .unwrap(),
+            ClientUpdate::Entity(EntityUpdate::Removed { count: 1 })
+        );
+        assert!(state.entities().store().get(item_entity_id).is_none());
+
+        let removed = state.inventory_mut().take_item_entity_removed_events();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].entity_id, item_entity_id);
+        assert_eq!(removed[0].stack.item_id, stone_id);
+        assert_eq!(removed[0].stack.count, 3);
+        assert_eq!(
+            removed[0].cause,
+            crate::player::inventory_runtime::ItemEntityRemovalCause::Undetermined
+        );
+    }
+
+    #[test]
     fn furnace_player_quick_move_refuses_unsynchronized_recipe_or_fuel_state() {
         let mut state = ClientState::new();
         state
