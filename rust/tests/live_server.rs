@@ -7,7 +7,10 @@ use mcagent_core::{
     net::{MinecraftConnection, TcpTransport},
     player::{
         inventory::{SlotClickAction, vanilla_item_id},
-        inventory_runtime::{InventoryActionResolution, InventoryUpdate, PredictedDropResolution},
+        inventory_runtime::{
+            InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
+            InventoryUpdate, PredictedDropResolution,
+        },
     },
     protocol::{
         Reader, Writer,
@@ -520,6 +523,29 @@ async fn settle_live_screen_updates(
         }
     }
     observed
+}
+
+async fn wait_for_inventory_action_event(
+    client: &mut ClientRuntime,
+    action_id: u64,
+    context: &str,
+) -> InventoryActionEvent {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        if let Some(event) = client
+            .take_inventory_action_events()
+            .into_iter()
+            .find(|event| event.action_id == action_id)
+        {
+            return event;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for inventory action event {action_id} ({context}); pending={:?}",
+            client.pending_inventory_action_ids()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn wait_for_observed_drop_total(
@@ -1801,23 +1827,26 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         let single_throw_packets =
             settle_live_screen_updates(&mut client, "single throw authoritative slot update").await;
-        let mut single_throw_events = client.take_inventory_action_events();
-        let Some(throw_one_event_index) = single_throw_events
-            .iter()
-            .position(|event| event.action_id == throw_one_action_id)
-        else {
-            panic!(
-                "single-item throw produced no correlated action event:                  target_id={throw_one_action_id}, pending_ids={:?}, player_revision={},                  slot_33={:?}, observed_packets={single_throw_packets:?}, events={single_throw_events:?}",
-                client.pending_inventory_action_ids(),
-                client.state().inventory().player().revision,
-                client.state().inventory().player().slots.get(33)
-            );
-        };
-        let throw_one_action = single_throw_events.remove(throw_one_event_index);
+        assert!(
+            single_throw_packets.iter().all(|(name, _)| {
+                name != "set_slot" && name != "window_items"
+            }),
+            "this server run unexpectedly echoed inventory state for a predicted throw: {single_throw_packets:?}"
+        );
+        let throw_one_action = wait_for_inventory_action_event(
+            &mut client,
+            throw_one_action_id,
+            "single-item throw without a slot echo",
+        )
+        .await;
         assert_eq!(
             throw_one_action.resolution,
-            InventoryActionResolution::Confirmed,
-            "server must confirm the predicted single-item source-slot update: {throw_one_action:?}"
+            InventoryActionResolution::Unconfirmed,
+            "without an inventory echo, silence must not be presented as confirmation or rejection: {throw_one_action:?}"
+        );
+        assert_eq!(
+            throw_one_action.reason,
+            Some(InventoryActionInvalidation::Timeout)
         );
         assert_eq!(throw_one_action.changed_slots, vec![33]);
         assert!(throw_one_action.mismatched_slots.is_empty());
@@ -1927,16 +1956,28 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        settle_live_screen_updates(&mut client, "full-stack throw authoritative slot update").await;
-        let throw_all_action = client
-            .take_inventory_action_events()
-            .into_iter()
-            .find(|event| event.action_id == throw_all_action_id)
-            .expect("full-stack throw must produce a correlated reconciliation event");
+        let full_throw_packets =
+            settle_live_screen_updates(&mut client, "full-stack throw authoritative slot update").await;
+        assert!(
+            full_throw_packets.iter().all(|(name, _)| {
+                name != "set_slot" && name != "window_items"
+            }),
+            "this server run unexpectedly echoed inventory state for a predicted full-stack throw: {full_throw_packets:?}"
+        );
+        let throw_all_action = wait_for_inventory_action_event(
+            &mut client,
+            throw_all_action_id,
+            "full-stack throw without a slot echo",
+        )
+        .await;
         assert_eq!(
             throw_all_action.resolution,
-            InventoryActionResolution::Confirmed,
-            "server must confirm the predicted full-stack source-slot update: {throw_all_action:?}"
+            InventoryActionResolution::Unconfirmed,
+            "without an inventory echo, silence must not be presented as confirmation or rejection: {throw_all_action:?}"
+        );
+        assert_eq!(
+            throw_all_action.reason,
+            Some(InventoryActionInvalidation::Timeout)
         );
         assert_eq!(throw_all_action.changed_slots, vec![33]);
         assert!(throw_all_action.mismatched_slots.is_empty());
