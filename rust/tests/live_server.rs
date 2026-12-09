@@ -244,6 +244,58 @@ async fn wait_for_observed_drop(
     }
 }
 
+async fn wait_for_crafting_window_slots(
+    client: &mut ClientRuntime,
+    window_id: u8,
+    revision_change_from: Option<i32>,
+    expected_slots: &[(usize, i32, i32)],
+    empty_slots: &[usize],
+    description: &str,
+) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let ready = client
+            .state()
+            .inventory()
+            .window(window_id)
+            .is_some_and(|window| {
+                revision_change_from
+                    .is_none_or(|revision| window.container.revision != revision)
+                    && expected_slots.iter().all(|(slot, item_id, count)| {
+                        window.container.slots.get(*slot).is_some_and(|stack| {
+                            stack.item_id == *item_id && stack.count == *count
+                        })
+                    })
+                    && empty_slots.iter().all(|slot| {
+                        window.container.slots.get(*slot).is_some_and(|stack| stack.is_empty())
+                    })
+            });
+        if ready {
+            return;
+        }
+
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {description}"
+        );
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let update = tokio::time::timeout(remaining, client.next_update())
+            .await
+            .expect("timed out waiting for crafting window synchronization")
+            .expect("decode crafting window synchronization")
+            .expect("server connection remains open during crafting probe");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play {
+            answer_play_control(client, name, &data).await;
+            assert_ne!(
+                name, "kick_disconnect",
+                "server disconnected during {description}: {data}"
+            );
+        }
+    }
+}
+
 async fn answer_play_control(runtime: &ClientRuntime, name: &str, data: &serde_json::Value) {
     match name {
         "keep_alive" => {
@@ -3610,6 +3662,194 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 && client.state().inventory().pending_drop_prediction_count() == 0,
             "partial-output live mismatch: hotbar_stack={server_has_full_hotbar_plank_stack}, inventory_stack={server_has_full_inventory_plank_stack}, server_drop2={server_has_two_dropped_planks}, authoritative_state={authoritative_partial_state}, pending_drops={}",
             client.state().inventory().pending_drop_prediction_count()
+        );
+
+        // Verify the vanilla honey-block recipe's item-level remainder path.
+        // One honey bottle in each 2x2 input cell is consumed; its glass-bottle
+        // remainder must return to that same now-empty crafting input slot.
+        let honey_bottle_id = vanilla_item_id("honey_bottle").unwrap();
+        let glass_bottle_id = vanilla_item_id("glass_bottle").unwrap();
+        let honey_block_id = vanilla_item_id("honey_block").unwrap();
+        let clear_before_remainder = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_before_remainder.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory before recipe-remainder probe: {clear_before_remainder}"
+        );
+
+        let cleared_revision = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .revision;
+        let clear_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let cleared = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .is_some_and(|window| {
+                    window.container.revision != cleared_revision
+                        && window.container.slots[10..46]
+                            .iter()
+                            .all(|stack| stack.is_empty())
+                        && window.container.slots[1..10]
+                            .iter()
+                            .all(|stack| stack.is_empty())
+                        && client.state().inventory().cursor().is_empty()
+                });
+            if cleared {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < clear_deadline,
+                "timed out waiting for the authoritative empty inventory before recipe-remainder probe"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode inventory clear update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while clearing for recipe-remainder probe: {data}");
+            }
+        }
+
+        for hotbar_slot in 0..4 {
+            let command = format!(
+                "item replace entity mcai_click hotbar.{hotbar_slot} with minecraft:honey_bottle 1"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to seed honey bottle in hotbar.{hotbar_slot}: {response}"
+            );
+        }
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            None,
+            &[
+                (37, honey_bottle_id, 1),
+                (38, honey_bottle_id, 1),
+                (39, honey_bottle_id, 1),
+                (40, honey_bottle_id, 1),
+            ],
+            &[],
+            "server-seeded honey bottles",
+        )
+        .await;
+
+        // Hotbar Swap puts the four stacks into an actual 2x2 shaped recipe
+        // (crafting slots 1, 2, 4 and 5) without emulating mouse dragging.
+        for (crafting_slot, hotbar_slot) in [(1_i16, 0_i8), (2, 1), (4, 2), (5, 3)] {
+            let revision_before_swap = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .unwrap()
+                .container
+                .revision;
+            let swap = client
+                .click_inventory(
+                    crafting_slot,
+                    hotbar_slot,
+                    SlotClickAction::Swap,
+                    false,
+                    &[],
+                )
+                .await
+                .expect("swap honey bottle into the crafting recipe input");
+            assert!(
+                swap.changed_slots
+                    .iter()
+                    .any(|entry| entry.slot == crafting_slot),
+                "hotbar swap must change crafting input slot {crafting_slot}: {}",
+                swap.payload()
+            );
+            wait_for_crafting_window_slots(
+                &mut client,
+                crafting_window_id,
+                Some(revision_before_swap),
+                &[(crafting_slot as usize, honey_bottle_id, 1)],
+                &[(37 + hotbar_slot as usize)],
+                "authoritative honey-bottle input swap",
+            )
+            .await;
+        }
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            None,
+            &[(0, honey_block_id, 1)],
+            &[],
+            "server-computed honey-block result",
+        )
+        .await;
+
+        let remainder_revision_before = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .unwrap()
+            .container
+            .revision;
+        let honey_block_quick_move = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("quick-move the vanilla honey-block recipe result");
+        assert_eq!(honey_block_quick_move.action, SlotClickAction::QuickMove);
+        assert!(honey_block_quick_move.cursor.is_empty());
+
+        wait_for_crafting_window_slots(
+            &mut client,
+            crafting_window_id,
+            Some(remainder_revision_before),
+            &[
+                (0, 0, 0),
+                (1, glass_bottle_id, 1),
+                (2, glass_bottle_id, 1),
+                (4, glass_bottle_id, 1),
+                (5, glass_bottle_id, 1),
+                (45, honey_block_id, 1),
+            ],
+            &[37, 38, 39, 40],
+            "authoritative honey-block output and returned glass-bottle remainders",
+        )
+        .await;
+
+        let server_has_honey_block = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_honey_block_output",
+            "hotbar.8",
+            "minecraft:honey_block[count=1]",
+        )
+        .await;
+        assert!(
+            server_has_honey_block
+                && client.state().inventory().pending_drop_prediction_count() == 0
+                && client
+                    .state()
+                    .inventory()
+                    .window(crafting_window_id)
+                    .is_some_and(|window| window.container.pending_drops.is_empty()),
+            "honey-block remainder live mismatch: server_output={server_has_honey_block}, pending_drops={}, window_drops={}",
+            client.state().inventory().pending_drop_prediction_count(),
+            client.state().inventory().window(crafting_window_id).unwrap().container.pending_drops.len()
         );
     })
     .await
