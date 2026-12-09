@@ -2226,7 +2226,7 @@ mod tests {
         let stone = vanilla_item_id("stone").unwrap();
         let recipes = crafting_recipe_runtime(water_bucket, oak_planks, 1);
         let mut grid = vec![ItemStack::empty(); 9];
-        grid[4] = ItemStack::new(water_bucket, 1, 1);
+        grid[4] = ItemStack::new(water_bucket, 2, 1);
         let mut inventory = vec![ItemStack::new(stone, 64, 64); 41];
         inventory[0] = ItemStack::new(bucket, 15, 16);
         inventory[8] = ItemStack::new(oak_planks, 62, 64);
@@ -2240,13 +2240,14 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(plan.crafts_completed, 1);
-        assert_eq!(plan.output_inserted, 1);
+        assert_eq!(plan.crafts_completed, 2);
+        assert_eq!(plan.output_inserted, 2);
         assert_eq!(plan.player_inventory[0].item_id, bucket);
         assert_eq!(plan.player_inventory[0].count, 16);
         assert_eq!(plan.player_inventory[8].item_id, oak_planks);
-        assert_eq!(plan.player_inventory[8].count, 63);
-        assert!(plan.crafting_grid[4].is_empty());
+        assert_eq!(plan.player_inventory[8].count, 64);
+        assert_eq!(plan.crafting_grid[4].item_id, bucket);
+        assert_eq!(plan.crafting_grid[4].count, 1);
         assert!(plan.world_drops.is_empty());
     }
 
