@@ -3349,18 +3349,232 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             }
         }
 
-        assert!(client
+        assert!(
+            client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .unwrap()
+                .container
+                .pending_drops
+                .is_empty()
+        );
+
+        // Exercise the partial-insertion branch against the real Vanilla
+        // ScreenHandler: two logs produce eight planks, but only two fit in
+        // the sole compatible stack (62/64); the remaining six must drop.
+        let clear_before_partial = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "clear mcai_click",
+        )
+        .await;
+        assert!(
+            !clear_before_partial.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory before partial-output probe: {clear_before_partial}"
+        );
+
+        let seed_partial_logs = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.0 with minecraft:oak_log 2",
+        )
+        .await;
+        assert!(
+            !seed_partial_logs.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed partial-output crafting logs: {seed_partial_logs}"
+        );
+
+        let partial_seed_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .is_some_and(|window| {
+                window.container.slots[37].item_id == oak_log_id
+                    && window.container.slots[37].count == 2
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < partial_seed_deadline,
+                "timed out waiting for two logs before partial-output probe"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode partial-output log seed")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while seeding partial-output logs: {data}");
+            }
+        }
+
+        let move_partial_logs = client
+            .quick_move_inventory_slot(37)
+            .await
+            .expect("move two logs into the crafting grid for partial-output probe");
+        assert!(move_partial_logs.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.item_id == oak_log_id && entry.stack.count == 2
+        }));
+
+        let partial_recipe_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .is_some_and(|window| {
+                window.container.slots[0].item_id == oak_planks_id
+                    && window.container.slots[0].count == 4
+                    && window.container.slots[1].item_id == oak_log_id
+                    && window.container.slots[1].count == 2
+                    && window.container.slots[37].is_empty()
+            })
+        {
+            assert!(
+                tokio::time::Instant::now() < partial_recipe_deadline,
+                "timed out waiting for two-log partial-output recipe"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode partial-output recipe update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while updating partial-output recipe: {data}");
+            }
+        }
+
+        for slot in 0..27 {
+            let command = format!(
+                "item replace entity mcai_click inventory.{slot} with minecraft:stone 64"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to fill inventory.{slot}: {response}"
+            );
+        }
+        for slot in 0..9 {
+            let command = format!(
+                "item replace entity mcai_click hotbar.{slot} with minecraft:stone 64"
+            );
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, &command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to fill hotbar.{slot}: {response}"
+            );
+        }
+        let seed_plank_capacity = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "item replace entity mcai_click hotbar.8 with minecraft:oak_planks 62",
+        )
+        .await;
+        assert!(
+            !seed_plank_capacity.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed the 62/64 plank stack: {seed_plank_capacity}"
+        );
+
+        let full_inventory_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let inventory_ready = client
+                .state()
+                .inventory()
+                .window(crafting_window_id)
+                .is_some_and(|window| {
+                    window.container.slots[10..45]
+                        .iter()
+                        .all(|stack| stack.item_id == vanilla_item_id("stone").unwrap() && stack.count == 64)
+                        && window.container.slots[45].item_id == oak_planks_id
+                        && window.container.slots[45].count == 62
+                });
+            if inventory_ready {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < full_inventory_deadline,
+                "timed out waiting for authoritative full inventory with 62/64 planks"
+            );
+            let update = client
+                .next_update()
+                .await
+                .expect("decode full-inventory seed update")
+                .expect("server connection remains open");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(name, "kick_disconnect", "server disconnected while filling inventory: {data}");
+            }
+        }
+
+        let partial_revision_before = client
             .state()
             .inventory()
             .window(crafting_window_id)
             .unwrap()
             .container
-            .pending_drops
-            .is_empty());
+            .revision;
+        let partial_shift = client
+            .quick_move_inventory_slot(0)
+            .await
+            .expect("shift-click partial-output crafting result");
+        assert_eq!(partial_shift.action, SlotClickAction::QuickMove);
+        assert!(partial_shift.changed_slots.iter().any(|entry| {
+            entry.slot == 45 && entry.stack.item_id == oak_planks_id && entry.stack.count == 64
+        }));
+        assert!(partial_shift.changed_slots.iter().any(|entry| {
+            entry.slot == 1 && entry.stack.is_empty()
+        }));
+        assert_eq!(client.state().inventory().pending_drop_prediction_count(), 1);
 
+        let observed_overflow = wait_for_observed_drop(&mut client, oak_planks_id, 6).await;
+        assert_eq!(observed_overflow.stack.count, 6);
+        assert_eq!(observed_overflow.resolution, PredictedDropResolution::Observed);
 
-    })
-    .await
+        let server_has_full_plank_stack = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_partial_output_stack",
+            "hotbar.8",
+            "minecraft:oak_planks[count=64]",
+        )
+        .await;
+        let server_has_six_dropped_planks =
+            rcon_item_entity_stack_count(&rcon_host, rcon_port, &rcon_password, "minecraft:oak_planks")
+                .await
+                == Some(6);
+        let authoritative_partial_state = client
+            .state()
+            .inventory()
+            .window(crafting_window_id)
+            .is_some_and(|window| {
+                window.container.revision > partial_revision_before
+                    && window.container.slots[0].is_empty()
+                    && window.container.slots[1].is_empty()
+                    && window.container.slots[45].item_id == oak_planks_id
+                    && window.container.slots[45].count == 64
+                    && client.state().inventory().cursor().is_empty()
+            });
+        assert!(
+            server_has_full_plank_stack
+                && server_has_six_dropped_planks
+                && authoritative_partial_state
+                && client.state().inventory().pending_drop_prediction_count() == 0,
+            "partial-output live mismatch: server_stack={server_has_full_plank_stack}, server_drop6={server_has_six_dropped_planks}, authoritative_state={authoritative_partial_state}, pending_drops={}",
+            client.state().inventory().pending_drop_prediction_count()
+        );
+\n    })\n    .await
     .expect("live inventory click test timed out");
 }
 
