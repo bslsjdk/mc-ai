@@ -1,37 +1,36 @@
-# 最新检查点 — 2026-12-09 13:51 UTC（Stonecutter 菜单接入）
+# 最新检查点 — 2026-12-09 13:53 UTC（Stonecutter Live 探针修正）
 
 ## 代码分支
 
 - 功能主线：`rust/core-bootstrap`
-- 当前 HEAD：`dc20d855027dbabc04052b2b6a3683449a471a23`
+- 当前 HEAD：`8024cb6119c537654977a7e8a595d68596b400c6`
 - 进度记录分支：`qoder/records`
-- 本轮范围：Stonecutter 的 recipe 输入同步、槽位规则、QUICK_MOVE 和真实服务器探针。
 
-## 本轮实现
+## Stonecutter 当前实现
 
-- `RecipeRuntime` 从服务端 `declare_recipes` 中提取 `minecraft:stonecutting` 配方的 ingredient item IDs。
-- 未收到配方快照时，玩家来源物品的 Stonecutter QUICK_MOVE 返回 `StonecuttingKnowledgeUnavailable`，不猜测是否为配方输入。
-- 对齐 Vanilla 1.21.1 StonecutterScreenHandler：
-  - raw menu ID 24，38 槽。
-  - 输入 0、输出 1、主背包 2..28、快捷栏 29..37。
-  - 输入 0 → 玩家槽 2..37 正向；输出 1 → 玩家槽 2..37 逆向。
-  - 有石切配方的玩家物品只尝试输入槽 0；其他主背包物品转快捷栏，其他快捷栏物品转主背包。
-  - 输出槽的取出涉及 recipe unlock、输入消耗和结果刷新，本地 take/insert 预测禁用，等待服务端权威更新。
-- 增加 RecipeRuntime、InventoryRuntime、ClientState 的单测，覆盖配方同步 readiness、配方输入判断、槽位布局、输出槽约束和 QUICK_MOVE 目标顺序。
-- 增加独立 Live 探针：放置石切机，打开 raw menu ID 24，验证 38 槽布局；将 Stone 移入输入槽，将 Dirt 转入主背包，再将输入返还玩家背包。测试通过窗口权威同步验证，因为石切机输入是 ScreenHandler 私有库存，不是方块实体库存。
+- 服务端 `declare_recipes` 的 `minecraft:stonecutting` 条目被解析为输入物品 ID 集合。
+- 未收到配方快照时，非空玩家来源的 QUICK_MOVE fail-closed。
+- 菜单 ID 24、38 槽；输入 0、输出 1、主背包 2..28、快捷栏 29..37。
+- 输入物品回到玩家区间 2..37 正向，输出区间逆向；有石切配方的玩家物品只尝试输入槽 0；非配方物品在主背包与快捷栏之间互转。
+- 输出槽取出会触发服务端 recipe unlock、输入消耗和结果刷新，本地 take/insert 预测关闭。
+- Core run [48317208419](https://github.com/bslsjdk/mc-ai/actions/runs/48317208419)，SHA `8024cb61`：**success**，Format、Test、Clippy 全部通过。
 
-## 验证状态
+## Live 失败与本轮修正
 
-- Core run [48316649129](https://github.com/bslsjdk/mc-ai/actions/runs/48316649129)，SHA `dc20d855`：**success**。Format、Test、Clippy 全部通过。
-- Live run [48316649166](https://github.com/bslsjdk/mc-ai/actions/runs/48316649166)，SHA `dc20d855`：**in_progress**。截至本检查点，容器、Checkout、Python/Rust 环境和 Game/RCON 等待已通过；Rust live protocol integration 正在运行；Python reference-client probes 尚未开始。
-- 当前只能标记 Core 通过；Live 必须等 Rust integration、Python probes 和 cleanup 全部结束后才能判定。
+- 上一轮 Live run [48316649166](https://github.com/bslsjdk/mc-ai/actions/runs/48316649166)，SHA `dc20d855)：失败于 Stonecutter 打开阶段，服务端发来的 raw menu ID 是 11，而预期为 24。失败发生在任何 Stonecutter QUICK_MOVE 之前。
+- 该失败尚未证明是菜单映射错误；更可能是前一个 Brewing Stand handler 未关闭或交互目标块未替换成功，需由新探针证据区分。
+- 本轮提交 `8024cb61` 增加两项确定性措施：
+  1. 在替换方块前显式发送 serverbound `close_window`，并排空窗口更新。
+  2. RCON 用 `execute if block ... minecraft:stonecutter` 验证交互目标确实是 Stonecutter；验证失败时立即给出 block-check 结果，不再把后续错误误归因于 menu mapping。
+- 最新 Live run [48317208478](https://github.com/bslsjdk/mc-ai/actions/runs/48317208478)，SHA `8024cb61`：截至本检查点 **in_progress**，容器初始化阶段；Rust live integration 尚未开始。
 
 ## 下一步
 
-1. 检查 Live run `48316649166` 终态与失败日志；特别确认 Stonecutter 私有输入库存通过 window sync 回传，Dirt 的非配方 fallback 路由进入主背包。
-2. 若 Live 通过，更新 `rust/src/runtime.rs` 支持清单与 `docs/vanilla-1.21.1-client-behavior.md` 的 Stonecutter 源码对账。
-3. 增加 Stonecutter output button/result 的专项验证；结果、recipe unlock、消耗与声音副作用仍由服务端负责，不做本地伪造。
-4. 每项菜单功能继续按源码 → 数据模型 → 槽位规则 → QUICK_MOVE → Core → 独立 Live → checkpoint 的闭环推进。
+1. 等待 `48317208478` 终态。
+2. 若 block check 失败，检查 RCON setblock 参数和目标坐标/支撑状态。
+3. 若 block check 成功但仍收到 ID 11，检查 close_window 处理、交互包时序和服务端实际打开的 handler；不要直接修改 raw ID 映射。
+4. Live 通过后再同步 `rust/src/runtime.rs` 支持清单和 Stonecutter 源码行为文档。
+5. Stonecutter 输出按钮、结果更新、recipe unlock 和输入消耗继续保持服务端权威；下一步单独设计真实 output 选择/取出 probe。
 
 
 ---
