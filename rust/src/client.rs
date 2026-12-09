@@ -449,11 +449,14 @@ mod tests {
         let window = state.inventory().window(4).unwrap();
         let input = &window.container.rules[0];
         assert!(input.can_insert_stack(&crate::player::inventory::ItemStack::new(iron_ore, 1, 64)));
-        assert!(!input.can_insert_stack(&crate::player::inventory::ItemStack::new(gold_ore, 1, 64)));
+        assert!(
+            !input.can_insert_stack(&crate::player::inventory::ItemStack::new(gold_ore, 1, 64))
+        );
         assert!(!input.can_insert_stack(&crate::player::inventory::ItemStack::new(stone, 1, 64)));
-        assert!(!window.container.rules[1].can_insert_stack(
-            &crate::player::inventory::ItemStack::new(coal, 1, 64)
-        ));
+        assert!(
+            !window.container.rules[1]
+                .can_insert_stack(&crate::player::inventory::ItemStack::new(coal, 1, 64))
+        );
         assert!(!window.container.rules[2].can_insert);
     }
 
