@@ -358,10 +358,7 @@ impl MiningToolComponent {
     }
 }
 
-fn registry_block_id(
-    registries: &RegistryStore,
-    name: &str,
-) -> Result<i32, MiningAdapterError> {
+fn registry_block_id(registries: &RegistryStore, name: &str) -> Result<i32, MiningAdapterError> {
     registries
         .registry_id("minecraft:block", name)
         .ok_or_else(|| MiningAdapterError::MissingBlockRegistryEntry(name.to_owned()))
@@ -441,8 +438,7 @@ fn vanilla_default_tool_component(
             "netherite" => ("netherite", 9.0),
             _ => ("", 0.0),
         };
-        if !inverse_material.is_empty()
-            && matches!(tool_type, "pickaxe" | "axe" | "shovel" | "hoe")
+        if !inverse_material.is_empty() && matches!(tool_type, "pickaxe" | "axe" | "shovel" | "hoe")
         {
             return Ok(MiningToolComponent {
                 rules: vec![
@@ -517,7 +513,8 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
         let expected_count = required_metadata
             .get("count")
             .and_then(Value::as_u64)
-            .expect("requires-tool metadata must contain count") as usize;
+            .expect("requires-tool metadata must contain count")
+            as usize;
         assert_eq!(required_names.len(), expected_count);
 
         let mut found_required = 0usize;
@@ -544,7 +541,10 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
                 )
             })
             .collect::<Vec<_>>();
-        assert_eq!(found_required, expected_count, "all requires-tool blocks need state ranges");
+        assert_eq!(
+            found_required, expected_count,
+            "all requires-tool blocks need state ranges"
+        );
         ranges.sort_unstable_by_key(|range| range.min_state);
         ranges
     })
@@ -985,8 +985,8 @@ mod tests {
 
     #[test]
     fn vanilla_tool_material_defaults_match_1_21_1_tool_materials() {
-        use super::MiningToolComponent;
         use super::ItemStack;
+        use super::MiningToolComponent;
 
         let registries = synthetic_tool_registry();
         let pickaxe = ItemStack::new(0, 1, 1);
@@ -1035,8 +1035,8 @@ mod tests {
 
     #[test]
     fn vanilla_non_tool_items_use_hand_defaults_and_modded_defaults_fail_closed() {
-        use super::{MiningAdapterError, MiningToolComponent};
         use super::ItemStack;
+        use super::{MiningAdapterError, MiningToolComponent};
 
         let registries = synthetic_tool_registry();
         let mace = MiningToolComponent::from_item_stack_with_registry(
