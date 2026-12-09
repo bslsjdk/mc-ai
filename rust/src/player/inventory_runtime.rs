@@ -4709,23 +4709,23 @@ mod action_reconciliation_tests {
         assert!(predicted.cursor().is_empty());
     }
 
-    fn predicted_drop_inventory() -> (InventoryRuntime, u64, ItemStack) {
+    fn predicted_drop_inventory(button: i8) -> (InventoryRuntime, u64, ItemStack) {
         let before = player_inventory(1);
         let (mut predicted, packet) = before
-            .predict_click(36, 0, SlotClickAction::Pickup, false, &[])
+            .predict_click(36, button, SlotClickAction::Throw, false, &[])
             .unwrap();
-        let dropped = ItemStack::new(42, 2, 64);
-        predicted.player.pending_drops.push(dropped.clone());
+        let dropped_count = if button == 0 { 1 } else { 5 };
+        let dropped = ItemStack::new(1, dropped_count, 64);
         let action_id = predicted
             .register_predicted_action(&before, &packet)
             .unwrap()
-            .expect("pickup and predicted drop create a state transition");
+            .expect("throw click creates a predicted slot/drop transition");
         (predicted, action_id, dropped)
     }
 
     #[test]
     fn predicted_drop_is_confirmed_by_nearby_item_entity_stack() {
-        let (mut inventory, action_id, dropped) = predicted_drop_inventory();
+        let (mut inventory, action_id, dropped) = predicted_drop_inventory(0);
         assert_eq!(inventory.pending_drop_prediction_count(), 1);
         assert_eq!(inventory.player.pending_drops, vec![dropped.clone()]);
 
@@ -4748,8 +4748,18 @@ mod action_reconciliation_tests {
     }
 
     #[test]
+    fn full_stack_throw_records_the_entire_stack_as_one_prediction() {
+        let (inventory, _, dropped) = predicted_drop_inventory(1);
+        assert_eq!(dropped.item_id, 1);
+        assert_eq!(dropped.count, 5);
+        assert_eq!(inventory.player.pending_drops, vec![dropped]);
+        assert_eq!(inventory.pending_drop_prediction_count(), 1);
+        assert!(inventory.player.slots[36].is_empty());
+    }
+
+    #[test]
     fn unrelated_or_distant_item_entities_do_not_confirm_predicted_drops() {
-        let (mut inventory, action_id, dropped) = predicted_drop_inventory();
+        let (mut inventory, action_id, dropped) = predicted_drop_inventory(0);
         let wrong_item = ItemStack::new(43, 2, 64);
         inventory.observe_item_entity_stack(
             78,
@@ -4783,19 +4793,20 @@ mod action_reconciliation_tests {
     #[test]
     fn one_merged_item_entity_can_confirm_multiple_compatible_drop_predictions() {
         let before = player_inventory(1);
-        let (mut predicted, packet) = before
-            .predict_click(36, 0, SlotClickAction::Pickup, false, &[])
+        let (mut first_prediction, first_packet) = before
+            .predict_click(36, 0, SlotClickAction::Throw, false, &[])
             .unwrap();
-        let one = ItemStack::new(42, 1, 64);
+        first_prediction
+            .register_predicted_action(&before, &first_packet)
+            .unwrap();
+        let (mut predicted, second_packet) = first_prediction
+            .predict_click(36, 0, SlotClickAction::Throw, false, &[])
+            .unwrap();
         predicted
-            .player
-            .pending_drops
-            .extend([one.clone(), one.clone()]);
-        predicted
-            .register_predicted_action(&before, &packet)
+            .register_predicted_action(&first_prediction, &second_packet)
             .unwrap();
 
-        let merged = ItemStack::new(42, 2, 64);
+        let merged = ItemStack::new(1, 2, 64);
         predicted.observe_item_entity_stack(
             80,
             &merged,
