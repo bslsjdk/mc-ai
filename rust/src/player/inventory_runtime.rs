@@ -40,13 +40,11 @@ fn vanilla_1_21_1_menu_key(id: i32) -> Option<&'static str> {
     }
 }
 
-
 /// One open server-side container view.
 #[derive(Debug, Clone)]
 pub struct InventoryWindow {
     pub inventory_type: Option<i32>,
-    /// Registry key resolved from the server-synchronized minecraft:menu registry.
-    /// Numeric IDs are connection-local and can shift on modded servers.
+    /// Registry key resolved from the pinned vanilla 1.21.1 menu ID table.
     pub inventory_type_key: Option<String>,
     pub title: Option<Value>,
     pub container: ContainerState,
