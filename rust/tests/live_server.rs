@@ -7330,9 +7330,11 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             ),
         )
         .await;
+        let set_mining_target_lower = set_mining_target.to_ascii_lowercase();
         assert!(
-            !set_mining_target.to_ascii_lowercase().contains("error"),
-            "RCON failed to place mining target: {set_mining_target}"
+            set_mining_target_lower.contains("changed the block")
+                || set_mining_target_lower.contains("block placed"),
+            "RCON did not confirm placing the mining target: {set_mining_target}"
         );
         let mining_position =
             BlockPos::new(chest_position[0], chest_position[1], chest_position[2]);
@@ -7360,14 +7362,21 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             rcon_port,
             &rcon_password,
             &format!(
-                "execute if block {} {} {} minecraft:air run say mcai-mining-confirmed",
-                chest_position[0], chest_position[1], chest_position[2]
+                "execute if block {} {} {} minecraft:air run setblock {} {} {} minecraft:stone",
+                chest_position[0],
+                chest_position[1],
+                chest_position[2],
+                chest_position[0],
+                chest_position[1],
+                chest_position[2]
             ),
         )
         .await;
+        let mined_block_lower = mined_block.to_ascii_lowercase();
         assert!(
-            mined_block.to_ascii_lowercase().contains("test passed"),
-            "Vanilla server did not confirm the creative mining action: {mined_block}"
+            mined_block_lower.contains("changed the block")
+                || mined_block_lower.contains("block placed"),
+            "Vanilla server did not confirm survival mining changed the target to air: {mined_block}"
         );
 
     })
