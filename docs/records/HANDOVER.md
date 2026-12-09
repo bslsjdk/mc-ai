@@ -1,3 +1,57 @@
+# 最新进度检查点 — 2026-12-09（Brewing / Merchant / Loom / Cartography）
+
+## 代码分支与当前 HEAD
+
+主开发分支：`rust/core-bootstrap`
+本检查点对应代码 SHA：`d8cdb3ba716f5ae2daf3f46ad4fbe8ad51c07ce3`
+进度记录分支：`qoder/records`
+
+## 本轮完成
+
+### Brewing Stand
+
+- 对齐 Vanilla 1.21.1 `ScreenHandler.insertItem` 两阶段算法：先合并已有兼容堆叠，再按目标顺序填满多个空槽，直至源物品耗尽。
+- 修复一次 QUICK_MOVE 将 3 个玻璃瓶分配到 3 个一物品药水槽的行为。
+- 修复 Live 测试对 hotbar.8 目标槽未清空的前置条件漏洞。现在先通过 RCON 清空 hotbar.8，再等待客户端窗口槽40确认为空，最后验证空瓶返还的反向优先级。
+- Blaze Powder 60 变 59 的观察归因于 Brewing Stand 服务端消耗 1 个粉末并设置 fuel=20，这是服务端预期状态，不应当按库存路由错误处理。
+
+### MerchantScreenHandler（菜单 ID 19，39 槽）
+
+- 输入 0/1 → 玩家槽 3..38 正向；输出 2 → 玩家槽 3..38 逆向。
+- 主背包 3..29 → 快捷栏 30..38；快捷栏 30..38 → 主背包 3..29。玩家 QUICK_MOVE 不会自动填充交易输入。
+- 交易输出 `TradeOutputSlot` 的取出会扣减交易输入、更新商人交易统计并发放经验；本地禁用输出预测，仍发送原版点击包，等服务端回传权威结果。
+- `canInsertIntoSlot=false` 覆盖整个 Merchant 菜单，因此 Quick Craft 拖拽不做本地预测；普通直接点击输入槽仍可用。
+
+### LoomScreenHandler（菜单 ID 18，40 槽）
+
+- 槽位：旗帜输入0、染料输入1、图案输入2、输出3、主背包4..30、快捷栏31..39。
+- 按 Vanilla 1.21.1 的具体物品类建立白名单：16 种旗帜、16 种染料、8 种 BannerPatternItem。
+- 输入0..2 → 玩家4..39 正向；输出3 → 玩家4..39 逆向；玩家物品先按旗帜/染料/图案类别路由到对应唯一输入槽，其他物品再在主背包和快捷栏之间互转。
+- 特殊分类物品目标槽满或不匹配时不会错误回退到普通库存区域。输出依赖选定图案和 BannerPatterns 组件；本地不生成结果，也不提前扣除旗帜/染料。
+
+### CartographyTableScreenHandler（菜单 ID 23，39 槽）
+
+- 槽位：Filled Map 输入0、材料输入1、结果2、主背包3..29、快捷栏30..38。
+- 输入0仅接受 `filled_map`；输入1只接受 `paper`、`map`、`glass_pane`；结果槽禁止本地 take/insert 预测。
+- 输入0/1 → 玩家3..38 正向；结果2 → 玩家3..38 逆向；玩家 Filled Map 只进入槽0，三种材料只进入槽1，其他物品走主背包/快捷栏互转。
+- 地图结果由服务端地图状态（是否锁定、缩放等级及地图组件）决定；本地不伪造结果，不扣输入。
+- 菜单 ID 与槽位映射来自固定目标版本 1.21.1 的 `ScreenHandlerType` 静态注册顺序；未知类型仍 fail-closed，不猜测路由。
+
+## 验证证据
+
+- Core [48312094445](https://github.com/bslsjdk/mc-ai/actions/runs/48312094445)：**success**，对应 SHA `d8cdb3b`。Format、Test、Clippy 全通过；日志显示 242 个 library tests + 3 个 integration tests 全部通过。Cartography、Loom、Merchant 专项测试均为 `ok`。
+- Loom 前一完整 Live [48311063829](https://github.com/bslsjdk/mc-ai/actions/runs/48311063829)：**success**，对应 SHA `7028b03`。Rust live protocol integration、Python reference-client probes 和清理步骤均成功。此 SHA 已包含 Brewing 返还槽确定性修复和 Loom 菜单模型。
+- 当前 Cartography Live [48312094522](https://github.com/bslsjdk/mc-ai/actions/runs/48312094522)：截至本检查点仍为 **in_progress**，对应 SHA `d8cdb3b`。容器初始化、Checkout、Python/Rust 环境和 Game/RCON 等待均完成；Rust live integration 正在执行，Python reference-client probes 尚未开始。不能将 Cartography 这版标记为 Live 已通过。
+- Earlier Cartography Core run `48311824520` 曾因 helper 返回 `&HashSet` 却错误调用 `Arc::clone(&HashSet)` 而编译失败；修复提交 `d8cdb3b` 已通过上述 Core run。该历史失败已由当前 Core 成功覆盖。
+
+## 尚未完成 / 下一步
+
+1. 检查 Cartography Live run `48312094522` 的最终状态，分别确认 Rust live integration、Python reference-client probes、cleanup 是否成功。若失败，先读取失败测试与 RCON 服务端状态再修。
+2. 当前 Merchant、Loom、Cartography 均已有源码对账和 Core 单测，但还没有各自独立的真实交互窗口探针。后续应逐个增加可重复 server-side 场景，不能从 Brewing 的 Live 通过推断这些菜单也通过。
+3. 下一种候选菜单：Grindstone / Cartography / Stonecutter。Grindstone 输入槽要求可损坏或带附魔物品，结果会移除非诅咒附魔、重置修复成本并产生经验；不能仅凭物品 ID 白名单伪造该行为。Cartography 已建模；后续优先做能用同步 recipe/registry 信息严谨处理的菜单。
+4. 每个菜单继续执行：核对 1.21.1 源码 → 定义槽位与状态约束 → 路由分支 → 本地预测边界 → Core tests → 可重复 Live probe → 更新此检查点。
+
+---
 # 最新进度检查点 — 2026-12-09 13:16 UTC
 
 ## 本轮进展：Brewing QUICK_MOVE 对账修正 + MerchantScreenHandler 接入
