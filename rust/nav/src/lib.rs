@@ -15,6 +15,8 @@
 //!   disagrees, and reports "replan" instead of walking into a wall forever.
 //! * [`pilot`] — the loop around the other two: plan, walk, notice, replan, and
 //!   give up with a reason when the replan budget runs out.
+//! * [`place`] — the same collision shapes answering a different question:
+//!   may this block go into that cell, and does breaking it drop the player.
 //!
 //! [`world`] defines the one thing the planner needs from the client: the block
 //! state at a position, with `None` meaning "not loaded" rather than "air".
@@ -29,6 +31,7 @@ pub mod bridge;
 pub mod exec;
 pub mod physics;
 pub mod pilot;
+pub mod place;
 pub mod world;
 
 pub use astar::{Edge, MovePlan, NavOptions, Navigator, Node, Path, PathError};
@@ -37,4 +40,7 @@ pub use bridge::{BlockSource, Snapshot, SourceView};
 pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
 pub use physics::{Physics, Tick, TickInput};
 pub use pilot::{Pilot, PilotConfig, PilotError, PilotStats, PilotStep};
+pub use place::{
+    BreakCheck, Placement, Refusal, can_place, check_break, standing_still_valid,
+};
 pub use world::{BlockView, GridWorld};
