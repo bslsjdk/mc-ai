@@ -152,7 +152,9 @@ fn an_unreachable_goal_fails_with_the_planners_reason() {
     // inside a wall" apart from "there is a wall in the way".
     let table = table();
     let mut world = flat();
-    for x in -8..=8 {
+    // Span the complete loaded floor width. A shorter wall is not
+    // unreachable because the planner can legitimately walk around its end.
+    for x in -64..=64 {
         for y in 0..3 {
             world.set(x, y, 4, STONE);
         }
