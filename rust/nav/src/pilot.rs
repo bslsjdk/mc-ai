@@ -115,10 +115,13 @@ pub struct Pilot {
     done: Option<Node>,
     error: Option<PilotError>,
     stats: PilotStats,
+    /// Last caller-supplied player position, used to estimate observed velocity
+    /// when the host does not expose a velocity sample directly.
+    last_position: Option<[f64; 3]>,
 }
 
 impl Pilot {
-    pub fn new(config: PilotConfig) -> Self {
+    pub const fn new(config: PilotConfig) -> Self {
         Self {
             config,
             goal: None,
@@ -126,6 +129,7 @@ impl Pilot {
             done: None,
             error: None,
             stats: PilotStats::default(),
+            last_position: None,
         }
     }
 
@@ -140,6 +144,7 @@ impl Pilot {
         self.done = None;
         self.error = None;
         self.stats = PilotStats::default();
+        self.last_position = None;
     }
 
     pub fn goal(&self) -> Option<Node> {
@@ -168,6 +173,9 @@ impl Pilot {
     pub fn invalidate(&mut self) {
         self.executor = None;
         self.done = None;
+        // A teleport/correction is not player velocity. Start a new observation
+        // window so the next sample cannot turn a position jump into a velocity.
+        self.last_position = None;
     }
 
     /// Advance one tick from the caller's authoritative position.
@@ -189,9 +197,24 @@ impl Pilot {
             return PilotStep::Arrived(at);
         }
         let Some(goal) = self.goal else {
-            // No goal means nothing to do, which is not a failure.
             return PilotStep::Arrived(node_at(position));
         };
+
+        // This API receives the caller's latest player position every tick. Use
+        // consecutive observations as a velocity estimate and resync the executor
+        // before it predicts the next input. The executor can therefore notice a
+        // server/client that did not move, rather than reaching its goal on paper.
+        let velocity = self
+            .last_position
+            .map(|previous| {
+                [
+                    position[0] - previous[0],
+                    position[1] - previous[1],
+                    position[2] - previous[2],
+                ]
+            })
+            .unwrap_or([0.0, 0.0, 0.0]);
+        self.last_position = Some(position);
 
         if self.executor.is_none() && !self.plan(world, table, position, goal, on_ground) {
             return PilotStep::Failed;
@@ -203,52 +226,51 @@ impl Pilot {
         let Some(executor) = self.executor.as_mut() else {
             return PilotStep::Failed;
         };
+        executor.sync_authoritative_state(position, velocity, on_ground);
 
-        match executor.step(world, table) {
-            Step::Move(tick) => {
-                self.stats.ticks += 1;
-                PilotStep::Move(tick)
-            }
-            Step::EdgeDone { .. } => {
-                self.stats.edges += 1;
-                PilotStep::EdgeDone
-            }
-            Step::Arrived { at } => {
-                self.executor = None;
-                self.done = Some(at);
-                PilotStep::Arrived(at)
-            }
-            Step::Stuck { at, .. } => {
-                // The world is not what the plan assumed. Drop the route and try
-                // again from where the player actually is; the replan budget is what
-                // stops this from becoming an infinite loop.
-                self.executor = None;
-                self.stats.replans += 1;
-                if self.stats.replans > self.config.max_replans {
-                    self.error = Some(PilotError::GaveUp {
-                        at,
-                        replans: self.stats.replans,
-                    });
-                    return PilotStep::Failed;
+        // A newly replanned route may itself be immediately blocked (for example,
+        // the start cell became invalid while a packet was in flight). Process
+        // another bounded replan in this same call instead of reporting a fake
+        // EdgeDone or leaving an executor with no active edge behind.
+        loop {
+            let result = match self.executor.as_mut() {
+                Some(executor) => executor.step(world, table),
+                None => return PilotStep::Failed,
+            };
+            match result {
+                Step::Move(tick) => {
+                    self.stats.ticks = self.stats.ticks.saturating_add(1);
+                    return PilotStep::Move(tick);
                 }
-                // Replan immediately rather than next tick: the caller asked for a
-                // movement this tick, and returning "nothing" would stall the bot
-                // for a tick on every obstacle.
-                if !self.plan(world, table, position, goal, on_ground) {
-                    return PilotStep::Failed;
+                Step::EdgeDone { .. } => {
+                    self.stats.edges = self.stats.edges.saturating_add(1);
+                    return PilotStep::EdgeDone;
                 }
-                if let Some(at) = self.done {
+                Step::Arrived { at } => {
+                    self.executor = None;
+                    self.done = Some(at);
                     return PilotStep::Arrived(at);
                 }
-                match self.executor.as_mut().map(|exec| exec.step(world, table)) {
-                    Some(Step::Move(tick)) => PilotStep::Move(tick),
-                    Some(Step::EdgeDone { .. }) => PilotStep::EdgeDone,
-                    Some(Step::Arrived { at }) => {
-                        self.executor = None;
-                        self.done = Some(at);
-                        PilotStep::Arrived(at)
+                Step::Stuck { at, .. } => {
+                    self.executor = None;
+                    self.stats.replans = self.stats.replans.saturating_add(1);
+                    if self.stats.replans > self.config.max_replans {
+                        self.error = Some(PilotError::GaveUp {
+                            at,
+                            replans: self.stats.replans,
+                        });
+                        return PilotStep::Failed;
                     }
-                    Some(Step::Stuck { .. }) | None => PilotStep::EdgeDone,
+                    if !self.plan(world, table, position, goal, on_ground) {
+                        return PilotStep::Failed;
+                    }
+                    if let Some(at) = self.done {
+                        return PilotStep::Arrived(at);
+                    }
+                    let Some(executor) = self.executor.as_mut() else {
+                        return PilotStep::Failed;
+                    };
+                    executor.sync_authoritative_state(position, velocity, on_ground);
                 }
             }
         }
