@@ -1,0 +1,10 @@
+[package]
+name = "mcagent-nav-client"
+version = "0.1.0"
+edition = "2024"
+description = "Adapter from mcagent-core world state to mcagent-nav"
+publish = false
+
+[dependencies]
+mcagent-core = { path = "../" }
+mcagent-nav = { path = "../nav" }
