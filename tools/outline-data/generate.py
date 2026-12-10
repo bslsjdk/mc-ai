@@ -194,12 +194,20 @@ def read_assets(version, path, audit_lines):
     asset["minecraftVersion"] = version
     asset["outOfCellOutlines"] = sorted(extended)
     asset["propertyOrderDifferences"] = sorted(property_order_differences)
-    asset["unsupportedStates"] = {
+    unsupported = {
         "worldDependent": states_for_names(world_names),
         "interactionShape": states_for_names(interaction_names),
         "positionalOffset": sorted({int(row[0]) for row in asset["offsets"]}),
         "outOfCell": states_for_names(out_of_cell_names),
     }
+    for category, ids in unsupported.items():
+        if ids != sorted(set(ids)) or any(state_id < 0 or state_id >= state_count for state_id in ids):
+            raise ValueError(f"Invalid {category} state classification")
+    held_states = sorted({int(row[0]) for row in asset["held"]})
+    if held_states != sorted(set(held_states)) or any(state_id < 0 or state_id >= state_count for state_id in held_states):
+        raise ValueError("Invalid held-item context state classification")
+    asset["unsupportedStates"] = unsupported
+    asset["heldContextStates"] = held_states
     del asset["blocks"]
     print(f"{version}: {state_count} states, {len(blocks)} blocks, {len(shapes)} shapes, "
           f"{len(asset['offsets'])} positional offsets, {len(asset['held'])} held alternatives")
