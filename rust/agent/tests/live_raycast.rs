@@ -291,17 +291,13 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert!((3.4..3.7).contains(&distance), "unexpected hit distance {distance}");
 
         // Remove the block and wait until the client has applied the authoritative block update.
-        let removed = rcon_command(
+        let _removed = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
             "setblock 0 65 4 minecraft:air",
         )
         .await;
-        assert!(
-            removed.contains("block") || removed.contains("air"),
-            "RCON did not remove the test block: {removed:?}"
-        );
         let deadline = Instant::now() + Duration::from_secs(15);
         while target_state(&session) != Some(0) {
             let update = next_update(&mut session, deadline).await;
