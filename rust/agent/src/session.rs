@@ -2453,7 +2453,7 @@ mod tests {
         parse_hand, placement_hit_distance, player_eye_height, required_confirmation, required_f32,
         required_hotbar_slot, required_i16, required_i32, scan_named_blocks, terrain_column_json,
         tool_definitions, validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
-        vanilla_single_state_block_state,
+        vanilla_rotation_vector, vanilla_single_state_block_state,
     };
 
     #[test]
@@ -2660,6 +2660,40 @@ mod tests {
             assert!((pitch - expected_pitch).abs() < 1.0e-5, "pitch {pitch}");
             assert!(distance.is_finite() && distance > 0.0);
         }
+    }
+
+    #[test]
+    fn vanilla_rotation_vector_matches_yaw_pitch_axes_and_is_unit_length() {
+        let cases = [
+            (0.0, 0.0, [0.0, 0.0, 1.0]),
+            (90.0, 0.0, [-1.0, 0.0, 0.0]),
+            (-90.0, 0.0, [1.0, 0.0, 0.0]),
+            (0.0, 30.0, [0.0, -0.5, 3.0_f64.sqrt() / 2.0]),
+            (0.0, -30.0, [0.0, 0.5, 3.0_f64.sqrt() / 2.0]),
+        ];
+        for (yaw, pitch, expected) in cases {
+            let actual = vanilla_rotation_vector(yaw, pitch).unwrap();
+            for axis in 0..3 {
+                assert!(
+                    (actual[axis] - expected[axis]).abs() < 1.0e-9,
+                    "axis {axis}: {actual:?} != {expected:?}"
+                );
+            }
+            let length = actual[0].hypot(actual[1]).hypot(actual[2]);
+            assert!((length - 1.0).abs() < 1.0e-9);
+        }
+    }
+
+    #[test]
+    fn vanilla_rotation_vector_rejects_non_finite_angles() {
+        assert!(matches!(
+            vanilla_rotation_vector(f32::NAN, 0.0),
+            Err(AgentError::InvalidLookCoordinates)
+        ));
+        assert!(matches!(
+            vanilla_rotation_vector(0.0, f32::INFINITY),
+            Err(AgentError::InvalidLookCoordinates)
+        ));
     }
 
     #[test]
