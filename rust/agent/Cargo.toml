@@ -1,0 +1,13 @@
+[package]
+name = "mcagent-agent"
+version = "0.1.0"
+edition = "2024"
+description = "Agent-facing semantic tools and navigation orchestration for mc-ai"
+publish = false
+
+[dependencies]
+mcagent-core = { path = "../" }
+mcagent-nav = { path = "../nav" }
+mcagent-nav-client = { path = "../nav-client" }
+serde_json = "1"
+thiserror = "2"

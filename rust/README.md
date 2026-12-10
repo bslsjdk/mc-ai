@@ -96,3 +96,12 @@ The probes are intentionally isolated in separate processes. During the Rust
 migration they remain a reference-client baseline; equivalent probes will be
 ported to Rust as each subsystem becomes available, rather than treating a
 Python pass as proof that the Rust implementation works.
+
+
+## Agent tool runtime
+
+The mcagent-agent crate exposes strict function-tool descriptors and a
+stateful AgentSession over the core client. The first tools cover player
+observation, navigation goals, navigation cancellation, and hotbar selection.
+The host remains responsible for the single ordered inbound reader and calls
+tick_navigation at the client's movement cadence.
