@@ -90,6 +90,17 @@ impl FoundBlock {
     }
 }
 
+/// One bounded scan with an explicit account of known and unknown cells.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScanReport {
+    /// Matching cells, sorted nearest-first.
+    pub matches: Vec<FoundBlock>,
+    /// Cells for which the client has an authoritative block state.
+    pub known_cells: u64,
+    /// Cells outside loaded/known world data. These are never treated as air.
+    pub unknown_cells: u64,
+}
+
 /// Scan `bounds` for cells whose state satisfies `want`, nearest first.
 ///
 /// `origin` is the player's position; the result is ordered by squared XZ
@@ -101,6 +112,8 @@ pub fn find<V: BlockView + ?Sized>(
     origin: (f64, f64, f64),
     want: impl Fn(i32) -> bool,
 ) -> Vec<FoundBlock> {
+    // Keep the original fast path free of scan-accounting work. Only callers
+    // that need completeness metadata should pay for the known/unknown counters.
     let mut found = Vec::new();
     for x in bounds.min.0..=bounds.max.0 {
         for y in bounds.min.1..=bounds.max.1 {
@@ -127,6 +140,46 @@ pub fn find<V: BlockView + ?Sized>(
     found
 }
 
+fn scan_with_report<V: BlockView + ?Sized>(
+    view: &V,
+    bounds: Bounds,
+    origin: (f64, f64, f64),
+    want: impl Fn(i32) -> bool,
+) -> ScanReport {
+    let mut report = ScanReport {
+        matches: Vec::new(),
+        known_cells: 0,
+        unknown_cells: 0,
+    };
+    for x in bounds.min.0..=bounds.max.0 {
+        for y in bounds.min.1..=bounds.max.1 {
+            for z in bounds.min.2..=bounds.max.2 {
+                let Some(state) = view.block_state(x, y, z) else {
+                    report.unknown_cells = report.unknown_cells.saturating_add(1);
+                    continue;
+                };
+                report.known_cells = report.known_cells.saturating_add(1);
+                if !want(state) {
+                    continue;
+                }
+                let dx = f64::from(x) - origin.0;
+                let dz = f64::from(z) - origin.2;
+                report.matches.push(FoundBlock {
+                    x,
+                    y,
+                    z,
+                    state,
+                    distance_squared: dx * dx + dz * dz,
+                });
+            }
+        }
+    }
+    report
+        .matches
+        .sort_by(|a, b| a.distance_squared.total_cmp(&b.distance_squared));
+    report
+}
+
 /// Find any of the exact state ids in `states`.
 pub fn find_states<V: BlockView + ?Sized>(
     view: &V,
@@ -149,6 +202,19 @@ pub fn find_ranges<V: BlockView + ?Sized>(
     ranges: &[(i32, i32)],
 ) -> Vec<FoundBlock> {
     find(view, bounds, origin, |state| {
+        ranges.iter().any(|&(lo, hi)| state >= lo && state <= hi)
+    })
+}
+
+/// Find inclusive state ranges and report whether the requested volume was fully
+/// known to the client. A zero-match, incomplete report is not proof of absence.
+pub fn find_ranges_with_stats<V: BlockView + ?Sized>(
+    view: &V,
+    bounds: Bounds,
+    origin: (f64, f64, f64),
+    ranges: &[(i32, i32)],
+) -> ScanReport {
+    scan_with_report(view, bounds, origin, |state| {
         ranges.iter().any(|&(lo, hi)| state >= lo && state <= hi)
     })
 }
@@ -191,6 +257,39 @@ mod tests {
         assert_eq!(boxed.cell_count(), 2 * 3 * 4);
         let inverted = Bounds::new((2, 0, 0), (0, 0, 0));
         assert_eq!(inverted.cell_count(), 0);
+    }
+
+    #[test]
+    fn range_scan_report_counts_known_and_unknown_cells_separately() {
+        let mut world = world();
+        world.set(1, 64, 0, STONE);
+        world.mark_unloaded(0, 64, 0);
+        let report = super::find_ranges_with_stats(
+            &world,
+            Bounds::new((-1, 64, -1), (1, 64, 1)),
+            (0.5, 64.0, 0.5),
+            &[(STONE, STONE)],
+        );
+
+        assert_eq!(report.matches.len(), 1);
+        assert_eq!(report.matches[0].pos(), (1, 64, 0));
+        assert_eq!(report.known_cells, 8);
+        assert_eq!(report.unknown_cells, 1);
+        assert_eq!(report.known_cells + report.unknown_cells, 9);
+    }
+
+    #[test]
+    fn empty_scan_report_is_complete_only_when_every_cell_is_known() {
+        let world = world();
+        let report = super::find_ranges_with_stats(
+            &world,
+            Bounds::new((-1, 64, -1), (1, 64, 1)),
+            (0.5, 64.0, 0.5),
+            &[(STONE, STONE)],
+        );
+        assert!(report.matches.is_empty());
+        assert_eq!(report.known_cells, 9);
+        assert_eq!(report.unknown_cells, 0);
     }
 
     #[test]
