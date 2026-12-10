@@ -151,10 +151,11 @@ impl BlockView for Snapshot {
 /// it is the caller's job to pick it — too small and a detour reads as unloaded
 /// terrain, which the planner reports as "no path" rather than as a wrong answer,
 /// so the failure is at least honest.
-pub fn route_bounds(from: (i32, i32, i32), to: (i32, i32, i32), margin: i32) -> (
-    (i32, i32, i32),
-    (i32, i32, i32),
-) {
+pub fn route_bounds(
+    from: (i32, i32, i32),
+    to: (i32, i32, i32),
+    margin: i32,
+) -> ((i32, i32, i32), (i32, i32, i32)) {
     (
         (
             from.0.min(to.0) - margin,
@@ -225,7 +226,11 @@ mod tests {
         let world = world();
         let view = SourceView::new(&world);
         assert_eq!(view.block_state(0, -1, 0), Some(1), "stone under the feet");
-        assert_eq!(view.block_state(0, 0, 0), None, "air above is not in the map");
+        assert_eq!(
+            view.block_state(0, 0, 0),
+            None,
+            "air above is not in the map"
+        );
     }
 
     #[test]
