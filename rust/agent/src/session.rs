@@ -82,10 +82,10 @@ impl AgentSession {
     pub async fn next_update(&mut self) -> Result<Option<ClientPacketUpdate>, AgentError> {
         let update = self.runtime.next_update().await?;
         if let Some(packet) = update.as_ref() {
-            if packet.position_correction.is_some() {
-                if let Some(task) = self.navigation.as_mut() {
-                    task.pilot.invalidate();
-                }
+            if packet.position_correction.is_some()
+                && let Some(task) = self.navigation.as_mut()
+            {
+                task.pilot.invalidate();
             }
             if matches!(packet.packet.name.as_deref(), Some("login" | "respawn")) {
                 self.navigation = None;
