@@ -182,3 +182,51 @@ fn a_smoothed_edge_still_points_at_its_destination() {
         );
     }
 }
+
+#[test]
+fn a_smoothed_path_can_be_replayed_end_to_end() {
+    // A shortcut is a new kind of edge: a level, *sprinting* walk that spans
+    // several cells. Planning it is not enough — the executor must actually be
+    // able to replay it and arrive, or the bot reports a fast route and then
+    // stands still. This closes that gap.
+    use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
+
+    let table = table();
+    let world = flat();
+    let mut navigator = Navigator::new(&world, &table);
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(14, 0, 0);
+    let path = navigator
+        .find_path(start, goal)
+        .expect("flat ground is reachable");
+    assert!(
+        path.edges.len() < 14,
+        "a 14-block straight line should be smoothed, got {} edges",
+        path.edges.len()
+    );
+    assert!(
+        path.edges.iter().any(|edge| edge.sprint),
+        "the smoothed route should contain a sprint edge: {:?}",
+        path.edges
+    );
+
+    let position = navigator.start_position(start);
+    let mut executor = Executor::start(ExecutorConfig::default(), path, position, true);
+    let mut ticks = 0u32;
+    loop {
+        match executor.step(&world, &table) {
+            Step::Arrived { at } => {
+                assert_eq!(at, goal, "replay must end at the goal");
+                break;
+            }
+            Step::Stuck {
+                edge,
+                ticks: spent,
+                ..
+            } => panic!("a smoothed edge got stuck at edge {edge} after {spent} ticks"),
+            Step::EdgeDone { .. } | Step::Move(_) => {}
+        }
+        ticks += 1;
+        assert!(ticks < 2000, "replay did not terminate");
+    }
+}
