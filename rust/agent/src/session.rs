@@ -11,10 +11,7 @@ use mcagent_core::{
         state::GameMode,
     },
     runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
-    world::{
-        registry::RegistryStore,
-        state::BlockPosition as WorldBlockPosition,
-    },
+    world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
 };
 use mcagent_nav::{
     BlockTable, Physics, Pilot, PilotConfig, PilotStep, astar::Node, bridge::SourceView,
@@ -404,7 +401,13 @@ impl AgentSession {
         }
 
         let reach = mining_interaction_reach(mode);
-        let distance = mining_target_distance(movement.x, movement.y, movement.z, movement.sneaking, position)?;
+        let distance = mining_target_distance(
+            movement.x,
+            movement.y,
+            movement.z,
+            movement.sneaking,
+            position,
+        )?;
         if distance > reach {
             return Err(AgentError::MiningTargetOutOfReach { distance, reach });
         }
@@ -834,7 +837,6 @@ fn node_json(node: Node) -> Value {
     json!({ "x": node.x, "y": node.y, "z": node.z })
 }
 
-
 fn mining_interaction_reach(mode: MiningMode) -> f64 {
     match mode {
         MiningMode::Creative => 5.0,
@@ -1218,7 +1220,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn mining_face_arguments_accept_only_vanilla_faces() {
         assert_eq!(face_name(parse_face(&json!("up")).unwrap()), "up");
@@ -1237,10 +1238,10 @@ mod tests {
     fn mining_reach_uses_vanilla_mode_defaults_and_eye_position() {
         assert_eq!(mining_interaction_reach(MiningMode::Survival), 4.5);
         assert_eq!(mining_interaction_reach(MiningMode::Creative), 5.0);
-        let standing = mining_target_distance(0.5, 64.0, 0.5, false, BlockPos::new(0, 64, 3))
-            .unwrap();
-        let sneaking = mining_target_distance(0.5, 64.0, 0.5, true, BlockPos::new(0, 64, 3))
-            .unwrap();
+        let standing =
+            mining_target_distance(0.5, 64.0, 0.5, false, BlockPos::new(0, 64, 3)).unwrap();
+        let sneaking =
+            mining_target_distance(0.5, 64.0, 0.5, true, BlockPos::new(0, 64, 3)).unwrap();
         assert!(standing > sneaking);
         assert!((standing - (10.2544_f64).sqrt()).abs() < 1.0e-9);
     }
