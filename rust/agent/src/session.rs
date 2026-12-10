@@ -710,7 +710,9 @@ impl AgentSession {
             .registries()
             .registry_entry("minecraft:item", held_stack.item_id)
             .map(|entry| entry.key.clone())
-            .ok_or_else(|| AgentError::UnsupportedPlacementItem(format!("item#{}", held_stack.item_id)))?;
+            .ok_or_else(|| {
+                AgentError::UnsupportedPlacementItem(format!("item#{}", held_stack.item_id))
+            })?;
         let item_path = item_name
             .strip_prefix("minecraft:")
             .ok_or_else(|| AgentError::UnsupportedPlacementItem(item_name.to_owned()))?;
@@ -1026,14 +1028,12 @@ fn node_json(node: Node) -> Value {
     json!({ "x": node.x, "y": node.y, "z": node.z })
 }
 
-
 fn vanilla_single_state_block_state(item_path: &str) -> Option<i32> {
     static STATES: OnceLock<std::collections::HashMap<String, i32>> = OnceLock::new();
     let states = STATES.get_or_init(|| {
-        let blocks: Value = serde_json::from_str(include_str!(
-            "../../../mcagent/data/pc/1.21.1/blocks.json"
-        ))
-        .expect("pinned Minecraft 1.21.1 blocks.json must be valid");
+        let blocks: Value =
+            serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/blocks.json"))
+                .expect("pinned Minecraft 1.21.1 blocks.json must be valid");
         blocks
             .as_array()
             .expect("pinned blocks.json must contain an array")
@@ -1066,9 +1066,18 @@ fn adjacent_block(clicked: BlockPos, face: Face) -> Result<BlockPos, AgentError>
         Face::East => (1, 0, 0),
     };
     Ok(BlockPos::new(
-        clicked.x.checked_add(dx).ok_or(AgentError::PlacementCoordinateOverflow)?,
-        clicked.y.checked_add(dy).ok_or(AgentError::PlacementCoordinateOverflow)?,
-        clicked.z.checked_add(dz).ok_or(AgentError::PlacementCoordinateOverflow)?,
+        clicked
+            .x
+            .checked_add(dx)
+            .ok_or(AgentError::PlacementCoordinateOverflow)?,
+        clicked
+            .y
+            .checked_add(dy)
+            .ok_or(AgentError::PlacementCoordinateOverflow)?,
+        clicked
+            .z
+            .checked_add(dz)
+            .ok_or(AgentError::PlacementCoordinateOverflow)?,
     ))
 }
 
@@ -1508,10 +1517,9 @@ mod tests {
 
     use super::{
         AgentError, adjacent_block, face_name, floor_to_i32, item_stack_json,
-        mining_interaction_reach, mining_target_distance, parse_face,
-        placement_hit_distance, required_confirmation, required_hotbar_slot, required_i16,
-        required_i32, required_f32, tool_definitions, validate_placement_hit,
-        vanilla_single_state_block_state,
+        mining_interaction_reach, mining_target_distance, parse_face, placement_hit_distance,
+        required_confirmation, required_f32, required_hotbar_slot, required_i16, required_i32,
+        tool_definitions, validate_placement_hit, vanilla_single_state_block_state,
     };
 
     #[test]
@@ -1532,7 +1540,6 @@ mod tests {
             );
         }
     }
-
 
     #[test]
     fn simple_vanilla_block_items_resolve_to_one_known_state() {
@@ -1581,8 +1588,8 @@ mod tests {
     #[test]
     fn placement_range_is_measured_to_the_actual_face_hit_not_block_centre() {
         let hit = [0.5, 1.0, 0.5];
-        let near = placement_hit_distance(0.5, 64.0, 0.5, false, BlockPos::new(0, 64, 0), hit)
-            .unwrap();
+        let near =
+            placement_hit_distance(0.5, 64.0, 0.5, false, BlockPos::new(0, 64, 0), hit).unwrap();
         let far = placement_hit_distance(
             0.5,
             64.0,
@@ -1598,7 +1605,10 @@ mod tests {
 
     #[test]
     fn placement_number_arguments_reject_strings_and_float_overflow() {
-        assert_eq!(required_f32(&json!({ "value": 0.25 }), "value").unwrap(), 0.25);
+        assert_eq!(
+            required_f32(&json!({ "value": 0.25 }), "value").unwrap(),
+            0.25
+        );
         assert!(matches!(
             required_f32(&json!({ "value": "0.25" }), "value"),
             Err(AgentError::InvalidNumberArgument("value"))
