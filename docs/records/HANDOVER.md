@@ -1,3 +1,60 @@
+# 最新检查点 — 2026-12-10（Terrain survey 已合并；Block search PR 验收中）
+
+## 当前真实主线
+- 仓库：`bslsjdk/mc-ai`；默认开发分支：`mc-ai`。
+- 主线 HEAD：`6b247c29b4131526473fe6104b76d58520dc59aa`。
+- PR #35 Terrain Survey 已合并，merge commit 即当前 HEAD；不要再将 `feat/agent-terrain-survey-current` 标记为待合并。
+- 本检查点没有重置、强推或覆盖任何现有分支。
+
+## PR #35 — Terrain survey 已正式完成
+- PR：`https://github.com/bslsjdk/mc-ai/pull/35`。
+- 最终功能分支 head：`c2c55e2c91090a5cb49f519f5ebd7139affda229`；合并提交：`6b247c29b4131526473fe6104b76d58520dc59aa`。
+- 设计：只读地形观察，默认半径 3、范围 0..=8；使用导航的真实碰撞形状；返回 surface/drop/pit/step/climbable/liquid/hazard/unknown facts；未加载区域不作空气推断；不发移动或交互包。
+- 原 PR Navigation CI 失败根因是 `survey.rs` 重复定义同一测试（E0428）；删除重复测试后在最终 head `c2c55e2` 上，Rust Core、Agent Tool Runtime、Navigation Core、Navigation Client Adapter、Live Minecraft Server 五项全绿。
+- 合并后的主线 push workflows：Navigation Client Adapter run `48593302945`、Agent Tool Runtime `48593302808`、Navigation Core `48593302643` 均 success。
+
+## PR #36 — Bounded named block search（当前待 Live 终验）
+- PR：`https://github.com/bslsjdk/mc-ai/pull/36`。
+- 功能分支：`feat/agent-block-search-current`。
+- 当前 head：`1afccd5c8f6d2707a4f5c29fdc6e5e0e6397ac06`；base：`mc-ai` HEAD `6b247c29b4131526473fe6104b76d58520dc59aa`；compare ahead 11 / behind 0；PR open、mergeable true，尚未合并。
+- 功能：Agent 新增只读 `find_blocks` 工具，按 Vanilla 1.21.1 方块名解析 pinned `blocks.json` 的 state-ID inclusive ranges；接受裸名称和 `minecraft:` 前缀；未知/Modded 名称明确报错。
+- 限制：1..=16 种目标名；水平半径 0..=12；Y offset 各在 -16..=16、纵向跨度最多 16；最大扫描体积为 `(2*12+1)^2 * 17 = 10,625` cells；默认半径 8 对应 `17*17*17 = 4,913` cells；输出最多 64 个 nearest-first 候选。
+- 结果：精确 block name/state ID/坐标/水平距离，另有 `matches_total`、`returned`、`truncated`。
+- 完整性：新增 `ScanReport` 与 `find_ranges_with_stats`，统计 `known_cells` / `unknown_cells`；Agent 输出 `complete = (unknown_cells == 0)`。因此“0 个匹配且 complete=false”只能说明已知区域没匹配到，不能推断整个体积不存在目标。测试覆盖 known/unknown 计数不把 unknown 当空气。
+- 性能边界：旧 `find` / `find_ranges` 保持原来的快速路径，不承担额外的 known/unknown 计数；只有 Agent 明确请求报告时才维护统计。统计路径单次遍历同时查找和计数，无第二次全 volume 扫描。
+- 单元测试覆盖名称解析/去重、边界验证、volume、nearest-first、limit 截断、unloaded cell accounting、坐标溢出、完整性标志。
+
+### PR #36 当前 head 的 CI 证据
+- Rust Core run `48595318866`：success（Format/Test/Lint 全通过）。
+- Agent Tool Runtime run `48595318969`：success（Format/Clippy/Tests 全通过）。
+- Navigation Client Adapter run `48595318943`：success。
+- Navigation Core run `48595319006`：success（Format/Clippy/tests/无 build artifacts 全通过）。
+- Live Minecraft Server run `48595319126`：Rust live protocol integration 已 success；截至本检查点，Python reference-client probes 正在运行，workflow 尚未结束。**不得把它写成完整 Live success，也不得仅凭 Core/Agent/Navigation 单测合并 PR。**
+- 较早 head `67e7c0f` 的 Navigation Core run `48594887564` 失败仅是 `rust/nav/src/lib.rs` re-export 的 rustfmt 排版；后续 commit `4271138` 已修复，最新 head `1afccd5` 的 Navigation Core run 已通过。
+- 更早 head `941104a` 的 Agent Runtime 曾因 `find_ranges` origin 类型从 `[f64;3]` 改为 `(f64,f64,f64)` 后成功；当前 head `1afccd5` 上 Agent Runtime 全绿。旧 SHA 上的失败/取消不代表当前 head 失败。
+
+## 并行 Agent / branch 保护
+- `qoder/records` 只保存交接文档与协议笔记，不承载功能代码。
+- `qoder/general-session-oqp6b7` 保留 Python reference client 和 live probes，作为行为 Oracle；不能把 Python probe 通过当作 Rust Agent 专有工具通过。
+- GitHub 分支列表包含 `feat/*`、`fix/*`、`integrate/*`、`nav/*`、`rust/*`、`test/*` 与 Qoder 工作分支。提交作者账号不能证明背后实际是哪一个 Agent；只按 branch、commit、PR、Actions 记录，不猜测身份。
+- 旧分支 `feat/agent-block-search` 是早期从旧主线创建的过期探索分支；当前有效功能分支是 `feat/agent-block-search-current`。不要将旧分支合并或重置。
+- 旧 `nav/core`、`nav/physics-verified`、`feature/crafter-3x3` 等分支仍须按历史 HANDOVER 的对比规则处理，不能直接合并。
+
+## 下一步执行顺序
+1. 轮询 PR #36 的 Live run `48595319126`，直到 Python reference probes、cleanup 和 workflow 整体终态确定。
+2. 若 Live workflow success，重新读取 PR #36 head/mergeable，校验仍是 `1afccd5`，再以 expected-head SHA 合并。
+3. 合并后核对 `mc-ai` 新 HEAD 与主线 push workflows，更新本 HANDOVER 的 SHA 和最终证据。
+4. 下一关键能力是自主方块目标定位/视线瞄准。当前 block-search 只返回方块坐标，`place_block` / `interact_block` / 高层挖掘仍由 host 提供命中面与 hit point；不要使用 collision shape 冒充 Vanilla outline shape。先根据 pinned 1.21.1 源码确认 outline raycast、eye position、yaw/pitch 和 fluid handling，再实现可测试的 target acquisition。
+5. 保持小 PR：功能完成就提交、CI、真实服务器验证后及时合并；不能攒到最后集中合并。
+
+## 本轮纪律
+- 以当前仓库分支和 Actions 为事实，不以聊天记忆替代。
+- Core、Agent、Navigation、Live 的验证范围分开记载。
+- packet 写出、本地预测、单测和真实服务器状态是不同证据等级。
+- 当前 checkpoint 中 Live run 尚未结束；不要声称 PR #36 已验证完成。
+
+---
+
 # 最新检查点 — 2026-12-10 21:25 +05:00（Terrain survey PR 修复重复测试，CI 验收中）
 
 ## 当前真实功能主线
