@@ -1863,8 +1863,8 @@ mod tests {
         face_name, floor_to_i32, hand_name, item_stack_json, mining_interaction_reach,
         mining_target_distance, optional_survey_radius, parse_face, parse_hand,
         placement_hit_distance, required_confirmation, required_f32, required_hotbar_slot,
-        required_i16, required_i32, terrain_column_json, tool_definitions,
-        validate_placement_hit, vanilla_single_state_block_state,
+        required_i16, required_i32, terrain_column_json, tool_definitions, validate_placement_hit,
+        vanilla_single_state_block_state,
     };
 
     #[test]
