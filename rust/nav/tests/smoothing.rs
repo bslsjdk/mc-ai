@@ -219,9 +219,7 @@ fn a_smoothed_path_can_be_replayed_end_to_end() {
                 assert_eq!(at, goal, "replay must end at the goal");
                 break;
             }
-            Step::Stuck { edge, ticks: spent, .. } => {
-                panic!("a smoothed edge got stuck at edge {edge} after {spent} ticks")
-            }
+            Step::Stuck { edge, ticks: spent, .. } => panic!("a smoothed edge got stuck at edge {edge} after {spent} ticks"),
             Step::EdgeDone { .. } | Step::Move(_) => {}
         }
         ticks += 1;
