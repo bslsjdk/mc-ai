@@ -35,7 +35,8 @@ jobs:
 
       - name: Commit generated data when changed
         run: |
-          if git diff --quiet -- rust/nav/data/block_outline_table.json; then
+          target="rust/nav/data/block_outline_table.json"
+          if git ls-files --error-unmatch "$target" >/dev/null 2>&1 && git diff --quiet -- "$target"; then
             echo "Outline table is already current."
             exit 0
           fi
