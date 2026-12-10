@@ -33,3 +33,6 @@ navigation.
 A successful movement update means the client wrote the corresponding vanilla
 packet; it is not an acknowledgement that the server accepted it. Corrections,
 world changes, and subsequent observations remain authoritative.
+Inventory item names are resolved from the server-synchronized minecraft:item
+registry, not a hard-coded vanilla ID table. This preserves correct names on
+modded servers whose registry contains additional items or different IDs.
