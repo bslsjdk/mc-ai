@@ -10,7 +10,7 @@ inventory, recipe, or world state.
 
 Player, navigation, mining, and placement:
 - observe: synchronized player status, inventory snapshot, navigation task, and mining task.
-- survey_terrain: inspect loaded terrain columns, true surface heights, pits, steps, liquids, hazards, and unknown chunks (default radius 3, maximum 8).
+- survey_terrain: inspect loaded terrain columns, true surface heights, pits, steps, climbable blocks, liquids, hazards, and unknown chunks (default radius 3, maximum 8).
 - navigate_to: start a route to a feet-block coordinate.
 - cancel_navigation: stop the active route.
 - select_hotbar_slot: select a vanilla hotbar slot.
@@ -51,7 +51,7 @@ Inventory:
 - drop_inventory_stack: drop a full stack and requires confirm=true.
 - collect_matching_items: use vanilla PICKUP_ALL with a non-empty cursor and empty anchor.
 
-The terrain survey is read-only. It uses the same collision-shape table as navigation, so slabs report their actual fractional surface height. Unloaded chunks remain Unknown with no floor; they are never guessed to be air. The caller decides whether to jump, bridge, detour or wait.
+The terrain survey is read-only. It uses the same collision-shape table as navigation, so slabs report their actual fractional surface height. Climbability is reported separately from collision kind (for example, a ladder can be solid and climbable). Unloaded chunks remain Unknown with no floor; they are never guessed to be air. The caller decides whether to jump, bridge, detour or wait.
 
 The host supplies LLM function calls to AgentSession::call_tool and drives
 tick_navigation at the client movement cadence. It must continue calling
