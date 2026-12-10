@@ -1,3 +1,71 @@
+# 最新检查点 — 2026-12-10（Mining defaults 已合并；ClientRuntime 高层挖掘 API PR #18 验收中）
+
+## 主线与仓库同步
+
+- GitHub 默认开发分支：`mc-ai`。
+- 当前 `mc-ai` HEAD：`4fabc5c20a6eb43fe7981b4feac4f59be84f4468`。
+- `main` 已通过 expected-SHA fast-forward 同步到同一 SHA：`5b7bfbaa1d17626cb6177ba2bc64af7e2d2329fb` → `4fabc5c20a6eb43fe7981b4feac4f59be84f4468`；没有 force push。
+- 长期记录分支：`qoder/records`；Python 行为 Oracle：`qoder/general-session-oqp6b7`。
+- 分支、PR 和 Actions 只显示 GitHub 账号归属，无法单凭提交元数据分辨同一账号背后的不同 Agent。并行分支继续保留，不覆盖其他工作线。
+
+## 已完成并合入主线
+
+### PR #17 — 本地玩家 entity_velocity 路由
+
+- PR：[fix(runtime): route local player velocity updates](https://github.com/bslsjdk/mc-ai/pull/17)，已合并。
+- merge commit：`c6937f3e8024345f2b8eb548d58e7af5cda60c19`。
+- 根因：Join Game 的本地玩家存于 PlayerState，而非远程 EntityStore；服务端向本地玩家发送 `entity_velocity` 时，旧路由错误地交给远程实体表，导致 `MissingEntity(2)`。
+- 修复：PlayerState 接收本地 entity_velocity，按协议 767 的 signed-short / 8000 scale 解码；ClientState 对本地实体 ID 单独分发；ClientRuntime 将速度同步到 PlayerKinematics；Join Game / respawn 清理旧速度。
+- 最新 PR SHA `95588de5bf81c94f78200683a87ff2600679f00f` 的 Core run `48466783302` success；Live run `48466783230` success，Rust live integration 与 Python reference probes 均通过。
+
+### PR #16 — Vanilla 默认工具组件与 requiresTool 数据
+
+- PR：[feat(mining): resolve vanilla default tool components and tool-required blocks](https://github.com/bslsjdk/mc-ai/pull/16)，已合并。
+- merge commit：`4fabc5c20a6eb43fe7981b4feac4f59be84f4468`。
+- 合并前验证 head：`9487f6bd55801cefd4cce95a7b27b37284abf9e5`。
+- 代码内容：同步 item registry 的物品默认 ToolComponent；六种 ToolMaterial 的工具规则；Sword/Shears/Mace/Trident 特例；356 个 Vanilla 1.21.1 `requiresTool()` 方块名及继承解析；显式组件覆盖与未知 modded defaults fail-closed。
+- 重要 ID 规则：chunk palette 的 BlockState ID 与 ToolComponent / block tag 使用的 `minecraft:block` registry ID 不同。通过 pinned block-state range 的 block name，再用动态 registry 解析 block ID。回归测试明确覆盖 oak_leaves 的 state ID 237..=264 与独立 Block registry ID。
+- 最终该 SHA 的 Core run `48467608153` success：Format/Test/Clippy 全绿。Live run `48467608166` success：临时 1.21.1 服务器、Rust live integration、Python reference probes 和 cleanup 全部完成。
+- 后续 `mc-ai` 与 `main` 均同步到合并提交。
+
+## 当前开发 — PR #18：ClientRuntime 高层挖掘上下文
+
+- PR：[feat(runtime): build mining break context from synchronized client state](https://github.com/bslsjdk/mc-ai/pull/18)，open。
+- 功能分支：`feat/runtime-mining-context`。
+- 当前 head：`c1ed4a1c72e4429e223bc079980ae79b970c3761`。
+- 本分支以当前主线 `4fabc5c2` 为第一父提交，并保留开发分支原 HEAD `7d8f7bf5` 为第二父提交；合并后 compare 为 ahead 4 / behind 0，无历史重写。
+- 改动文件：`rust/src/player/inventory_runtime.rs`、`rust/src/player/mining.rs`、`rust/src/runtime.rs`。
+
+### 实现
+
+1. InventoryRuntime 新增 `player_inventory_synced`。只有完整的 window-0 `window_items` 被接受后才标记 true；特殊 -2 Set Slot 局部更新不能把初始空槽误认为已知空手。新增回归测试。
+2. Mining 数据层新增 `vanilla_block_is_air`，基于 pinned 1.21.1 block-state range 识别 `air`、`cave_air`、`void_air`；未知/Modded state 返回 None，不臆测为空气。
+3. ClientRuntime 新增：
+   - `mining_break_context(position, submerged)`；
+   - `start_mining_block_vanilla(position, face, mode, submerged)`；
+   - `tick_mining_block_vanilla(submerged)`。
+4. 高层接口从已加载 WorldState 获取 block state；从完整同步的玩家 inventory 获取选中 hotbar stack；再结合动态 Block/Item registry、ToolComponent defaults、属性/效果、精确 requiresTool metadata 和当前 PlayerKinematics 计算 break delta。
+5. 未加载 block、未同步 inventory、未初始化 position/ground 状态、未知 block state、不可用 selected hotbar item 均返回明确错误，不默认为空气或空手。
+6. Creative mode 绕过 survival break-speed 计算，复用现有瞬间破坏状态机；旧低层 start/tick API 保留。
+
+### 当前验收状态（只针对 head `c1ed4a1c`）
+
+- Core run `48468555644`（run #628）：Format success、Rust tests success、Clippy success，job success。
+- Live run `48468555648`（run #589）：截至本检查点仍 in_progress。容器启动、Checkout、Python/Rust setup、临时服务器与 RCON 端口检查全部 success；`Run Rust live protocol integration` 仍在执行；Python probes 尚未开始。
+- 旧 head `765fb576`、`575ce19`、`52db45d` 的 Core format failures 均已按 rustfmt 日志修复；对应 Live 因后续 push 取消的记录不作为当前 head 验收证据。
+- **重要限制：即使本次 Live workflow 全绿，当前既有 Rust live suite 仍未直接调用新加的 `start_mining_block_vanilla` / `tick_mining_block_vanilla`。不能据此声称高层挖掘入口已经获得专门真实服务器验证。**
+
+### PR #18 下一步
+
+1. 轮询 Live run `48468555648`。若失败，先读 Rust live integration 的实际 panic/log；若成功，记录 Rust + Python probes 的完整终态。
+2. 增加专门 Live probe：在已加载区块中用 RCON 放置已知 Vanilla block，等待客户端 WorldState 收到权威 block state，确认完整 inventory sync、selected slot、player attrs/effects、position/ground 状态均已就绪，然后调用 `start_mining_block_vanilla`，由 RCON 断言服务端方块最终转为空气。该探针应替代现有挖掘测试中的手工 `f32::INFINITY` break delta，而不是只增加一条没有服务端断言的单测。
+3. 同一探针加入 Creative path 的独立断言，确保无需读取 survival mining modifiers。
+4. 专门 probe 通过后，再合并 PR #18；合并后重新检查 `mc-ai` / `main` SHA 和 Core + Live 终态。
+5. 后续再建 FluidState / submerged occupancy 模型，使 submerged 可以从真实世界快照推导；不要现在猜水下状态。
+6. Reach、world border、ray targeting、adventure-mode restrictions 仍是调用方职责，下一阶段按 1.21.1 源码和真实服逐项接入。
+
+---
+
 # 最新检查点 — 2026-12-09（Mining adapter 已合并；雪层碰撞数据 PR #15 验证中）
 
 ## 默认分支与同步状态
