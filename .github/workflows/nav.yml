@@ -77,7 +77,7 @@ jobs:
 
           Formatting is rustfmt's decision, so the workflow applies it rather than
           failing the build over line breaking."
-          git push
+          git push origin HEAD:${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}
 
       - name: Clippy
         run: cargo clippy --manifest-path rust/nav/Cargo.toml --all-targets -- -D warnings
