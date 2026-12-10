@@ -484,8 +484,9 @@ fn optional_positive_f32(
     Ok(Some(value))
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct VanillaBlockMiningRange {
+    block_name: String,
     min_state: i32,
     max_state: i32,
     hardness: f32,
@@ -533,6 +534,7 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
                 }
                 (min_state <= max_state && hardness.is_finite()).then_some(
                     VanillaBlockMiningRange {
+                        block_name: name.to_owned(),
                         min_state,
                         max_state,
                         hardness,
@@ -550,6 +552,39 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
     })
 }
 
+/// Look up one Vanilla block by global BlockState ID. The returned range
+/// keeps the Block registry key separate from the state-ID interval: a block
+/// can own many states, and its registry ID is not interchangeable with any
+/// of those state IDs.
+fn vanilla_block_mining_range(state_id: i32) -> Option<&'static VanillaBlockMiningRange> {
+    if state_id < 0 {
+        return None;
+    }
+    let ranges = vanilla_block_mining_ranges();
+    let index = ranges.partition_point(|range| range.max_state < state_id);
+    ranges
+        .get(index)
+        .filter(|range| range.min_state <= state_id && state_id <= range.max_state)
+}
+
+/// Resolve the dynamic minecraft:block registry ID for a Vanilla block state.
+///
+/// ToolComponent ID selectors and synchronized block tags contain Block
+/// registry IDs, whereas chunk palettes and hardness metadata use BlockState
+/// IDs. Keep the namespaces separate and fail closed if the block registry
+/// entry was not synchronized.
+fn vanilla_block_registry_id(
+    state_id: i32,
+    registries: &RegistryStore,
+) -> Result<i32, MiningAdapterError> {
+    let range = vanilla_block_mining_range(state_id)
+        .ok_or(MiningAdapterError::UnknownBlockState(state_id))?;
+    let key = format!("minecraft:{}", range.block_name);
+    registries
+        .registry_id("minecraft:block", &key)
+        .ok_or(MiningAdapterError::MissingBlockRegistryEntry(key))
+}
+
 /// Resolve hardness from the pinned Vanilla 1.21.1 block-state catalogue.
 ///
 /// Modded/unknown state IDs return None; callers must not substitute guessed
@@ -557,29 +592,13 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
 /// Block.Settings.requiresTool metadata extracted from the Vanilla 1.21.1
 /// Blocks registry and its copy/copyShallow inheritance graph.
 pub fn vanilla_block_hardness(state_id: i32) -> Option<f32> {
-    if state_id < 0 {
-        return None;
-    }
-    let ranges = vanilla_block_mining_ranges();
-    let index = ranges.partition_point(|range| range.max_state < state_id);
-    ranges
-        .get(index)
-        .filter(|range| range.min_state <= state_id && state_id <= range.max_state)
-        .map(|range| range.hardness)
+    vanilla_block_mining_range(state_id).map(|range| range.hardness)
 }
 
 /// Resolve Block.Settings.requiresTool for a Vanilla 1.21.1 block state.
 /// Modded or unknown state IDs return None rather than being guessed.
 pub fn vanilla_block_requires_tool(state_id: i32) -> Option<bool> {
-    if state_id < 0 {
-        return None;
-    }
-    let ranges = vanilla_block_mining_ranges();
-    let index = ranges.partition_point(|range| range.max_state < state_id);
-    ranges
-        .get(index)
-        .filter(|range| range.min_state <= state_id && state_id <= range.max_state)
-        .map(|range| range.requires_tool)
+    vanilla_block_mining_range(state_id).map(|range| range.requires_tool)
 }
 
 /// Player-side mining modifiers decoded from authoritative attribute/effect packets.
@@ -673,9 +692,10 @@ pub fn build_mining_break_context(
 ) -> Result<MiningBreakContext, MiningAdapterError> {
     let hardness = vanilla_block_hardness(block_state_id)
         .ok_or(MiningAdapterError::UnknownBlockState(block_state_id))?;
+    let block_registry_id = vanilla_block_registry_id(block_state_id, registries)?;
     let tool = MiningToolComponent::from_item_stack_with_registry(held_stack, registries)?;
-    let tool_speed = tool.mining_speed(block_state_id, registries)?;
-    let correct_tool = tool.is_correct_for_drops(block_state_id, registries)?;
+    let tool_speed = tool.mining_speed(block_registry_id, registries)?;
+    let correct_tool = tool.is_correct_for_drops(block_registry_id, registries)?;
     let modifiers = PlayerMiningModifiers::from_player(player, registries)?;
 
     Ok(MiningBreakContext {
@@ -981,6 +1001,26 @@ mod tests {
             }))
             .unwrap();
         registries
+    }
+
+    #[test]
+    fn vanilla_block_state_ids_are_resolved_before_tool_registry_rules() {
+        use super::{MiningToolComponent, vanilla_block_registry_id};
+
+        let registries = synthetic_tool_registry();
+        // In the pinned 1.21.1 block data oak_leaves owns state IDs 237..=264,
+        // while its Block registry entry is ID 2 in this synthetic registry.
+        let block_registry_id = vanilla_block_registry_id(237, &registries).unwrap();
+        assert_eq!(block_registry_id, 2);
+        assert_ne!(block_registry_id, 237);
+
+        let shears = MiningToolComponent::from_item_stack_with_registry(
+            &super::ItemStack::new(2, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(shears.mining_speed(block_registry_id, &registries).unwrap(), 15.0);
+        assert_eq!(shears.mining_speed(237, &registries).unwrap(), 1.0);
     }
 
     #[test]
