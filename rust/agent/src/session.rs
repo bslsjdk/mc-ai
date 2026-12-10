@@ -5,9 +5,7 @@ use mcagent_core::{
     runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
 };
 use mcagent_nav::{
-    astar::Node,
-    bridge::SourceView,
-    BlockTable, Physics, Pilot, PilotConfig, PilotStep,
+    BlockTable, Physics, Pilot, PilotConfig, PilotStep, astar::Node, bridge::SourceView,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
@@ -32,6 +30,12 @@ pub enum AgentError {
     WorldUnavailable,
     #[error("navigation physics produced a non-finite sample")]
     InvalidPhysicsState,
+    #[error("navigation is unavailable while riding an entity")]
+    MountedUnsupported,
+    #[error("navigation is unavailable while the player is flying")]
+    FlyingUnsupported,
+    #[error("navigation requires the locally controlled camera player")]
+    NotCameraPlayer,
 }
 
 struct NavigationTask {
@@ -75,9 +79,7 @@ impl AgentSession {
     /// Receive exactly one packet. A position correction rebases the active
     /// Pilot; a dimension change cancels the route because it belongs to the
     /// previous world.
-    pub async fn next_update(
-        &mut self,
-    ) -> Result<Option<ClientPacketUpdate>, AgentError> {
+    pub async fn next_update(&mut self) -> Result<Option<ClientPacketUpdate>, AgentError> {
         let update = self.runtime.next_update().await?;
         if let Some(packet) = update.as_ref() {
             if packet.position_correction.is_some() {
@@ -100,6 +102,22 @@ impl AgentSession {
         }
         if self.runtime.state().world().world().is_none() {
             return Err(AgentError::WorldUnavailable);
+        }
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            return Err(AgentError::FlyingUnsupported);
         }
         let mut pilot = Pilot::new(PilotConfig::default());
         pilot.set_goal(goal);
@@ -130,11 +148,31 @@ impl AgentSession {
         let kinematics = self.runtime.kinematics();
         let current = kinematics.movement;
         let position = [current.x, current.y, current.z];
+        if !current.is_camera {
+            self.navigation = None;
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if current.has_vehicle {
+            self.navigation = None;
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            self.navigation = None;
+            return Err(AgentError::FlyingUnsupported);
+        }
+
         let step = {
             let task = self.navigation.as_mut().expect("checked above");
             let source = ClientWorldSource::new(self.runtime.state().world());
             let view = SourceView::new(&source);
-            task.pilot.step(&view, &self.block_table, position, current.on_ground)
+            task.pilot
+                .step(&view, &self.block_table, position, current.on_ground)
         };
 
         match step {
@@ -147,11 +185,7 @@ impl AgentSession {
                 let simulated = {
                     let source = ClientWorldSource::new(self.runtime.state().world());
                     let view = SourceView::new(&source);
-                    Physics::new(&view, &self.block_table).tick(
-                        position,
-                        velocity,
-                        move_tick.input,
-                    )
+                    Physics::new(&view, &self.block_table).tick(position, velocity, move_tick.input)
                 };
                 if !simulated.position.iter().all(|value| value.is_finite())
                     || !simulated.velocity.iter().all(|value| value.is_finite())
@@ -221,7 +255,11 @@ impl AgentSession {
             Value::Null
         };
         let velocity = if ready {
-            json!([movement.velocity_x, kinematics.velocity_y, movement.velocity_z])
+            json!([
+                movement.velocity_x,
+                kinematics.velocity_y,
+                movement.velocity_z
+            ])
         } else {
             Value::Null
         };
@@ -268,11 +306,7 @@ impl AgentSession {
     }
 
     /// Dispatch one semantic tool call.
-    pub async fn call_tool(
-        &mut self,
-        name: &str,
-        arguments: &Value,
-    ) -> Result<Value, AgentError> {
+    pub async fn call_tool(&mut self, name: &str, arguments: &Value) -> Result<Value, AgentError> {
         match name {
             "observe" => Ok(self.observe()),
             "navigate_to" => {
@@ -288,8 +322,7 @@ impl AgentSession {
             }
             "select_hotbar_slot" => {
                 let slot = required_i32(arguments, "slot")?;
-                let slot = u8::try_from(slot)
-                    .map_err(|_| AgentError::InvalidHotbarSlot(slot))?;
+                let slot = u8::try_from(slot).map_err(|_| AgentError::InvalidHotbarSlot(slot))?;
                 if slot > 8 {
                     return Err(AgentError::InvalidHotbarSlot(i32::from(slot)));
                 }
@@ -371,7 +404,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "additionalProperties": false
                 }
             }
-        })
+        }),
     ]
 }
 
@@ -393,7 +426,10 @@ mod tests {
         for tool in definitions {
             assert_eq!(tool["type"], "function");
             assert_eq!(tool["function"]["parameters"]["type"], "object");
-            assert_eq!(tool["function"]["parameters"]["additionalProperties"], false);
+            assert_eq!(
+                tool["function"]["parameters"]["additionalProperties"],
+                false
+            );
         }
     }
 
