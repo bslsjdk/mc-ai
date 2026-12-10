@@ -530,8 +530,8 @@ impl AgentSession {
     /// Raycast the player's current view through Vanilla 1.21.1 block outlines.
     ///
     /// This is observational only. It uses the synchronized player pose, both
-    /// hands' authoritative item IDs, and the survival/creative interaction
-    /// reach. Fluid shapes are excluded, matching FluidHandling.NONE. States
+    /// hands' authoritative item IDs, and the current game mode's vanilla
+    /// block-interaction reach. Fluid shapes are excluded. States
     /// whose outlines depend on unsupported world/context data fail closed.
     pub fn raycast_target(&self) -> Result<Value, AgentError> {
         if !self.runtime.has_authoritative_position() {
@@ -561,10 +561,13 @@ impl AgentSession {
             player_eye_height(pose_id).ok_or(AgentError::UnsupportedPlayerPose(pose_id))?;
         let eye = [movement.x, movement.y + eye_height, movement.z];
         let direction = vanilla_rotation_vector(movement.yaw, movement.pitch)?;
-        let reach = mining_interaction_reach(self.mining_mode()?);
-        if reach <= 0.0 {
-            return Err(AgentError::GameModeUnavailable);
-        }
+        let game_mode = self
+            .runtime
+            .state()
+            .player()
+            .game_mode()
+            .ok_or(AgentError::GameModeUnavailable)?;
+        let reach = block_interaction_reach(game_mode)?;
         let end = [
             eye[0] + direction[0] * reach,
             eye[1] + direction[1] * reach,
@@ -2463,6 +2466,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use mcagent_core::player::interaction::{BlockPos, Face, MiningMode};
+    use mcagent_core::player::inventory::ItemStack;
     use mcagent_core::player::state::GameMode;
     use mcagent_nav::GridWorld;
 
