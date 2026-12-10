@@ -158,6 +158,10 @@ impl ClientState {
                         == Some(entity_id)
                 }) {
                     match name {
+                        "entity_velocity" => {
+                            let player_update = self.player.apply_entity_velocity(data)?;
+                            return Ok(ClientUpdate::Player(player_update));
+                        }
                         "entity_metadata" => {
                             let player_update = self.player.apply_entity_metadata(data)?;
                             return Ok(ClientUpdate::Player(player_update));
@@ -736,6 +740,26 @@ mod tests {
             state.entities().store().get(99).unwrap().effects[&1].amplifier,
             1
         );
+    }
+
+    #[test]
+    fn local_player_velocity_packets_bypass_remote_entity_store() {
+        let mut state = ClientState::new();
+        state.player_mut().apply_join(2, &json!({ "gamemode": "survival" }));
+
+        assert_eq!(
+            state.apply_inbound(&packet(
+                ProtocolState::Play,
+                "entity_velocity",
+                json!({
+                    "entityId": 2,
+                    "velocity": { "x": 8000, "y": -4000, "z": 2000 }
+                }),
+            )).unwrap(),
+            ClientUpdate::Player(PlayerUpdate::VelocityChanged)
+        );
+        assert_eq!(state.player().velocity(), Some([1.0, -0.5, 0.25]));
+        assert!(state.entities().store().get(2).is_none());
     }
 
     #[test]
