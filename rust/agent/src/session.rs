@@ -373,7 +373,7 @@ impl AgentSession {
             "player_inventory_synced": inventory.player_inventory_synced(),
             "player_slots": player_slots,
             "hotbar": hotbar,
-            "offhand": inventory.offhand().map(item_stack_json),
+            "offhand": inventory.offhand().map(|stack| item_stack_json(stack, registries)),
             "opened_window_id": inventory.opened_window(),
             "active_window": active_window,
             "cursor": item_stack_json(inventory.cursor(), registries),
@@ -747,7 +747,7 @@ pub fn tool_definitions() -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::{
         AgentError, item_stack_json, required_confirmation, required_hotbar_slot, required_i16,
