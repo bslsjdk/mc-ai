@@ -382,6 +382,16 @@ impl ClientRuntime {
             }
         })?;
 
+        // Entity Velocity targets the local player too. Keep the runtime's
+        // physics state synchronized with the authoritative PlayerState value.
+        if update == ClientUpdate::Player(crate::player::state::PlayerUpdate::VelocityChanged)
+            && let Some([velocity_x, velocity_y, velocity_z]) = self.state.player().velocity()
+        {
+            self.kinematics.movement.velocity_x = velocity_x;
+            self.kinematics.velocity_y = velocity_y;
+            self.kinematics.movement.velocity_z = velocity_z;
+        }
+
         if packet.state == ProtocolState::Play && packet.name.as_deref() == Some("respawn") {
             self.has_authoritative_position = false;
         }
