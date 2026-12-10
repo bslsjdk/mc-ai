@@ -316,7 +316,13 @@ fn the_executor_uses_the_planners_own_input_sequence() {
     // different move from the one the executor performs.
     let table = table();
     let world = flat();
-    let mut navigator = Navigator::new(&world, &table);
+    // This test is about how one *planned* edge is replayed, so keep the raw
+    // per-cell edges. Smoothing is covered by its own suite.
+    let options = NavOptions {
+        smooth_paths: false,
+        ..NavOptions::default()
+    };
+    let mut navigator = Navigator::with_options(&world, &table, options);
     let path = navigator
         .find_path(Node::new(0, 0, 0), Node::new(6, 0, 0))
         .expect("flat ground is walkable");

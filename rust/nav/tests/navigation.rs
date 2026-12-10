@@ -53,7 +53,13 @@ fn a_straight_walk_on_flat_ground_is_planned() {
 fn the_route_is_a_chain_of_adjacent_blocks() {
     let table = table();
     let world = flat();
-    let mut navigator = Navigator::new(&world, &table);
+    // This tests the raw cell-by-cell graph. Long verified shortcut edges are a
+    // separate concern, covered by tests/smoothing.rs.
+    let options = NavOptions {
+        smooth_paths: false,
+        ..NavOptions::default()
+    };
+    let mut navigator = Navigator::with_options(&world, &table, options);
     let path = navigator
         .find_path(Node::new(0, 0, 0), Node::new(6, 0, 6))
         .expect("diagonal walk is reachable");
@@ -328,7 +334,13 @@ fn a_route_through_a_doorway_is_planned_through_the_gap() {
     world.fill((5, 0, -8), (5, 4, 8), STONE);
     world.set(5, 0, 0, 0);
     world.set(5, 1, 0, 0);
-    let mut navigator = Navigator::new(&world, &table);
+    // Raw graph: assert the route passes through the gap cell by cell. A
+    // smoothed route can cross the doorway as one edge and need not list x=5.
+    let options = NavOptions {
+        smooth_paths: false,
+        ..NavOptions::default()
+    };
+    let mut navigator = Navigator::with_options(&world, &table, options);
     let path = navigator
         .find_path(Node::new(0, 0, 0), Node::new(10, 0, 0))
         .expect("the doorway is passable");
