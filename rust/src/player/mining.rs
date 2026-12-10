@@ -705,7 +705,8 @@ fn player_attribute(
     _registries: &RegistryStore,
     name: &'static str,
 ) -> Result<f32, MiningAdapterError> {
-    let id = vanilla_attribute_registry_id(name).ok_or(MiningAdapterError::MissingAttribute(name))?;
+    let id =
+        vanilla_attribute_registry_id(name).ok_or(MiningAdapterError::MissingAttribute(name))?;
     let value = player
         .attributes()
         .get(&id)
