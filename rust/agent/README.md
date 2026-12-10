@@ -8,8 +8,9 @@ inventory, recipe, or world state.
 
 ## Current tool surface
 
-Player, navigation, mining, and placement:
+Player, navigation, mining, search, and placement:
 - observe: synchronized player status, inventory snapshot, navigation task, and mining task.
+- find_blocks: search up to 16 named Vanilla 1.21.1 block types in a bounded loaded-world volume; exact coordinates are returned nearest-first.
 - navigate_to: start a route to a feet-block coordinate.
 - cancel_navigation: stop the active route.
 - select_hotbar_slot: select a vanilla hotbar slot.
@@ -19,6 +20,14 @@ Player, navigation, mining, and placement:
 - use_item: use the selected main-hand or offhand item at the current player rotation.
 - stop_using_item: release a held-use action such as bow draw, eating or shield use.
 - place_block: place a supported simple-state vanilla block on a camera-targeted clicked face after collision/reach preflight.
+
+Block search uses the pinned Vanilla 1.21.1 block-state ranges, accepts names such as
+`oak_log` or `minecraft:oak_log`, and rejects unknown/modded names instead of guessing.
+Its horizontal radius is limited to 0..=12, vertical offsets must span at most 16 blocks,
+and the query is capped at 10,625 cells with at most 64 returned matches. Unloaded cells
+are skipped, results are nearest-first, and the operation sends no movement or interaction
+packets. It supplies target coordinates for the Agent to reason about; it does not select
+a face, perform a camera raycast, navigate, or mine automatically.
 
 Placement takes the clicked block, face, and normalized cursor coordinates from the host
 camera-targeting layer. It checks the exact supplied face hit point against reach and
