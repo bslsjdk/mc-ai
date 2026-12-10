@@ -87,7 +87,9 @@ pub enum AgentError {
     InvalidPlacementHit,
     #[error("the placement hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
     PlacementOutOfReach { distance: f64, reach: f64 },
-    #[error("the block interaction hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
+    #[error(
+        "the block interaction hit point is outside interaction reach: {distance:.3} > {reach:.3}"
+    )]
     BlockInteractionOutOfReach { distance: f64, reach: f64 },
     #[error("placement coordinate overflow")]
     PlacementCoordinateOverflow,
@@ -1056,7 +1058,8 @@ impl AgentSession {
                         .get("hand")
                         .ok_or(AgentError::InvalidStringArgument("hand"))?,
                 )?;
-                self.interact_block(clicked, face, cursor, inside_block, hand).await
+                self.interact_block(clicked, face, cursor, inside_block, hand)
+                    .await
             }
             "use_item" => {
                 let hand = parse_hand(
@@ -1715,15 +1718,15 @@ mod tests {
     use serde_json::{Value, json};
 
     use mcagent_core::player::interaction::{BlockPos, Face, MiningMode};
+    use mcagent_core::player::state::GameMode;
 
     use super::{
-        AgentError, adjacent_block, block_interaction_reach, face_name, floor_to_i32,
-        hand_name, item_stack_json, mining_interaction_reach, mining_target_distance,
-        parse_face, parse_hand, placement_hit_distance, required_confirmation, required_f32,
-        required_hotbar_slot, required_i16, required_i32, tool_definitions,
-        validate_placement_hit, vanilla_single_state_block_state,
+        AgentError, adjacent_block, block_interaction_reach, face_name, floor_to_i32, hand_name,
+        item_stack_json, mining_interaction_reach, mining_target_distance, parse_face, parse_hand,
+        placement_hit_distance, required_confirmation, required_f32, required_hotbar_slot,
+        required_i16, required_i32, tool_definitions, validate_placement_hit,
+        vanilla_single_state_block_state,
     };
-    use mcagent_core::player::state::GameMode;
 
     #[test]
     fn tool_descriptors_are_unique_and_have_closed_object_schemas() {
