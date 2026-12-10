@@ -12,6 +12,7 @@ Player, navigation, mining, search, and placement:
 - observe: synchronized player status, inventory snapshot, navigation task, and mining task.
 - survey_terrain: inspect loaded terrain columns, true surface heights, pits, steps, climbable blocks, liquids, hazards, and unknown chunks (default radius 3, maximum 8).
 - find_blocks: search up to 16 named Vanilla 1.21.1 block types in a bounded loaded-world volume; exact coordinates are returned nearest-first.
+- look_at_block: turn the local view toward the centre of a loaded block using the current synchronized player pose and eye height.
 - navigate_to: start a route to a feet-block coordinate.
 - cancel_navigation: stop the active route.
 - select_hotbar_slot: select a vanilla hotbar slot.
@@ -63,6 +64,14 @@ the caller whether a zero-match result covers the full requested volume or only 
 part. Results are nearest-first, and the operation sends no movement or interaction packets.
 It supplies target coordinates for the Agent to reason about; it does not select a face,
 perform a camera raycast, navigate, or mine automatically.
+
+`look_at_block` computes Vanilla 1.21.1 yaw/pitch from the player's current eye anchor
+and the target block centre. It reads pose metadata (tracked-data index 6) so standing,
+crouching, swimming/fall-flying/spin-attack and sleeping use their corresponding eye
+heights. The operation emits only the normal player look movement packet when rotation
+changes. It does not test outline-shape visibility, prove line of sight, or return a
+clicked face/hit point; a subsequent interaction still needs an independently verified
+Vanilla raycast result. It is rejected while navigation or mining tasks are active.
 
 The host supplies LLM function calls to AgentSession::call_tool and drives
 tick_navigation at the client movement cadence. It must continue calling
