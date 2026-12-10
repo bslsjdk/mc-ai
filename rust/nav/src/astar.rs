@@ -105,7 +105,10 @@ impl Edge {
         if !self.jump {
             MovePlan {
                 yaw: self.yaw,
-                sprint: false,
+                // A level shortcut edge sprints without jumping, so the sprint
+                // flag must survive the walk branch. Plain walk edges still carry
+                // sprint=false and are unchanged.
+                sprint: self.sprint,
                 jumps: false,
                 run_up: 0,
             }
@@ -280,6 +283,11 @@ pub struct NavOptions {
     pub forbid_water: bool,
     /// Refuse any drop deeper than this.
     pub max_fall: i32,
+    /// Collapse runs of level, same-direction walk edges into one physically
+    /// verified sprint edge. On by default: without it the executor stops at
+    /// every cell centre and a diagonal route zigzags, which is exactly the
+    /// "one tick here, one tick there" gait the caller notices.
+    pub smooth_paths: bool,
 }
 
 impl Default for NavOptions {
@@ -295,6 +303,7 @@ impl Default for NavOptions {
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
+            smooth_paths: true,
         }
     }
 }
@@ -364,6 +373,15 @@ impl Strategy {
 }
 
 const STRATEGIES: [Strategy; 3] = [Strategy::Walk, Strategy::Jump, Strategy::SprintJump];
+
+/// Longest run of edges a shortcut may replace. Bounded so smoothing a long
+/// route stays linear instead of becoming a quadratic scan.
+const SMOOTH_MAX_SPAN: usize = 12;
+/// Sprint shortcuts are only accepted once the replay is this close to the
+/// target centre, matching the executor's arrival radius for grounded edges.
+const SHORTCUT_ARRIVAL_RADIUS: f64 = 0.30;
+/// Consecutive non-improving ticks before a shortcut replay is rejected.
+const SHORTCUT_STALL_TICKS: u32 = 4;
 
 impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     pub fn new(view: &'a V, table: &'a BlockTable) -> Self {
@@ -501,7 +519,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if !self.is_standable(goal) {
             return Err(PathError::GoalNotStanding(goal));
         }
-        self.search(start, goal)
+        let path = self.search(start, goal)?;
+        Ok(self.smooth_path(path))
     }
 
     fn search(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
@@ -603,6 +622,138 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             ticks,
             expanded,
         }
+    }
+
+    /// Collapse level, same-direction runs of walk edges into physically
+    /// verified sprint shortcuts. The A* path is only a reachability proof; the
+    /// executor replays edges one at a time and stops at every cell centre, so a
+    /// ten-block straight line becomes ten starts and stops. A shortcut is kept
+    /// only if the *same physics the planner uses* walks it without leaving the
+    /// ground, touching liquid or hazard, or stalling against a wall.
+    fn smooth_path(&mut self, path: Path) -> Path {
+        if !self.options.smooth_paths || path.edges.len() < 3 {
+            return path;
+        }
+        let mut nodes = vec![path.nodes[0]];
+        let mut edges = Vec::with_capacity(path.edges.len());
+        let mut i = 0;
+        while i < path.edges.len() {
+            let last = (i + SMOOTH_MAX_SPAN).min(path.edges.len());
+            let mut best = None;
+            // Longest first: one long verified edge beats several short ones.
+            for j in (i + 1..=last).rev() {
+                if let Some(edge) = self.try_shortcut(&path, i, j) {
+                    best = Some((j, edge));
+                    break;
+                }
+            }
+            match best {
+                Some((j, edge)) => {
+                    nodes.push(path.nodes[j]);
+                    edges.push(edge);
+                    i = j;
+                }
+                None => {
+                    nodes.push(path.nodes[i + 1]);
+                    edges.push(path.edges[i]);
+                    i += 1;
+                }
+            }
+        }
+        Path {
+            ticks: edges.iter().map(|edge| edge.ticks).sum(),
+            nodes,
+            edges,
+            expanded: path.expanded,
+        }
+    }
+
+    /// Try to replace `path.edges[i..j]` with one level sprint edge from
+    /// `nodes[i]` to `nodes[j]`. Every intermediate step must be a plain grounded
+    /// walk on the same height; the straight line is then replayed with the real
+    /// physics and rejected the moment it leaves the ground, enters liquid,
+    /// touches a hazard or stops making progress.
+    fn try_shortcut(&mut self, path: &Path, i: usize, j: usize) -> Option<Edge> {
+        let from = path.nodes[i];
+        let to = path.nodes[j];
+        if from.y != to.y || from.horizontal_gap(to) < 2 {
+            return None;
+        }
+        for k in i..j {
+            let edge = path.edges[k];
+            if edge.jump || edge.airborne || path.nodes[k + 1].y != from.y {
+                return None;
+            }
+        }
+        if self.touches_hazard(to) {
+            return None;
+        }
+
+        let (fx, fz) = from.block_center();
+        let (tx, tz) = to.block_center();
+        let dx = tx - fx;
+        let dz = tz - fz;
+        let yaw = (-dx).atan2(dz).to_degrees();
+        let start = self.start_position(from);
+        if !self.physics.free(start) {
+            return None;
+        }
+
+        let plan = MovePlan {
+            yaw,
+            sprint: true,
+            jumps: false,
+            run_up: 0,
+        };
+        let mut position = start;
+        let mut velocity = [0.0, 0.0, 0.0];
+        let mut jumped = false;
+        let mut ticks = 0u32;
+        let budget = ((j - i) * 8 + 24) as u32;
+        let mut last_distance = (dx * dx + dz * dz).sqrt();
+        let mut stall = 0u32;
+
+        while ticks < budget {
+            if self.physics.in_liquid(position) {
+                return None;
+            }
+            let input = plan.input(ticks, &mut jumped, false);
+            let tick = self.physics.tick(position, velocity, input);
+            position = tick.position;
+            velocity = tick.velocity;
+            if !tick.on_ground {
+                return None;
+            }
+            if self.touches_hazard(node_at(position)) {
+                return None;
+            }
+            let remaining_dx = position[0] - tx;
+            let remaining_dz = position[2] - tz;
+            let distance = (remaining_dx * remaining_dx + remaining_dz * remaining_dz).sqrt();
+            if distance <= SHORTCUT_ARRIVAL_RADIUS {
+                let measured = ticks + 1;
+                return Some(Edge {
+                    to,
+                    yaw,
+                    jump: false,
+                    sprint: true,
+                    ticks: measured,
+                    duration: measured,
+                    airborne: false,
+                });
+            }
+            if distance >= last_distance - 1.0e-4 {
+                stall += 1;
+            } else {
+                stall = 0;
+            }
+            if stall > SHORTCUT_STALL_TICKS {
+                return None;
+            }
+            last_distance = distance;
+            ticks += 1;
+        }
+        None
     }
 
     /// Admissible estimate in ticks. The fastest vanilla horizontal travel is a
