@@ -157,7 +157,7 @@ public class Extract {
         Method outline = method(STATE_BASE, "getShape", BLOCK_GETTER, POS, CONTEXT);
         Method interaction = method(STATE_BASE, "getInteractionShape", BLOCK_GETTER, POS);
         Method hasOffset = method(STATE_BASE, "hasOffsetFunction");
-        Method offset = method(STATE_BASE, "getOffset", POS);
+        Method offset = method(STATE_BASE, "getOffset", BLOCK_GETTER, POS);
         Method toAabbs = method(SHAPE, "toAabbs");
         Method getValues = method(STATE_HOLDER, "getValues");
         Method getName = method(PROPERTY, "getName");
@@ -239,7 +239,7 @@ public class Extract {
                     double[] originOffset = new double[3];
                     boolean offsets = (boolean) hasOffset.invoke(state);
                     if (offsets) {
-                        Object vec = offset.invoke(state, origin);
+                        Object vec = offset.invoke(state, getter, origin);
                         for (int i = 0; i < 3; i++) originOffset[i] = offsetFields[i].getDouble(vec);
                         record(diagnostics, originOffset[1] != 0 ? "XYZ offset" : "XZ offset", name);
                     }
@@ -247,7 +247,7 @@ public class Extract {
                         if (!offsets) throw new IllegalStateException("Outline changes position without an offset function");
                         var neutral = translate(shape, originOffset, -1);
                         for (int pos = 0; pos < elsewhere.size(); pos++) {
-                            Object vec = offset.invoke(state, elsewhere.get(pos));
+                            Object vec = offset.invoke(state, getter, elsewhere.get(pos));
                             double[] shift = new double[3];
                             for (int i = 0; i < 3; i++) shift[i] = offsetFields[i].getDouble(vec);
                             if (!sameTranslation(translate(neutral, shift, 1), samples.get(pos))) {
