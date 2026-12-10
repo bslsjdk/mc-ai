@@ -6,7 +6,7 @@
 //! values. A later adapter can construct this context from synchronized player,
 //! inventory, effect, attribute, and block metadata.
 
-use std::sync::OnceLock;
+use std::{collections::HashSet, sync::OnceLock};
 
 use serde_json::Value;
 use thiserror::Error;
@@ -110,8 +110,12 @@ impl MiningBreakContext {
 pub enum MiningAdapterError {
     #[error("unknown Vanilla 1.21.1 block state id {0}")]
     UnknownBlockState(i32),
+    #[error("item registry has no entry for item id {0}")]
+    MissingItemRegistryEntry(i32),
+    #[error("block registry has no entry for {0}")]
+    MissingBlockRegistryEntry(String),
     #[error(
-        "held item has no explicit tool component; its default item components are not resolved"
+        "item has no known Vanilla default ToolComponent and no explicit component was supplied"
     )]
     UnknownDefaultToolComponent,
     #[error("invalid tool component field {0}")]
@@ -289,6 +293,36 @@ impl MiningToolComponent {
         })
     }
 
+    /// Resolve an item stack using its explicit component delta first, then
+    /// the pinned Vanilla 1.21.1 item defaults. Unknown modded item defaults
+    /// fail closed instead of silently becoming hand tools.
+    pub fn from_item_stack_with_registry(
+        stack: &ItemStack,
+        registries: &RegistryStore,
+    ) -> Result<Self, MiningAdapterError> {
+        if stack.is_empty()
+            || stack.removed_components.contains("tool")
+            || stack.removed_components.contains("minecraft:tool")
+        {
+            return Ok(Self::hand());
+        }
+
+        if stack.added_components.contains_key("tool")
+            || stack.added_components.contains_key("minecraft:tool")
+        {
+            return Self::from_item_stack(stack);
+        }
+
+        let entry = registries
+            .registry_entry("minecraft:item", stack.item_id)
+            .ok_or(MiningAdapterError::MissingItemRegistryEntry(stack.item_id))?;
+        let item_name = entry
+            .key
+            .strip_prefix("minecraft:")
+            .ok_or(MiningAdapterError::UnknownDefaultToolComponent)?;
+        vanilla_default_tool_component(item_name, registries)
+    }
+
     /// Matches ToolComponent.getSpeed: first matching rule that declares a
     /// speed wins; otherwise use defaultMiningSpeed.
     pub fn mining_speed(
@@ -324,6 +358,114 @@ impl MiningToolComponent {
     }
 }
 
+fn registry_block_id(registries: &RegistryStore, name: &str) -> Result<i32, MiningAdapterError> {
+    registries
+        .registry_id("minecraft:block", name)
+        .ok_or_else(|| MiningAdapterError::MissingBlockRegistryEntry(name.to_owned()))
+}
+
+fn vanilla_default_tool_component(
+    item_name: &str,
+    registries: &RegistryStore,
+) -> Result<MiningToolComponent, MiningAdapterError> {
+    if item_name == "mace" || item_name == "trident" {
+        return Ok(MiningToolComponent {
+            rules: Vec::new(),
+            default_mining_speed: 1.0,
+            damage_per_block: 2,
+        });
+    }
+
+    if item_name == "shears" {
+        let cobweb = registry_block_id(registries, "minecraft:cobweb")?;
+        let vine = registry_block_id(registries, "minecraft:vine")?;
+        let glow_lichen = registry_block_id(registries, "minecraft:glow_lichen")?;
+        return Ok(MiningToolComponent {
+            rules: vec![
+                MiningToolRule {
+                    blocks: MiningBlockSet::Ids(vec![cobweb]),
+                    speed: Some(15.0),
+                    correct_for_drops: Some(true),
+                },
+                MiningToolRule {
+                    blocks: MiningBlockSet::Tag("minecraft:leaves".to_owned()),
+                    speed: Some(15.0),
+                    correct_for_drops: None,
+                },
+                MiningToolRule {
+                    blocks: MiningBlockSet::Tag("minecraft:wool".to_owned()),
+                    speed: Some(5.0),
+                    correct_for_drops: None,
+                },
+                MiningToolRule {
+                    blocks: MiningBlockSet::Ids(vec![vine, glow_lichen]),
+                    speed: Some(2.0),
+                    correct_for_drops: None,
+                },
+            ],
+            default_mining_speed: 1.0,
+            damage_per_block: 1,
+        });
+    }
+
+    if item_name.ends_with("_sword") {
+        let cobweb = registry_block_id(registries, "minecraft:cobweb")?;
+        return Ok(MiningToolComponent {
+            rules: vec![
+                MiningToolRule {
+                    blocks: MiningBlockSet::Ids(vec![cobweb]),
+                    speed: Some(15.0),
+                    correct_for_drops: Some(true),
+                },
+                MiningToolRule {
+                    blocks: MiningBlockSet::Tag("minecraft:sword_efficient".to_owned()),
+                    speed: Some(1.5),
+                    correct_for_drops: None,
+                },
+            ],
+            default_mining_speed: 1.0,
+            damage_per_block: 2,
+        });
+    }
+
+    if let Some((material, tool_type)) = item_name.rsplit_once('_') {
+        let (inverse_material, mining_speed) = match material {
+            "wooden" => ("wooden", 2.0),
+            "stone" => ("stone", 4.0),
+            "iron" => ("iron", 6.0),
+            "diamond" => ("diamond", 8.0),
+            "golden" => ("gold", 12.0),
+            "netherite" => ("netherite", 9.0),
+            _ => ("", 0.0),
+        };
+        if !inverse_material.is_empty() && matches!(tool_type, "pickaxe" | "axe" | "shovel" | "hoe")
+        {
+            return Ok(MiningToolComponent {
+                rules: vec![
+                    MiningToolRule {
+                        blocks: MiningBlockSet::Tag(format!(
+                            "minecraft:incorrect_for_{inverse_material}_tool"
+                        )),
+                        speed: None,
+                        correct_for_drops: Some(false),
+                    },
+                    MiningToolRule {
+                        blocks: MiningBlockSet::Tag(format!("minecraft:mineable/{tool_type}")),
+                        speed: Some(mining_speed),
+                        correct_for_drops: Some(true),
+                    },
+                ],
+                default_mining_speed: 1.0,
+                damage_per_block: 1,
+            });
+        }
+    }
+
+    // The pinned Vanilla Items registry has no ToolComponent defaults for
+    // other item types. Modded namespaces are rejected before reaching here.
+    Ok(MiningToolComponent::hand())
+}
+
 fn optional_positive_f32(
     value: Option<&Value>,
     field: &'static str,
@@ -342,11 +484,13 @@ fn optional_positive_f32(
     Ok(Some(value))
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct VanillaBlockMiningRange {
+    block_name: String,
     min_state: i32,
     max_state: i32,
     hardness: f32,
+    requires_tool: bool,
 }
 
 fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
@@ -355,34 +499,64 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
         let blocks: Value =
             serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/blocks.json"))
                 .expect("pinned Minecraft 1.21.1 block catalogue must be valid JSON");
+        let required_metadata: Value = serde_json::from_str(include_str!(
+            "../../../mcagent/data/pc/1.21.1/requires_tool_blocks.json"
+        ))
+        .expect("pinned Vanilla 1.21.1 requires-tool metadata must be valid JSON");
+        let required_names = required_metadata
+            .get("block_names")
+            .and_then(Value::as_array)
+            .expect("requires-tool metadata must contain block_names")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<HashSet<_>>();
+        let expected_count = required_metadata
+            .get("count")
+            .and_then(Value::as_u64)
+            .expect("requires-tool metadata must contain count")
+            as usize;
+        assert_eq!(required_names.len(), expected_count);
+
+        let mut found_required = 0usize;
         let mut ranges = blocks
             .as_array()
             .expect("pinned Minecraft 1.21.1 block catalogue must be an array")
             .iter()
             .filter_map(|block| {
+                let name = block.get("name")?.as_str()?;
                 let min_state = i32::try_from(block.get("minStateId")?.as_i64()?).ok()?;
                 let max_state = i32::try_from(block.get("maxStateId")?.as_i64()?).ok()?;
                 let hardness = block.get("hardness")?.as_f64()? as f32;
+                let requires_tool = required_names.contains(name);
+                if requires_tool {
+                    found_required += 1;
+                }
                 (min_state <= max_state && hardness.is_finite()).then_some(
                     VanillaBlockMiningRange {
+                        block_name: name.to_owned(),
                         min_state,
                         max_state,
                         hardness,
+                        requires_tool,
                     },
                 )
             })
             .collect::<Vec<_>>();
+        assert_eq!(
+            found_required, expected_count,
+            "all requires-tool blocks need state ranges"
+        );
         ranges.sort_unstable_by_key(|range| range.min_state);
         ranges
     })
 }
 
-/// Resolve hardness from the pinned Vanilla 1.21.1 block-state catalogue.
-///
-/// Modded/unknown state IDs return None; callers must not substitute guessed
-/// hardness. requires_tool is intentionally separate because the public
-/// minecraft-data block catalogue does not encode Block.Settings.toolRequired.
-pub fn vanilla_block_hardness(state_id: i32) -> Option<f32> {
+/// Look up one Vanilla block by global BlockState ID. The returned range
+/// keeps the Block registry key separate from the state-ID interval: a block
+/// can own many states, and its registry ID is not interchangeable with any
+/// of those state IDs.
+fn vanilla_block_mining_range(state_id: i32) -> Option<&'static VanillaBlockMiningRange> {
     if state_id < 0 {
         return None;
     }
@@ -391,7 +565,40 @@ pub fn vanilla_block_hardness(state_id: i32) -> Option<f32> {
     ranges
         .get(index)
         .filter(|range| range.min_state <= state_id && state_id <= range.max_state)
-        .map(|range| range.hardness)
+}
+
+/// Resolve the dynamic minecraft:block registry ID for a Vanilla block state.
+///
+/// ToolComponent ID selectors and synchronized block tags contain Block
+/// registry IDs, whereas chunk palettes and hardness metadata use BlockState
+/// IDs. Keep the namespaces separate and fail closed if the block registry
+/// entry was not synchronized.
+fn vanilla_block_registry_id(
+    state_id: i32,
+    registries: &RegistryStore,
+) -> Result<i32, MiningAdapterError> {
+    let range = vanilla_block_mining_range(state_id)
+        .ok_or(MiningAdapterError::UnknownBlockState(state_id))?;
+    let key = format!("minecraft:{}", range.block_name);
+    registries
+        .registry_id("minecraft:block", &key)
+        .ok_or(MiningAdapterError::MissingBlockRegistryEntry(key))
+}
+
+/// Resolve hardness from the pinned Vanilla 1.21.1 block-state catalogue.
+///
+/// Modded/unknown state IDs return None; callers must not substitute guessed
+/// hardness. The same pinned state-range table also carries exact
+/// Block.Settings.requiresTool metadata extracted from the Vanilla 1.21.1
+/// Blocks registry and its copy/copyShallow inheritance graph.
+pub fn vanilla_block_hardness(state_id: i32) -> Option<f32> {
+    vanilla_block_mining_range(state_id).map(|range| range.hardness)
+}
+
+/// Resolve Block.Settings.requiresTool for a Vanilla 1.21.1 block state.
+/// Modded or unknown state IDs return None rather than being guessed.
+pub fn vanilla_block_requires_tool(state_id: i32) -> Option<bool> {
+    vanilla_block_mining_range(state_id).map(|range| range.requires_tool)
 }
 
 /// Player-side mining modifiers decoded from authoritative attribute/effect packets.
@@ -485,9 +692,10 @@ pub fn build_mining_break_context(
 ) -> Result<MiningBreakContext, MiningAdapterError> {
     let hardness = vanilla_block_hardness(block_state_id)
         .ok_or(MiningAdapterError::UnknownBlockState(block_state_id))?;
-    let tool = MiningToolComponent::from_item_stack(held_stack)?;
-    let tool_speed = tool.mining_speed(block_state_id, registries)?;
-    let correct_tool = tool.is_correct_for_drops(block_state_id, registries)?;
+    let block_registry_id = vanilla_block_registry_id(block_state_id, registries)?;
+    let tool = MiningToolComponent::from_item_stack_with_registry(held_stack, registries)?;
+    let tool_speed = tool.mining_speed(block_registry_id, registries)?;
+    let correct_tool = tool.is_correct_for_drops(block_registry_id, registries)?;
     let modifiers = PlayerMiningModifiers::from_player(player, registries)?;
 
     Ok(MiningBreakContext {
@@ -503,6 +711,29 @@ pub fn build_mining_break_context(
         submerged_mining_speed: modifiers.submerged_mining_speed,
         on_ground,
     })
+}
+
+/// Build a complete Vanilla context, including the exact tool-required flag
+/// derived from Block.Settings.requiresTool in the pinned 1.21.1 source data.
+pub fn build_vanilla_mining_break_context(
+    block_state_id: i32,
+    held_stack: &ItemStack,
+    player: &PlayerState,
+    registries: &RegistryStore,
+    submerged: bool,
+    on_ground: bool,
+) -> Result<MiningBreakContext, MiningAdapterError> {
+    let requires_tool = vanilla_block_requires_tool(block_state_id)
+        .ok_or(MiningAdapterError::UnknownBlockState(block_state_id))?;
+    build_mining_break_context(
+        block_state_id,
+        requires_tool,
+        held_stack,
+        player,
+        registries,
+        submerged,
+        on_ground,
+    )
 }
 
 fn validate_non_negative(value: f32, field: &'static str) -> Result<(), MiningBreakError> {
@@ -640,6 +871,12 @@ mod tests {
         let mut registries = RegistryStore::new();
         registries
             .apply_registry_data(&json!({
+                "id": "minecraft:block",
+                "entries": [{ "key": "minecraft:stone" }]
+            }))
+            .unwrap();
+        registries
+            .apply_registry_data(&json!({
                 "id": "minecraft:attribute",
                 "entries": [
                     { "key": "minecraft:player.mining_efficiency" },
@@ -693,9 +930,8 @@ mod tests {
             }))
             .unwrap();
 
-        let context = super::build_mining_break_context(
+        let context = super::build_vanilla_mining_break_context(
             1,
-            true,
             &super::ItemStack::empty(),
             &player,
             &registries,
@@ -708,6 +944,213 @@ mod tests {
         assert_eq!(context.haste_amplifier, Some(1));
         assert_eq!(context.fatigue_amplifier, None);
         assert!((context.calculate_delta().unwrap() - (1.4 / 1.5 / 100.0)).abs() < 1.0e-7);
+    }
+
+    fn synthetic_tool_registry() -> crate::world::registry::RegistryStore {
+        use crate::world::registry::RegistryStore;
+        use serde_json::json;
+
+        let mut registries = RegistryStore::new();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:item",
+                "entries": [
+                    { "key": "minecraft:diamond_pickaxe" },
+                    { "key": "minecraft:wooden_sword" },
+                    { "key": "minecraft:shears" },
+                    { "key": "minecraft:mace" },
+                    { "key": "minecraft:stick" },
+                    { "key": "example:custom_pickaxe" }
+                ]
+            }))
+            .unwrap();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:block",
+                "entries": [
+                    { "key": "minecraft:cobweb" },
+                    { "key": "minecraft:stone" },
+                    { "key": "minecraft:oak_leaves" },
+                    { "key": "minecraft:white_wool" },
+                    { "key": "minecraft:vine" },
+                    { "key": "minecraft:glow_lichen" }
+                ]
+            }))
+            .unwrap();
+        registries
+            .apply_tags(&json!({
+                "tags": [{
+                    "tagType": "minecraft:block",
+                    "tags": [
+                        {
+                            "tagName": "minecraft:incorrect_for_diamond_tool",
+                            "entries": [2]
+                        },
+                        {
+                            "tagName": "minecraft:mineable/pickaxe",
+                            "entries": [1]
+                        },
+                        {
+                            "tagName": "minecraft:sword_efficient",
+                            "entries": [1]
+                        },
+                        {
+                            "tagName": "minecraft:leaves",
+                            "entries": [2]
+                        },
+                        {
+                            "tagName": "minecraft:wool",
+                            "entries": [3]
+                        }
+                    ]
+                }]
+            }))
+            .unwrap();
+        registries
+    }
+
+    #[test]
+    fn vanilla_block_state_ids_are_resolved_before_tool_registry_rules() {
+        use super::{MiningToolComponent, vanilla_block_registry_id};
+
+        let registries = synthetic_tool_registry();
+        // In the pinned 1.21.1 block data oak_leaves owns state IDs 237..=264,
+        // while its Block registry entry is ID 2 in this synthetic registry.
+        let block_registry_id = vanilla_block_registry_id(237, &registries).unwrap();
+        assert_eq!(block_registry_id, 2);
+        assert_ne!(block_registry_id, 237);
+
+        let shears = MiningToolComponent::from_item_stack_with_registry(
+            &super::ItemStack::new(2, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(
+            shears.mining_speed(block_registry_id, &registries).unwrap(),
+            15.0
+        );
+        assert_eq!(shears.mining_speed(237, &registries).unwrap(), 1.0);
+    }
+
+    #[test]
+    fn vanilla_tool_material_defaults_match_1_21_1_tool_materials() {
+        use super::ItemStack;
+        use super::MiningToolComponent;
+
+        let registries = synthetic_tool_registry();
+        let pickaxe = ItemStack::new(0, 1, 1);
+        let tool =
+            MiningToolComponent::from_item_stack_with_registry(&pickaxe, &registries).unwrap();
+
+        assert_eq!(tool.default_mining_speed, 1.0);
+        assert_eq!(tool.damage_per_block, 1);
+        assert_eq!(tool.mining_speed(1, &registries).unwrap(), 8.0);
+        assert!(tool.is_correct_for_drops(1, &registries).unwrap());
+        assert_eq!(tool.mining_speed(2, &registries).unwrap(), 1.0);
+        assert!(!tool.is_correct_for_drops(2, &registries).unwrap());
+    }
+
+    #[test]
+    fn vanilla_sword_and_shears_defaults_match_their_ordered_rules() {
+        use super::ItemStack;
+        use super::MiningToolComponent;
+
+        let registries = synthetic_tool_registry();
+        let sword = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(1, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(sword.mining_speed(0, &registries).unwrap(), 15.0);
+        assert!(sword.is_correct_for_drops(0, &registries).unwrap());
+        assert_eq!(sword.mining_speed(1, &registries).unwrap(), 1.5);
+        assert!(!sword.is_correct_for_drops(1, &registries).unwrap());
+        assert_eq!(sword.damage_per_block, 2);
+
+        let shears = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(2, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(shears.mining_speed(0, &registries).unwrap(), 15.0);
+        assert!(shears.is_correct_for_drops(0, &registries).unwrap());
+        assert_eq!(shears.mining_speed(2, &registries).unwrap(), 15.0);
+        assert!(!shears.is_correct_for_drops(2, &registries).unwrap());
+        assert_eq!(shears.mining_speed(3, &registries).unwrap(), 5.0);
+        assert_eq!(shears.mining_speed(4, &registries).unwrap(), 2.0);
+        assert_eq!(shears.mining_speed(5, &registries).unwrap(), 2.0);
+        assert_eq!(shears.damage_per_block, 1);
+    }
+
+    #[test]
+    fn vanilla_non_tool_items_use_hand_defaults_and_modded_defaults_fail_closed() {
+        use super::ItemStack;
+        use super::{MiningAdapterError, MiningToolComponent};
+
+        let registries = synthetic_tool_registry();
+        let mace = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(3, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(mace.default_mining_speed, 1.0);
+        assert_eq!(mace.damage_per_block, 2);
+
+        let stick = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(4, 1, 64),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(stick.default_mining_speed, 1.0);
+        assert_eq!(stick.damage_per_block, 1);
+
+        assert_eq!(
+            MiningToolComponent::from_item_stack_with_registry(
+                &ItemStack::new(5, 1, 1),
+                &registries,
+            ),
+            Err(MiningAdapterError::UnknownDefaultToolComponent)
+        );
+        assert_eq!(
+            MiningToolComponent::from_item_stack_with_registry(
+                &ItemStack::new(99, 1, 1),
+                &registries,
+            ),
+            Err(MiningAdapterError::MissingItemRegistryEntry(99))
+        );
+    }
+
+    #[test]
+    fn explicit_tool_component_overrides_the_vanilla_item_default() {
+        use super::ItemStack;
+        use super::MiningToolComponent;
+        use serde_json::json;
+
+        let registries = synthetic_tool_registry();
+        let mut pickaxe = ItemStack::new(0, 1, 1);
+        pickaxe.added_components.insert(
+            "tool".to_owned(),
+            json!({
+                "rules": [{
+                    "blocks": { "single": 1 },
+                    "speed": 7.0
+                }],
+                "defaultMiningSpeed": 1.0,
+                "damagePerBlock": 1
+            }),
+        );
+        let tool =
+            MiningToolComponent::from_item_stack_with_registry(&pickaxe, &registries).unwrap();
+        assert_eq!(tool.mining_speed(1, &registries).unwrap(), 7.0);
+    }
+
+    #[test]
+    fn vanilla_requires_tool_metadata_matches_1_21_1_block_settings() {
+        assert_eq!(super::vanilla_block_requires_tool(1), Some(true)); // stone
+        assert_eq!(super::vanilla_block_requires_tool(10), Some(false)); // dirt
+        assert_eq!(super::vanilla_block_requires_tool(15), Some(false)); // oak planks
+        assert_eq!(super::vanilla_block_requires_tool(2004), Some(true)); // cobweb
+        assert_eq!(super::vanilla_block_requires_tool(26_684), None);
     }
 
     #[test]
