@@ -565,10 +565,10 @@ impl AgentSession {
         let update = self.runtime.tick_mining_block_vanilla(submerged).await?;
         if update.completed {
             self.mining = None;
-        } else if let Some(progress) = update.progress {
-            if let Some(task) = self.mining.as_mut() {
-                task.progress = progress;
-            }
+        } else if let Some(progress) = update.progress
+            && let Some(task) = self.mining.as_mut()
+        {
+            task.progress = progress;
         }
         Ok(json!({
             "status": if update.completed { "completed" } else { "mining" },
