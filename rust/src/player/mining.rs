@@ -924,52 +924,27 @@ mod tests {
         use crate::world::registry::RegistryStore;
         use serde_json::json;
 
-        let mut registries = RegistryStore::new();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:block",
-                "entries": [{ "key": "minecraft:stone" }]
-            }))
-            .unwrap();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:attribute",
-                "entries": [
-                    { "key": "minecraft:player.mining_efficiency" },
-                    { "key": "minecraft:player.block_break_speed" },
-                    { "key": "minecraft:player.submerged_mining_speed" }
-                ]
-            }))
-            .unwrap();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:mob_effect",
-                "entries": [
-                    { "key": "minecraft:haste" },
-                    { "key": "minecraft:mining_fatigue" }
-                ]
-            }))
-            .unwrap();
+        let registries = RegistryStore::new();
 
         let mut player = super::PlayerState::default();
         player.apply_join(42, &json!({ "gamemode": "survival" }));
         player.apply_attribute_updates(vec![
             AttributeUpdate {
-                attribute_id: 0,
+                attribute_id: 19,
                 state: AttributeState {
                     base: 0.0,
                     modifiers: Vec::new(),
                 },
             },
             AttributeUpdate {
-                attribute_id: 1,
+                attribute_id: 5,
                 state: AttributeState {
                     base: 1.0,
                     modifiers: Vec::new(),
                 },
             },
             AttributeUpdate {
-                attribute_id: 2,
+                attribute_id: 28,
                 state: AttributeState {
                     base: 0.2,
                     modifiers: Vec::new(),
@@ -979,7 +954,7 @@ mod tests {
         player
             .apply_entity_effect(&json!({
                 "entityId": 42,
-                "effectId": 0,
+                "effectId": 2,
                 "amplifier": 1,
                 "duration": 200,
                 "flags": 0
@@ -999,6 +974,11 @@ mod tests {
         assert_eq!(context.tool_speed, 1.0);
         assert_eq!(context.haste_amplifier, Some(1));
         assert_eq!(context.fatigue_amplifier, None);
+        assert_eq!(super::vanilla_attribute_registry_id("minecraft:player.block_break_speed"), Some(5));
+        assert_eq!(super::vanilla_attribute_registry_id("minecraft:player.mining_efficiency"), Some(19));
+        assert_eq!(super::vanilla_attribute_registry_id("minecraft:player.submerged_mining_speed"), Some(28));
+        assert_eq!(super::vanilla_mob_effect_registry_id("minecraft:haste"), Some(2));
+        assert_eq!(super::vanilla_mob_effect_registry_id("minecraft:mining_fatigue"), Some(3));
         assert!((context.calculate_delta().unwrap() - (1.4 / 1.5 / 100.0)).abs() < 1.0e-7);
     }
 
@@ -1007,32 +987,8 @@ mod tests {
         use serde_json::json;
 
         let mut registries = RegistryStore::new();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:item",
-                "entries": [
-                    { "key": "minecraft:diamond_pickaxe" },
-                    { "key": "minecraft:wooden_sword" },
-                    { "key": "minecraft:shears" },
-                    { "key": "minecraft:mace" },
-                    { "key": "minecraft:stick" },
-                    { "key": "example:custom_pickaxe" }
-                ]
-            }))
-            .unwrap();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:block",
-                "entries": [
-                    { "key": "minecraft:cobweb" },
-                    { "key": "minecraft:stone" },
-                    { "key": "minecraft:oak_leaves" },
-                    { "key": "minecraft:white_wool" },
-                    { "key": "minecraft:vine" },
-                    { "key": "minecraft:glow_lichen" }
-                ]
-            }))
-            .unwrap();
+        // Block and Item are static protocol-767 registries; only tag membership
+        // arrives from the server during Configuration.
         registries
             .apply_tags(&json!({
                 "tags": [{
@@ -1040,7 +996,7 @@ mod tests {
                     "tags": [
                         {
                             "tagName": "minecraft:incorrect_for_diamond_tool",
-                            "entries": [2]
+                            "entries": [82]
                         },
                         {
                             "tagName": "minecraft:mineable/pickaxe",
@@ -1052,11 +1008,11 @@ mod tests {
                         },
                         {
                             "tagName": "minecraft:leaves",
-                            "entries": [2]
+                            "entries": [82]
                         },
                         {
                             "tagName": "minecraft:wool",
-                            "entries": [3]
+                            "entries": [35]
                         }
                     ]
                 }]
@@ -1070,14 +1026,14 @@ mod tests {
         use super::{MiningToolComponent, vanilla_block_registry_id};
 
         let registries = synthetic_tool_registry();
-        // In the pinned 1.21.1 block data oak_leaves owns state IDs 237..=264,
-        // while its Block registry entry is ID 2 in this synthetic registry.
+        // In pinned 1.21.1 data oak_leaves owns state IDs 237..=264 and
+        // static Block registry ID 82; no dynamic registry_data is required.
         let block_registry_id = vanilla_block_registry_id(237, &registries).unwrap();
-        assert_eq!(block_registry_id, 2);
+        assert_eq!(block_registry_id, 82);
         assert_ne!(block_registry_id, 237);
 
         let shears = MiningToolComponent::from_item_stack_with_registry(
-            &super::ItemStack::new(2, 1, 1),
+            &super::ItemStack::new(983, 1, 1),
             &registries,
         )
         .unwrap();
@@ -1094,7 +1050,7 @@ mod tests {
         use super::MiningToolComponent;
 
         let registries = synthetic_tool_registry();
-        let pickaxe = ItemStack::new(0, 1, 1);
+        let pickaxe = ItemStack::new(840, 1, 1);
         let tool =
             MiningToolComponent::from_item_stack_with_registry(&pickaxe, &registries).unwrap();
 
@@ -1113,7 +1069,7 @@ mod tests {
 
         let registries = synthetic_tool_registry();
         let sword = MiningToolComponent::from_item_stack_with_registry(
-            &ItemStack::new(1, 1, 1),
+            &ItemStack::new(818, 1, 1),
             &registries,
         )
         .unwrap();
@@ -1145,7 +1101,7 @@ mod tests {
 
         let registries = synthetic_tool_registry();
         let mace = MiningToolComponent::from_item_stack_with_registry(
-            &ItemStack::new(3, 1, 1),
+            &ItemStack::new(1093, 1, 1),
             &registries,
         )
         .unwrap();
@@ -1153,7 +1109,7 @@ mod tests {
         assert_eq!(mace.damage_per_block, 2);
 
         let stick = MiningToolComponent::from_item_stack_with_registry(
-            &ItemStack::new(4, 1, 64),
+            &ItemStack::new(848, 1, 64),
             &registries,
         )
         .unwrap();
@@ -1169,10 +1125,10 @@ mod tests {
         );
         assert_eq!(
             MiningToolComponent::from_item_stack_with_registry(
-                &ItemStack::new(99, 1, 1),
+                &ItemStack::new(i32::MAX, 1, 1),
                 &registries,
             ),
-            Err(MiningAdapterError::MissingItemRegistryEntry(99))
+            Err(MiningAdapterError::MissingItemRegistryEntry(i32::MAX))
         );
     }
 
