@@ -84,6 +84,7 @@ pub enum PlayerUpdate {
     VitalsChanged,
     ExperienceChanged,
     AbilitiesChanged,
+    VelocityChanged,
     GameModeChanged(GameMode),
     HotbarSlotChanged(u8),
     MetadataChanged { entries: usize },
@@ -115,6 +116,7 @@ pub struct PlayerState {
     experience_level: Option<i32>,
     total_experience: Option<i32>,
     abilities: Option<PlayerAbilities>,
+    velocity: Option<[f64; 3]>,
     selected_hotbar_slot: Option<u8>,
     entity_metadata: BTreeMap<u8, Value>,
     attributes: BTreeMap<i32, AttributeState>,
@@ -125,6 +127,7 @@ impl PlayerState {
     /// Apply Join Game identity and initial SpawnInfo values.
     pub fn apply_join(&mut self, entity_id: i32, spawn_info: &Value) {
         self.entity_id = Some(entity_id);
+        self.velocity = None;
         self.entity_metadata.clear();
         self.attributes.clear();
         self.effects.clear();
@@ -137,6 +140,7 @@ impl PlayerState {
         self.health = None;
         self.food = None;
         self.food_saturation = None;
+        self.velocity = None;
         self.entity_metadata.clear();
         self.attributes.clear();
         self.effects.clear();
@@ -220,6 +224,31 @@ impl PlayerState {
         let effect_id = field_i32(data, "effectId")?;
         let existed = self.effects.remove(&effect_id).is_some();
         Ok(PlayerUpdate::EffectRemoved { effect_id, existed })
+    }
+
+    /// Apply an Entity Velocity packet targeting the locally controlled player.
+    ///
+    /// Protocol 767 encodes each velocity component as a signed short in units
+    /// of 1/8000 block per tick, matching EntityStore's remote-entity handling.
+    pub fn apply_entity_velocity(&mut self, data: &Value) -> Result<PlayerUpdate, PlayerStateError> {
+        let entity_id = field_i32(data, "entityId")?;
+        if self.entity_id != Some(entity_id) {
+            return Err(PlayerStateError::InvalidValue {
+                field: "entityId",
+                value: entity_id.to_string(),
+            });
+        }
+        let velocity = data
+            .get("velocity")
+            .filter(|value| value.is_object())
+            .ok_or(PlayerStateError::InvalidField("velocity"))?;
+        let scale = 1.0 / 8000.0;
+        self.velocity = Some([
+            f64::from(field_i16(velocity, "x")?) * scale,
+            f64::from(field_i16(velocity, "y")?) * scale,
+            f64::from(field_i16(velocity, "z")?) * scale,
+        ]);
+        Ok(PlayerUpdate::VelocityChanged)
     }
 
     /// Apply decoded entity attribute entries belonging to the local player.
@@ -352,6 +381,11 @@ impl PlayerState {
         self.selected_hotbar_slot
     }
 
+    #[inline]
+    pub const fn velocity(&self) -> Option<[f64; 3]> {
+        self.velocity
+    }
+
     /// Record a locally initiated held-item selection after its packet is sent.
     pub(crate) fn set_selected_hotbar_slot(&mut self, slot: u8) {
         debug_assert!(slot <= 8);
@@ -370,6 +404,13 @@ fn field_u8(data: &Value, field: &'static str) -> Result<u8, PlayerStateError> {
     data.get(field)
         .and_then(Value::as_u64)
         .and_then(|value| u8::try_from(value).ok())
+        .ok_or(PlayerStateError::InvalidField(field))
+}
+
+fn field_i16(data: &Value, field: &'static str) -> Result<i16, PlayerStateError> {
+    data.get(field)
+        .and_then(Value::as_i64)
+        .and_then(|value| i16::try_from(value).ok())
         .ok_or(PlayerStateError::InvalidField(field))
 }
 
@@ -417,6 +458,26 @@ mod tests {
         assert_eq!(player.health(), Some(16.5));
         assert_eq!(player.food(), Some(13));
         assert_eq!(player.food_saturation(), Some(4.0));
+    }
+
+    #[test]
+    fn local_player_velocity_uses_protocol_767_fixed_point_scale_and_resets_on_respawn() {
+        let mut player = PlayerState::default();
+        player.apply_join(42, &json!({ "gamemode": "survival" }));
+
+        assert_eq!(
+            player.apply_entity_velocity(
+                &json!({
+                    "entityId": 42,
+                    "velocity": { "x": 8000, "y": -4000, "z": 2000 }
+                })
+            ).unwrap(),
+            PlayerUpdate::VelocityChanged
+        );
+        assert_eq!(player.velocity(), Some([1.0, -0.5, 0.25]));
+
+        player.apply_respawn(&json!({ "gamemode": "adventure" }));
+        assert_eq!(player.velocity(), None);
     }
 
     #[test]
