@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use mcagent_core::{
     player::{
         interaction::{BlockPos, BlockUse, Face, Hand, ItemUse, MiningMode, MiningUpdate},
-        inventory::ItemStack,
+        inventory::{ItemStack, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
         },
@@ -587,17 +587,10 @@ impl AgentSession {
         let off_stack = inventory
             .offhand()
             .ok_or(AgentError::RaycastInventoryUnavailable)?;
-        let item_id = |stack: &ItemStack| -> Result<Option<u16>, AgentError> {
-            if stack.is_empty() {
-                return Ok(None);
-            }
-            u16::try_from(stack.item_id)
-                .map(Some)
-                .map_err(|_| AgentError::RaycastItemIdOutOfRange(stack.item_id))
-        };
+        let registries = self.runtime.state().world().registries();
         let options = RaycastOptions {
-            main_hand_item_id: item_id(main_stack)?,
-            off_hand_item_id: item_id(off_stack)?,
+            main_hand_item_id: vanilla_outline_held_item_id(main_stack, registries)?,
+            off_hand_item_id: vanilla_outline_held_item_id(off_stack, registries)?,
             ..RaycastOptions::default()
         };
 
@@ -1681,6 +1674,29 @@ fn builtin_outline_table() -> Result<&'static OutlineTable, AgentError> {
         .map_err(|error| AgentError::OutlineTable(error.clone()))
 }
 
+/// Convert a server-assigned item registry ID into the pinned vanilla ID
+/// used by the outline asset. Modded items cannot match a vanilla held-item
+/// predicate, so they deliberately map to None rather than reusing their raw ID.
+fn vanilla_outline_held_item_id(
+    stack: &ItemStack,
+    registries: &RegistryStore,
+) -> Result<Option<u16>, AgentError> {
+    if stack.is_empty() {
+        return Ok(None);
+    }
+    let entry = registries
+        .registry_entry("minecraft:item", stack.item_id)
+        .ok_or(AgentError::RaycastInventoryUnavailable)?;
+    let Some(path) = entry.key.strip_prefix("minecraft:") else {
+        return Ok(None);
+    };
+    let vanilla_id =
+        vanilla_item_id(path).ok_or(AgentError::RaycastItemIdOutOfRange(stack.item_id))?;
+    u16::try_from(vanilla_id)
+        .map(Some)
+        .map_err(|_| AgentError::RaycastItemIdOutOfRange(stack.item_id))
+}
+
 fn vanilla_rotation_vector(yaw: f32, pitch: f32) -> Result<[f64; 3], AgentError> {
     if !yaw.is_finite() || !pitch.is_finite() {
         return Err(AgentError::InvalidLookCoordinates);
@@ -2457,7 +2473,7 @@ mod tests {
         parse_hand, placement_hit_distance, player_eye_height, required_confirmation, required_f32,
         required_hotbar_slot, required_i16, required_i32, scan_named_blocks, terrain_column_json,
         tool_definitions, validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
-        vanilla_rotation_vector, vanilla_single_state_block_state,
+        vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
     };
 
     #[test]
@@ -2664,6 +2680,41 @@ mod tests {
             assert!((pitch - expected_pitch).abs() < 1.0e-5, "pitch {pitch}");
             assert!(distance.is_finite() && distance > 0.0);
         }
+    }
+
+    #[test]
+    fn raycast_held_item_context_uses_server_registry_names_not_network_ids() {
+        use mcagent_core::world::registry::RegistryStore;
+
+        let mut registries = RegistryStore::new();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:item",
+                "entries": [
+                    { "key": "modded:custom_item", "value": null },
+                    { "key": "minecraft:light", "value": null }
+                ]
+            }))
+            .unwrap();
+
+        assert_eq!(
+            vanilla_outline_held_item_id(&ItemStack::new(0, 1, 64), &registries).unwrap(),
+            None,
+            "a modded item cannot satisfy a vanilla held-item identity check"
+        );
+        assert_eq!(
+            vanilla_outline_held_item_id(&ItemStack::new(1, 1, 64), &registries).unwrap(),
+            Some(444),
+            "server ID 1 resolves by registry key to vanilla light ID 444"
+        );
+        assert_eq!(
+            vanilla_outline_held_item_id(&ItemStack::empty(), &registries).unwrap(),
+            None
+        );
+        assert!(matches!(
+            vanilla_outline_held_item_id(&ItemStack::new(99, 1, 64), &registries),
+            Err(AgentError::RaycastInventoryUnavailable)
+        ));
     }
 
     #[test]
