@@ -39,13 +39,14 @@ fn drive(
     let mut pilot = Pilot::new(PilotConfig::default());
     pilot.set_goal(goal);
     let mut position = start;
+    let mut velocity = [0.0; 3];
     for tick in 0..6_000 {
         match pilot.step(world, table, position, true) {
             PilotStep::Move(tick_move) => {
                 // Re-simulate with the same physics the executor used, so the loop
                 // is closed: the position fed back in is the one the movement
                 // actually produces, not an assumption.
-                position = simulate(world, table, position, tick_move.input);
+                position = simulate(world, table, position, &mut velocity, tick_move.input);
             }
             PilotStep::EdgeDone => {}
             PilotStep::Arrived(_) => return Ok((position, tick)),
@@ -64,12 +65,14 @@ fn simulate(
     world: &GridWorld,
     table: &BlockTable,
     position: [f64; 3],
+    velocity: &mut [f64; 3],
     input: mcagent_nav::TickInput,
 ) -> [f64; 3] {
-    // A fresh `Physics` per tick is wasteful but this is a test harness: the point
-    // is that the harness uses the crate's own physics rather than a mock.
-    let mut physics = mcagent_nav::Physics::new(world, table);
-    physics.tick(position, [0.0, 0.0, 0.0], input).position
+    // Rebuild the short-lived world view each tick, but preserve motion state.
+    // Resetting velocity here would model a player who brakes to zero every tick.
+    let tick = mcagent_nav::Physics::new(world, table).tick(position, *velocity, input);
+    *velocity = tick.velocity;
+    tick.position
 }
 
 #[test]
@@ -100,10 +103,11 @@ fn a_goal_inside_a_wall_is_snapped_to_the_floor_beside_it() {
     pilot.set_goal(Node::new(4, 0, 4));
     let mut position = [0.5, 0.0, 0.5];
     let mut arrived = None;
+    let mut velocity = [0.0; 3];
     for _ in 0..4_000 {
         match pilot.step(&world, &table, position, true) {
             PilotStep::Move(tick) => {
-                position = simulate(&world, &table, position, tick.input);
+                position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
             PilotStep::EdgeDone => {}
             PilotStep::Arrived(at) => {
@@ -161,6 +165,7 @@ fn an_unreachable_goal_fails_with_the_planners_reason() {
     pilot.set_goal(Node::new(0, 0, 8));
     let mut position = [0.5, 0.0, 0.5];
     let mut outcome = None;
+    let mut velocity = [0.0; 3];
     for _ in 0..2_000 {
         match pilot.step(&world, &table, position, true) {
             PilotStep::Move(tick) => {
@@ -197,6 +202,7 @@ fn a_goal_reached_after_the_world_changes_mid_route() {
 
     let mut built = false;
     let mut arrived = None;
+    let mut velocity = [0.0; 3];
     for _ in 0..8_000 {
         // Once the player is committed and moving, drop a wall across the route
         // with a single gap at z = 5.
@@ -253,13 +259,15 @@ fn an_invalidated_route_is_replanned_from_the_new_position() {
     let mut pilot = Pilot::new(PilotConfig::default());
     pilot.set_goal(Node::new(12, 0, 0));
     let mut position = [0.5, 0.0, 0.5];
+    let mut velocity = [0.0; 3];
     for _ in 0..6 {
         if let PilotStep::Move(tick) = pilot.step(&world, &table, position, true) {
-            position = simulate(&world, &table, position, tick.input);
+            position = simulate(&world, &table, position, &mut velocity, tick.input);
         }
     }
     // The server says the player is somewhere else, and the caller tells the pilot.
     position = [12.5, 0.0, 6.5];
+    velocity = [0.0; 3];
     pilot.invalidate();
 
     // From there the goal is a short walk; the pilot must not keep replaying the
