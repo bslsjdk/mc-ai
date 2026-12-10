@@ -107,8 +107,7 @@ struct Active {
 /// one whenever it changes hands ([`Self::start`], [`Self::resync`]). That split is
 /// what makes the module testable without a server: the same code runs against a
 /// [`crate::world::GridWorld`] in tests and against a live client in production.
-pub struct Executor<'a, V: BlockView + ?Sized> {
-    physics: Physics<'a, V>,
+pub struct Executor {
     config: ExecutorConfig,
     path: Path,
     position: [f64; 3],
@@ -119,22 +118,19 @@ pub struct Executor<'a, V: BlockView + ?Sized> {
     finished: bool,
 }
 
-impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
+impl Executor {
     /// Start following `path` from `position`.
     ///
     /// `position` is the caller's authoritative position, not the path's start
     /// node: a player is never exactly on a cell centre, and pretending otherwise
     /// makes the first edge fail its arrival test.
     pub fn start(
-        world: &'a V,
-        table: &'a BlockTable,
         config: ExecutorConfig,
         path: Path,
         position: [f64; 3],
         on_ground: bool,
     ) -> Self {
         let mut executor = Self {
-            physics: Physics::new(world, table),
             config,
             path,
             position,
@@ -215,7 +211,11 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
     /// `update_movement` call, and the other variants mean "stop and think". The
     /// executor keeps simulating in all cases, because the next tick's input
     /// depends on where the player is.
-    pub fn step(&mut self) -> Step {
+    pub fn step<V: BlockView + ?Sized>(
+        &mut self,
+        world: &V,
+        table: &BlockTable,
+    ) -> Step {
         if self.finished {
             return Step::Arrived {
                 at: node_at(self.position),
@@ -241,7 +241,11 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
             };
         }
 
-        let in_liquid = self.physics.in_liquid(self.position);
+        // Borrow the live world only for this tick. The session actor may apply
+        // chunk/block updates between calls, and the executor must not retain a
+        // borrow into that actor across an await.
+        let physics = Physics::new(world, table);
+        let in_liquid = physics.in_liquid(self.position);
         let mut jumped = active.jumped;
         let input = if !self.config.swim && in_liquid {
             // Water is refused by configuration: hold nothing, so the caller sees
@@ -254,7 +258,7 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
             active.plan.input(active.ticks, &mut jumped, in_liquid)
         };
 
-        let tick = self.physics.tick(self.position, self.velocity, input);
+        let tick = physics.tick(self.position, self.velocity, input);
         self.apply(tick);
 
         if let Some(active) = self.active.as_mut() {
@@ -276,7 +280,7 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
         // Re-sample liquid occupancy after physics advanced the player. The
         // pre-tick value above is only valid for choosing this tick's input; using
         // it here can report arrival on the exact tick the player enters water.
-        let in_liquid_after_tick = self.physics.in_liquid(self.position);
+        let in_liquid_after_tick = physics.in_liquid(self.position);
         // On land, arrival requires ground contact. In liquid, arrival is valid
         // only when swimming is enabled; momentum or a grounded flag must never
         // make a non-swimming executor claim it crossed a water obstacle.
