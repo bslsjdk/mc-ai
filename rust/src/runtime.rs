@@ -886,7 +886,8 @@ impl ClientRuntime {
         let block_state_id = self.mining_block_state_id(position)?;
         let is_air = vanilla_block_is_air(block_state_id)
             .ok_or(MiningAdapterError::UnknownBlockState(block_state_id))?;
-        let break_delta = if is_air {
+        let break_delta = if is_air || mode == MiningMode::Creative {
+            // Creative attackBlock bypasses survival mining-speed calculation.
             0.0
         } else {
             self.mining_break_context_for_state(block_state_id, submerged)?
