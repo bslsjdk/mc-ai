@@ -241,8 +241,7 @@ mod tests {
     fn world_state_route_snapshot_copies_the_loaded_floor() {
         let mut world = WorldState::new(-64, 16).unwrap();
         world.insert_chunk(ChunkColumn::decode(0, 0, &one_section_bytes(), 1).unwrap());
-        let snapshot =
-            snapshot_world_state_route(&world, (0, -64, 0), (2, -64, 0), 1, 0).unwrap();
+        let snapshot = snapshot_world_state_route(&world, (0, -64, 0), (2, -64, 0), 1, 0).unwrap();
         assert_eq!(snapshot.block_state(0, -64, 0), Some(5));
         assert_eq!(
             snapshot.block_state(16, -64, 0),
