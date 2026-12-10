@@ -82,9 +82,11 @@ fn a_wall_in_the_way_is_never_smoothed_through() {
         .expect("the finite wall can be walked around");
     for (index, edge) in path.edges.iter().enumerate() {
         let from = path.nodes[index];
-        // No single edge may jump over the wall's row: a shortcut crossing x=6
-        // would have to pass through stone, which the replay would reject.
-        if from.x < 6 && edge.to.x > 6 {
+        // No single edge may cross the wall's column *within its z span*:
+        // that would have to pass through stone, which the replay rejects.
+        // Crossing x=6 at z=-41 is a legal detour around the wall's end.
+        let within_wall = (-40..=40).contains(&from.z) && (-40..=40).contains(&edge.to.z);
+        if from.x < 6 && edge.to.x > 6 && within_wall {
             panic!("a shortcut crossed the wall: {:?} -> {:?}", from, edge.to);
         }
     }
