@@ -276,7 +276,7 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
         // Arrival also requires being on the ground. A jump edge passes over its
         // target cell while still airborne, and finishing there would start the
         // next edge in mid-air — which the next edge was not planned for.
-        if distance <= tolerance && (self.on_ground || in_liquid) {
+        if distance <= tolerance && (self.on_ground || (self.config.swim && in_liquid)) {
             let to = active.edge.to;
             self.edge_index += 1;
             self.begin_edge();
