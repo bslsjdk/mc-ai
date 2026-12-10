@@ -193,7 +193,11 @@ pub fn survey<V: BlockView + ?Sized>(
 /// The caller uses this to decide whether to jump, bridge or turn: a one-block
 /// drop is a jump, a deep one is something else entirely.
 pub fn pits(columns: &[Column]) -> Vec<Column> {
-    let mut found: Vec<Column> = columns.iter().copied().filter(|column| column.is_pit()).collect();
+    let mut found: Vec<Column> = columns
+        .iter()
+        .copied()
+        .filter(|column| column.is_pit())
+        .collect();
     found.sort_by(|a, b| {
         b.drop
             .unwrap_or(f64::NEG_INFINITY)
