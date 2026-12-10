@@ -601,6 +601,17 @@ pub fn vanilla_block_requires_tool(state_id: i32) -> Option<bool> {
     vanilla_block_mining_range(state_id).map(|range| range.requires_tool)
 }
 
+/// Whether a Vanilla 1.21.1 BlockState belongs to one of the three air blocks.
+/// Unknown/modded state IDs are not assumed to be air.
+pub fn vanilla_block_is_air(state_id: i32) -> Option<bool> {
+    vanilla_block_mining_range(state_id).map(|range| {
+        matches!(
+            range.block_name.as_str(),
+            "air" | "cave_air" | "void_air"
+        )
+    })
+}
+
 /// Player-side mining modifiers decoded from authoritative attribute/effect packets.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayerMiningModifiers {
@@ -1142,6 +1153,19 @@ mod tests {
         let tool =
             MiningToolComponent::from_item_stack_with_registry(&pickaxe, &registries).unwrap();
         assert_eq!(tool.mining_speed(1, &registries).unwrap(), 7.0);
+    }
+
+    #[test]
+    fn air_classification_distinguishes_all_vanilla_air_states_and_unknown_ids() {
+        assert_eq!(super::vanilla_block_is_air(0), Some(true)); // air
+        let ranges = super::vanilla_block_mining_ranges();
+        for range in ranges.iter().filter(|range| {
+            matches!(range.block_name.as_str(), "cave_air" | "void_air")
+        }) {
+            assert_eq!(super::vanilla_block_is_air(range.min_state), Some(true));
+        }
+        assert_eq!(super::vanilla_block_is_air(10), Some(false)); // dirt
+        assert_eq!(super::vanilla_block_is_air(26_684), None);
     }
 
     #[test]

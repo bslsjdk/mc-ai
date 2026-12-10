@@ -482,6 +482,9 @@ pub(crate) struct CraftingPredictionContext<'a> {
 #[derive(Debug, Clone)]
 pub struct InventoryRuntime {
     player: ContainerState,
+    /// True only after a complete authoritative window-0 content packet.
+    /// Empty defaults are otherwise indistinguishable from a real empty hand.
+    player_inventory_synced: bool,
     windows: BTreeMap<u8, InventoryWindow>,
     opened_window: Option<u8>,
     cursor: ItemStack,
@@ -499,6 +502,7 @@ impl Default for InventoryRuntime {
     fn default() -> Self {
         Self {
             player: ContainerState::new(0, 0, PLAYER_INVENTORY_SLOTS),
+            player_inventory_synced: false,
             windows: BTreeMap::new(),
             opened_window: None,
             cursor: ItemStack::empty(),
@@ -1681,6 +1685,7 @@ impl InventoryRuntime {
         if window_id == 0 {
             self.player
                 .apply_full_sync(revision, stacks, cursor.clone());
+            self.player_inventory_synced = true;
             self.cursor = cursor;
             self.sync_cursor_to_windows();
             if let Some(active_window) = self.opened_window {
@@ -3309,6 +3314,13 @@ impl InventoryRuntime {
         &self.cursor
     }
 
+    /// Whether the complete authoritative player inventory has arrived.
+    /// Partial Set Slot packets do not establish a complete hand-item snapshot.
+    #[inline]
+    pub const fn player_inventory_synced(&self) -> bool {
+        self.player_inventory_synced
+    }
+
     #[inline]
     pub fn hotbar_slot(&self, slot: u8) -> Option<&ItemStack> {
         if slot > 8 {
@@ -4156,6 +4168,38 @@ mod tests {
             inventory.crafter_quick_move_targets(45),
             Err(super::InventoryRuntimeError::CrafterKnowledgeUnavailable)
         ));
+    }
+
+    #[test]
+    fn player_inventory_is_unsynced_until_complete_window_zero_content() {
+        let mut inventory = InventoryRuntime::default();
+        assert!(!inventory.player_inventory_synced());
+
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -2,
+                    "stateId": 0,
+                    "slot": 0,
+                    "item": { "itemCount": 1, "itemId": 1 }
+                }),
+            )
+            .unwrap();
+        assert!(!inventory.player_inventory_synced());
+
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 1,
+                    "items": vec![json!({ "itemCount": 0 }); 46],
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        assert!(inventory.player_inventory_synced());
     }
 
     #[test]
