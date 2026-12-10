@@ -118,7 +118,7 @@ pub struct Pilot {
 }
 
 impl Pilot {
-    pub const fn new(config: PilotConfig) -> Self {
+    pub fn new(config: PilotConfig) -> Self {
         Self {
             config,
             goal: None,
