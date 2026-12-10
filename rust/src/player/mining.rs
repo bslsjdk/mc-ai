@@ -675,7 +675,7 @@ pub struct PlayerMiningModifiers {
 impl PlayerMiningModifiers {
     pub fn from_player(
         player: &PlayerState,
-        _registries: &RegistryStore,
+        registries: &RegistryStore,
     ) -> Result<Self, MiningAdapterError> {
         let mining_efficiency =
             player_attribute(player, registries, "minecraft:player.mining_efficiency")?;
