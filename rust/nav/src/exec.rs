@@ -121,6 +121,9 @@ pub struct Executor {
     active: Option<Active>,
     edge_index: usize,
     finished: bool,
+    /// Once a caller supplies player state, arrival and stall checks use that
+    /// observed state rather than letting the internal prediction claim success.
+    authoritative_state: bool,
 }
 
 impl Executor {
@@ -139,6 +142,7 @@ impl Executor {
             active: None,
             edge_index: 0,
             finished: false,
+            authoritative_state: false,
         };
         executor.begin_edge();
         executor
@@ -183,9 +187,37 @@ impl Executor {
         self.position = position;
         self.velocity = [0.0, 0.0, 0.0];
         self.on_ground = on_ground;
+        self.authoritative_state = false;
         self.active = None;
         self.begin_edge();
         node_at(position)
+    }
+
+    /// Replace the prediction with the latest player sample without discarding
+    /// the active edge. Velocity is the observed per-tick displacement supplied
+    /// by the owning client/session. This makes progress and arrival depend on
+    /// movement that actually happened, not movement the simulation merely
+    /// predicted and the server may have rejected.
+    pub fn sync_authoritative_state(
+        &mut self,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        on_ground: bool,
+    ) {
+        self.position = position;
+        self.velocity = velocity;
+        self.on_ground = on_ground;
+        self.authoritative_state = true;
+
+        if let Some(active) = self.active.as_mut() {
+            let distance = distance_xz(position, edge_target(active.edge));
+            if distance < active.best_distance - 1.0e-4 {
+                active.best_distance = distance;
+                active.idle = 0;
+            } else {
+                active.idle = active.idle.saturating_add(1);
+            }
+        }
     }
 
     fn begin_edge(&mut self) {
@@ -225,7 +257,8 @@ impl Executor {
         };
 
         // Stall detection runs before the tick so a move that makes no progress is
-        // reported on the tick it fails, not one tick late.
+        // reported on the tick it fails, not one tick late. In authoritative mode,
+        // idle is updated by sync_authoritative_state from observed positions.
         if active.ticks >= self.config.max_edge_ticks || active.idle >= self.config.stuck_ticks {
             let edge = self.edge_index;
             let ticks = active.ticks;
@@ -238,9 +271,39 @@ impl Executor {
         }
 
         let mut physics = Physics::new(world, table);
-        let in_liquid = physics.in_liquid(self.position);
+        let in_liquid_before_tick = physics.in_liquid(self.position);
+        let target = edge_target(active.edge);
+        let tolerance = if active.edge.airborne {
+            self.config.arrival_radius * 2.0
+        } else {
+            self.config.arrival_radius
+        };
+
+        // When the session supplies authoritative samples, only an already
+        // observed arrival can advance the path. The simulated next position is
+        // useful for producing this tick's input, but it is not proof that the
+        // server accepted the movement.
+        if self.authoritative_state {
+            let distance = distance_xz(self.position, target);
+            let can_arrive = if in_liquid_before_tick {
+                self.config.swim
+            } else {
+                self.on_ground
+            };
+            if distance <= tolerance && can_arrive {
+                let to = active.edge.to;
+                self.edge_index += 1;
+                self.begin_edge();
+                return if self.finished {
+                    Step::Arrived { at: to }
+                } else {
+                    Step::EdgeDone { to }
+                };
+            }
+        }
+
         let mut jumped = active.jumped;
-        let input = if !self.config.swim && in_liquid {
+        let input = if !self.config.swim && in_liquid_before_tick {
             // Water is refused by configuration: hold nothing, so the caller sees
             // the player sink and can report a route that needs swimming.
             TickInput {
@@ -248,7 +311,7 @@ impl Executor {
                 ..TickInput::default()
             }
         } else {
-            active.plan.input(active.ticks, &mut jumped, in_liquid)
+            active.plan.input(active.ticks, &mut jumped, in_liquid_before_tick)
         };
 
         let tick = physics.tick(self.position, self.velocity, input);
@@ -259,40 +322,35 @@ impl Executor {
             active.jumped = jumped;
         }
 
-        // Arrival is measured against the *edge's own target*, not the node the
-        // planner assigned. A walk edge ends on a cell centre, but a jump edge can
-        // land the player anywhere inside the destination cell; requiring the node
-        // would make every jump edge run until it timed out.
-        let target = edge_target(active.edge);
-        let distance = distance_xz(self.position, target);
-        let tolerance = if active.edge.airborne {
-            self.config.arrival_radius * 2.0
-        } else {
-            self.config.arrival_radius
-        };
-        // Arrival also requires being on the ground. A jump edge passes over its
-        // target cell while still airborne, and finishing there would start the
-        // next edge in mid-air — which the next edge was not planned for.
-        if distance <= tolerance && (self.on_ground || in_liquid) {
-            let to = active.edge.to;
-            self.edge_index += 1;
-            self.begin_edge();
-            return if self.finished {
-                Step::Arrived { at: to }
+        // Standalone executor users have no external movement authority, so its
+        // own physics model remains the arrival oracle. Pilot/session users set
+        // authoritative_state and wait for the next observed sample instead.
+        if !self.authoritative_state {
+            let in_liquid_after_tick = physics.in_liquid(self.position);
+            let distance = distance_xz(self.position, target);
+            let can_arrive = if in_liquid_after_tick {
+                self.config.swim
             } else {
-                Step::EdgeDone { to }
+                self.on_ground
             };
-        }
+            if distance <= tolerance && can_arrive {
+                let to = active.edge.to;
+                self.edge_index += 1;
+                self.begin_edge();
+                return if self.finished {
+                    Step::Arrived { at: to }
+                } else {
+                    Step::EdgeDone { to }
+                };
+            }
 
-        // Progress is measured on the horizontal plane only: an edge that gains
-        // height while circling would otherwise look like progress, and a drop that
-        // moves the feet closer vertically is not progress either.
-        if let Some(active) = self.active.as_mut() {
-            if distance < active.best_distance - 1.0e-4 {
-                active.best_distance = distance;
-                active.idle = 0;
-            } else {
-                active.idle += 1;
+            if let Some(active) = self.active.as_mut() {
+                if distance < active.best_distance - 1.0e-4 {
+                    active.best_distance = distance;
+                    active.idle = 0;
+                } else {
+                    active.idle += 1;
+                }
             }
         }
 
