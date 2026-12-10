@@ -1415,7 +1415,8 @@ fn scan_named_blocks<V: BlockView + ?Sized>(
         .iter()
         .map(|target| (target.min_state_id, target.max_state_id))
         .collect::<Vec<_>>();
-    let mut found = find_ranges(view, bounds, position, &ranges);
+    let origin = (position[0], position[1], position[2]);
+    let mut found = find_ranges(view, bounds, origin, &ranges);
     let matches_total = found.len();
     found.truncate(query.limit);
     let blocks = found
