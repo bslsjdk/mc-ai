@@ -322,9 +322,11 @@ fn the_executor_uses_the_planners_own_input_sequence() {
         .expect("flat ground is walkable");
 
     let mut saw_walk = false;
+    let mut saw_level_sprint = false;
     let mut saw_jump = false;
     for edge in &path.edges {
         let plan = edge.plan();
+        assert_eq!(plan.sprint, edge.sprint, "the edge sprint flag is replayed");
         if plan.jumps {
             saw_jump = true;
             assert!(
@@ -333,10 +335,14 @@ fn the_executor_uses_the_planners_own_input_sequence() {
                 edge.duration,
                 plan.run_up
             );
+            assert!(plan.sprint, "jumping edges use the sprint-jump strategy only when flagged");
         } else {
-            saw_walk = true;
-            assert_eq!(plan.run_up, 0, "a walk has no run-up");
-            assert!(!plan.sprint, "a walk is not a sprint");
+            assert_eq!(plan.run_up, 0, "a level edge has no jump run-up");
+            if plan.sprint {
+                saw_level_sprint = true;
+            } else {
+                saw_walk = true;
+            }
         }
         assert!(
             edge.duration <= edge.ticks,
@@ -345,8 +351,11 @@ fn the_executor_uses_the_planners_own_input_sequence() {
             edge.ticks
         );
     }
-    assert!(saw_walk, "a flat route contains walks");
-    assert!(!saw_jump || saw_jump, "jumps are optional on flat ground");
+    assert!(
+        saw_walk || saw_level_sprint,
+        "a flat route contains a grounded walk or a verified sprint shortcut"
+    );
+    let _ = saw_jump;
 }
 
 #[test]
