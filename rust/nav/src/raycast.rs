@@ -440,12 +440,13 @@ impl OutlineTable {
             return Err(RaycastError::UnsupportedState { state_id, reason });
         }
 
-        let held_item_matches = self.held_shapes.get(&state).is_some_and(
-            |(required_item, _)| {
+        let held_item_matches = self
+            .held_shapes
+            .get(&state)
+            .is_some_and(|(required_item, _)| {
                 main_hand_item_id == Some(*required_item)
                     || off_hand_item_id == Some(*required_item)
-            },
-        );
+            });
         let shape = if held_item_matches {
             self.held_shapes[&state].1
         } else {
