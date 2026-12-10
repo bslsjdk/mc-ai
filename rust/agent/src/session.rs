@@ -110,6 +110,18 @@ pub enum AgentError {
     BlockSearchCoordinateOverflow,
     #[error("block search volume is too large: {0} cells")]
     BlockSearchVolumeTooLarge(u64),
+    #[error("look_at_block requires an already loaded target block")]
+    LookTargetUnavailable,
+    #[error("look_at_block cannot target air")]
+    LookTargetIsAir,
+    #[error("the local player's synchronized pose metadata is not a valid integer")]
+    InvalidPlayerPoseMetadata,
+    #[error("the local player's synchronized pose is unsupported: {0}")]
+    UnsupportedPlayerPose(i64),
+    #[error("look target coincides with the player's eye position")]
+    LookTargetCoincident,
+    #[error("look target or player eye position is non-finite")]
+    InvalidLookCoordinates,
 }
 
 const DEFAULT_BLOCK_SEARCH_RADIUS: i32 = 8;
@@ -433,6 +445,78 @@ impl AgentSession {
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
         scan_named_blocks(&view, position, &query)
+    }
+
+    /// Turn the local player's view toward the centre of a loaded block.
+    ///
+    /// The eye anchor uses the current synchronized Vanilla player pose. This
+    /// changes only yaw/pitch; it does not raycast an outline shape or claim a
+    /// line-of-sight hit, face, or interaction acknowledgement.
+    pub async fn look_at_block(&mut self, block: BlockPos) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+
+        let mut sample = self.runtime.kinematics().movement;
+        if !sample.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if sample.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let state = view
+            .block_state(block.x, block.y, block.z)
+            .ok_or(AgentError::LookTargetUnavailable)?;
+        // In the pinned Vanilla 1.21.1 block-state catalogue, air is state 0.
+        if state == 0 {
+            return Err(AgentError::LookTargetIsAir);
+        }
+
+        // Entity tracked-data index 6 is POSE. A newly constructed Player starts
+        // in STANDING (0); subsequent pose changes arrive through entity metadata.
+        let pose_id = self
+            .runtime
+            .state()
+            .player()
+            .entity_metadata()
+            .get(&6)
+            .map(|value| value.as_i64().ok_or(AgentError::InvalidPlayerPoseMetadata))
+            .transpose()?
+            .unwrap_or(0);
+        let eye_height =
+            player_eye_height(pose_id).ok_or(AgentError::UnsupportedPlayerPose(pose_id))?;
+        let eye = [sample.x, sample.y + eye_height, sample.z];
+        let target = [
+            f64::from(block.x) + 0.5,
+            f64::from(block.y) + 0.5,
+            f64::from(block.z) + 0.5,
+        ];
+        let (yaw, pitch, distance) = vanilla_look_angles(eye, target, sample.yaw)?;
+        sample.yaw = yaw;
+        sample.pitch = pitch;
+
+        let update = self.runtime.update_movement(sample).await?;
+        Ok(json!({
+            "status": if update.movement.is_some() { "sent" } else { "already_aligned" },
+            "target_block": { "x": block.x, "y": block.y, "z": block.z },
+            "target_point": target,
+            "eye_position": eye,
+            "pose_id": pose_id,
+            "yaw": yaw,
+            "pitch": pitch,
+            "distance": distance,
+            "movement_packet": update.movement.map(|packet| packet.packet_name()),
+            "server_accepted": Value::Null
+        }))
     }
 
     /// Current player and task summary. Missing values remain JSON null rather
@@ -1131,6 +1215,14 @@ impl AgentSession {
                 self.survey_terrain(radius)
             }
             "find_blocks" => self.find_blocks(arguments),
+            "look_at_block" => {
+                let block = BlockPos::new(
+                    required_i32(arguments, "x")?,
+                    required_i32(arguments, "y")?,
+                    required_i32(arguments, "z")?,
+                );
+                self.look_at_block(block).await
+            }
             "navigate_to" => {
                 let x = required_i32(arguments, "x")?;
                 let y = required_i32(arguments, "y")?;
@@ -1456,6 +1548,59 @@ fn scan_named_blocks<V: BlockView + ?Sized>(
         "truncated": matches_total > blocks.len(),
         "blocks": blocks
     }))
+}
+
+/// Current player eye height from the pinned Vanilla 1.21.1 PlayerEntity
+/// pose-dimensions table. Unknown pose IDs are rejected rather than guessed.
+fn player_eye_height(pose_id: i64) -> Option<f64> {
+    match pose_id {
+        0 | 6..=17 => Some(1.62), // standing/default and DYING
+        1 | 3 | 4 => Some(0.4),   // fall-flying, swimming, spin attack
+        2 => Some(0.2),           // sleeping
+        5 => Some(1.27),          // crouching
+        _ => None,
+    }
+}
+
+/// Invert Entity.getRotationVector / Entity.lookAt for a target point.
+/// Yaw is undefined for a purely vertical target, so preserve the current yaw.
+fn vanilla_look_angles(
+    eye: [f64; 3],
+    target: [f64; 3],
+    current_yaw: f32,
+) -> Result<(f32, f32, f64), AgentError> {
+    if !eye
+        .iter()
+        .chain(target.iter())
+        .all(|value| value.is_finite())
+        || !current_yaw.is_finite()
+    {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+
+    let dx = target[0] - eye[0];
+    let dy = target[1] - eye[1];
+    let dz = target[2] - eye[2];
+    let horizontal = dx.hypot(dz);
+    let distance = horizontal.hypot(dy);
+    if !distance.is_finite() {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    if distance <= f64::EPSILON {
+        return Err(AgentError::LookTargetCoincident);
+    }
+
+    let yaw_degrees = if horizontal <= f64::EPSILON {
+        f64::from(current_yaw)
+    } else {
+        (-dx).atan2(dz).to_degrees()
+    };
+    let yaw = ((yaw_degrees + 180.0).rem_euclid(360.0) - 180.0) as f32;
+    let pitch = (-dy.atan2(horizontal).to_degrees()).clamp(-90.0, 90.0) as f32;
+    if !yaw.is_finite() || !pitch.is_finite() {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    Ok((yaw, pitch, distance))
 }
 
 fn vanilla_single_state_block_state(item_path: &str) -> Option<i32> {
@@ -1824,6 +1969,23 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "look_at_block",
+                "description": "Turn the local camera toward the centre of a loaded, non-air block using the current Vanilla 1.21.1 player pose and eye height. Sends only the normal look movement update. It does not raycast block outline shapes, verify line of sight, choose a hit face, or interact with the block. Cannot run while navigation or mining is active.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "x": { "type": "integer", "description": "Target block X coordinate." },
+                        "y": { "type": "integer", "description": "Target block Y coordinate." },
+                        "z": { "type": "integer", "description": "Target block Z coordinate." }
+                    },
+                    "required": ["x", "y", "z"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "find_blocks",
                 "description": "Find named Vanilla 1.21.1 block types in a bounded loaded-world volume. Returns exact coordinates nearest-first plus known/unknown cell counts and a complete flag, so an incomplete zero-match search is not mistaken for absence. Unloaded cells are skipped, never treated as air. This is read-only: it does not navigate, mine, or interact.",
                 "parameters": {
@@ -2120,9 +2282,9 @@ mod tests {
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
         face_name, floor_to_i32, hand_name, item_stack_json, mining_interaction_reach,
         mining_target_distance, optional_survey_radius, parse_block_search_query, parse_face,
-        parse_hand, placement_hit_distance, required_confirmation, required_f32,
+        parse_hand, placement_hit_distance, player_eye_height, required_confirmation, required_f32,
         required_hotbar_slot, required_i16, required_i32, scan_named_blocks, terrain_column_json,
-        tool_definitions, validate_placement_hit, vanilla_block_state_range,
+        tool_definitions, validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
         vanilla_single_state_block_state,
     };
 
@@ -2189,7 +2351,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 19);
+        assert_eq!(definitions.len(), 20);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -2296,6 +2458,55 @@ mod tests {
         assert!(matches!(
             scan_named_blocks(&world, [0.5, f64::from(i32::MAX), 0.5], &query),
             Err(AgentError::BlockSearchCoordinateOverflow)
+        ));
+    }
+
+    #[test]
+    fn player_eye_height_matches_vanilla_pose_dimensions() {
+        assert_eq!(player_eye_height(0), Some(1.62));
+        assert_eq!(player_eye_height(1), Some(0.4));
+        assert_eq!(player_eye_height(2), Some(0.2));
+        assert_eq!(player_eye_height(3), Some(0.4));
+        assert_eq!(player_eye_height(4), Some(0.4));
+        assert_eq!(player_eye_height(5), Some(1.27));
+        assert_eq!(player_eye_height(6), Some(1.62));
+        assert_eq!(player_eye_height(17), Some(1.62));
+        assert_eq!(player_eye_height(18), None);
+        assert_eq!(player_eye_height(-1), None);
+    }
+
+    #[test]
+    fn vanilla_look_angles_match_cardinal_directions_and_pitch_sign() {
+        let eye = [0.5, 65.62, 0.5];
+        let cases = [
+            ([0.5, 65.62, 2.5], 0.0, 0.0),
+            ([2.5, 65.62, 0.5], -90.0, 0.0),
+            ([-1.5, 65.62, 0.5], 90.0, 0.0),
+            ([0.5, 65.62, -1.5], -180.0, 0.0),
+            ([0.5, 67.62, 2.5], 0.0, -45.0),
+            ([0.5, 63.62, 2.5], 0.0, 45.0),
+        ];
+        for (target, expected_yaw, expected_pitch) in cases {
+            let (yaw, pitch, distance) = vanilla_look_angles(eye, target, 37.0).unwrap();
+            assert!((yaw - expected_yaw).abs() < 1.0e-5, "yaw {yaw}");
+            assert!((pitch - expected_pitch).abs() < 1.0e-5, "pitch {pitch}");
+            assert!(distance.is_finite() && distance > 0.0);
+        }
+    }
+
+    #[test]
+    fn vertical_look_preserves_yaw_and_coincident_points_are_rejected() {
+        let (yaw, pitch, _) =
+            vanilla_look_angles([1.0, 64.0, 2.0], [1.0, 65.0, 2.0], 725.0).unwrap();
+        assert!((yaw - 5.0).abs() < 1.0e-5, "wrapped yaw {yaw}");
+        assert_eq!(pitch, -90.0);
+        assert!(matches!(
+            vanilla_look_angles([1.0, 64.0, 2.0], [1.0, 64.0, 2.0], 0.0),
+            Err(AgentError::LookTargetCoincident)
+        ));
+        assert!(matches!(
+            vanilla_look_angles([f64::NAN, 0.0, 0.0], [1.0, 2.0, 3.0], 0.0),
+            Err(AgentError::InvalidLookCoordinates)
         ));
     }
 
