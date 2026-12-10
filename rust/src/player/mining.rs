@@ -604,12 +604,8 @@ pub fn vanilla_block_requires_tool(state_id: i32) -> Option<bool> {
 /// Whether a Vanilla 1.21.1 BlockState belongs to one of the three air blocks.
 /// Unknown/modded state IDs are not assumed to be air.
 pub fn vanilla_block_is_air(state_id: i32) -> Option<bool> {
-    vanilla_block_mining_range(state_id).map(|range| {
-        matches!(
-            range.block_name.as_str(),
-            "air" | "cave_air" | "void_air"
-        )
-    })
+    vanilla_block_mining_range(state_id)
+        .map(|range| matches!(range.block_name.as_str(), "air" | "cave_air" | "void_air"))
 }
 
 /// Player-side mining modifiers decoded from authoritative attribute/effect packets.
