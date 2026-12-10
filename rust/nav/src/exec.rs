@@ -273,10 +273,19 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
         } else {
             self.config.arrival_radius
         };
-        // Arrival also requires being on the ground. A jump edge passes over its
-        // target cell while still airborne, and finishing there would start the
-        // next edge in mid-air — which the next edge was not planned for.
-        if distance <= tolerance && (self.on_ground || in_liquid) {
+        // Re-sample liquid occupancy after physics advanced the player. The
+        // pre-tick value above is only valid for choosing this tick's input; using
+        // it here can report arrival on the exact tick the player enters water.
+        let in_liquid_after_tick = self.physics.in_liquid(self.position);
+        // On land, arrival requires ground contact. In liquid, arrival is valid
+        // only when swimming is enabled; momentum or a grounded flag must never
+        // make a non-swimming executor claim it crossed a water obstacle.
+        let can_arrive = if in_liquid_after_tick {
+            self.config.swim
+        } else {
+            self.on_ground
+        };
+        if distance <= tolerance && can_arrive {
             let to = active.edge.to;
             self.edge_index += 1;
             self.begin_edge();
