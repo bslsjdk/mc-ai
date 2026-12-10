@@ -85,10 +85,10 @@ pub enum AgentError {
     PlacementRefused(String),
     #[error("the hit cursor is outside the clicked face or does not match that face")]
     InvalidPlacementHit,
-    #[error("block interaction is unavailable for game mode {0}")]
-    UnsupportedBlockInteractionGameMode(String),
     #[error("the placement hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
     PlacementOutOfReach { distance: f64, reach: f64 },
+    #[error("the block interaction hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
+    BlockInteractionOutOfReach { distance: f64, reach: f64 },
     #[error("placement coordinate overflow")]
     PlacementCoordinateOverflow,
 }
@@ -636,7 +636,7 @@ impl AgentSession {
         )?;
         let reach = mining_interaction_reach(mode);
         if distance > reach {
-            return Err(AgentError::PlacementOutOfReach { distance, reach });
+            return Err(AgentError::BlockInteractionOutOfReach { distance, reach });
         }
 
         let clicked_state = self
