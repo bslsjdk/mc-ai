@@ -358,8 +358,8 @@ impl AgentSession {
                     "sync_id": window.container.sync_id,
                     "revision": window.container.revision,
                     "inventory_type": window.inventory_type,
-                    "inventory_type_key": window.inventory_type_key,
-                    "title": window.title,
+                    "inventory_type_key": window.inventory_type_key.as_deref(),
+                    "title": window.title.as_ref(),
                     "properties": properties,
                     "slots": slots,
                     "cursor": item_stack_json(&window.container.cursor)
@@ -477,7 +477,7 @@ impl AgentSession {
                 Ok(self.inventory_action_result(action_id, "drop_one"))
             }
             "drop_inventory_stack" => {
-                if arguments.get("confirm").and_then(Value::as_bool) != Some(true) {
+                if !required_confirmation(arguments) {
                     return Err(AgentError::DestructiveActionNotConfirmed);
                 }
                 let source_slot = required_i16(arguments, "source_slot")?;
@@ -508,7 +508,7 @@ fn item_stack_json(stack: &ItemStack) -> Value {
         "count": stack.count,
         "max_count": stack.max_count,
         "empty": stack.is_empty(),
-        "added_components": stack.added_components,
+        "added_components": &stack.added_components,
         "removed_components": stack.removed_components.iter().collect::<Vec<_>>()
     })
 }
