@@ -256,20 +256,6 @@ impl Executor {
             };
         };
 
-        // Stall detection runs before the tick so a move that makes no progress is
-        // reported on the tick it fails, not one tick late. In authoritative mode,
-        // idle is updated by sync_authoritative_state from observed positions.
-        if active.ticks >= self.config.max_edge_ticks || active.idle >= self.config.stuck_ticks {
-            let edge = self.edge_index;
-            let ticks = active.ticks;
-            self.active = None;
-            return Step::Stuck {
-                at: node_at(self.position),
-                edge,
-                ticks,
-            };
-        }
-
         let mut physics = Physics::new(world, table);
         let in_liquid_before_tick = physics.in_liquid(self.position);
         let target = edge_target(active.edge);
@@ -300,6 +286,20 @@ impl Executor {
                     Step::EdgeDone { to }
                 };
             }
+        }
+
+        // Check an observed arrival before declaring the edge stalled. A player
+        // can legitimately reach the target on the same sample that exhausts the
+        // no-progress counter.
+        if active.ticks >= self.config.max_edge_ticks || active.idle >= self.config.stuck_ticks {
+            let edge = self.edge_index;
+            let ticks = active.ticks;
+            self.active = None;
+            return Step::Stuck {
+                at: node_at(self.position),
+                edge,
+                ticks,
+            };
         }
 
         let mut jumped = active.jumped;
