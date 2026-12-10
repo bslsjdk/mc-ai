@@ -155,7 +155,7 @@ mod tests {
     };
     use mcagent_nav::{
         BlockView,
-        bridge::{BlockSource, Snapshot, SourceView},
+        bridge::{BlockSource, SourceView},
     };
 
     use super::{
