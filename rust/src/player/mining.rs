@@ -6,7 +6,10 @@
 //! values. A later adapter can construct this context from synchronized player,
 //! inventory, effect, attribute, and block metadata.
 
-use std::{collections::{HashMap, HashSet}, sync::OnceLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
 use serde_json::Value;
 use thiserror::Error;
@@ -702,8 +705,7 @@ fn player_attribute(
     _registries: &RegistryStore,
     name: &'static str,
 ) -> Result<f32, MiningAdapterError> {
-    let id = vanilla_attribute_registry_id(name)
-        .ok_or(MiningAdapterError::MissingAttribute(name))?;
+    let id = vanilla_attribute_registry_id(name).ok_or(MiningAdapterError::MissingAttribute(name))?;
     let value = player
         .attributes()
         .get(&id)
@@ -720,8 +722,7 @@ fn player_effect_amplifier(
     _registries: &RegistryStore,
     name: &'static str,
 ) -> Result<Option<u8>, MiningAdapterError> {
-    let id = vanilla_mob_effect_registry_id(name)
-        .ok_or(MiningAdapterError::MissingEffect(name))?;
+    let id = vanilla_mob_effect_registry_id(name).ok_or(MiningAdapterError::MissingEffect(name))?;
     player
         .effects()
         .get(&id)
