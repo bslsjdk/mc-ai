@@ -3,7 +3,9 @@
 use mcagent_core::{
     player::{
         inventory::ItemStack,
-        inventory_runtime::{InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution},
+        inventory_runtime::{
+            InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
+        },
         movement::MovementSample,
     },
     runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
@@ -349,9 +351,7 @@ impl AgentSession {
                 let properties = window
                     .properties
                     .iter()
-                    .map(|(property, value)| {
-                        json!({ "id": property, "value": value })
-                    })
+                    .map(|(property, value)| json!({ "id": property, "value": value }))
                     .collect::<Vec<_>>();
                 json!({
                     "window_id": window_id,
@@ -489,7 +489,9 @@ impl AgentSession {
             "collect_matching_items" => {
                 let empty_anchor_slot = required_i16(arguments, "empty_anchor_slot")?;
                 let before = self.runtime.pending_inventory_action_ids();
-                self.runtime.collect_matching_items(empty_anchor_slot).await?;
+                self.runtime
+                    .collect_matching_items(empty_anchor_slot)
+                    .await?;
                 let action_id = self.new_inventory_action_id(&before);
                 Ok(self.inventory_action_result(action_id, "collect_matching_items"))
             }
@@ -761,10 +763,12 @@ mod tests {
         }
     }
 
-
     #[test]
     fn slot_arguments_enforce_signed_slot_and_hotbar_bounds() {
-        assert_eq!(required_i16(&json!({ "slot": -999 }), "slot").unwrap(), -999);
+        assert_eq!(
+            required_i16(&json!({ "slot": -999 }), "slot").unwrap(),
+            -999
+        );
         assert!(matches!(
             required_i16(&json!({ "slot": 32768 }), "slot"),
             Err(AgentError::InvalidIntegerArgument("slot"))
