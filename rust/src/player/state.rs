@@ -230,7 +230,10 @@ impl PlayerState {
     ///
     /// Protocol 767 encodes each velocity component as a signed short in units
     /// of 1/8000 block per tick, matching EntityStore's remote-entity handling.
-    pub fn apply_entity_velocity(&mut self, data: &Value) -> Result<PlayerUpdate, PlayerStateError> {
+    pub fn apply_entity_velocity(
+        &mut self,
+        data: &Value,
+    ) -> Result<PlayerUpdate, PlayerStateError> {
         let entity_id = field_i32(data, "entityId")?;
         if self.entity_id != Some(entity_id) {
             return Err(PlayerStateError::InvalidValue {
@@ -466,12 +469,12 @@ mod tests {
         player.apply_join(42, &json!({ "gamemode": "survival" }));
 
         assert_eq!(
-            player.apply_entity_velocity(
-                &json!({
+            player
+                .apply_entity_velocity(&json!({
                     "entityId": 42,
                     "velocity": { "x": 8000, "y": -4000, "z": 2000 }
-                })
-            ).unwrap(),
+                }))
+                .unwrap(),
             PlayerUpdate::VelocityChanged
         );
         assert_eq!(player.velocity(), Some([1.0, -0.5, 0.25]));
