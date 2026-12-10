@@ -40,13 +40,13 @@ fn drive(
     path: mcagent_nav::Path,
     start: [f64; 3],
 ) -> Result<([f64; 3], u32), String> {
-    let mut executor = Executor::start(world, table, ExecutorConfig::default(), path, start, true);
+    let mut executor = Executor::start(ExecutorConfig::default(), path, start, true);
     let mut ticks = 0u32;
     // A generous ceiling: a path's own tick count plus slack for the arrival
     // radius. Exceeding it means the executor is looping, which is a failure.
     let limit = 4_000;
     loop {
-        match executor.step() {
+        match executor.step(world, table) {
             Step::Move(tick) => {
                 // The executor must keep producing input, and it must be honest
                 // about whether the player is grounded.
@@ -212,10 +212,10 @@ fn an_executor_without_swimming_gets_stuck_instead_of_pretending() {
         swim: false,
         ..ExecutorConfig::default()
     };
-    let mut executor = Executor::start(&world, &table, config, path, [0.5, 0.0, 0.5], true);
+    let mut executor = Executor::start(config, path, [0.5, 0.0, 0.5], true);
     let mut reported = None;
     for _ in 0..2_000 {
-        match executor.step() {
+        match executor.step(&world, &table) {
             Step::Stuck { at, .. } => {
                 reported = Some(at);
                 break;
@@ -245,15 +245,13 @@ fn a_server_correction_returns_the_node_to_replan_from() {
         .expect("flat ground is walkable");
 
     let mut executor = Executor::start(
-        &world,
-        &table,
         ExecutorConfig::default(),
         path,
         [0.5, 0.0, 0.5],
         true,
     );
     for _ in 0..5 {
-        executor.step();
+        executor.step(&world, &table);
     }
     let before = executor.position();
 
@@ -294,7 +292,7 @@ fn finishing_the_last_edge_reports_arrival_exactly_once() {
     );
     let mut arrivals = 0;
     for _ in 0..500 {
-        match executor.step() {
+        match executor.step(&world, &table) {
             Step::Arrived { .. } => arrivals += 1,
             Step::Stuck { .. } => panic!("a flat three-block walk must not get stuck"),
             _ => {}
@@ -316,14 +314,15 @@ fn an_empty_path_is_already_arrived() {
         .expect("standing where you want to be is a valid plan");
 
     let mut executor = Executor::start(
-        &world,
-        &table,
         ExecutorConfig::default(),
         path,
         [2.5, 0.0, 2.5],
         true,
     );
-    assert!(matches!(executor.step(), Step::Arrived { .. }));
+    assert!(matches!(
+        executor.step(&world, &table),
+        Step::Arrived { .. }
+    ));
 }
 
 #[test]
