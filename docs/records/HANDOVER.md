@@ -1,3 +1,91 @@
+# 最新检查点 — 2026-12-10 13:16 UTC（Static registry mining 修复与 Navigation executor 修复并行验收）
+
+## 当前真实主线
+
+- 仓库：`bslsjdk/mc-ai`；默认开发分支：`mc-ai`。
+- 当前主线 HEAD：`96e1ca1c1bf840126718a4e714999fe0012d5228`。
+- 本轮没有重置、强推或覆盖主线；所有新修复均在独立分支 / PR 中。
+- 上一版记录中 PR #18 等编号已过期；以本节的 PR #19、#21、#22 为当前状态。
+
+## 当前主线新增的并行 Navigation 工作
+
+主线最近由并行工作流加入：
+- `682c9a3354` — `ci(nav): run the executor suite`
+- `f79cfe4462` — `feat(nav): tick-by-tick executor with stall detection and replan`
+- `96e1ca1c1b` — `style(nav): apply rustfmt`
+
+Navigation 目前已有逐 tick executor：重放 Planner 的 MovePlan、检测卡住、服务器位置校正后 resync，并将无法继续的边交给调用方重新规划。
+
+### 已发现并修复的 Navigation 回归
+
+- Main 上 Navigation run `48553841397` 失败；Clippy 通过。
+- physics_live_numbers：20/20；collision_shapes：11/11；navigation：17/17；water_diagnostics：3/3。
+- execution：9/10。唯一失败：`an_executor_without_swimming_gets_stuck_instead_of_pretending`。
+- 根因：`Executor::step` 虽然在 `swim=false` 时不发送跳跃输入，但仍无条件把 `in_liquid` 当成有效到达条件，因此可能在水里错误报告 Arrived。
+- 修复 PR #22：`fix(nav): do not report arrival in water when swimming is disabled`。
+- 分支：`fix/nav-swim-disabled-arrival`；head `0fba24ccca378d7d5e6503a4c4dd45520148ef53`。
+- 修复逻辑：仅在 `on_ground || (config.swim && in_liquid)` 时允许完成边。
+- PR #22 的 Navigation、Rust Core、Live workflows 正在运行：分别 run `48554327604`、`48554327834`、`48554327686`。尚未验收，不得标记通过。
+
+## Mining Live failure 的根因与修复
+
+PR #19 在真实 1.21.1 Live probe 中失败，错误：
+`MiningAdapter(MissingBlockRegistryEntry("minecraft:torch"))`。
+
+根因不是 torch 特例或挖掘公式，而是静态注册表与动态配置注册表混用：
+- 1.21.1 的 Block、Item、Attribute、MobEffect 是内置静态注册表；不能假设 Configuration 的 `registry_data` 会提供这些注册表。
+- Tags packet 提供 tag 成员 ID，不等于同步了完整 registry entries。
+- 原 mining adapter 错误地从 `RegistryStore` 动态映射读取 Block / Item / Attribute / MobEffect ID。
+
+PR #21 修复：
+- Block ID 从 pinned `blocks.json` 解析；BlockState ID 与 Block registry ID 保持分离。
+- Item ID 从 pinned `items.json` 解析；未知 ID 继续 fail-closed。
+- Attribute ID 按 pinned 1.21.1 bootstrap 顺序解析。已核对：`player.block_break_speed=5`、`player.mining_efficiency=19`、`player.submerged_mining_speed=28`。
+- MobEffect 静态 ID：Haste=2、Mining Fatigue=3。
+- 单元测试改为真实静态 ID，刻意不提供虚构的动态 registry_data payload。
+
+PR #21：
+- 标题：`fix(mining): resolve protocol 767 static registry IDs`。
+- 分支：`integrate/mining-static-registry-ids-current`。
+- 最新 head：`9a52c7579ecc0ba430b9b515767087bd1250f10f`。
+- 最新 Core run `48554409675` 正在执行；Live run `48554409682` pending。
+- 较早 Core 尝试分别因 rustfmt 和 `PlayerMiningModifiers::from_player` 参数误改导致失败；rustfmt 已修正，参数作用域编译错误也已修正。只有最新 head 的新 run 可以作为验收证据。
+- PR #20 是同一修复在主线推进前创建的过期分支，已关闭为 superseded；原分支保留，没有 force-push。
+
+PR #19：
+- 标题：`test(live): verify high-level mining context against vanilla server`。
+- 分支：`test/runtime-mining-context-live`，head `4804df4f3ebfc8a80b1ce0b75e455800343c9392`。
+- Core run `48469415534` success；Live run `48469415451` failure，根因是上述静态 Block registry lookup。
+- PR #21 合并后，必须将 PR #19 分支更新到新主线并重跑 Live；不能把 PR #21 的静态映射单测通过等同于 PR #19 的真实服务器挖掘验证通过。
+
+## 其他分支与 Agent 工作保护
+
+- `qoder/general-session-oqp6b7` 相对当前主线没有独有提交（behind 678）；Python reference / probe 历史已进入主线，不要重复移植。
+- `qoder/records` 仅保存交接和协议笔记，不承载功能代码。
+- `nav/core` 与 `nav/physics-verified` 是旧分支；分别仍有 2 / 3 个独有提交，但落后主线 92 / 102 个提交。旧 `nav/core` 比较结果还包含大量 `target/` 编译产物。不要直接合并这些旧分支；当前 Navigation executor 已经在主线上。
+- `feature/agent-action-reconciliation-api` 与 `rust/core-bootstrap` 相对当前主线无独有提交；不要从旧分支重复拷贝。
+- `feature/crafter-3x3` 仍有 1 个独有提交且落后 110 个提交，只有确认它包含尚未进入主线的功能后才处理。
+- GitHub 提交作者只能显示账号，不能仅凭提交元数据判断同一账号背后具体是哪一个 Agent。记录工作流和分支，不推断 Agent 身份。
+
+## 下一步执行顺序
+
+1. 等待 PR #21 最新 head `9a52c757` 的 Core 与 Live；先修复最新 run 的真实失败，不要合并未通过的代码。
+2. PR #21 Core + Live 都通过后合并；随后更新 PR #19 到新主线，重跑其专门的真实服务器挖掘探针。
+3. 等待 PR #22 的 Navigation、Rust Core、Live 三项 CI。全绿后合并；若失败，按真实失败点修复，不放宽负向测试。
+4. PR #19 的 Live probe 通过后，记录服务端确认 torch 从方块变为空气的证据，再合并。
+5. 下一阶段把 Navigation executor 接入 ClientRuntime：从 ClientWorld 读取已加载区块、用服务器权威 position/ground 状态启动与 resync、每 tick 发原版 movement input、Stuck 时由上层重新规划。未加载区块不得当空气；服务器校正后不得继续旧 edge。
+6. 后续继续补普通玩家能力：目标选择与视线验证、挖掘/交互、容器和物品管理、战斗与生存状态；每个功能都按单测、Core CI、真实 1.21.1 Live probe 分层验收。
+
+## 本轮纪律
+
+- 不将 Core 单测通过当作 Live 通过。
+- 不把 PR open / workflow in_progress 当作完成。
+- 不覆盖并行 Agent 已提交的主线工作。
+- 每个独立修复在验证后及时合并，并同步本交接记录。
+- 旧章节保留作为历史，不回写成当前状态。
+
+---
+
 # 最新检查点 — 2026-12-10（Mining defaults 已合并；ClientRuntime 高层挖掘 API PR #18 验收中）
 
 ## 主线与仓库同步
