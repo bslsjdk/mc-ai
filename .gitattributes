@@ -1,0 +1,21 @@
+# Normalise line endings on checkout and commit.
+
+# The navigation crate's shape table is a single-line 111 KiB JSON file and the
+# block catalogue is 765 KiB. Git's text detection treats them as text, and without
+# this every checkout on Windows would rewrite them, producing a diff that looks
+# like a regeneration but is only CRLF. They are generated artifacts and must be
+# byte-identical everywhere.
+*.json  text eol=lf
+*.rs    text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.toml  text eol=lf
+
+# Never touch these: they are binary, and a line-ending conversion would corrupt
+# them.
+*.jar   binary
+*.nbt   binary
+*.png   binary
+*.zip   binary
+*.gz    binary
