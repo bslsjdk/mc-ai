@@ -531,9 +531,9 @@ impl OutlineTable {
                 if visited > limit {
                     return Err(RaycastError::TooManySteps { limit });
                 }
-                if let Some(hit) = self.hit_in_cell(
-                    view, neighbour, start, delta, distance, t_exit, t_exit, options.held_item_id,
-                )? {
+                if let Some(hit) =
+                    self.hit_in_cell(view, neighbour, segment, t_exit, t_exit)?
+                {
                     return Ok(Some(hit));
                 }
             }
