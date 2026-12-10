@@ -80,12 +80,7 @@ fn executor_observes_world_changes_between_ticks() {
     let path = navigator
         .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
         .expect("flat ground is walkable");
-    let mut executor = Executor::start(
-        ExecutorConfig::default(),
-        path,
-        [0.5, 0.0, 0.5],
-        true,
-    );
+    let mut executor = Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
 
     // Reach the first node while the world still matches the plan.
     let mut reached_first_node = false;
@@ -294,12 +289,7 @@ fn a_server_correction_returns_the_node_to_replan_from() {
         .find_path(Node::new(0, 0, 0), Node::new(20, 0, 0))
         .expect("flat ground is walkable");
 
-    let mut executor = Executor::start(
-        ExecutorConfig::default(),
-        path,
-        [0.5, 0.0, 0.5],
-        true,
-    );
+    let mut executor = Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
     for _ in 0..5 {
         executor.step(&world, &table);
     }
@@ -363,12 +353,7 @@ fn an_empty_path_is_already_arrived() {
         .find_path(Node::new(2, 0, 2), Node::new(2, 0, 2))
         .expect("standing where you want to be is a valid plan");
 
-    let mut executor = Executor::start(
-        ExecutorConfig::default(),
-        path,
-        [2.5, 0.0, 2.5],
-        true,
-    );
+    let mut executor = Executor::start(ExecutorConfig::default(), path, [2.5, 0.0, 2.5], true);
     assert!(matches!(
         executor.step(&world, &table),
         Step::Arrived { .. }
