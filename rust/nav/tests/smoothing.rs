@@ -108,10 +108,17 @@ fn a_sprint_shortcut_is_physically_replayed_through_a_doorway() {
         .find_path(start, goal)
         .expect("the open doorway is traversable");
 
-    assert_eq!(path.nodes, vec![start, goal], "the straight route should be smoothed");
+    assert_eq!(
+        path.nodes,
+        vec![start, goal],
+        "the straight route should be smoothed"
+    );
     assert_eq!(path.edges.len(), 1);
     let edge = path.edges[0];
-    assert!(edge.sprint && !edge.jump, "the shortcut is a grounded sprint");
+    assert!(
+        edge.sprint && !edge.jump,
+        "the shortcut is a grounded sprint"
+    );
     let plan = edge.plan();
 
     // Independently replay the exact input sequence used by the executor.
