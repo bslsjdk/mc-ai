@@ -311,7 +311,9 @@ impl Executor {
                 ..TickInput::default()
             }
         } else {
-            active.plan.input(active.ticks, &mut jumped, in_liquid_before_tick)
+            active
+                .plan
+                .input(active.ticks, &mut jumped, in_liquid_before_tick)
         };
 
         let tick = physics.tick(self.position, self.velocity, input);
