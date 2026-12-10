@@ -709,7 +709,7 @@ impl AgentSession {
             .world()
             .registries()
             .registry_entry("minecraft:item", held_stack.item_id)
-            .map(|entry| entry.key.as_str())
+            .map(|entry| entry.key.clone())
             .ok_or_else(|| AgentError::UnsupportedPlacementItem(format!("item#{}", held_stack.item_id)))?;
         let item_path = item_name
             .strip_prefix("minecraft:")
