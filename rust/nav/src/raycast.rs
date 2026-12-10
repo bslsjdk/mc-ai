@@ -561,18 +561,20 @@ impl OutlineTable {
         interval_start: f64,
         interval_end: f64,
     ) -> Result<Option<RaycastHit>, RaycastError> {
-        let state_id = view
-            .block_state(cell[0], cell[1], cell[2])
-            .ok_or(RaycastError::UnloadedBlock {
-                x: cell[0],
-                y: cell[1],
-                z: cell[2],
-            })?;
+        let state_id =
+            view.block_state(cell[0], cell[1], cell[2])
+                .ok_or(RaycastError::UnloadedBlock {
+                    x: cell[0],
+                    y: cell[1],
+                    z: cell[2],
+                })?;
         let boxes = self.outline(state_id, segment.main_hand_item_id)?;
         let mut best: Option<(f64, RayFace, bool)> = None;
 
         for outline in boxes {
-            if let Some((t, face, inside)) = intersect_outline(segment.start, segment.delta, cell, *outline) {
+            if let Some((t, face, inside)) =
+                intersect_outline(segment.start, segment.delta, cell, *outline)
+            {
                 if t + INTERSECTION_EPSILON < interval_start
                     || t - INTERSECTION_EPSILON > interval_end
                 {
@@ -695,7 +697,11 @@ mod tests {
         assert_eq!(table.max_state(), 26_683);
         assert_eq!(table.state_count(), 26_684);
         assert_eq!(table.shape_count(), 706);
-        assert_eq!(table.outline(1, None).unwrap().len(), 1, "stone is a full cube");
+        assert_eq!(
+            table.outline(1, None).unwrap().len(),
+            1,
+            "stone is a full cube"
+        );
     }
 
     #[test]
@@ -785,7 +791,10 @@ mod tests {
                 RaycastOptions::default(),
             )
             .unwrap();
-        assert!(through_gap.is_none(), "a full-cube approximation would be wrong here");
+        assert!(
+            through_gap.is_none(),
+            "a full-cube approximation would be wrong here"
+        );
     }
 
     #[test]
