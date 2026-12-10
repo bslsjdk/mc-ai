@@ -22,14 +22,14 @@ use crate::{
             BlockPos, BlockUse, DigPacket, EntityInteraction, Face, ItemUse, MiningMode,
             MiningTracker, MiningUpdate, PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
         },
-        mining::{
-            MiningAdapterError, MiningBreakContext, MiningBreakError,
-            build_vanilla_mining_break_context, vanilla_block_is_air,
-        },
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{
             CraftingPredictionContext, InventoryActionEvent, InventoryRuntime,
             InventoryRuntimeError, PredictedDropEvent,
+        },
+        mining::{
+            MiningAdapterError, MiningBreakContext, MiningBreakError,
+            build_vanilla_mining_break_context, vanilla_block_is_air,
         },
         movement::{MovementSample, MovementTracker, MovementUpdate},
     },
@@ -148,7 +148,9 @@ pub enum ClientRuntimeError {
     MiningBreak(#[from] MiningBreakError),
     #[error("player inventory has not received its complete authoritative window-0 sync")]
     PlayerInventoryNotSynchronized,
-    #[error("player position/ground state has not been initialized by movement or server correction")]
+    #[error(
+        "player position/ground state has not been initialized by movement or server correction"
+    )]
     PlayerPositionUnavailable,
     #[error("selected hotbar slot {0} has no available synchronized item stack")]
     SelectedHotbarItemUnavailable(u8),
@@ -839,11 +841,9 @@ impl ClientRuntime {
             .player()
             .selected_hotbar_slot()
             .ok_or(ClientRuntimeError::SelectedHotbarSlotUnavailable)?;
-        let held_stack = self
-            .state
-            .inventory()
-            .hotbar_slot(selected_slot)
-            .ok_or(ClientRuntimeError::SelectedHotbarItemUnavailable(selected_slot))?;
+        let held_stack = self.state.inventory().hotbar_slot(selected_slot).ok_or(
+            ClientRuntimeError::SelectedHotbarItemUnavailable(selected_slot),
+        )?;
 
         Ok(build_vanilla_mining_break_context(
             block_state_id,
