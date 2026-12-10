@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use mcagent_core::{
     player::{
         interaction::{BlockPos, BlockUse, Face, Hand, ItemUse, MiningMode, MiningUpdate},
-        inventory::ItemStack,
+        inventory::{ItemStack, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
         },
@@ -16,8 +16,8 @@ use mcagent_core::{
     world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
 };
 use mcagent_nav::{
-    BlockTable, BlockView, Bounds, Column, ColumnKind, Physics, Pilot, PilotConfig, PilotStep,
-    astar::Node, bridge::SourceView, find_ranges_with_stats,
+    BlockTable, BlockView, Bounds, Column, ColumnKind, OutlineTable, Physics, Pilot, PilotConfig,
+    PilotStep, RayFace, RaycastOptions, astar::Node, bridge::SourceView, find_ranges_with_stats,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
@@ -30,6 +30,14 @@ pub enum AgentError {
     Runtime(#[from] ClientRuntimeError),
     #[error("failed to compile the embedded 1.21.1 block table: {0}")]
     BlockTable(String),
+    #[error("failed to compile the embedded 1.21.1 outline table: {0}")]
+    OutlineTable(String),
+    #[error("vanilla outline raycast failed: {0}")]
+    BlockRaycast(String),
+    #[error("block raycast requires a complete synchronized player inventory")]
+    RaycastInventoryUnavailable,
+    #[error("held item ID {0} exceeds the supported Vanilla outline registry range")]
+    RaycastItemIdOutOfRange(i32),
     #[error("tool argument '{0}' is missing or is not a valid integer")]
     InvalidIntegerArgument(&'static str),
     #[error("tool argument '{0}' is missing or is not a supported string")]
@@ -517,6 +525,116 @@ impl AgentSession {
             "movement_packet": update.movement.map(|packet| packet.packet_name()),
             "server_accepted": Value::Null
         }))
+    }
+
+    /// Raycast the player's current view through Vanilla 1.21.1 block outlines.
+    ///
+    /// This is observational only. It uses the synchronized player pose, both
+    /// hands' authoritative item IDs, and the current game mode's vanilla
+    /// block-interaction reach. Fluid shapes are excluded. States
+    /// whose outlines depend on unsupported world/context data fail closed.
+    pub fn raycast_target(&self) -> Result<Value, AgentError> {
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let pose_id = self
+            .runtime
+            .state()
+            .player()
+            .entity_metadata()
+            .get(&6)
+            .map(|value| value.as_i64().ok_or(AgentError::InvalidPlayerPoseMetadata))
+            .transpose()?
+            .unwrap_or(0);
+        let eye_height =
+            player_eye_height(pose_id).ok_or(AgentError::UnsupportedPlayerPose(pose_id))?;
+        let eye = [movement.x, movement.y + eye_height, movement.z];
+        let direction = vanilla_rotation_vector(movement.yaw, movement.pitch)?;
+        let game_mode = self
+            .runtime
+            .state()
+            .player()
+            .game_mode()
+            .ok_or(AgentError::GameModeUnavailable)?;
+        let reach = block_interaction_reach(game_mode)?;
+        let end = [
+            eye[0] + direction[0] * reach,
+            eye[1] + direction[1] * reach,
+            eye[2] + direction[2] * reach,
+        ];
+
+        let inventory = self.runtime.state().inventory();
+        if !inventory.player_inventory_synced() {
+            return Err(AgentError::RaycastInventoryUnavailable);
+        }
+        let selected_slot = self
+            .runtime
+            .state()
+            .player()
+            .selected_hotbar_slot()
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let main_stack = inventory
+            .hotbar_slot(selected_slot)
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let off_stack = inventory
+            .offhand()
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let registries = self.runtime.state().world().registries();
+        let options = RaycastOptions {
+            main_hand_item_id: vanilla_outline_held_item_id(main_stack, registries)?,
+            off_hand_item_id: vanilla_outline_held_item_id(off_stack, registries)?,
+            ..RaycastOptions::default()
+        };
+
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let hit = builtin_outline_table()?
+            .raycast(&view, eye, end, options)
+            .map_err(|error| AgentError::BlockRaycast(error.to_string()))?;
+
+        let context = json!({
+            "eye_position": eye,
+            "direction": direction,
+            "yaw": movement.yaw,
+            "pitch": movement.pitch,
+            "pose_id": pose_id,
+            "reach": reach,
+            "main_hand_item_id": options.main_hand_item_id,
+            "off_hand_item_id": options.off_hand_item_id,
+            "fluid_handling": "none",
+            "server_accepted": Value::Null
+        });
+        match hit {
+            Some(hit) => Ok(json!({
+                "status": "hit",
+                "block": {
+                    "x": hit.block.0,
+                    "y": hit.block.1,
+                    "z": hit.block.2
+                },
+                "state_id": hit.state_id,
+                "point": hit.point,
+                "face": ray_face_name(hit.face),
+                "distance": hit.distance,
+                "inside_block": hit.inside_block,
+                "context": context
+            })),
+            None => Ok(json!({
+                "status": "miss",
+                "context": context
+            })),
+        }
     }
 
     /// Current player and task summary. Missing values remain JSON null rather
@@ -1223,6 +1341,7 @@ impl AgentSession {
                 );
                 self.look_at_block(block).await
             }
+            "raycast_target" => self.raycast_target(),
             "navigate_to" => {
                 let x = required_i32(arguments, "x")?;
                 let y = required_i32(arguments, "y")?;
@@ -1548,6 +1667,66 @@ fn scan_named_blocks<V: BlockView + ?Sized>(
         "truncated": matches_total > blocks.len(),
         "blocks": blocks
     }))
+}
+
+fn builtin_outline_table() -> Result<&'static OutlineTable, AgentError> {
+    static TABLE: OnceLock<Result<OutlineTable, String>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| OutlineTable::builtin().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(|error| AgentError::OutlineTable(error.clone()))
+}
+
+/// Convert a server-assigned item registry ID into the pinned vanilla ID
+/// used by the outline asset. Modded items cannot match a vanilla held-item
+/// predicate, so they deliberately map to None rather than reusing their raw ID.
+fn vanilla_outline_held_item_id(
+    stack: &ItemStack,
+    registries: &RegistryStore,
+) -> Result<Option<u16>, AgentError> {
+    if stack.is_empty() {
+        return Ok(None);
+    }
+    let entry = registries
+        .registry_entry("minecraft:item", stack.item_id)
+        .ok_or(AgentError::RaycastInventoryUnavailable)?;
+    let Some(path) = entry.key.strip_prefix("minecraft:") else {
+        return Ok(None);
+    };
+    let vanilla_id =
+        vanilla_item_id(path).ok_or(AgentError::RaycastItemIdOutOfRange(stack.item_id))?;
+    u16::try_from(vanilla_id)
+        .map(Some)
+        .map_err(|_| AgentError::RaycastItemIdOutOfRange(stack.item_id))
+}
+
+fn vanilla_rotation_vector(yaw: f32, pitch: f32) -> Result<[f64; 3], AgentError> {
+    if !yaw.is_finite() || !pitch.is_finite() {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    let yaw = f64::from(yaw).to_radians();
+    let pitch = f64::from(pitch).to_radians();
+    let horizontal = pitch.cos();
+    let direction = [
+        -yaw.sin() * horizontal,
+        -pitch.sin(),
+        yaw.cos() * horizontal,
+    ];
+    if !direction.iter().all(|value| value.is_finite()) {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    Ok(direction)
+}
+
+fn ray_face_name(face: RayFace) -> &'static str {
+    match face {
+        RayFace::Down => "down",
+        RayFace::Up => "up",
+        RayFace::North => "north",
+        RayFace::South => "south",
+        RayFace::West => "west",
+        RayFace::East => "east",
+    }
 }
 
 /// Current player eye height from the pinned Vanilla 1.21.1 PlayerEntity
@@ -1969,6 +2148,18 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "raycast_target",
+                "description": "Read the current camera ray against Vanilla 1.21.1 block OUTLINE shapes. Uses the synchronized player pose, eye height, main-hand and off-hand item context, and the current survival/creative reach. Returns the first hit block, point, face and distance, or a complete miss. This is read-only: it does not rotate, mine, place or interact. Fluids are excluded. Unloaded cells and outline states requiring unsupported world/context behavior return explicit errors rather than guessed hits.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "look_at_block",
                 "description": "Turn the local camera toward the centre of a loaded, non-air block using the current Vanilla 1.21.1 player pose and eye height. Sends only the normal look movement update. It does not raycast block outline shapes, verify line of sight, choose a hit face, or interact with the block. Cannot run while navigation or mining is active.",
                 "parameters": {
@@ -2275,6 +2466,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use mcagent_core::player::interaction::{BlockPos, Face, MiningMode};
+    use mcagent_core::player::inventory::ItemStack;
     use mcagent_core::player::state::GameMode;
     use mcagent_nav::GridWorld;
 
@@ -2285,7 +2477,7 @@ mod tests {
         parse_hand, placement_hit_distance, player_eye_height, required_confirmation, required_f32,
         required_hotbar_slot, required_i16, required_i32, scan_named_blocks, terrain_column_json,
         tool_definitions, validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
-        vanilla_single_state_block_state,
+        vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
     };
 
     #[test]
@@ -2351,7 +2543,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 20);
+        assert_eq!(definitions.len(), 21);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -2492,6 +2684,75 @@ mod tests {
             assert!((pitch - expected_pitch).abs() < 1.0e-5, "pitch {pitch}");
             assert!(distance.is_finite() && distance > 0.0);
         }
+    }
+
+    #[test]
+    fn raycast_held_item_context_uses_server_registry_names_not_network_ids() {
+        use mcagent_core::world::registry::RegistryStore;
+
+        let mut registries = RegistryStore::new();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:item",
+                "entries": [
+                    { "key": "modded:custom_item", "value": null },
+                    { "key": "minecraft:light", "value": null }
+                ]
+            }))
+            .unwrap();
+
+        assert_eq!(
+            vanilla_outline_held_item_id(&ItemStack::new(0, 1, 64), &registries).unwrap(),
+            None,
+            "a modded item cannot satisfy a vanilla held-item identity check"
+        );
+        assert_eq!(
+            vanilla_outline_held_item_id(&ItemStack::new(1, 1, 64), &registries).unwrap(),
+            Some(444),
+            "server ID 1 resolves by registry key to vanilla light ID 444"
+        );
+        assert_eq!(
+            vanilla_outline_held_item_id(&ItemStack::empty(), &registries).unwrap(),
+            None
+        );
+        assert!(matches!(
+            vanilla_outline_held_item_id(&ItemStack::new(99, 1, 64), &registries),
+            Err(AgentError::RaycastInventoryUnavailable)
+        ));
+    }
+
+    #[test]
+    fn vanilla_rotation_vector_matches_yaw_pitch_axes_and_is_unit_length() {
+        let cases = [
+            (0.0, 0.0, [0.0, 0.0, 1.0]),
+            (90.0, 0.0, [-1.0, 0.0, 0.0]),
+            (-90.0, 0.0, [1.0, 0.0, 0.0]),
+            (0.0, 30.0, [0.0, -0.5, 3.0_f64.sqrt() / 2.0]),
+            (0.0, -30.0, [0.0, 0.5, 3.0_f64.sqrt() / 2.0]),
+        ];
+        for (yaw, pitch, expected) in cases {
+            let actual = vanilla_rotation_vector(yaw, pitch).unwrap();
+            for axis in 0..3 {
+                assert!(
+                    (actual[axis] - expected[axis]).abs() < 1.0e-9,
+                    "axis {axis}: {actual:?} != {expected:?}"
+                );
+            }
+            let length = actual[0].hypot(actual[1]).hypot(actual[2]);
+            assert!((length - 1.0).abs() < 1.0e-9);
+        }
+    }
+
+    #[test]
+    fn vanilla_rotation_vector_rejects_non_finite_angles() {
+        assert!(matches!(
+            vanilla_rotation_vector(f32::NAN, 0.0),
+            Err(AgentError::InvalidLookCoordinates)
+        ));
+        assert!(matches!(
+            vanilla_rotation_vector(0.0, f32::INFINITY),
+            Err(AgentError::InvalidLookCoordinates)
+        ));
     }
 
     #[test]

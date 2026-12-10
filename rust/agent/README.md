@@ -12,6 +12,7 @@ Player, navigation, mining, search, and placement:
 - observe: synchronized player status, inventory snapshot, navigation task, and mining task.
 - survey_terrain: inspect loaded terrain columns, true surface heights, pits, steps, climbable blocks, liquids, hazards, and unknown chunks (default radius 3, maximum 8).
 - find_blocks: search up to 16 named Vanilla 1.21.1 block types in a bounded loaded-world volume; exact coordinates are returned nearest-first.
+- raycast_target: read the current camera ray against vanilla block OUTLINE shapes, returning the first hit point and face; checks both hands and never sends an interaction packet.
 - look_at_block: turn the local view toward the centre of a loaded block using the current synchronized player pose and eye height.
 - navigate_to: start a route to a feet-block coordinate.
 - cancel_navigation: stop the active route.
@@ -37,11 +38,10 @@ the active navigation or mining state machine; do not invoke it at LLM tool-call
 frequency. Mining requires a synchronized game mode and player position, a loaded
 known block, the current eye block for water-speed calculation, and an in-range
 target. Survival and Creative are supported. Adventure is rejected until
-CanBreak item predicates are modelled, and Spectator is rejected. The target
-block/face must be supplied by the host's current camera-targeting layer; this
-version checks reach and loaded block state but does not yet implement its own
-outline-shape raycast. The server remains authoritative for whether the block
-actually breaks.
+CanBreak item predicates are modelled, and Spectator is rejected. Use `raycast_target` to obtain a current outline hit before passing its block
+coordinates and face to `start_mining_block`. The mining operation still checks
+reach and loaded block state independently; the server remains authoritative for
+whether the block actually breaks.
 
 Inventory:
 - inventory_status: inspect player slots, hotbar, offhand, active container, cursor,
@@ -70,8 +70,17 @@ and the target block centre. It reads pose metadata (tracked-data index 6) so st
 crouching, swimming/fall-flying/spin-attack and sleeping use their corresponding eye
 heights. The operation emits only the normal player look movement packet when rotation
 changes. It does not test outline-shape visibility, prove line of sight, or return a
-clicked face/hit point; a subsequent interaction still needs an independently verified
-Vanilla raycast result. It is rejected while navigation or mining tasks are active.
+clicked face/hit point. Use `raycast_target` as a separate read-only step to
+obtain the actual outline hit. It is rejected while navigation or mining tasks are active.
+
+`raycast_target` traces the current camera ray through the generated Vanilla 1.21.1
+OUTLINE table, using the synchronized pose eye height and both held-item IDs. It
+returns a block, hit point, face and distance, or a complete miss. The query is
+read-only and does not rotate the camera or send a click. It requires a complete
+player-inventory sync because held-item context affects some vanilla outlines.
+Fluid shapes are excluded. Unloaded cells and states requiring world-dependent,
+interaction, positional-offset or out-of-cell outline context fail closed; they
+are not approximated by collision boxes.
 
 The host supplies LLM function calls to AgentSession::call_tool and drives
 tick_navigation at the client movement cadence. It must continue calling
