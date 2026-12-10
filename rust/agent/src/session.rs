@@ -1825,7 +1825,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "find_blocks",
-                "description": "Find named Vanilla 1.21.1 block types in a bounded loaded-world volume. Returns exact coordinates nearest-first. Unloaded cells are skipped, never treated as air. This is read-only: it does not navigate, mine, or interact.",
+                "description": "Find named Vanilla 1.21.1 block types in a bounded loaded-world volume. Returns exact coordinates nearest-first plus known/unknown cell counts and a complete flag, so an incomplete zero-match search is not mistaken for absence. Unloaded cells are skipped, never treated as air. This is read-only: it does not navigate, mine, or interact.",
                 "parameters": {
                     "type": "object",
                     "properties": {
