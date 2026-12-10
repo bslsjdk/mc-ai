@@ -19,18 +19,23 @@ use crate::{
             CorrectionResponse, PlayerKinematics, PositionCorrection, RelativePositionFlags,
         },
         interaction::{
-            BlockUse, DigPacket, EntityInteraction, ItemUse, MiningMode, MiningTracker,
-            MiningUpdate, PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
+            BlockPos, BlockUse, DigPacket, EntityInteraction, Face, ItemUse, MiningMode,
+            MiningTracker, MiningUpdate, PendingUpdateSequence, PlayerAction, SelectedSlotTracker,
         },
         inventory::{ClickPacket, SlotClickAction},
         inventory_runtime::{
             CraftingPredictionContext, InventoryActionEvent, InventoryRuntime,
             InventoryRuntimeError, PredictedDropEvent,
         },
+        mining::{
+            MiningAdapterError, MiningBreakContext, MiningBreakError,
+            build_vanilla_mining_break_context, vanilla_block_is_air,
+        },
         movement::{MovementSample, MovementTracker, MovementUpdate},
     },
     protocol::schema::ProtocolState,
     session::SessionAction,
+    world::{runtime::ClientWorldError, state::BlockPosition},
 };
 
 /// Result of receiving one packet and applying it to the unified client state.
@@ -135,6 +140,22 @@ pub enum ClientRuntimeError {
     },
     #[error(transparent)]
     Inventory(#[from] InventoryRuntimeError),
+    #[error(transparent)]
+    World(#[from] ClientWorldError),
+    #[error(transparent)]
+    MiningAdapter(#[from] MiningAdapterError),
+    #[error(transparent)]
+    MiningBreak(#[from] MiningBreakError),
+    #[error("player inventory has not received its complete authoritative window-0 sync")]
+    PlayerInventoryNotSynchronized,
+    #[error(
+        "player position/ground state has not been initialized by movement or server correction"
+    )]
+    PlayerPositionUnavailable,
+    #[error("selected hotbar slot {0} has no available synchronized item stack")]
+    SelectedHotbarItemUnavailable(u8),
+    #[error("block at {0:?} is not present in the loaded world state")]
+    MiningBlockUnavailable(BlockPos),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(u8),
     #[error("selected hotbar slot has not synchronized yet")]
@@ -795,6 +816,107 @@ impl ClientRuntime {
             let _ = self.selected_slot_tracker.update(slot);
         }
         Ok(())
+    }
+
+    fn mining_block_state_id(&self, position: BlockPos) -> Result<i32, ClientRuntimeError> {
+        self.state
+            .world()
+            .block_state(BlockPosition::new(position.x, position.y, position.z))?
+            .ok_or(ClientRuntimeError::MiningBlockUnavailable(position))
+    }
+
+    fn mining_break_context_for_state(
+        &self,
+        block_state_id: i32,
+        submerged: bool,
+    ) -> Result<MiningBreakContext, ClientRuntimeError> {
+        if !self.has_authoritative_position {
+            return Err(ClientRuntimeError::PlayerPositionUnavailable);
+        }
+        if !self.state.inventory().player_inventory_synced() {
+            return Err(ClientRuntimeError::PlayerInventoryNotSynchronized);
+        }
+        let selected_slot = self
+            .state
+            .player()
+            .selected_hotbar_slot()
+            .ok_or(ClientRuntimeError::SelectedHotbarSlotUnavailable)?;
+        let held_stack = self.state.inventory().hotbar_slot(selected_slot).ok_or(
+            ClientRuntimeError::SelectedHotbarItemUnavailable(selected_slot),
+        )?;
+
+        Ok(build_vanilla_mining_break_context(
+            block_state_id,
+            held_stack,
+            self.state.player(),
+            self.state.world().registries(),
+            submerged,
+            self.kinematics.movement.on_ground,
+        )?)
+    }
+
+    /// Build the exact Vanilla 1.21.1 mining formula inputs for a loaded block.
+    ///
+    /// The block state, selected hotbar stack, mining attributes/effects, and
+    /// tool-required flag are sourced from synchronized client state. Submerged
+    /// remains explicit because the current world model does not expose fluid
+    /// occupancy yet. Ground state comes from the latest initialized local
+    /// kinematics sample; callers must drive movement/correction first.
+    pub fn mining_break_context(
+        &self,
+        position: BlockPos,
+        submerged: bool,
+    ) -> Result<MiningBreakContext, ClientRuntimeError> {
+        let block_state_id = self.mining_block_state_id(position)?;
+        self.mining_break_context_for_state(block_state_id, submerged)
+    }
+
+    /// Start mining using the current world block, inventory and player state.
+    ///
+    /// This resolves the per-tick delta internally. It still deliberately leaves
+    /// targeting, reach, world-border, adventure-mode and line-of-sight checks
+    /// to the caller; unknown/unloaded block or inventory data fails closed.
+    pub async fn start_mining_block_vanilla(
+        &mut self,
+        position: BlockPos,
+        face: Face,
+        mode: MiningMode,
+        submerged: bool,
+    ) -> Result<MiningUpdate, ClientRuntimeError> {
+        let block_state_id = self.mining_block_state_id(position)?;
+        let is_air = vanilla_block_is_air(block_state_id)
+            .ok_or(MiningAdapterError::UnknownBlockState(block_state_id))?;
+        let break_delta = if is_air || mode == MiningMode::Creative {
+            // Creative attackBlock bypasses survival mining-speed calculation.
+            0.0
+        } else {
+            self.mining_break_context_for_state(block_state_id, submerged)?
+                .calculate_delta()?
+        };
+        self.start_mining_block(position, face, mode, is_air, break_delta)
+            .await
+    }
+
+    /// Advance one mining tick from the latest server-synchronized block and
+    /// item state. No active target is a no-op. An air transition clears the
+    /// local mining tracker without fabricating a break delta.
+    pub async fn tick_mining_block_vanilla(
+        &mut self,
+        submerged: bool,
+    ) -> Result<MiningUpdate, ClientRuntimeError> {
+        let Some(position) = self.mining_tracker.target() else {
+            return Ok(MiningUpdate::default());
+        };
+        let block_state_id = self.mining_block_state_id(position)?;
+        let is_air = vanilla_block_is_air(block_state_id)
+            .ok_or(MiningAdapterError::UnknownBlockState(block_state_id))?;
+        let break_delta = if is_air {
+            0.0
+        } else {
+            self.mining_break_context_for_state(block_state_id, submerged)?
+                .calculate_delta()?
+        };
+        self.tick_mining_block(is_air, break_delta).await
     }
 
     /// Begin a Vanilla block-breaking action. Reach, world-border, adventure
