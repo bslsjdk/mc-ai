@@ -365,7 +365,10 @@ fn a_frozen_authoritative_player_is_never_predicted_to_the_goal() {
             PilotStep::Failed => break,
         }
     }
-    assert!(pilot.is_failed(), "a frozen player exhausts the bounded replan budget");
+    assert!(
+        pilot.is_failed(),
+        "a frozen player exhausts the bounded replan budget"
+    );
     assert!(
         matches!(pilot.error(), Some(PilotError::GaveUp { replans: 2, .. })),
         "the failure reports the bounded replan count, got {:?}",
