@@ -1972,6 +1972,7 @@ mod tests {
 
     use mcagent_core::player::interaction::{BlockPos, Face, MiningMode};
     use mcagent_core::player::state::GameMode;
+    use mcagent_nav::GridWorld;
 
     use super::{
         AgentError, adjacent_block, block_interaction_reach, face_name, floor_to_i32, hand_name,
@@ -1998,6 +1999,98 @@ mod tests {
                 false
             );
         }
+    }
+
+    #[test]
+    fn named_block_ranges_come_from_the_pinned_vanilla_catalogue() {
+        assert_eq!(vanilla_block_state_range("stone"), Some((1, 1)));
+        assert_eq!(vanilla_block_state_range("chest"), Some((2_954, 2_977)));
+        assert_eq!(vanilla_block_state_range("not_a_block"), None);
+    }
+
+    #[test]
+    fn block_search_arguments_normalize_names_and_enforce_bounds() {
+        let query = parse_block_search_query(&json!({
+            "blocks": ["chest", "minecraft:chest", "stone"],
+            "radius": 12,
+            "y_min_offset": -8,
+            "y_max_offset": 8,
+            "limit": 64
+        }))
+        .unwrap();
+        assert_eq!(query.targets.len(), 2, "qualified aliases are deduplicated");
+        assert_eq!(query.targets[0].name, "minecraft:chest");
+        assert_eq!(query.radius, 12);
+        assert_eq!(query.limit, 64);
+
+        assert!(matches!(
+            parse_block_search_query(&json!({ "blocks": [] })),
+            Err(AgentError::InvalidBlockNames)
+        ));
+        assert!(matches!(
+            parse_block_search_query(&json!({ "blocks": ["not_a_vanilla_block"] })),
+            Err(AgentError::UnknownVanillaBlockName(_))
+        ));
+        assert!(matches!(
+            parse_block_search_query(&json!({ "blocks": ["stone"], "radius": 13 })),
+            Err(AgentError::InvalidBlockSearchRadius(13))
+        ));
+        assert!(matches!(
+            parse_block_search_query(&json!({
+                "blocks": ["stone"],
+                "y_min_offset": -9,
+                "y_max_offset": 8
+            })),
+            Err(AgentError::InvalidBlockSearchVerticalRange)
+        ));
+        assert!(matches!(
+            parse_block_search_query(&json!({ "blocks": ["stone"], "limit": 65 })),
+            Err(AgentError::InvalidBlockSearchLimit(65))
+        ));
+    }
+
+    #[test]
+    fn named_block_scan_is_bounded_nearest_first_and_skips_unloaded_cells() {
+        let (chest_min, chest_max) = vanilla_block_state_range("chest").unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(1, 64, 0, chest_min);
+        world.set(3, 64, 0, chest_max);
+        world.set(2, 64, 0, chest_min);
+        world.mark_unloaded(2, 64, 0);
+        world.set(13, 64, 0, chest_min);
+
+        let query = parse_block_search_query(&json!({
+            "blocks": ["minecraft:chest"],
+            "radius": 3,
+            "y_min_offset": 0,
+            "y_max_offset": 0,
+            "limit": 1
+        }))
+        .unwrap();
+        let result = scan_named_blocks(&world, [0.5, 64.0, 0.5], &query).unwrap();
+
+        assert_eq!(result["scanned_cells"], 49);
+        assert_eq!(result["matches_total"], 2, "unloaded and out-of-bounds cells are skipped");
+        assert_eq!(result["returned"], 1);
+        assert_eq!(result["truncated"], true);
+        assert_eq!(result["blocks"][0]["name"], "minecraft:chest");
+        assert_eq!(result["blocks"][0]["position"]["x"], 1);
+        assert_eq!(result["blocks"][0]["state_id"], chest_min);
+    }
+
+    #[test]
+    fn named_block_scan_rejects_vertical_coordinate_overflow() {
+        let query = parse_block_search_query(&json!({
+            "blocks": ["stone"],
+            "y_min_offset": 0,
+            "y_max_offset": 8
+        }))
+        .unwrap();
+        let world = GridWorld::new(-64, 384);
+        assert!(matches!(
+            scan_named_blocks(&world, [0.5, f64::from(i32::MAX), 0.5], &query),
+            Err(AgentError::BlockSearchCoordinateOverflow)
+        ));
     }
 
     #[test]
