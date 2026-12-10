@@ -1,8 +1,10 @@
 //! Stateful tool dispatch and navigation orchestration.
 
+use std::sync::OnceLock;
+
 use mcagent_core::{
     player::{
-        interaction::{BlockPos, Face, MiningMode, MiningUpdate},
+        interaction::{BlockPos, BlockUse, Face, Hand, MiningMode, MiningUpdate},
         inventory::ItemStack,
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
@@ -31,6 +33,8 @@ pub enum AgentError {
     InvalidIntegerArgument(&'static str),
     #[error("tool argument '{0}' is missing or is not a supported string")]
     InvalidStringArgument(&'static str),
+    #[error("tool argument '{0}' is missing or is not a finite number")]
+    InvalidNumberArgument(&'static str),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(i32),
     #[error("unknown agent tool: {0}")]
@@ -67,6 +71,26 @@ pub enum AgentError {
     MiningTargetOutOfReach { distance: f64, reach: f64 },
     #[error("navigation and mining cannot run simultaneously in this client tick loop")]
     ConflictingWorldTasks,
+    #[error("placement requires a complete synchronized player inventory")]
+    PlacementInventoryUnavailable,
+    #[error("the selected main-hand slot is empty")]
+    PlacementHandEmpty,
+    #[error("the selected item {0} has no verified single-state Vanilla 1.21.1 block mapping")]
+    UnsupportedPlacementItem(String),
+    #[error("the clicked block is not loaded")]
+    PlacementClickedBlockUnavailable,
+    #[error("the clicked position is air")]
+    PlacementClickedBlockIsAir,
+    #[error("the target block cell is not geometrically placeable: {0}")]
+    PlacementRefused(String),
+    #[error("the hit cursor is outside the clicked face or does not match that face")]
+    InvalidPlacementHit,
+    #[error("the placement hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
+    PlacementOutOfReach { distance: f64, reach: f64 },
+    #[error("placement coordinate overflow")]
+    PlacementCoordinateOverflow,
+    #[error("tool argument '{0}' is missing or is not a finite number")]
+    InvalidNumberArgument(&'static str),
 }
 
 struct NavigationTask {
@@ -592,6 +616,150 @@ impl AgentSession {
         }))
     }
 
+    /// Place the selected main-hand block on the clicked face.
+    ///
+    /// The host camera-targeting layer supplies the clicked block, face and
+    /// normalized hit cursor. This version resolves only simple single-state
+    /// vanilla block items; stairs, slabs, doors, logs and other stateful blocks
+    /// need a separate vanilla placement-state resolver.
+    ///
+    /// A sent result means the vanilla PlayerInteractBlock packet was written.
+    /// The server's subsequent world update remains authoritative.
+    pub async fn place_block(
+        &mut self,
+        clicked: BlockPos,
+        face: Face,
+        cursor: [f32; 3],
+        inside_block: bool,
+    ) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+        let mode = self.mining_mode()?;
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            return Err(AgentError::FlyingUnsupported);
+        }
+
+        let cursor = cursor.map(f64::from);
+        validate_placement_hit(face, cursor)?;
+        let distance = placement_hit_distance(
+            movement.x,
+            movement.y,
+            movement.z,
+            movement.sneaking,
+            clicked,
+            cursor,
+        )?;
+        let reach = mining_interaction_reach(mode);
+        if distance > reach {
+            return Err(AgentError::PlacementOutOfReach { distance, reach });
+        }
+
+        let clicked_state = self
+            .runtime
+            .state()
+            .world()
+            .block_state(WorldBlockPosition::new(clicked.x, clicked.y, clicked.z))
+            .map_err(|error| AgentError::WorldQuery(error.to_string()))?
+            .ok_or(AgentError::PlacementClickedBlockUnavailable)?;
+        match mcagent_core::player::mining::vanilla_block_is_air(clicked_state) {
+            Some(false) => {}
+            Some(true) => return Err(AgentError::PlacementClickedBlockIsAir),
+            None => return Err(AgentError::PlacementClickedBlockUnavailable),
+        }
+
+        if !self.runtime.state().inventory().player_inventory_synced() {
+            return Err(AgentError::PlacementInventoryUnavailable);
+        }
+        let selected_slot = self
+            .runtime
+            .state()
+            .player()
+            .selected_hotbar_slot()
+            .ok_or(AgentError::PlacementInventoryUnavailable)?;
+        let held_stack = self
+            .runtime
+            .state()
+            .inventory()
+            .hotbar_slot(selected_slot)
+            .ok_or(AgentError::PlacementInventoryUnavailable)?;
+        if held_stack.is_empty() {
+            return Err(AgentError::PlacementHandEmpty);
+        }
+        let item_name = self
+            .runtime
+            .state()
+            .world()
+            .registries()
+            .registry_entry("minecraft:item", held_stack.item_id)
+            .map(|entry| entry.key.as_str())
+            .ok_or_else(|| AgentError::UnsupportedPlacementItem(format!("item#{}", held_stack.item_id)))?;
+        let item_path = item_name
+            .strip_prefix("minecraft:")
+            .ok_or_else(|| AgentError::UnsupportedPlacementItem(item_name.to_owned()))?;
+        let placed_state = vanilla_single_state_block_state(item_path)
+            .ok_or_else(|| AgentError::UnsupportedPlacementItem(item_name.to_owned()))?;
+
+        let target = adjacent_block(clicked, face)?;
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let placement = mcagent_nav::can_place(
+            &view,
+            &self.block_table,
+            [movement.x, movement.y, movement.z],
+            (target.x, target.y, target.z),
+            placed_state,
+        );
+        if !placement.allowed {
+            return Err(AgentError::PlacementRefused(
+                placement
+                    .refusal
+                    .map(|reason| reason.to_string())
+                    .unwrap_or_else(|| "unknown placement refusal".to_owned()),
+            ));
+        }
+
+        self.runtime
+            .interact_block(BlockUse {
+                hand: Hand::Main,
+                position: clicked,
+                face,
+                cursor: cursor.map(|value| value as f32),
+                inside_block,
+            })
+            .await?;
+
+        Ok(json!({
+            "status": "sent",
+            "clicked": block_pos_json(clicked),
+            "face": face_name(face),
+            "target": block_pos_json(target),
+            "item": item_name,
+            "placed_state_id_preflight": placed_state,
+            "preflight": "allowed",
+            "server_confirmed": Value::Null
+        }))
+    }
+
     /// Advance every active client-side task by one tick.
     pub async fn tick(&mut self) -> Result<Value, AgentError> {
         let navigation = self.tick_navigation().await?;
@@ -774,6 +942,29 @@ impl AgentSession {
                 self.start_mining_block(BlockPos::new(x, y, z), face).await
             }
             "cancel_mining_block" => self.cancel_mining_block().await,
+            "place_block" => {
+                let clicked = BlockPos::new(
+                    required_i32(arguments, "x")?,
+                    required_i32(arguments, "y")?,
+                    required_i32(arguments, "z")?,
+                );
+                let face = parse_face(
+                    arguments
+                        .get("face")
+                        .ok_or(AgentError::InvalidStringArgument("face"))?,
+                )?;
+                let cursor = [
+                    required_f32(arguments, "cursor_x")?,
+                    required_f32(arguments, "cursor_y")?,
+                    required_f32(arguments, "cursor_z")?,
+                ];
+                let inside_block = arguments
+                    .get("inside_block")
+                    .map(Value::as_bool)
+                    .unwrap_or(Some(false))
+                    .ok_or(AgentError::InvalidStringArgument("inside_block"))?;
+                self.place_block(clicked, face, cursor, inside_block).await
+            }
             "inventory_status" => Ok(self.inventory_status()),
             "quick_move_inventory_slot" => {
                 let source_slot = required_i16(arguments, "source_slot")?;
@@ -835,6 +1026,103 @@ impl AgentSession {
 
 fn node_json(node: Node) -> Value {
     json!({ "x": node.x, "y": node.y, "z": node.z })
+}
+
+
+fn vanilla_single_state_block_state(item_path: &str) -> Option<i32> {
+    static STATES: OnceLock<std::collections::HashMap<String, i32>> = OnceLock::new();
+    let states = STATES.get_or_init(|| {
+        let blocks: Value = serde_json::from_str(include_str!(
+            "../../../mcagent/data/pc/1.21.1/blocks.json"
+        ))
+        .expect("pinned Minecraft 1.21.1 blocks.json must be valid");
+        blocks
+            .as_array()
+            .expect("pinned blocks.json must contain an array")
+            .iter()
+            .filter_map(|block| {
+                let name = block.get("name")?.as_str()?;
+                let min = block.get("minStateId")?.as_i64()?;
+                let max = block.get("maxStateId")?.as_i64()?;
+                if min != max {
+                    return None;
+                }
+                let default_state = block
+                    .get("defaultState")?
+                    .as_i64()
+                    .and_then(|value| i32::try_from(value).ok())?;
+                Some((name.to_owned(), default_state))
+            })
+            .collect()
+    });
+    states.get(item_path).copied()
+}
+
+fn adjacent_block(clicked: BlockPos, face: Face) -> Result<BlockPos, AgentError> {
+    let (dx, dy, dz) = match face {
+        Face::Down => (0, -1, 0),
+        Face::Up => (0, 1, 0),
+        Face::North => (0, 0, -1),
+        Face::South => (0, 0, 1),
+        Face::West => (-1, 0, 0),
+        Face::East => (1, 0, 0),
+    };
+    Ok(BlockPos::new(
+        clicked.x.checked_add(dx).ok_or(AgentError::PlacementCoordinateOverflow)?,
+        clicked.y.checked_add(dy).ok_or(AgentError::PlacementCoordinateOverflow)?,
+        clicked.z.checked_add(dz).ok_or(AgentError::PlacementCoordinateOverflow)?,
+    ))
+}
+
+fn validate_placement_hit(face: Face, cursor: [f64; 3]) -> Result<(), AgentError> {
+    const EPSILON: f64 = 1.0e-4;
+    if cursor
+        .iter()
+        .any(|value| !value.is_finite() || *value < 0.0 || *value > 1.0)
+    {
+        return Err(AgentError::InvalidPlacementHit);
+    }
+    let on_face = match face {
+        Face::Down => cursor[1] <= EPSILON,
+        Face::Up => (cursor[1] - 1.0).abs() <= EPSILON,
+        Face::North => cursor[2] <= EPSILON,
+        Face::South => (cursor[2] - 1.0).abs() <= EPSILON,
+        Face::West => cursor[0] <= EPSILON,
+        Face::East => (cursor[0] - 1.0).abs() <= EPSILON,
+    };
+    if on_face {
+        Ok(())
+    } else {
+        Err(AgentError::InvalidPlacementHit)
+    }
+}
+
+fn placement_hit_distance(
+    player_x: f64,
+    feet_y: f64,
+    player_z: f64,
+    sneaking: bool,
+    clicked: BlockPos,
+    cursor: [f64; 3],
+) -> Result<f64, AgentError> {
+    if !player_x.is_finite() || !feet_y.is_finite() || !player_z.is_finite() {
+        return Err(AgentError::PlayerPositionUnavailable);
+    }
+    let eye_height = if sneaking { 1.27 } else { 1.62 };
+    let dx = f64::from(clicked.x) + cursor[0] - player_x;
+    let dy = f64::from(clicked.y) + cursor[1] - (feet_y + eye_height);
+    let dz = f64::from(clicked.z) + cursor[2] - player_z;
+    Ok((dx.mul_add(dx, dy.mul_add(dy, dz * dz))).sqrt())
+}
+
+fn required_f32(arguments: &Value, name: &'static str) -> Result<f32, AgentError> {
+    arguments
+        .get(name)
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite())
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite())
+        .ok_or(AgentError::InvalidNumberArgument(name))
 }
 
 fn mining_interaction_reach(mode: MiningMode) -> f64 {
@@ -1084,6 +1372,31 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "place_block",
+                "description": "Place a simple single-state vanilla block from the selected main hand onto a camera-raycast block face. Supply the normalized hit point within the clicked block. Complex stateful blocks such as slabs, stairs, doors and logs are rejected until their vanilla placement-state resolver exists. The result reports packet sent, not server confirmation.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "x": { "type": "integer", "description": "Clicked block X." },
+                        "y": { "type": "integer", "description": "Clicked block Y." },
+                        "z": { "type": "integer", "description": "Clicked block Z." },
+                        "face": {
+                            "type": "string",
+                            "enum": ["down", "up", "north", "south", "west", "east"]
+                        },
+                        "cursor_x": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "cursor_y": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "cursor_z": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "inside_block": { "type": "boolean" }
+                    },
+                    "required": ["x", "y", "z", "face", "cursor_x", "cursor_y", "cursor_z"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "inventory_status",
                 "description": "Read player and open-container inventory state; also drain inventory prediction reconciliation events.",
                 "parameters": {
@@ -1196,9 +1509,11 @@ mod tests {
     use mcagent_core::player::interaction::{BlockPos, MiningMode};
 
     use super::{
-        AgentError, face_name, floor_to_i32, item_stack_json, mining_interaction_reach,
-        mining_target_distance, parse_face, required_confirmation, required_hotbar_slot,
-        required_i16, required_i32, tool_definitions,
+        AgentError, adjacent_block, face_name, floor_to_i32, item_stack_json,
+        mining_interaction_reach, mining_target_distance, parse_face,
+        placement_hit_distance, required_confirmation, required_hotbar_slot, required_i16,
+        required_i32, required_f32, tool_definitions, validate_placement_hit,
+        vanilla_single_state_block_state,
     };
 
     #[test]
@@ -1208,7 +1523,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 13);
+        assert_eq!(definitions.len(), 14);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -1218,6 +1533,82 @@ mod tests {
                 false
             );
         }
+    }
+
+
+    #[test]
+    fn simple_vanilla_block_items_resolve_to_one_known_state() {
+        assert_eq!(vanilla_single_state_block_state("stone"), Some(1));
+        assert_eq!(vanilla_single_state_block_state("oak_planks"), Some(15));
+        assert_eq!(vanilla_single_state_block_state("oak_stairs"), None);
+        assert_eq!(vanilla_single_state_block_state("oak_slab"), None);
+        assert_eq!(vanilla_single_state_block_state("not_a_block"), None);
+    }
+
+    #[test]
+    fn face_adjacent_placement_coordinates_do_not_overflow() {
+        assert_eq!(
+            adjacent_block(BlockPos::new(2, 3, 4), Face::Up).unwrap(),
+            BlockPos::new(2, 4, 4)
+        );
+        assert_eq!(
+            adjacent_block(BlockPos::new(2, 3, 4), Face::West).unwrap(),
+            BlockPos::new(1, 3, 4)
+        );
+        assert!(matches!(
+            adjacent_block(BlockPos::new(i32::MAX, 0, 0), Face::East),
+            Err(AgentError::PlacementCoordinateOverflow)
+        ));
+    }
+
+    #[test]
+    fn placement_cursor_must_lie_on_the_requested_face() {
+        assert!(validate_placement_hit(Face::Up, [0.25, 1.0, 0.75]).is_ok());
+        assert!(validate_placement_hit(Face::North, [0.25, 0.5, 0.0]).is_ok());
+        assert!(validate_placement_hit(Face::East, [1.0, 0.5, 0.75]).is_ok());
+        assert!(matches!(
+            validate_placement_hit(Face::Up, [0.25, 0.5, 0.75]),
+            Err(AgentError::InvalidPlacementHit)
+        ));
+        assert!(matches!(
+            validate_placement_hit(Face::South, [0.5, 0.5, 1.1]),
+            Err(AgentError::InvalidPlacementHit)
+        ));
+        assert!(matches!(
+            validate_placement_hit(Face::West, [f64::NAN, 0.5, 0.5]),
+            Err(AgentError::InvalidPlacementHit)
+        ));
+    }
+
+    #[test]
+    fn placement_range_is_measured_to_the_actual_face_hit_not_block_centre() {
+        let hit = [0.5, 1.0, 0.5];
+        let near = placement_hit_distance(0.5, 64.0, 0.5, false, BlockPos::new(0, 64, 0), hit)
+            .unwrap();
+        let far = placement_hit_distance(
+            0.5,
+            64.0,
+            0.5,
+            false,
+            BlockPos::new(0, 64, 0),
+            [0.5, 0.0, 1.0],
+        )
+        .unwrap();
+        assert!((near - 0.62).abs() < 1.0e-9);
+        assert!(far > near);
+    }
+
+    #[test]
+    fn placement_number_arguments_reject_strings_and_float_overflow() {
+        assert_eq!(required_f32(&json!({ "value": 0.25 }), "value").unwrap(), 0.25);
+        assert!(matches!(
+            required_f32(&json!({ "value": "0.25" }), "value"),
+            Err(AgentError::InvalidNumberArgument("value"))
+        ));
+        assert!(matches!(
+            required_f32(&json!({ "value": 1.0e300 }), "value"),
+            Err(AgentError::InvalidNumberArgument("value"))
+        ));
     }
 
     #[test]
