@@ -105,15 +105,23 @@ pub struct RaycastHit {
 /// Runtime context needed by the outline variants extracted from vanilla.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RaycastOptions {
-    /// Item ID in the active hand. Only relevant to blocks with a held-item outline.
-    pub held_item_id: Option<u16>,
+    /// Main-hand item ID. Only relevant to blocks with a held-item outline.
+    pub main_hand_item_id: Option<u16>,
     /// Maximum number of visited cells, including super-cover corner neighbours.
     pub max_steps: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct RaySegment {
+    start: [f64; 3],
+    delta: [f64; 3],
+    distance: f64,
+    main_hand_item_id: Option<u16>,
+}
+
 impl RaycastOptions {
-    pub fn with_held_item(mut self, item_id: u16) -> Self {
-        self.held_item_id = Some(item_id);
+    pub fn with_main_hand_item(mut self, item_id: u16) -> Self {
+        self.main_hand_item_id = Some(item_id);
         self
     }
 
@@ -383,7 +391,7 @@ impl OutlineTable {
     pub fn outline(
         &self,
         state_id: i32,
-        held_item_id: Option<u16>,
+        main_hand_item_id: Option<u16>,
     ) -> Result<&[OutlineBox], RaycastError> {
         let state = u16::try_from(state_id)
             .ok()
@@ -405,7 +413,7 @@ impl OutlineTable {
             return Err(RaycastError::UnsupportedState { state_id, reason });
         }
 
-        let shape = match (self.held_shapes.get(&state), held_item_id) {
+        let shape = match (self.held_shapes.get(&state), main_hand_item_id) {
             (Some((required_item, alternate_shape)), Some(held_item))
                 if *required_item == held_item =>
             {
@@ -439,6 +447,12 @@ impl OutlineTable {
         if distance <= f64::EPSILON {
             return Err(RaycastError::DegenerateRay);
         }
+        let segment = RaySegment {
+            start,
+            delta,
+            distance,
+            main_hand_item_id: options.main_hand_item_id,
+        };
 
         let mut cell = [0_i32; 3];
         for axis in 0..3 {
@@ -474,9 +488,7 @@ impl OutlineTable {
                 return Err(RaycastError::TooManySteps { limit });
             }
             let t_exit = t_max[0].min(t_max[1]).min(t_max[2]).min(1.0);
-            if let Some(hit) = self.hit_in_cell(
-                view, cell, start, delta, distance, t_enter, t_exit, options.held_item_id,
-            )? {
+            if let Some(hit) = self.hit_in_cell(view, cell, segment, t_enter, t_exit)? {
                 return Ok(Some(hit));
             }
             let tied_axes: Vec<usize> = (0..3)
@@ -499,7 +511,7 @@ impl OutlineTable {
                         return Err(RaycastError::TooManySteps { limit });
                     }
                     if let Some(hit) = self.hit_in_cell(
-                        view, neighbour, start, delta, distance, t_exit, t_exit, options.held_item_id,
+                        view, neighbour, segment, t_exit, t_exit,
                     )? {
                         return Ok(Some(hit));
                     }
@@ -526,7 +538,7 @@ impl OutlineTable {
                     return Err(RaycastError::TooManySteps { limit });
                 }
                 if let Some(hit) = self.hit_in_cell(
-                    view, neighbour, start, delta, distance, t_exit, t_exit, options.held_item_id,
+                    view, neighbour, segment, t_exit, t_exit,
                 )? {
                     return Ok(Some(hit));
                 }
@@ -544,12 +556,9 @@ impl OutlineTable {
         &self,
         view: &V,
         cell: [i32; 3],
-        start: [f64; 3],
-        delta: [f64; 3],
-        distance: f64,
+        segment: RaySegment,
         interval_start: f64,
         interval_end: f64,
-        held_item_id: Option<u16>,
     ) -> Result<Option<RaycastHit>, RaycastError> {
         let state_id = view
             .block_state(cell[0], cell[1], cell[2])
@@ -558,11 +567,11 @@ impl OutlineTable {
                 y: cell[1],
                 z: cell[2],
             })?;
-        let boxes = self.outline(state_id, held_item_id)?;
+        let boxes = self.outline(state_id, segment.main_hand_item_id)?;
         let mut best: Option<(f64, RayFace, bool)> = None;
 
         for outline in boxes {
-            if let Some((t, face, inside)) = intersect_outline(start, delta, cell, *outline) {
+            if let Some((t, face, inside)) = intersect_outline(segment.start, segment.delta, cell, *outline) {
                 if t + INTERSECTION_EPSILON < interval_start
                     || t - INTERSECTION_EPSILON > interval_end
                 {
@@ -578,12 +587,12 @@ impl OutlineTable {
             block: (cell[0], cell[1], cell[2]),
             state_id,
             point: [
-                start[0] + delta[0] * t,
-                start[1] + delta[1] * t,
-                start[2] + delta[2] * t,
+                segment.start[0] + segment.delta[0] * t,
+                segment.start[1] + segment.delta[1] * t,
+                segment.start[2] + segment.delta[2] * t,
             ],
             face,
-            distance: distance * t.clamp(0.0, 1.0),
+            distance: segment.distance * t.clamp(0.0, 1.0),
             inside_block,
         }))
     }
