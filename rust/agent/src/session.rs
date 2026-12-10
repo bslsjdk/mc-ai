@@ -1513,7 +1513,7 @@ pub fn tool_definitions() -> Vec<Value> {
 mod tests {
     use serde_json::{Value, json};
 
-    use mcagent_core::player::interaction::{BlockPos, MiningMode};
+    use mcagent_core::player::interaction::{BlockPos, Face, MiningMode};
 
     use super::{
         AgentError, adjacent_block, face_name, floor_to_i32, item_stack_json,
