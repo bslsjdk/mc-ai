@@ -16,7 +16,8 @@ use mcagent_core::{
     world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
 };
 use mcagent_nav::{
-    BlockTable, Physics, Pilot, PilotConfig, PilotStep, astar::Node, bridge::SourceView,
+    BlockTable, Column, ColumnKind, Physics, Pilot, PilotConfig, PilotStep, astar::Node,
+    bridge::SourceView,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
@@ -85,6 +86,8 @@ pub enum AgentError {
     PlacementRefused(String),
     #[error("the hit cursor is outside the clicked face or does not match that face")]
     InvalidPlacementHit,
+    #[error("terrain survey radius must be between 0 and 8, got {0}")]
+    InvalidSurveyRadius(i32),
     #[error("the placement hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
     PlacementOutOfReach { distance: f64, reach: f64 },
     #[error(
@@ -311,6 +314,69 @@ impl AgentSession {
                 Ok(json!({ "status": "failed", "error": error }))
             }
         }
+    }
+
+    /// Read nearby terrain without issuing movement or world-interaction packets.
+    ///
+    /// The returned grid uses the same vanilla collision-shape table as navigation:
+    /// slabs report their true surface height, pits report their actual drop, and
+    /// unloaded columns remain Unknown instead of being guessed as air.
+    pub fn survey_terrain(&self, radius: i32) -> Result<Value, AgentError> {
+        if !(0..=8).contains(&radius) {
+            return Err(AgentError::InvalidSurveyRadius(radius));
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        let position = [movement.x, movement.y, movement.z];
+        let centre = [
+            floor_to_i32(movement.x)?,
+            floor_to_i32(movement.y)?,
+            floor_to_i32(movement.z)?,
+        ];
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let columns = mcagent_nav::survey(&view, &self.block_table, position, radius);
+        let holes = mcagent_nav::pits(&columns);
+
+        let mut counts = [0_usize; 6];
+        for column in &columns {
+            counts[column_kind_index(column.kind)] += 1;
+        }
+        let mut serialized = Vec::with_capacity(columns.len());
+        for column in &columns {
+            serialized.push(terrain_column_json(*column));
+        }
+        let mut serialized_pits = Vec::with_capacity(holes.len());
+        for column in &holes {
+            serialized_pits.push(terrain_column_json(*column));
+        }
+
+        Ok(json!({
+            "status": "observed",
+            "radius": radius,
+            "centre": {
+                "x": centre[0],
+                "feet_y": centre[1],
+                "z": centre[2]
+            },
+            "column_count": columns.len(),
+            "counts": {
+                "unknown": counts[0],
+                "air": counts[1],
+                "solid": counts[2],
+                "water": counts[3],
+                "lava": counts[4],
+                "hazard": counts[5]
+            },
+            "pits_deepest_first": serialized_pits,
+            "columns": serialized
+        }))
     }
 
     /// Current player and task summary. Missing values remain JSON null rather
@@ -1004,6 +1070,10 @@ impl AgentSession {
     pub async fn call_tool(&mut self, name: &str, arguments: &Value) -> Result<Value, AgentError> {
         match name {
             "observe" => Ok(self.observe()),
+            "survey_terrain" => {
+                let radius = optional_survey_radius(arguments)?;
+                self.survey_terrain(radius)
+            }
             "navigate_to" => {
                 let x = required_i32(arguments, "x")?;
                 let y = required_i32(arguments, "y")?;
@@ -1363,6 +1433,55 @@ fn mining_update_json(update: &MiningUpdate) -> Value {
     })
 }
 
+fn optional_survey_radius(arguments: &Value) -> Result<i32, AgentError> {
+    let Some(value) = arguments.get("radius") else {
+        return Ok(3);
+    };
+    let radius = value
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or(AgentError::InvalidIntegerArgument("radius"))?;
+    if !(0..=8).contains(&radius) {
+        return Err(AgentError::InvalidSurveyRadius(radius));
+    }
+    Ok(radius)
+}
+
+fn column_kind_index(kind: ColumnKind) -> usize {
+    match kind {
+        ColumnKind::Unknown => 0,
+        ColumnKind::Air => 1,
+        ColumnKind::Solid => 2,
+        ColumnKind::Water => 3,
+        ColumnKind::Lava => 4,
+        ColumnKind::Hazard => 5,
+    }
+}
+
+fn column_kind_name(kind: ColumnKind) -> &'static str {
+    match kind {
+        ColumnKind::Unknown => "unknown",
+        ColumnKind::Air => "air",
+        ColumnKind::Solid => "solid",
+        ColumnKind::Water => "water",
+        ColumnKind::Lava => "lava",
+        ColumnKind::Hazard => "hazard",
+    }
+}
+
+fn terrain_column_json(column: Column) -> Value {
+    json!({
+        "offset": { "x": column.dx, "z": column.dz },
+        "position": { "x": column.x, "z": column.z },
+        "kind": column_kind_name(column.kind),
+        "surface_y": column.surface,
+        "drop": column.drop,
+        "has_floor": column.has_floor(),
+        "is_pit": column.is_pit(),
+        "is_step_up": column.is_step_up()
+    })
+}
+
 fn item_stack_json(stack: &ItemStack, registries: &RegistryStore) -> Value {
     let item_name = if stack.is_empty() {
         None
@@ -1438,6 +1557,25 @@ fn required_i32(arguments: &Value, name: &'static str) -> Result<i32, AgentError
 /// Strict, closed schemas prevent misspelled fields from being silently ignored.
 pub fn tool_definitions() -> Vec<Value> {
     vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "survey_terrain",
+                "description": "Read a bounded square of terrain around the player using vanilla collision shapes. Reports surface heights, pits, steps, water, lava, hazards and unknown/unloaded columns. This is observation only and does not decide or execute movement.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "radius": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 8,
+                            "description": "Survey radius in blocks; defaults to 3."
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        }),
         json!({
             "type": "function",
             "function": {
@@ -1721,12 +1859,65 @@ mod tests {
     use mcagent_core::player::state::GameMode;
 
     use super::{
-        AgentError, adjacent_block, block_interaction_reach, face_name, floor_to_i32, hand_name,
-        item_stack_json, mining_interaction_reach, mining_target_distance, parse_face, parse_hand,
+        AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
+        face_name, floor_to_i32, hand_name, item_stack_json, mining_interaction_reach,
+        mining_target_distance, optional_survey_radius, parse_face, parse_hand,
         placement_hit_distance, required_confirmation, required_f32, required_hotbar_slot,
-        required_i16, required_i32, tool_definitions, validate_placement_hit,
-        vanilla_single_state_block_state,
+        required_i16, required_i32, terrain_column_json, tool_definitions,
+        validate_placement_hit, vanilla_single_state_block_state,
     };
+
+    #[test]
+    fn survey_radius_defaults_and_enforces_the_bounded_integer_range() {
+        assert_eq!(optional_survey_radius(&json!({})).unwrap(), 3);
+        assert_eq!(optional_survey_radius(&json!({ "radius": 0 })).unwrap(), 0);
+        assert_eq!(optional_survey_radius(&json!({ "radius": 8 })).unwrap(), 8);
+        assert!(matches!(
+            optional_survey_radius(&json!({ "radius": -1 })),
+            Err(AgentError::InvalidSurveyRadius(-1))
+        ));
+        assert!(matches!(
+            optional_survey_radius(&json!({ "radius": 9 })),
+            Err(AgentError::InvalidSurveyRadius(9))
+        ));
+        assert!(matches!(
+            optional_survey_radius(&json!({ "radius": 1.5 })),
+            Err(AgentError::InvalidIntegerArgument("radius"))
+        ));
+    }
+
+    #[test]
+    fn terrain_column_serialization_preserves_unknowns_and_real_shape_facts() {
+        let unknown = Column {
+            dx: 1,
+            dz: -2,
+            x: 11,
+            z: -12,
+            kind: ColumnKind::Unknown,
+            surface: None,
+            drop: None,
+        };
+        let encoded = terrain_column_json(unknown);
+        assert_eq!(encoded["kind"], "unknown");
+        assert_eq!(encoded["surface_y"], Value::Null);
+        assert_eq!(encoded["drop"], Value::Null);
+        assert_eq!(encoded["is_pit"], false);
+
+        let pit = Column {
+            dx: 0,
+            dz: 1,
+            x: 10,
+            z: -9,
+            kind: ColumnKind::Lava,
+            surface: Some(-2.0),
+            drop: Some(2.0),
+        };
+        let encoded = terrain_column_json(pit);
+        assert_eq!(encoded["kind"], "lava");
+        assert_eq!(encoded["surface_y"], -2.0);
+        assert_eq!(encoded["is_pit"], true);
+        assert_eq!(column_kind_index(ColumnKind::Hazard), 5);
+    }
 
     #[test]
     fn tool_descriptors_are_unique_and_have_closed_object_schemas() {
@@ -1735,7 +1926,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 17);
+        assert_eq!(definitions.len(), 18);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
