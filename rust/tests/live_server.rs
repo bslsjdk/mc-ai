@@ -524,7 +524,7 @@ async fn settle_live_screen_updates(
 
     let hard_deadline = tokio::time::Instant::now() + MAX_SETTLE_TIME;
     let mut quiet_deadline = tokio::time::Instant::now() + QUIET_GAP;
-    let mut observed = Vec::new();
+    let mut observed: Vec<(String, serde_json::Value)> = Vec::new();
     loop {
         let now = tokio::time::Instant::now();
         if now >= quiet_deadline {
