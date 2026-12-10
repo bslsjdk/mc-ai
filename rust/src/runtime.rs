@@ -1173,6 +1173,14 @@ impl ClientRuntime {
         Ok(update)
     }
 
+    /// Whether a usable local player position sample has been initialized by
+    /// movement or a server position correction. Default zero kinematics are not
+    /// a valid starting position until this becomes true.
+    #[inline]
+    pub const fn has_authoritative_position(&self) -> bool {
+        self.has_authoritative_position
+    }
+
     /// Latest local kinematics after server position corrections.
     #[inline]
     pub const fn kinematics(&self) -> PlayerKinematics {
