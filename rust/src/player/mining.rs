@@ -871,6 +871,12 @@ mod tests {
         let mut registries = RegistryStore::new();
         registries
             .apply_registry_data(&json!({
+                "id": "minecraft:block",
+                "entries": [{ "key": "minecraft:stone" }]
+            }))
+            .unwrap();
+        registries
+            .apply_registry_data(&json!({
                 "id": "minecraft:attribute",
                 "entries": [
                     { "key": "minecraft:player.mining_efficiency" },
