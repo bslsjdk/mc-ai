@@ -91,6 +91,69 @@ fn a_wall_in_the_way_is_never_smoothed_through() {
 }
 
 #[test]
+fn a_sprint_shortcut_is_physically_replayed_through_a_doorway() {
+    use mcagent_nav::Physics;
+
+    let table = table();
+    let mut world = flat();
+    // A two-block-high opening through an otherwise solid wall.
+    world.fill((5, 0, -8), (5, 4, 8), STONE);
+    world.set(5, 0, 0, 0);
+    world.set(5, 1, 0, 0);
+
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(10, 0, 0);
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(start, goal)
+        .expect("the open doorway is traversable");
+
+    assert_eq!(
+        path.nodes,
+        vec![start, goal],
+        "the straight route should be smoothed"
+    );
+    assert_eq!(path.edges.len(), 1);
+    let edge = path.edges[0];
+    assert!(
+        edge.sprint && !edge.jump,
+        "the shortcut is a grounded sprint"
+    );
+    let plan = edge.plan();
+
+    // Independently replay the exact input sequence used by the executor.
+    let mut physics = Physics::new(&world, &table);
+    let mut position = navigator.start_position(start);
+    let mut velocity = [0.0, 0.0, 0.0];
+    let mut jumped = false;
+    let mut crossed_opening = false;
+    for tick in 0..edge.duration {
+        let input = plan.input(tick, &mut jumped, physics.in_liquid(position));
+        let simulated = physics.tick(position, velocity, input);
+        position = simulated.position;
+        velocity = simulated.velocity;
+        assert!(simulated.on_ground, "shortcut unexpectedly left the ground");
+        assert!(
+            physics.free(position),
+            "replayed shortcut overlapped geometry at {position:?}"
+        );
+        if (5.0..6.0).contains(&position[0]) {
+            crossed_opening = true;
+            assert!(
+                (0.2..=0.8).contains(&position[2]),
+                "player crossed outside the one-block doorway: {position:?}"
+            );
+        }
+    }
+    assert!(crossed_opening, "replay never crossed the doorway plane");
+    let remaining = (position[0] - 10.5).hypot(position[2] - 0.5);
+    assert!(
+        remaining <= 0.30 + 1.0e-6,
+        "replay did not arrive inside the shortcut radius: {position:?}"
+    );
+}
+
+#[test]
 fn a_smoothed_edge_still_points_at_its_destination() {
     let table = table();
     let world = flat();
