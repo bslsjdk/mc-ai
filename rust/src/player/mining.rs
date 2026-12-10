@@ -974,11 +974,26 @@ mod tests {
         assert_eq!(context.tool_speed, 1.0);
         assert_eq!(context.haste_amplifier, Some(1));
         assert_eq!(context.fatigue_amplifier, None);
-        assert_eq!(super::vanilla_attribute_registry_id("minecraft:player.block_break_speed"), Some(5));
-        assert_eq!(super::vanilla_attribute_registry_id("minecraft:player.mining_efficiency"), Some(19));
-        assert_eq!(super::vanilla_attribute_registry_id("minecraft:player.submerged_mining_speed"), Some(28));
-        assert_eq!(super::vanilla_mob_effect_registry_id("minecraft:haste"), Some(2));
-        assert_eq!(super::vanilla_mob_effect_registry_id("minecraft:mining_fatigue"), Some(3));
+        assert_eq!(
+            super::vanilla_attribute_registry_id("minecraft:player.block_break_speed"),
+            Some(5)
+        );
+        assert_eq!(
+            super::vanilla_attribute_registry_id("minecraft:player.mining_efficiency"),
+            Some(19)
+        );
+        assert_eq!(
+            super::vanilla_attribute_registry_id("minecraft:player.submerged_mining_speed"),
+            Some(28)
+        );
+        assert_eq!(
+            super::vanilla_mob_effect_registry_id("minecraft:haste"),
+            Some(2)
+        );
+        assert_eq!(
+            super::vanilla_mob_effect_registry_id("minecraft:mining_fatigue"),
+            Some(3)
+        );
         assert!((context.calculate_delta().unwrap() - (1.4 / 1.5 / 100.0)).abs() < 1.0e-7);
     }
 
