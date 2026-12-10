@@ -745,17 +745,21 @@ mod tests {
     #[test]
     fn local_player_velocity_packets_bypass_remote_entity_store() {
         let mut state = ClientState::new();
-        state.player_mut().apply_join(2, &json!({ "gamemode": "survival" }));
+        state
+            .player_mut()
+            .apply_join(2, &json!({ "gamemode": "survival" }));
 
         assert_eq!(
-            state.apply_inbound(&packet(
-                ProtocolState::Play,
-                "entity_velocity",
-                json!({
-                    "entityId": 2,
-                    "velocity": { "x": 8000, "y": -4000, "z": 2000 }
-                }),
-            )).unwrap(),
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "entity_velocity",
+                    json!({
+                        "entityId": 2,
+                        "velocity": { "x": 8000, "y": -4000, "z": 2000 }
+                    }),
+                ))
+                .unwrap(),
             ClientUpdate::Player(PlayerUpdate::VelocityChanged)
         );
         assert_eq!(state.player().velocity(), Some([1.0, -0.5, 0.25]));
