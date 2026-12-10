@@ -17,7 +17,7 @@ use mcagent_core::{
 };
 use mcagent_nav::{
     BlockTable, BlockView, Bounds, Column, ColumnKind, Physics, Pilot, PilotConfig, PilotStep,
-    astar::Node, bridge::SourceView, find_ranges,
+    astar::Node, bridge::SourceView, find_ranges_with_stats,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
@@ -1416,10 +1416,13 @@ fn scan_named_blocks<V: BlockView + ?Sized>(
         .map(|target| (target.min_state_id, target.max_state_id))
         .collect::<Vec<_>>();
     let origin = (position[0], position[1], position[2]);
-    let mut found = find_ranges(view, bounds, origin, &ranges);
-    let matches_total = found.len();
-    found.truncate(query.limit);
-    let blocks = found
+    let mut report = find_ranges_with_stats(view, bounds, origin, &ranges);
+    let matches_total = report.matches.len();
+    report.matches.truncate(query.limit);
+    let known_cells = report.known_cells;
+    let unknown_cells = report.unknown_cells;
+    let blocks = report
+        .matches
         .into_iter()
         .map(|block| {
             let name = query
@@ -1445,6 +1448,9 @@ fn scan_named_blocks<V: BlockView + ?Sized>(
             "max": [bounds.max.0, bounds.max.1, bounds.max.2]
         },
         "scanned_cells": scanned_cells,
+        "known_cells": known_cells,
+        "unknown_cells": unknown_cells,
+        "complete": unknown_cells == 0,
         "matches_total": matches_total,
         "returned": blocks.len(),
         "truncated": matches_total > blocks.len(),
@@ -2264,6 +2270,9 @@ mod tests {
         let result = scan_named_blocks(&world, [0.5, 64.0, 0.5], &query).unwrap();
 
         assert_eq!(result["scanned_cells"], 49);
+        assert_eq!(result["known_cells"], 48);
+        assert_eq!(result["unknown_cells"], 1);
+        assert_eq!(result["complete"], false);
         assert_eq!(
             result["matches_total"], 2,
             "unloaded and out-of-bounds cells are skipped"
