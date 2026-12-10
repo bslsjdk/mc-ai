@@ -112,7 +112,32 @@ pub fn find<V: BlockView + ?Sized>(
     origin: (f64, f64, f64),
     want: impl Fn(i32) -> bool,
 ) -> Vec<FoundBlock> {
-    scan_with_report(view, bounds, origin, want).matches
+    // Keep the original fast path free of scan-accounting work. Only callers
+    // that need completeness metadata should pay for the known/unknown counters.
+    let mut found = Vec::new();
+    for x in bounds.min.0..=bounds.max.0 {
+        for y in bounds.min.1..=bounds.max.1 {
+            for z in bounds.min.2..=bounds.max.2 {
+                let Some(state) = view.block_state(x, y, z) else {
+                    continue;
+                };
+                if !want(state) {
+                    continue;
+                }
+                let dx = f64::from(x) - origin.0;
+                let dz = f64::from(z) - origin.2;
+                found.push(FoundBlock {
+                    x,
+                    y,
+                    z,
+                    state,
+                    distance_squared: dx * dx + dz * dz,
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| a.distance_squared.total_cmp(&b.distance_squared));
+    found
 }
 
 fn scan_with_report<V: BlockView + ?Sized>(
@@ -176,7 +201,9 @@ pub fn find_ranges<V: BlockView + ?Sized>(
     origin: (f64, f64, f64),
     ranges: &[(i32, i32)],
 ) -> Vec<FoundBlock> {
-    find_ranges_with_stats(view, bounds, origin, ranges).matches
+    find(view, bounds, origin, |state| {
+        ranges.iter().any(|&(lo, hi)| state >= lo && state <= hi)
+    })
 }
 
 /// Find inclusive state ranges and report whether the requested volume was fully
