@@ -15,6 +15,9 @@ Player, navigation, mining, and placement:
 - select_hotbar_slot: select a vanilla hotbar slot.
 - start_mining_block: start vanilla block breaking for a loaded target within reach.
 - cancel_mining_block: send vanilla ABORT_DESTROY_BLOCK for the active target.
+- interact_block: right-click a loaded block (buttons, levers, doors, containers and stations) with either hand after face-hit/reach validation.
+- use_item: use the selected main-hand or offhand item at the current player rotation.
+- stop_using_item: release a held-use action such as bow draw, eating or shield use.
 - place_block: place a supported simple-state vanilla block on a camera-targeted clicked face after collision/reach preflight.
 
 Placement takes the clicked block, face, and normalized cursor coordinates from the host
