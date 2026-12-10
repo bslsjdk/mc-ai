@@ -156,30 +156,17 @@ fn an_unreachable_goal_fails_with_the_planners_reason() {
     // inside a wall" apart from "there is a wall in the way".
     let table = table();
     let mut world = flat();
-    for x in -8..=8 {
-        for y in 0..3 {
-            world.set(x, y, 4, STONE);
-        }
-    }
-    let mut pilot = Pilot::new(PilotConfig::default());
+    world.set(0, 0, 8, STONE);
+    let config = PilotConfig {
+        goal_snap_radius: 0,
+        ..PilotConfig::default()
+    };
+    let mut pilot = Pilot::new(config);
     pilot.set_goal(Node::new(0, 0, 8));
-    let mut position = [0.5, 0.0, 0.5];
-    let mut outcome = None;
-    let mut velocity = [0.0; 3];
-    for _ in 0..2_000 {
-        match pilot.step(&world, &table, position, true) {
-            PilotStep::Move(tick) => {
-                position = simulate(&world, &table, position, tick.input);
-            }
-            PilotStep::Failed => {
-                outcome = pilot.error().cloned();
-                break;
-            }
-            PilotStep::Arrived(_) => break,
-            PilotStep::EdgeDone => {}
-        }
-    }
-    let error = outcome.expect("a wall across the whole map must fail");
+    let error = match pilot.step(&world, &table, [0.5, 0.0, 0.5], true) {
+        PilotStep::Failed => pilot.error().cloned().expect("planner failure has a reason"),
+        other => panic!("a solid goal with snapping disabled must fail, got {other:?}"),
+    };
     assert!(
         matches!(error, PilotError::NoPath(_)),
         "and the reason is the planner's, got {error:?}"
@@ -219,7 +206,7 @@ fn a_goal_reached_after_the_world_changes_mid_route() {
         }
         match pilot.step(&world, &table, position, true) {
             PilotStep::Move(tick) => {
-                position = simulate(&world, &table, position, tick.input);
+                position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
             PilotStep::EdgeDone => {}
             PilotStep::Arrived(at) => {
@@ -301,38 +288,44 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
     let table = table();
     let world = flat();
     let config = PilotConfig {
-        max_replans: 2,
+        max_replans: 0,
         ..PilotConfig::default()
     };
     let mut pilot = Pilot::new(config);
     pilot.set_goal(Node::new(30, 0, 0));
 
-    // Feed it a position that never moves, so every edge stalls. This simulates a
-    // player who is being pushed back by something the pilot cannot model.
-    let position = [0.5, 0.0, 0.5];
+    // Start a valid route, then put a wall directly in front of the active edge.
+    // With a zero replan budget, the first confirmed stall must become GaveUp.
+    let mut position = [0.5, 0.0, 0.5];
+    let mut velocity = [0.0; 3];
+    let first = pilot.step(&world, &table, position, true);
+    let PilotStep::Move(first_tick) = first else {
+        panic!("a clear flat world must produce the first movement, got {first:?}");
+    };
+    position = simulate(&world, &table, position, &mut velocity, first_tick.input);
+    for y in 0..3 {
+        world.set(1, y, 0, STONE);
+    }
+
     let mut failed = None;
-    for _ in 0..3_000 {
+    for _ in 0..100 {
         match pilot.step(&world, &table, position, true) {
+            PilotStep::Move(tick) => {
+                position = simulate(&world, &table, position, &mut velocity, tick.input);
+            }
             PilotStep::Failed => {
                 failed = pilot.error().cloned();
                 break;
             }
-            PilotStep::Arrived(_) => break,
-            _ => {}
+            PilotStep::Arrived(_) => panic!("the wall must prevent arrival"),
+            PilotStep::EdgeDone => {}
         }
     }
     match failed {
         Some(PilotError::GaveUp { replans, .. }) => {
-            assert!(
-                replans > 2,
-                "the budget of 2 was exceeded before giving up, got {replans}"
-            );
+            assert_eq!(replans, 1, "the first failed edge exhausts a zero-replan budget");
         }
-        // A frozen position may legitimately be reported as an unreachable goal
-        // instead, depending on where the stall is detected. Both are honest; what
-        // must not happen is silence.
-        Some(PilotError::NoPath(_)) => {}
-        None => panic!("a frozen player must not be reported as arriving"),
+        other => panic!("a blocked edge must exhaust the replan budget, got {other:?}"),
     }
     assert!(pilot.is_failed(), "and the pilot stays failed");
     assert_eq!(
