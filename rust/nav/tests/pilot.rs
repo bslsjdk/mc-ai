@@ -263,7 +263,7 @@ fn an_invalidated_route_is_replanned_from_the_new_position() {
     for _ in 0..2_000 {
         match pilot.step(&world, &table, position, true) {
             PilotStep::Move(tick) => {
-                position = simulate(&world, &table, position, tick.input);
+                position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
             PilotStep::Arrived(_) => {
                 arrived = true;
