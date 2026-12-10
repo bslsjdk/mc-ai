@@ -16,8 +16,8 @@ use mcagent_core::{
     world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
 };
 use mcagent_nav::{
-    BlockTable, BlockView, Bounds, Column, ColumnKind, Physics, Pilot, PilotConfig, PilotStep,
-    astar::Node, bridge::SourceView, find_ranges_with_stats,
+    BlockTable, BlockView, Bounds, Column, ColumnKind, OutlineTable, Physics, Pilot, PilotConfig,
+    PilotStep, RayFace, RaycastOptions, astar::Node, bridge::SourceView, find_ranges_with_stats,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
@@ -30,6 +30,14 @@ pub enum AgentError {
     Runtime(#[from] ClientRuntimeError),
     #[error("failed to compile the embedded 1.21.1 block table: {0}")]
     BlockTable(String),
+    #[error("failed to compile the embedded 1.21.1 outline table: {0}")]
+    OutlineTable(String),
+    #[error("vanilla outline raycast failed: {0}")]
+    BlockRaycast(String),
+    #[error("block raycast requires a complete synchronized player inventory")]
+    RaycastInventoryUnavailable,
+    #[error("held item ID {0} exceeds the supported Vanilla outline registry range")]
+    RaycastItemIdOutOfRange(i32),
     #[error("tool argument '{0}' is missing or is not a valid integer")]
     InvalidIntegerArgument(&'static str),
     #[error("tool argument '{0}' is missing or is not a supported string")]
@@ -517,6 +525,120 @@ impl AgentSession {
             "movement_packet": update.movement.map(|packet| packet.packet_name()),
             "server_accepted": Value::Null
         }))
+    }
+
+    /// Raycast the player's current view through Vanilla 1.21.1 block outlines.
+    ///
+    /// This is observational only. It uses the synchronized player pose, both
+    /// hands' authoritative item IDs, and the survival/creative interaction
+    /// reach. Fluid shapes are excluded, matching FluidHandling.NONE. States
+    /// whose outlines depend on unsupported world/context data fail closed.
+    pub fn raycast_target(&self) -> Result<Value, AgentError> {
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let pose_id = self
+            .runtime
+            .state()
+            .player()
+            .entity_metadata()
+            .get(&6)
+            .map(|value| value.as_i64().ok_or(AgentError::InvalidPlayerPoseMetadata))
+            .transpose()?
+            .unwrap_or(0);
+        let eye_height =
+            player_eye_height(pose_id).ok_or(AgentError::UnsupportedPlayerPose(pose_id))?;
+        let eye = [movement.x, movement.y + eye_height, movement.z];
+        let direction = vanilla_rotation_vector(movement.yaw, movement.pitch)?;
+        let reach = mining_interaction_reach(self.mining_mode()?);
+        if reach <= 0.0 {
+            return Err(AgentError::GameModeUnavailable);
+        }
+        let end = [
+            eye[0] + direction[0] * reach,
+            eye[1] + direction[1] * reach,
+            eye[2] + direction[2] * reach,
+        ];
+
+        let inventory = self.runtime.state().inventory();
+        if !inventory.player_inventory_synced() {
+            return Err(AgentError::RaycastInventoryUnavailable);
+        }
+        let selected_slot = self
+            .runtime
+            .state()
+            .player()
+            .selected_hotbar_slot()
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let main_stack = inventory
+            .hotbar_slot(selected_slot)
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let off_stack = inventory
+            .offhand()
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let item_id = |stack: &ItemStack| -> Result<Option<u16>, AgentError> {
+            if stack.is_empty() {
+                return Ok(None);
+            }
+            u16::try_from(stack.item_id)
+                .map(Some)
+                .map_err(|_| AgentError::RaycastItemIdOutOfRange(stack.item_id))
+        };
+        let options = RaycastOptions {
+            main_hand_item_id: item_id(main_stack)?,
+            off_hand_item_id: item_id(off_stack)?,
+            ..RaycastOptions::default()
+        };
+
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let hit = builtin_outline_table()?
+            .raycast(&view, eye, end, options)
+            .map_err(|error| AgentError::BlockRaycast(error.to_string()))?;
+
+        let context = json!({
+            "eye_position": eye,
+            "direction": direction,
+            "yaw": movement.yaw,
+            "pitch": movement.pitch,
+            "pose_id": pose_id,
+            "reach": reach,
+            "main_hand_item_id": options.main_hand_item_id,
+            "off_hand_item_id": options.off_hand_item_id,
+            "fluid_handling": "none",
+            "server_accepted": Value::Null
+        });
+        match hit {
+            Some(hit) => Ok(json!({
+                "status": "hit",
+                "block": {
+                    "x": hit.block.0,
+                    "y": hit.block.1,
+                    "z": hit.block.2
+                },
+                "state_id": hit.state_id,
+                "point": hit.point,
+                "face": ray_face_name(hit.face),
+                "distance": hit.distance,
+                "inside_block": hit.inside_block,
+                "context": context
+            })),
+            None => Ok(json!({
+                "status": "miss",
+                "context": context
+            })),
+        }
     }
 
     /// Current player and task summary. Missing values remain JSON null rather
@@ -1223,6 +1345,7 @@ impl AgentSession {
                 );
                 self.look_at_block(block).await
             }
+            "raycast_target" => self.raycast_target(),
             "navigate_to" => {
                 let x = required_i32(arguments, "x")?;
                 let y = required_i32(arguments, "y")?;
@@ -1548,6 +1671,39 @@ fn scan_named_blocks<V: BlockView + ?Sized>(
         "truncated": matches_total > blocks.len(),
         "blocks": blocks
     }))
+}
+
+fn builtin_outline_table() -> Result<&'static OutlineTable, AgentError> {
+    static TABLE: OnceLock<Result<OutlineTable, String>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| OutlineTable::builtin().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(|error| AgentError::OutlineTable(error.clone()))
+}
+
+fn vanilla_rotation_vector(yaw: f32, pitch: f32) -> Result<[f64; 3], AgentError> {
+    if !yaw.is_finite() || !pitch.is_finite() {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    let yaw = f64::from(yaw).to_radians();
+    let pitch = f64::from(pitch).to_radians();
+    let horizontal = pitch.cos();
+    let direction = [-yaw.sin() * horizontal, -pitch.sin(), yaw.cos() * horizontal];
+    if !direction.iter().all(|value| value.is_finite()) {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    Ok(direction)
+}
+
+fn ray_face_name(face: RayFace) -> &'static str {
+    match face {
+        RayFace::Down => "down",
+        RayFace::Up => "up",
+        RayFace::North => "north",
+        RayFace::South => "south",
+        RayFace::West => "west",
+        RayFace::East => "east",
+    }
 }
 
 /// Current player eye height from the pinned Vanilla 1.21.1 PlayerEntity
@@ -1959,6 +2115,18 @@ pub fn tool_definitions() -> Vec<Value> {
             "function": {
                 "name": "observe",
                 "description": "Read synchronized player status and the active navigation task.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "raycast_target",
+                "description": "Read the current camera ray against Vanilla 1.21.1 block OUTLINE shapes. Uses the synchronized player pose, eye height, main-hand and off-hand item context, and the current survival/creative reach. Returns the first hit block, point, face and distance, or a complete miss. This is read-only: it does not rotate, mine, place or interact. Fluids are excluded. Unloaded cells and outline states requiring unsupported world/context behavior return explicit errors rather than guessed hits.",
                 "parameters": {
                     "type": "object",
                     "properties": {},
