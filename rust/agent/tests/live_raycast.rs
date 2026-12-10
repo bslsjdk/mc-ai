@@ -59,9 +59,12 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     assert_ne!(auth.0, -1, "RCON authentication rejected");
 
     rcon_send(&mut stream, 2, 2, command).await;
-    let response = timeout_at(Instant::now() + Duration::from_secs(5), rcon_read(&mut stream))
-        .await
-        .expect("RCON command timed out");
+    let response = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON command timed out");
     assert_eq!(response.0, 2);
     assert_eq!(response.1, 0);
     response.2
@@ -99,14 +102,14 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
                 .await
                 .expect("decline unsupported login plugin request");
         }
-        (ProtocolState::Login | ProtocolState::Configuration | ProtocolState::Play, "cookie_request") => {
+        (
+            ProtocolState::Login | ProtocolState::Configuration | ProtocolState::Play,
+            "cookie_request",
+        ) => {
             let key = data["cookie"].as_str().expect("cookie key");
             session
                 .runtime()
-                .send_packet(
-                    "cookie_response",
-                    &json!({ "key": key, "value": null }),
-                )
+                .send_packet("cookie_response", &json!({ "key": key, "value": null }))
                 .await
                 .expect("reply to cookie request");
         }
@@ -120,10 +123,7 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
         (ProtocolState::Configuration | ProtocolState::Play, "keep_alive") => {
             session
                 .runtime()
-                .send_packet(
-                    "keep_alive",
-                    &json!({ "keepAliveId": data["keepAliveId"] }),
-                )
+                .send_packet("keep_alive", &json!({ "keepAliveId": data["keepAliveId"] }))
                 .await
                 .expect("reply to keep-alive");
         }
@@ -151,7 +151,10 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
     }
 }
 
-async fn next_update(session: &mut AgentSession, deadline: Instant) -> mcagent_core::runtime::ClientPacketUpdate {
+async fn next_update(
+    session: &mut AgentSession,
+    deadline: Instant,
+) -> mcagent_core::runtime::ClientPacketUpdate {
     timeout_at(deadline, session.next_update())
         .await
         .expect("timed out waiting for live server packet")
@@ -226,12 +229,17 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         .unwrap_or_else(|_| "25580".to_owned())
         .parse::<u16>()
         .expect("MCAI_RCON_PORT must be a u16");
-    let rcon_password =
-        env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
 
     timeout_at(Instant::now() + Duration::from_secs(150), async {
         // Build a deterministic target corridor on the disposable server.
-        rcon_command(&rcon_host, rcon_port, &rcon_password, "gamerule doDaylightCycle false").await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamerule doDaylightCycle false",
+        )
+        .await;
         rcon_command(
             &rcon_host,
             rcon_port,
@@ -288,7 +296,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert!((point[0].as_f64().unwrap() - 0.5).abs() < 0.02);
         assert!((point[2].as_f64().unwrap() - 4.0).abs() < 0.02);
         let distance = hit["distance"].as_f64().expect("hit distance");
-        assert!((3.4..3.7).contains(&distance), "unexpected hit distance {distance}");
+        assert!(
+            (3.4..3.7).contains(&distance),
+            "unexpected hit distance {distance}"
+        );
 
         // Remove the block and wait until the client has applied the authoritative block update.
         let _removed = rcon_command(
@@ -310,7 +321,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .call_tool("raycast_target", &json!({}))
             .await
             .expect("raycast_target should report a miss after the target is removed");
-        assert_eq!(miss["status"], "miss", "raycast did not clear stale target: {miss}");
+        assert_eq!(
+            miss["status"], "miss",
+            "raycast did not clear stale target: {miss}"
+        );
     })
     .await
     .expect("live Agent raycast probe exceeded its time budget");
