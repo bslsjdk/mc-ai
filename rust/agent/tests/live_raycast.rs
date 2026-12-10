@@ -2,9 +2,7 @@ use std::{env, time::Duration};
 
 use mcagent_agent::AgentSession;
 use mcagent_core::{
-    player::state::GameMode,
-    protocol::schema::ProtocolState,
-    world::state::BlockPosition,
+    player::state::GameMode, protocol::schema::ProtocolState, world::state::BlockPosition,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -19,12 +17,21 @@ const TARGET: BlockPosition = BlockPosition::new(0, 65, 4);
 
 async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
     let mut length = [0_u8; 4];
-    stream.read_exact(&mut length).await.expect("read RCON length");
+    stream
+        .read_exact(&mut length)
+        .await
+        .expect("read RCON length");
     let length = i32::from_le_bytes(length);
-    assert!((10..=65_536).contains(&length), "invalid RCON packet length {length}");
+    assert!(
+        (10..=65_536).contains(&length),
+        "invalid RCON packet length {length}"
+    );
 
     let mut packet = vec![0_u8; length as usize];
-    stream.read_exact(&mut packet).await.expect("read RCON payload");
+    stream
+        .read_exact(&mut packet)
+        .await
+        .expect("read RCON payload");
     let request_id = i32::from_le_bytes(packet[0..4].try_into().unwrap());
     let packet_type = i32::from_le_bytes(packet[4..8].try_into().unwrap());
     let payload = String::from_utf8_lossy(&packet[8..packet.len() - 2]).into_owned();
@@ -51,9 +58,12 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     .expect("connect RCON");
 
     rcon_send(&mut stream, 1, 3, password).await;
-    let auth = timeout_at(Instant::now() + Duration::from_secs(5), rcon_read(&mut stream))
-        .await
-        .expect("RCON authentication timed out");
+    let auth = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON authentication timed out");
     assert_eq!(auth.0, 1);
     assert_eq!(auth.1, 2);
     assert_ne!(auth.0, -1, "RCON authentication rejected");
