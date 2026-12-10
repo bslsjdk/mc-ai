@@ -435,7 +435,11 @@ mod tests {
             "y = 2 is inside a body that ends at 2.3"
         );
         let placement = can_place(&world, &table, [0.5, 0.5, 0.5], (0, 3, 0), STONE);
-        assert!(placement.allowed, "y = 3 is clear, got {:?}", placement.refusal);
+        assert!(
+            placement.allowed,
+            "y = 3 is clear, got {:?}",
+            placement.refusal
+        );
     }
 
     #[test]
