@@ -36,7 +36,8 @@ pub const SURVEY_BELOW: i32 = 6;
 pub enum ColumnKind {
     /// The server has not sent this column: never treat it as empty ground.
     Unknown,
-    /// Plain air with a floor below.
+    /// Passable non-solid space with a floor below. The separate climbable field
+    /// disambiguates ladders and vines from plain air.
     Air,
     /// Ordinary solid geometry.
     Solid,
@@ -61,6 +62,11 @@ pub struct Column {
     pub z: i32,
     /// What occupies this column at body height.
     pub kind: ColumnKind,
+    /// Whether the body-height block can be climbed without jumping.
+    ///
+    /// This is independent of kind: ladders can have a collision shape while
+    /// vines are passable, but both must retain their climbable semantics.
+    pub climbable: bool,
     /// Absolute height of the highest floor found under this column.
     ///
     /// `None` means either unloaded terrain or no floor in the search window —
@@ -114,16 +120,17 @@ fn column_kind<V: BlockView + ?Sized>(
     x: i32,
     y: i32,
     z: i32,
-) -> ColumnKind {
+) -> (ColumnKind, bool) {
     let Some(state) = view.block_state(x, y, z) else {
-        return ColumnKind::Unknown;
+        return (ColumnKind::Unknown, false);
     };
     let info = table.info(state);
+    let climbable = info.is_climbable();
     // Liquids before hazard: lava carries both LAVA and HAZARD flags, but the
     // caller needs to know it is lava (bucketable, avoidable) rather than a
     // generic hazard like a cobweb. Water is never a hazard, so order only
     // matters for lava.
-    if info.is_lava() {
+    let kind = if info.is_lava() {
         ColumnKind::Lava
     } else if info.is_water() {
         ColumnKind::Water
@@ -133,7 +140,8 @@ fn column_kind<V: BlockView + ?Sized>(
         ColumnKind::Solid
     } else {
         ColumnKind::Air
-    }
+    };
+    (kind, climbable)
 }
 
 /// Find the highest floor under one column within the search window.
@@ -174,12 +182,14 @@ pub fn survey<V: BlockView + ?Sized>(
             let z = z0 + dz;
             let surface = column_surface(&physics, x, z, feet_y);
             let drop = surface.zip(own).map(|(other, here)| here - other);
+            let (kind, climbable) = column_kind(view, table, x, feet_y, z);
             out.push(Column {
                 dx,
                 dz,
                 x,
                 z,
-                kind: column_kind(view, table, x, feet_y, z),
+                kind,
+                climbable,
                 surface,
                 drop,
             });
@@ -218,6 +228,10 @@ mod tests {
     const LAVA: i32 = 96;
     /// Cobweb, tagged HAZARD in the pinned 1.21.1 table.
     const COBWEB: i32 = 2_004;
+    /// A ladder state from the pinned 1.21.1 block-state registry.
+    const LADDER: i32 = 4_654;
+    /// A vine state from the pinned 1.21.1 block-state registry.
+    const VINE: i32 = 6_837;
 
     fn table() -> BlockTable {
         BlockTable::builtin().expect("embedded block table compiles")
@@ -280,6 +294,21 @@ mod tests {
         assert!(step.is_step_up(), "a raised column is a step, not a hole");
         assert!(!step.is_pit());
         assert!((step.drop.unwrap() + 1.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn climbable_semantics_are_preserved_independently_of_collision_kind() {
+        let table = table();
+        let mut world = world();
+        world.set(1, 0, 0, LADDER); // ladder, solid collision and CLIMB flag
+        world.set(0, 0, 1, VINE); // vine, passable and CLIMB flag
+        let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
+        let ladder = at(&columns, 1, 0);
+        let vine = at(&columns, 0, 1);
+        assert!(ladder.climbable, "ladder must preserve its climb flag");
+        assert!(vine.climbable, "vine must preserve its climb flag");
+        assert_eq!(ladder.kind, ColumnKind::Solid);
+        assert_eq!(vine.kind, ColumnKind::Air);
     }
 
     #[test]

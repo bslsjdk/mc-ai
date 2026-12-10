@@ -504,14 +504,63 @@ async fn settle_live_screen_updates(
     client: &mut ClientRuntime,
     context: &str,
 ) -> Vec<(String, serde_json::Value)> {
-    let mut observed = Vec::new();
+    const QUIET_GAP: Duration = Duration::from_millis(150);
+    const MAX_SETTLE_TIME: Duration = Duration::from_secs(3);
+    const MAX_DRAINED_PACKETS: usize = 4096;
+
+    fn is_screen_update(name: &str) -> bool {
+        // World/entity traffic can continue indefinitely in a live server
+        // (for example, nearby mobs send metadata and movement updates).
+        // Only reset the quiet window for packets that can alter the active
+        // screen, its slots, cursor, properties, or recipe result.
+        name.contains("window")
+            || name.contains("slot")
+            || name.contains("container")
+            || name.contains("inventory")
+            || name.contains("cursor")
+            || name.contains("lectern")
+            || name.contains("recipe")
+    }
+
+    let hard_deadline = tokio::time::Instant::now() + MAX_SETTLE_TIME;
+    let mut quiet_deadline = tokio::time::Instant::now() + QUIET_GAP;
+    let mut observed: Vec<(String, serde_json::Value)> = Vec::new();
     loop {
-        match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
-            Err(_) => break,
+        let now = tokio::time::Instant::now();
+        if now >= quiet_deadline {
+            break;
+        }
+        if now >= hard_deadline {
+            panic!(
+                "screen updates did not quiesce within {:?} while settling {context}: drained={} last_packet={:?}",
+                MAX_SETTLE_TIME,
+                observed.len(),
+                observed.last().map(|(name, _)| name.as_str())
+            );
+        }
+
+        let remaining_quiet = quiet_deadline.saturating_duration_since(now);
+        let remaining_hard = hard_deadline.saturating_duration_since(now);
+        let wait = remaining_quiet.min(remaining_hard);
+        match tokio::time::timeout(wait, client.next_update()).await {
+            Err(_) => {
+                if tokio::time::Instant::now() >= quiet_deadline {
+                    break;
+                }
+                continue;
+            }
             Ok(Ok(Some(update))) => {
                 let name = update.packet.name.as_deref().unwrap_or("<unknown>");
                 let data = update.packet.data.as_ref().cloned().unwrap_or_default();
                 observed.push((name.to_owned(), data.clone()));
+                if observed.len() > MAX_DRAINED_PACKETS {
+                    panic!(
+                        "screen update drain exceeded {MAX_DRAINED_PACKETS} packets while settling {context}; last_packet={name}"
+                    );
+                }
+                if is_screen_update(name) {
+                    quiet_deadline = tokio::time::Instant::now() + QUIET_GAP;
+                }
                 if update.packet.state == ProtocolState::Play {
                     answer_play_control(client, name, &data).await;
                     assert_ne!(
@@ -957,6 +1006,23 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         assert!(
             !mode_response.to_ascii_lowercase().contains("error"),
             "RCON failed to switch test player to survival: {mode_response}"
+        );
+
+        // The disposable live server runs at normal difficulty. Natural hostile
+        // mobs can spawn in its flat world and kill the inventory probe halfway
+        // through a long ScreenHandler sequence, resetting the very inventory
+        // state under test. Resistance V makes this protocol-only player immune
+        // to ordinary damage without changing its survival inventory semantics.
+        let protection_response = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "effect give mcai_click minecraft:resistance 1000000 4 true",
+        )
+        .await;
+        assert!(
+            !protection_response.to_ascii_lowercase().contains("error"),
+            "RCON failed to protect the live inventory probe from environmental damage: {protection_response}"
         );
 
         // Seed a deterministic hotbar stack through the test server's isolated
