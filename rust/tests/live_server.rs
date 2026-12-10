@@ -549,7 +549,7 @@ async fn settle_live_screen_updates(
                 }
                 continue;
             }
-            Ok(Ok(Some(update)) => {
+            Ok(Ok(Some(update))) => {
                 let name = update.packet.name.as_deref().unwrap_or("<unknown>");
                 let data = update.packet.data.as_ref().cloned().unwrap_or_default();
                 observed.push((name.to_owned(), data.clone()));
