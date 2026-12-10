@@ -60,7 +60,15 @@ jobs:
       # It stages the *sources only*. An earlier version ran `git add rust/nav`,
       # which swept a build `target/` directory into the commit; the paths are
       # spelled out here so that cannot happen again.
-      - name: Format (and commit back if needed)
+      # rustfmt decides line breaking, so on a branch push this step applies it and
+      # commits the result. Two details matter and both were wrong at first:
+      #
+      # * `actions/checkout` leaves a push run on a **detached HEAD**, so a bare
+      #   `git push` fails with "not currently on a branch" and the formatting
+      #   commit is silently discarded. The refspec has to be explicit.
+      # * a `pull_request` run is checked out on a synthetic merge ref, where
+      #   pushing is meaningless. There the step only verifies, and fails on a diff.
+      - name: Format
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -70,6 +78,11 @@ jobs:
             echo "already formatted"
             exit 0
           fi
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "::error::rustfmt would rewrite files; run 'cargo fmt' before pushing"
+            git diff -- $paths
+            exit 1
+          fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- $paths
@@ -77,7 +90,7 @@ jobs:
 
           Formatting is rustfmt's decision, so the workflow applies it rather than
           failing the build over line breaking."
-          git push
+          git push origin "HEAD:${{ github.ref_name }}"
 
       - name: Clippy
         run: cargo clippy --manifest-path rust/nav/Cargo.toml --all-targets -- -D warnings
