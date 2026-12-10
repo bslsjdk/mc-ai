@@ -53,9 +53,17 @@ pub enum RaycastError {
     InvalidRay,
     DegenerateRay,
     CoordinateOutOfRange,
-    TooManySteps { limit: usize },
-    UnloadedBlock { x: i32, y: i32, z: i32 },
-    UnknownState { state_id: i32 },
+    TooManySteps {
+        limit: usize,
+    },
+    UnloadedBlock {
+        x: i32,
+        y: i32,
+        z: i32,
+    },
+    UnknownState {
+        state_id: i32,
+    },
     UnsupportedState {
         state_id: i32,
         reason: UnsupportedOutline,
@@ -78,10 +86,16 @@ impl std::fmt::Display for RaycastError {
                 write!(formatter, "ray entered unloaded block ({x}, {y}, {z})")
             }
             Self::UnknownState { state_id } => {
-                write!(formatter, "block state {state_id} is not in the pinned 1.21.1 table")
+                write!(
+                    formatter,
+                    "block state {state_id} is not in the pinned 1.21.1 table"
+                )
             }
             Self::UnsupportedState { state_id, reason } => {
-                write!(formatter, "block state {state_id} needs unsupported outline context: {reason:?}")
+                write!(
+                    formatter,
+                    "block state {state_id} needs unsupported outline context: {reason:?}"
+                )
             }
         }
     }
@@ -175,7 +189,11 @@ impl OutlineTable {
                 "unsupported formatVersion {format_version}"
             )));
         }
-        if value.get("minecraftVersion").and_then(serde_json::Value::as_str) != Some("1.21.1") {
+        if value
+            .get("minecraftVersion")
+            .and_then(serde_json::Value::as_str)
+            != Some("1.21.1")
+        {
             return Err(RaycastError::InvalidTable(
                 "asset is not pinned to Minecraft 1.21.1".to_owned(),
             ));
@@ -308,15 +326,15 @@ impl OutlineTable {
                     "held entry must have four fields".to_owned(),
                 ));
             }
-            let state = fields[0].as_u64().ok_or_else(|| {
-                RaycastError::InvalidTable("held state id is invalid".to_owned())
-            })?;
-            let item = fields[1].as_u64().ok_or_else(|| {
-                RaycastError::InvalidTable("held item id is invalid".to_owned())
-            })?;
-            let shape = fields[3].as_u64().ok_or_else(|| {
-                RaycastError::InvalidTable("held shape id is invalid".to_owned())
-            })?;
+            let state = fields[0]
+                .as_u64()
+                .ok_or_else(|| RaycastError::InvalidTable("held state id is invalid".to_owned()))?;
+            let item = fields[1]
+                .as_u64()
+                .ok_or_else(|| RaycastError::InvalidTable("held item id is invalid".to_owned()))?;
+            let shape = fields[3]
+                .as_u64()
+                .ok_or_else(|| RaycastError::InvalidTable("held shape id is invalid".to_owned()))?;
             let state = u16::try_from(state)
                 .map_err(|_| RaycastError::InvalidTable("held state exceeds u16".to_owned()))?;
             let item = u16::try_from(item)
@@ -436,7 +454,11 @@ impl OutlineTable {
         end: [f64; 3],
         options: RaycastOptions,
     ) -> Result<Option<RaycastHit>, RaycastError> {
-        if !start.iter().chain(end.iter()).all(|value| value.is_finite()) {
+        if !start
+            .iter()
+            .chain(end.iter())
+            .all(|value| value.is_finite())
+        {
             return Err(RaycastError::InvalidRay);
         }
         let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
@@ -516,7 +538,11 @@ impl OutlineTable {
             // include the diagonal cell because there is no next loop pass.
             // The fixed-size axis buffer avoids a heap allocation per DDA step.
             let full_mask = (1_usize << tied_count) - 1;
-            let mask_end = if at_endpoint { full_mask + 1 } else { full_mask };
+            let mask_end = if at_endpoint {
+                full_mask + 1
+            } else {
+                full_mask
+            };
             for mask in 1..mask_end {
                 let mut neighbour = cell;
                 for bit in 0..tied_count {
@@ -531,9 +557,7 @@ impl OutlineTable {
                 if visited > limit {
                     return Err(RaycastError::TooManySteps { limit });
                 }
-                if let Some(hit) =
-                    self.hit_in_cell(view, neighbour, segment, t_exit, t_exit)?
-                {
+                if let Some(hit) = self.hit_in_cell(view, neighbour, segment, t_exit, t_exit)? {
                     return Ok(Some(hit));
                 }
             }
@@ -616,9 +640,7 @@ fn intersect_outline(
     for axis in 0..3 {
         let min = f64::from(cell[axis]) + outline.min[axis];
         let max = f64::from(cell[axis]) + outline.max[axis];
-        if start[axis] < min - INTERSECTION_EPSILON
-            || start[axis] > max + INTERSECTION_EPSILON
-        {
+        if start[axis] < min - INTERSECTION_EPSILON || start[axis] > max + INTERSECTION_EPSILON {
             inside = false;
         }
 
