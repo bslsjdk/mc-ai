@@ -23,12 +23,14 @@
 
 pub mod astar;
 pub mod blocks;
+pub mod bridge;
 pub mod exec;
 pub mod physics;
 pub mod world;
 
 pub use astar::{Edge, MovePlan, NavOptions, Navigator, Node, Path, PathError};
 pub use blocks::{BlockInfo, BlockTable, ShapeBox};
+pub use bridge::{BlockSource, Snapshot, SourceView};
 pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
 pub use physics::{Physics, Tick, TickInput};
 pub use world::{BlockView, GridWorld};

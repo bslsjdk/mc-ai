@@ -40,7 +40,14 @@ fn drive(
     path: mcagent_nav::Path,
     start: [f64; 3],
 ) -> Result<([f64; 3], u32), String> {
-    let mut executor = Executor::start(world, table, ExecutorConfig::default(), path, start, true);
+    let mut executor = Executor::start(
+        world,
+        table,
+        ExecutorConfig::default(),
+        path,
+        start,
+        true,
+    );
     let mut ticks = 0u32;
     // A generous ceiling: a path's own tick count plus slack for the arrival
     // radius. Exceeding it means the executor is looping, which is a failure.
@@ -54,11 +61,7 @@ fn drive(
             }
             Step::EdgeDone { .. } => {}
             Step::Arrived { .. } => return Ok((executor.position(), ticks)),
-            Step::Stuck {
-                at,
-                edge,
-                ticks: spent,
-            } => {
+            Step::Stuck { at, edge, ticks: spent } => {
                 return Err(format!(
                     "stuck at ({}, {}, {}) on edge {edge} after {spent} ticks",
                     at.x, at.y, at.z
@@ -81,8 +84,7 @@ fn a_straight_route_is_actually_walked_to_the_end() {
         .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
         .expect("flat ground is walkable");
 
-    let (position, ticks) =
-        drive(&world, &table, path, [0.5, 0.0, 0.5]).expect("route is walkable");
+    let (position, ticks) = drive(&world, &table, path, [0.5, 0.0, 0.5]).expect("route is walkable");
 
     assert!(
         (position[0] - 8.5).abs() < 1.0,
@@ -230,7 +232,11 @@ fn an_executor_without_swimming_gets_stuck_instead_of_pretending() {
         "and it is stuck at the water's edge, x = {}",
         at.x
     );
-    assert!(at.x < 12, "and nowhere near the far bank, x = {}", at.x);
+    assert!(
+        at.x < 12,
+        "and nowhere near the far bank, x = {}",
+        at.x
+    );
 }
 
 #[test]
@@ -259,11 +265,7 @@ fn a_server_correction_returns_the_node_to_replan_from() {
 
     // The server says the player is somewhere else entirely.
     let node = executor.resync([12.5, 0.0, 3.5], true);
-    assert_eq!(
-        node,
-        Node::new(12, 0, 3),
-        "the reported node is where the player is"
-    );
+    assert_eq!(node, Node::new(12, 0, 3), "the reported node is where the player is");
     assert!(
         (executor.position()[0] - 12.5).abs() < 1e-9,
         "and the executor adopted the corrected position, got {}",
@@ -387,11 +389,7 @@ fn penalties_inflate_cost_but_never_the_duration() {
         .find_path(Node::new(0, 0, 0), Node::new(12, 0, 0))
         .expect("water is crossable");
 
-    let wet: Vec<_> = path
-        .edges
-        .iter()
-        .filter(|edge| edge.duration < edge.ticks)
-        .collect();
+    let wet: Vec<_> = path.edges.iter().filter(|edge| edge.duration < edge.ticks).collect();
     assert!(
         !wet.is_empty(),
         "crossing water must produce at least one penalised edge, otherwise this test proves nothing"
