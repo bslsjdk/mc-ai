@@ -1,7 +1,11 @@
 //! Stateful tool dispatch and navigation orchestration.
 
 use mcagent_core::{
-    player::movement::MovementSample,
+    player::{
+        inventory::ItemStack,
+        inventory_runtime::{InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution},
+        movement::MovementSample,
+    },
     runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
 };
 use mcagent_nav::{
@@ -36,6 +40,8 @@ pub enum AgentError {
     FlyingUnsupported,
     #[error("navigation requires the locally controlled camera player")]
     NotCameraPlayer,
+    #[error("dropping a full stack requires confirm=true")]
+    DestructiveActionNotConfirmed,
 }
 
 struct NavigationTask {
@@ -296,7 +302,117 @@ impl AgentSession {
                 "selected_hotbar_slot": player.selected_hotbar_slot(),
                 "inventory_synced": self.runtime.state().inventory().player_inventory_synced()
             },
+            "inventory": self.inventory_snapshot(),
             "navigation": navigation
+        })
+    }
+
+    /// Snapshot inventory state without mutating predictions or consuming events.
+    /// Slot item IDs are protocol registry IDs; the caller may resolve them using
+    /// the server's item registry. Components are preserved verbatim.
+    pub fn inventory_snapshot(&self) -> Value {
+        let inventory = self.runtime.state().inventory();
+        let player_slots = inventory
+            .player()
+            .slots
+            .iter()
+            .enumerate()
+            .map(|(slot, stack)| {
+                json!({
+                    "slot": slot,
+                    "stack": item_stack_json(stack)
+                })
+            })
+            .collect::<Vec<_>>();
+        let hotbar = (0_u8..9)
+            .map(|slot| {
+                json!({
+                    "slot": slot,
+                    "stack": inventory.hotbar_slot(slot).map(item_stack_json)
+                })
+            })
+            .collect::<Vec<_>>();
+        let active_window = inventory.opened_window().and_then(|window_id| {
+            inventory.window(window_id).map(|window| {
+                let slots = window
+                    .container
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, stack)| {
+                        json!({
+                            "slot": slot,
+                            "stack": item_stack_json(stack)
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let properties = window
+                    .properties
+                    .iter()
+                    .map(|(property, value)| {
+                        json!({ "id": property, "value": value })
+                    })
+                    .collect::<Vec<_>>();
+                json!({
+                    "window_id": window_id,
+                    "sync_id": window.container.sync_id,
+                    "revision": window.container.revision,
+                    "inventory_type": window.inventory_type,
+                    "inventory_type_key": window.inventory_type_key,
+                    "title": window.title,
+                    "properties": properties,
+                    "slots": slots,
+                    "cursor": item_stack_json(&window.container.cursor)
+                })
+            })
+        });
+
+        json!({
+            "player_inventory_synced": inventory.player_inventory_synced(),
+            "player_slots": player_slots,
+            "hotbar": hotbar,
+            "offhand": inventory.offhand().map(item_stack_json),
+            "opened_window_id": inventory.opened_window(),
+            "active_window": active_window,
+            "cursor": item_stack_json(inventory.cursor()),
+            "pending_action_ids": self.runtime.pending_inventory_action_ids()
+        })
+    }
+
+    /// Drain inventory reconciliation events and return the current snapshot.
+    /// Confirmed means the authoritative slots matched the prediction; it does
+    /// not mean that a separate server ACK packet exists in protocol 767.
+    pub fn inventory_status(&mut self) -> Value {
+        let events = self
+            .runtime
+            .take_inventory_action_events()
+            .into_iter()
+            .map(inventory_action_event_json)
+            .collect::<Vec<_>>();
+        json!({
+            "snapshot": self.inventory_snapshot(),
+            "action_events": events
+        })
+    }
+
+    fn new_inventory_action_id(&self, before: &[u64]) -> Option<u64> {
+        self.runtime
+            .pending_inventory_action_ids()
+            .into_iter()
+            .find(|action_id| !before.contains(action_id))
+    }
+
+    fn inventory_action_result(&self, action_id: Option<u64>, operation: &str) -> Value {
+        json!({
+            "status": "sent",
+            "operation": operation,
+            "action_id": action_id,
+            "reconciliation": if action_id.is_some() {
+                "pending_authoritative_updates"
+            } else {
+                "no_observable_pending_change"
+            },
+            "server_accepted": Value::Null
         })
     }
 
@@ -321,13 +437,61 @@ impl AgentSession {
                 Ok(json!({ "status": if self.cancel_navigation() { "cancelled" } else { "idle" } }))
             }
             "select_hotbar_slot" => {
-                let slot = required_i32(arguments, "slot")?;
-                let slot = u8::try_from(slot).map_err(|_| AgentError::InvalidHotbarSlot(slot))?;
-                if slot > 8 {
-                    return Err(AgentError::InvalidHotbarSlot(i32::from(slot)));
-                }
+                let slot = required_hotbar_slot(arguments)?;
                 self.runtime.select_hotbar_slot(slot).await?;
                 Ok(json!({ "status": "sent", "slot": slot }))
+            }
+            "inventory_status" => Ok(self.inventory_status()),
+            "quick_move_inventory_slot" => {
+                let source_slot = required_i16(arguments, "source_slot")?;
+                let before = self.runtime.pending_inventory_action_ids();
+                self.runtime.quick_move_inventory_slot(source_slot).await?;
+                let action_id = self.new_inventory_action_id(&before);
+                Ok(self.inventory_action_result(action_id, "quick_move"))
+            }
+            "move_inventory_to_hotbar" => {
+                let source_slot = required_i16(arguments, "source_slot")?;
+                let hotbar_slot = required_hotbar_slot(arguments)?;
+                let before = self.runtime.pending_inventory_action_ids();
+                self.runtime
+                    .move_inventory_to_hotbar(source_slot, hotbar_slot)
+                    .await?;
+                let action_id = self.new_inventory_action_id(&before);
+                Ok(self.inventory_action_result(action_id, "move_to_hotbar"))
+            }
+            "swap_inventory_with_hotbar" => {
+                let source_slot = required_i16(arguments, "source_slot")?;
+                let hotbar_slot = required_hotbar_slot(arguments)?;
+                let before = self.runtime.pending_inventory_action_ids();
+                self.runtime
+                    .swap_inventory_with_hotbar(source_slot, hotbar_slot)
+                    .await?;
+                let action_id = self.new_inventory_action_id(&before);
+                Ok(self.inventory_action_result(action_id, "swap_with_hotbar"))
+            }
+            "drop_one_inventory_item" => {
+                let source_slot = required_i16(arguments, "source_slot")?;
+                let before = self.runtime.pending_inventory_action_ids();
+                self.runtime.drop_one_inventory_item(source_slot).await?;
+                let action_id = self.new_inventory_action_id(&before);
+                Ok(self.inventory_action_result(action_id, "drop_one"))
+            }
+            "drop_inventory_stack" => {
+                if arguments.get("confirm").and_then(Value::as_bool) != Some(true) {
+                    return Err(AgentError::DestructiveActionNotConfirmed);
+                }
+                let source_slot = required_i16(arguments, "source_slot")?;
+                let before = self.runtime.pending_inventory_action_ids();
+                self.runtime.drop_inventory_stack(source_slot).await?;
+                let action_id = self.new_inventory_action_id(&before);
+                Ok(self.inventory_action_result(action_id, "drop_stack"))
+            }
+            "collect_matching_items" => {
+                let empty_anchor_slot = required_i16(arguments, "empty_anchor_slot")?;
+                let before = self.runtime.pending_inventory_action_ids();
+                self.runtime.collect_matching_items(empty_anchor_slot).await?;
+                let action_id = self.new_inventory_action_id(&before);
+                Ok(self.inventory_action_result(action_id, "collect_matching_items"))
             }
             _ => Err(AgentError::UnknownTool(name.to_owned())),
         }
@@ -336,6 +500,62 @@ impl AgentSession {
 
 fn node_json(node: Node) -> Value {
     json!({ "x": node.x, "y": node.y, "z": node.z })
+}
+
+fn item_stack_json(stack: &ItemStack) -> Value {
+    json!({
+        "item_id": if stack.is_empty() { Value::Null } else { json!(stack.item_id) },
+        "count": stack.count,
+        "max_count": stack.max_count,
+        "empty": stack.is_empty(),
+        "added_components": stack.added_components,
+        "removed_components": stack.removed_components.iter().collect::<Vec<_>>()
+    })
+}
+
+fn inventory_action_event_json(event: InventoryActionEvent) -> Value {
+    let resolution = match event.resolution {
+        InventoryActionResolution::Confirmed => "confirmed",
+        InventoryActionResolution::Corrected => "corrected",
+        InventoryActionResolution::Invalidated => "invalidated",
+        InventoryActionResolution::Unconfirmed => "unconfirmed",
+    };
+    let reason = event.reason.map(|reason| match reason {
+        InventoryActionInvalidation::WindowReplaced => "window_replaced",
+        InventoryActionInvalidation::WindowClosed => "window_closed",
+        InventoryActionInvalidation::Timeout => "timeout",
+    });
+    json!({
+        "action_id": event.action_id,
+        "sync_id": event.sync_id,
+        "resolution": resolution,
+        "revision": event.revision,
+        "changed_slots": event.changed_slots,
+        "mismatched_slots": event.mismatched_slots,
+        "cursor_mismatch": event.cursor_mismatch,
+        "reason": reason
+    })
+}
+
+fn required_i16(arguments: &Value, name: &'static str) -> Result<i16, AgentError> {
+    arguments
+        .get(name)
+        .and_then(Value::as_i64)
+        .and_then(|value| i16::try_from(value).ok())
+        .ok_or(AgentError::InvalidIntegerArgument(name))
+}
+
+fn required_hotbar_slot(arguments: &Value) -> Result<u8, AgentError> {
+    let raw = required_i32(arguments, "slot")?;
+    let slot = u8::try_from(raw).map_err(|_| AgentError::InvalidHotbarSlot(raw))?;
+    if slot > 8 {
+        return Err(AgentError::InvalidHotbarSlot(i32::from(slot)));
+    }
+    Ok(slot)
+}
+
+fn required_confirmation(arguments: &Value) -> bool {
+    arguments.get("confirm").and_then(Value::as_bool) == Some(true)
 }
 
 fn required_i32(arguments: &Value, name: &'static str) -> Result<i32, AgentError> {
@@ -405,6 +625,111 @@ pub fn tool_definitions() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "inventory_status",
+                "description": "Read player and open-container inventory state; also drain inventory prediction reconciliation events.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "quick_move_inventory_slot",
+                "description": "Use the active vanilla ScreenHandler quick-move rule for a visible slot. Requires the corresponding container to be open.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "source_slot": { "type": "integer", "minimum": -32768, "maximum": 32767 }
+                    },
+                    "required": ["source_slot"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "move_inventory_to_hotbar",
+                "description": "Move a visible container stack into an empty hotbar slot without replacing an occupied slot.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "source_slot": { "type": "integer", "minimum": -32768, "maximum": 32767 },
+                        "slot": { "type": "integer", "minimum": 0, "maximum": 8 }
+                    },
+                    "required": ["source_slot", "slot"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "swap_inventory_with_hotbar",
+                "description": "Swap a visible container slot with a selected hotbar slot. This can exchange two occupied stacks; use move_inventory_to_hotbar when the target must remain empty.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "source_slot": { "type": "integer", "minimum": -32768, "maximum": 32767 },
+                        "slot": { "type": "integer", "minimum": 0, "maximum": 8 }
+                    },
+                    "required": ["source_slot", "slot"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "drop_one_inventory_item",
+                "description": "Drop exactly one item from a visible slot.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "source_slot": { "type": "integer", "minimum": -32768, "maximum": 32767 }
+                    },
+                    "required": ["source_slot"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "drop_inventory_stack",
+                "description": "Drop the entire stack from a visible slot. Requires confirm=true to make the destructive scope explicit.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "source_slot": { "type": "integer", "minimum": -32768, "maximum": 32767 },
+                        "confirm": { "type": "boolean", "const": true }
+                    },
+                    "required": ["source_slot", "confirm"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "collect_matching_items",
+                "description": "Use vanilla PICKUP_ALL to collect matching stacks into a non-empty cursor stack; the anchor slot must be empty.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "empty_anchor_slot": { "type": "integer", "minimum": -32768, "maximum": 32767 }
+                    },
+                    "required": ["empty_anchor_slot"],
+                    "additionalProperties": false
+                }
+            }
+        }),
     ]
 }
 
@@ -412,7 +737,10 @@ pub fn tool_definitions() -> Vec<Value> {
 mod tests {
     use serde_json::json;
 
-    use super::{AgentError, required_i32, tool_definitions};
+    use super::{
+        AgentError, required_confirmation, required_hotbar_slot, required_i16, required_i32,
+        tool_definitions,
+    };
 
     #[test]
     fn tool_descriptors_are_unique_and_have_closed_object_schemas() {
@@ -421,7 +749,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 4);
+        assert_eq!(definitions.len(), 11);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -431,6 +759,36 @@ mod tests {
                 false
             );
         }
+    }
+
+
+    #[test]
+    fn slot_arguments_enforce_signed_slot_and_hotbar_bounds() {
+        assert_eq!(required_i16(&json!({ "slot": -999 }), "slot").unwrap(), -999);
+        assert!(matches!(
+            required_i16(&json!({ "slot": 32768 }), "slot"),
+            Err(AgentError::InvalidIntegerArgument("slot"))
+        ));
+        assert!(matches!(
+            required_i16(&json!({ "slot": 1.5 }), "slot"),
+            Err(AgentError::InvalidIntegerArgument("slot"))
+        ));
+        assert_eq!(required_hotbar_slot(&json!({ "slot": 8 })).unwrap(), 8);
+        assert!(matches!(
+            required_hotbar_slot(&json!({ "slot": 9 })),
+            Err(AgentError::InvalidHotbarSlot(9))
+        ));
+        assert!(matches!(
+            required_hotbar_slot(&json!({ "slot": -1 })),
+            Err(AgentError::InvalidHotbarSlot(-1))
+        ));
+    }
+
+    #[test]
+    fn dropping_a_full_stack_requires_explicit_confirmation() {
+        assert!(!required_confirmation(&json!({ "confirm": false })));
+        assert!(!required_confirmation(&json!({})));
+        assert!(required_confirmation(&json!({ "confirm": true })));
     }
 
     #[test]
