@@ -76,10 +76,93 @@ pub struct Edge {
     pub yaw: f64,
     pub jump: bool,
     pub sprint: bool,
-    /// Measured duration of the move in ticks.
+    /// **Cost** of the move in ticks, penalties included.
+    ///
+    /// This is what A* compares, and it is deliberately not the duration: water
+    /// costs 24 extra ticks and a hazard costs 400, because a route through them
+    /// is worse than a longer dry one. An executor must not use this as a tick
+    /// budget — see [`Self::duration`].
     pub ticks: u32,
+    /// **Measured duration** of the move in ticks, with no penalties.
+    ///
+    /// This is how many ticks the simulation actually took, so it is the only
+    /// correct budget for replaying the edge. The two were the same field until an
+    /// executor was written; a water edge then looked 24 ticks longer than it is,
+    /// and a hazard edge 400 ticks longer.
+    pub duration: u32,
     /// True when the move left the ground (a jump or a drop).
     pub airborne: bool,
+}
+
+impl Edge {
+    /// The input sequence that reproduces this edge.
+    ///
+    /// Reconstructed from the flags rather than stored, so a planner and an
+    /// executor cannot disagree about what a jump edge means. `sprint` is only
+    /// ever set together with `jump` (see the strategy table), which is what makes
+    /// the mapping exact: walk, jump, sprint-jump.
+    pub fn plan(self) -> MovePlan {
+        if !self.jump {
+            MovePlan { yaw: self.yaw, sprint: false, jumps: false, run_up: 0 }
+        } else if self.sprint {
+            MovePlan { yaw: self.yaw, sprint: true, jumps: true, run_up: SPRINT_RUN_UP }
+        } else {
+            MovePlan { yaw: self.yaw, sprint: false, jumps: true, run_up: 0 }
+        }
+    }
+}
+
+/// The per-tick input sequence of one edge.
+///
+/// One definition, used by both [`Navigator::simulate_move`] and
+/// [`crate::exec::Executor`]. This is not tidiness: the entire premise of the
+/// crate is that the planner's belief and the executor's behaviour are the same
+/// thing. Two copies of "when do I press jump" would drift, and the drift would
+/// only show up as a bot that walks into a wall on a route it planned itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MovePlan {
+    pub yaw: f64,
+    pub sprint: bool,
+    /// True for a jump or sprint-jump edge; false for a plain walk.
+    pub jumps: bool,
+    /// Ticks of forward travel before the jump is pressed.
+    pub run_up: u32,
+}
+
+/// Forward ticks before the jump in a sprint-jump: enough to reach sprint speed.
+pub const SPRINT_RUN_UP: u32 = 4;
+
+impl MovePlan {
+    /// Input for one tick of this move.
+    ///
+    /// `jumped` is the "already left the ground on purpose" latch. In liquid the
+    /// jump key is held instead, because one tick of `+0.06` cannot lift a sinking
+    /// box out of a channel — and a walk edge also holds it, so that entering
+    /// water while walking still swims rather than sinking.
+    pub fn input(&self, tick: u32, jumped: &mut bool, in_liquid: bool) -> TickInput {
+        // In liquid the jump key is *held* for every move, including a plain walk.
+        // One tick of `+0.06` cannot lift a sinking box, so a walk that enters
+        // water and then stops pressing would sink to the bottom of the channel
+        // instead of swimming out. On land, a jump is a single press after the
+        // run-up: pressing again would be a second jump on landing.
+        let press = if in_liquid {
+            true
+        } else {
+            self.jumps && !*jumped && tick >= self.run_up
+        };
+        if press && !in_liquid {
+            *jumped = true;
+        }
+        TickInput {
+            forward: 1.0,
+            strafe: 0.0,
+            yaw: self.yaw,
+            jump: press,
+            sneak: false,
+            sprint: self.sprint,
+            flying: false,
+        }
+    }
 }
 
 /// A planned route.
@@ -246,7 +329,17 @@ impl Strategy {
         match self {
             Self::Walk => 0,
             Self::Jump => 0,
-            Self::SprintJump => 4,
+            Self::SprintJump => SPRINT_RUN_UP,
+        }
+    }
+
+    /// The shared input plan for this strategy at a given yaw.
+    const fn plan(self, yaw: f64) -> MovePlan {
+        MovePlan {
+            yaw,
+            sprint: matches!(self, Self::SprintJump),
+            jumps: !matches!(self, Self::Walk),
+            run_up: self.run_up(),
         }
     }
 
@@ -562,31 +655,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut in_water = false;
         let mut saw_air = false;
         let mut jumped = false;
-        let run_up = strategy.run_up();
+        // The same plan object the executor replays. See `MovePlan`.
+        let plan = strategy.plan(yaw);
 
         while ticks < max_ticks {
-            // Jump is "held", not tapped: on the ground that starts one jump, and
-            // in liquid it swims upward for as long as it is held. A single-tick
-            // press cannot lift a sinking box out of a channel, which is why the
-            // water edge existed but was unreachable.
             let in_liquid_now = self.physics.in_liquid(position);
-            let press = if in_liquid_now {
-                strategy.jumps() || strategy == Strategy::Walk
-            } else {
-                strategy.jumps() && !jumped && ticks >= run_up
-            };
-            if press && !in_liquid_now {
-                jumped = true;
-            }
-            let input = TickInput {
-                forward: 1.0,
-                strafe: 0.0,
-                yaw,
-                jump: press,
-                sneak: false,
-                sprint: matches!(strategy, Strategy::SprintJump),
-                flying: false,
-            };
+            let input = plan.input(ticks, &mut jumped, in_liquid_now);
             let tick = self.physics.tick(position, velocity, input);
             position = tick.position;
             velocity = tick.velocity;
@@ -700,6 +774,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             jump: jumped,
             sprint: matches!(strategy, Strategy::SprintJump),
             ticks: cost,
+            duration: ticks,
             airborne: saw_air,
         })
     }

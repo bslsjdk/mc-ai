@@ -1,0 +1,333 @@
+//! Replaying a planned [`Path`] one tick at a time.
+//!
+//! The planner in [`crate::astar`] decides *where* to walk. This module decides
+//! what to send, tick by tick, and what to do when the world disagrees. It is
+//! deliberately not a loop that "just follows the path": a bot that replays a
+//! route blindly is the classic failure — one server correction, one drifting
+//! float, or one block placed by another player, and it walks into a wall forever
+//! while reporting that it is on route.
+//!
+//! Three things keep it honest:
+//!
+//! * **It replays the planner's own input sequence.** The per-tick input comes
+//!   from [`MovePlan`], the same type the planner simulates with, so the executor
+//!   cannot develop its own opinion about when to jump.
+//! * **It notices when it stops making progress.** A route is a prediction. If the
+//!   player has not advanced for [`ExecutorConfig::stuck_ticks`] ticks, the edge is
+//!   abandoned and the caller is told to replan, rather than grinding into a wall
+//!   until the node budget runs out somewhere else.
+//! * **It never invents a position.** The executor's own simulation is advanced
+//!   alongside, but the *reported* position comes from whoever owns the player.
+//!   When the server corrects the player, [`Executor::resync`] takes that position
+//!   and the current edge is dropped, because the edge was planned from somewhere
+//!   the player no longer is.
+
+use crate::astar::{Edge, MovePlan, Node, Path};
+use crate::blocks::BlockTable;
+use crate::physics::{Physics, TickInput, Tick};
+use crate::world::BlockView;
+
+/// How the executor is configured. Defaults are what a 20 tps server expects.
+#[derive(Debug, Clone)]
+pub struct ExecutorConfig {
+    /// Ticks without net progress before the edge is abandoned.
+    ///
+    /// A walk edge is a handful of ticks and a water edge can be over a hundred,
+    /// so this is a *stall* timer, not an edge-length limit: it only counts ticks
+    /// in which the player did not get closer to the edge's target.
+    pub stuck_ticks: u32,
+    /// Hard cap on how long one edge may run, as a backstop.
+    ///
+    /// Independent of the stall timer, because an edge that circles without ever
+    /// getting closer would otherwise never trip it.
+    pub max_edge_ticks: u32,
+    /// Distance at which an edge counts as arrived, in blocks.
+    ///
+    /// Not zero: the player is a 0.6 box moving in 1/64 steps and the target is a
+    /// cell centre, so requiring exact equality means never arriving.
+    pub arrival_radius: f64,
+    /// Whether to hold jump in liquid. Off means a channel is fatal, so it defaults
+    /// to on; it exists so a test can prove the water path matters.
+    pub swim: bool,
+}
+
+impl Default for ExecutorConfig {
+    fn default() -> Self {
+        Self {
+            stuck_ticks: 20,
+            max_edge_ticks: 160,
+            arrival_radius: 0.35,
+            swim: true,
+        }
+    }
+}
+
+/// One tick the caller must send.
+///
+/// `on_ground` is part of it because the movement packet carries it and the
+/// server checks it: a client that claims to be grounded while falling is
+/// corrected, and a correction mid-route costs a replan.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveTick {
+    pub input: TickInput,
+    pub on_ground: bool,
+}
+
+/// What the executor wants done next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step {
+    /// Send this movement for this tick.
+    Move(MoveTick),
+    /// The current edge is finished; advance to the next one.
+    EdgeDone { to: Node },
+    /// The route is finished.
+    Arrived { at: Node },
+    /// The current edge is not working. Replan from `at`.
+    Stuck { at: Node, edge: usize, ticks: u32 },
+}
+
+/// One edge being replayed.
+#[derive(Debug, Clone, Copy)]
+struct Active {
+    edge: Edge,
+    plan: MovePlan,
+    /// Ticks spent on this edge so far.
+    ticks: u32,
+    /// Whether the jump has already been pressed on this edge.
+    jumped: bool,
+    /// Best (smallest) distance to the target seen so far, for stall detection.
+    best_distance: f64,
+    /// Ticks since `best_distance` last improved.
+    idle: u32,
+}
+
+/// Replays a path against a world.
+///
+/// The executor owns the *simulated* position and velocity, and is told the real
+/// one whenever it changes hands ([`Self::start`], [`Self::resync`]). That split is
+/// what makes the module testable without a server: the same code runs against a
+/// [`crate::world::GridWorld`] in tests and against a live client in production.
+pub struct Executor<'a, V: BlockView + ?Sized> {
+    physics: Physics<'a, V>,
+    config: ExecutorConfig,
+    path: Path,
+    position: [f64; 3],
+    velocity: [f64; 3],
+    on_ground: bool,
+    active: Option<Active>,
+    edge_index: usize,
+    finished: bool,
+}
+
+impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
+    /// Start following `path` from `position`.
+    ///
+    /// `position` is the caller's authoritative position, not the path's start
+    /// node: a player is never exactly on a cell centre, and pretending otherwise
+    /// makes the first edge fail its arrival test.
+    pub fn start(
+        world: &'a V,
+        table: &'a BlockTable,
+        config: ExecutorConfig,
+        path: Path,
+        position: [f64; 3],
+        on_ground: bool,
+    ) -> Self {
+        let mut executor = Self {
+            physics: Physics::new(world, table),
+            config,
+            path,
+            position,
+            velocity: [0.0, 0.0, 0.0],
+            on_ground,
+            active: None,
+            edge_index: 0,
+            finished: false,
+        };
+        executor.begin_edge();
+        executor
+    }
+
+    /// Remaining edges, for diagnostics.
+    pub fn remaining_edges(&self) -> usize {
+        self.path.edges.len().saturating_sub(self.edge_index)
+    }
+
+    /// Current simulated position.
+    pub const fn position(&self) -> [f64; 3] {
+        self.position
+    }
+
+    /// Whether the simulation has the player on the ground.
+    ///
+    /// Exposed because the caller needs it: `update_movement` reports `on_ground`
+    /// to the server, and a bot that claims to be grounded while falling gets
+    /// corrected. Also the honest answer to "did that jump land".
+    pub const fn on_ground(&self) -> bool {
+        self.on_ground
+    }
+
+    /// True once the last edge has been completed.
+    pub const fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    /// Index of the edge being replayed.
+    pub const fn edge_index(&self) -> usize {
+        self.edge_index
+    }
+
+    /// Accept an authoritative position, e.g. after a server correction.
+    ///
+    /// The active edge is dropped rather than adjusted: it was planned from a
+    /// position the player is no longer at, and the remaining ticks of it are a
+    /// guess. Returning the node the caller should replan from keeps the decision
+    /// visible instead of hiding it here.
+    pub fn resync(&mut self, position: [f64; 3], on_ground: bool) -> Node {
+        self.position = position;
+        self.velocity = [0.0, 0.0, 0.0];
+        self.on_ground = on_ground;
+        self.active = None;
+        self.begin_edge();
+        node_at(position)
+    }
+
+    fn begin_edge(&mut self) {
+        let Some(edge) = self.path.edges.get(self.edge_index).copied() else {
+            self.active = None;
+            self.finished = true;
+            return;
+        };
+        let target = edge_target(edge);
+        self.active = Some(Active {
+            edge,
+            plan: edge.plan(),
+            ticks: 0,
+            jumped: false,
+            best_distance: distance_xz(self.position, target),
+            idle: 0,
+        });
+    }
+
+    /// Produce the input for the next tick and advance the simulation.
+    ///
+    /// The returned [`Step`] is what the caller sends: a [`Step::Move`] becomes one
+    /// `update_movement` call, and the other variants mean "stop and think". The
+    /// executor keeps simulating in all cases, because the next tick's input
+    /// depends on where the player is.
+    pub fn step(&mut self) -> Step {
+        if self.finished {
+            return Step::Arrived {
+                at: node_at(self.position),
+            };
+        }
+        let Some(active) = self.active else {
+            self.finished = true;
+            return Step::Arrived {
+                at: node_at(self.position),
+            };
+        };
+
+        // Stall detection runs before the tick so a move that makes no progress is
+        // reported on the tick it fails, not one tick late.
+        if active.ticks >= self.config.max_edge_ticks || active.idle >= self.config.stuck_ticks {
+            let edge = self.edge_index;
+            let ticks = active.ticks;
+            self.active = None;
+            return Step::Stuck {
+                at: node_at(self.position),
+                edge,
+                ticks,
+            };
+        }
+
+        let in_liquid = self.physics.in_liquid(self.position);
+        let mut jumped = active.jumped;
+        let input = if !self.config.swim && in_liquid {
+            // Water is refused by configuration: hold nothing, so the caller sees
+            // the player sink and can report a route that needs swimming.
+            TickInput {
+                yaw: active.plan.yaw,
+                ..TickInput::default()
+            }
+        } else {
+            active.plan.input(active.ticks, &mut jumped, in_liquid)
+        };
+
+        let tick = self.physics.tick(self.position, self.velocity, input);
+        self.apply(tick);
+
+        if let Some(active) = self.active.as_mut() {
+            active.ticks += 1;
+            active.jumped = jumped;
+        }
+
+        // Arrival is measured against the *edge's own target*, not the node the
+        // planner assigned. A walk edge ends on a cell centre, but a jump edge can
+        // land the player anywhere inside the destination cell; requiring the node
+        // would make every jump edge run until it timed out.
+        let target = edge_target(active.edge);
+        let distance = distance_xz(self.position, target);
+        let tolerance = if active.edge.airborne {
+            self.config.arrival_radius * 2.0
+        } else {
+            self.config.arrival_radius
+        };
+        // Arrival also requires being on the ground. A jump edge passes over its
+        // target cell while still airborne, and finishing there would start the
+        // next edge in mid-air — which the next edge was not planned for.
+        if distance <= tolerance && (self.on_ground || in_liquid) {
+            let to = active.edge.to;
+            self.edge_index += 1;
+            self.begin_edge();
+            return if self.finished {
+                Step::Arrived { at: to }
+            } else {
+                Step::EdgeDone { to }
+            };
+        }
+
+        // Progress is measured on the horizontal plane only: an edge that gains
+        // height while circling would otherwise look like progress, and a drop that
+        // moves the feet closer vertically is not progress either.
+        if let Some(active) = self.active.as_mut() {
+            if distance < active.best_distance - 1.0e-4 {
+                active.best_distance = distance;
+                active.idle = 0;
+            } else {
+                active.idle += 1;
+            }
+        }
+
+        Step::Move(MoveTick {
+            input,
+            on_ground: self.on_ground,
+        })
+    }
+
+    fn apply(&mut self, tick: Tick) {
+        self.position = tick.position;
+        self.velocity = tick.velocity;
+        self.on_ground = tick.on_ground;
+    }
+}
+
+/// Where an edge is trying to get to, on the horizontal plane.
+fn edge_target(edge: Edge) -> (f64, f64) {
+    (f64::from(edge.to.x) + 0.5, f64::from(edge.to.z) + 0.5)
+}
+
+fn distance_xz(position: [f64; 3], target: (f64, f64)) -> f64 {
+    let dx = position[0] - target.0;
+    let dz = position[2] - target.1;
+    (dx * dx + dz * dz).sqrt()
+}
+
+/// The block the player's feet are in, matching [`crate::astar`]'s node rule.
+fn node_at(position: [f64; 3]) -> Node {
+    Node::new(
+        position[0].floor() as i32,
+        position[1].floor() as i32,
+        position[2].floor() as i32,
+    )
+}
