@@ -92,16 +92,16 @@ pub enum SnapshotError {
 
 fn snapshot_cell_count(bounds: SnapshotBounds) -> Result<u64, SnapshotError> {
     let (min, max) = bounds;
-    let extent = |lo: i32, hi: i32| -> Result<u64, SnapshotError> {
+    let extent = |lo: i32, hi: i32| -> Result<u128, SnapshotError> {
         if lo > hi {
             return Err(SnapshotError::InvalidBounds);
         }
-        Ok((i64::from(hi) - i64::from(lo) + 1) as u64)
+        Ok((i64::from(hi) - i64::from(lo) + 1) as u128)
     };
-    extent(min.0, max.0)?
-        .checked_mul(extent(min.1, max.1)?)
-        .and_then(|xy| extent(min.2, max.2).ok().and_then(|z| xy.checked_mul(z)))
-        .ok_or(SnapshotError::InvalidBounds)
+    let cells = extent(min.0, max.0)?
+        * extent(min.1, max.1)?
+        * extent(min.2, max.2)?;
+    Ok(u64::try_from(cells).unwrap_or(u64::MAX))
 }
 
 /// Copy a bounded route region from a ClientWorld into an owned navigation view.
