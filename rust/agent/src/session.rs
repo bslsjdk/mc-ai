@@ -379,6 +379,12 @@ impl AgentSession {
                 "progress": self.mining.map(|task| task.progress).unwrap_or(0.0)
             }));
         }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
         let mode = self.mining_mode()?;
         let movement = self.runtime.kinematics().movement;
         if !movement.is_camera {
@@ -467,7 +473,29 @@ impl AgentSession {
             }));
         }
 
-        let mode = self.mining_mode()?;
+        let mode = match self.mining_mode() {
+            Ok(mode) => mode,
+            Err(error) => {
+                self.runtime.cancel_mining_block().await?;
+                self.mining = None;
+                return Err(error);
+            }
+        };
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            let update = self.runtime.cancel_mining_block().await?;
+            self.mining = None;
+            return Ok(json!({
+                "status": "cancelled",
+                "reason": "flying",
+                "update": mining_update_json(&update)
+            }));
+        }
         let reach = mining_interaction_reach(mode);
         let distance = mining_target_distance(
             movement.x,
@@ -490,13 +518,24 @@ impl AgentSession {
 
         let target_position =
             WorldBlockPosition::new(task.position.x, task.position.y, task.position.z);
-        let target_state = self
+        let target_state = match self
             .runtime
             .state()
             .world()
             .block_state(target_position)
             .map_err(|error| AgentError::WorldQuery(error.to_string()))?
-            .ok_or(AgentError::MiningTargetUnavailable)?;
+        {
+            Some(state) => state,
+            None => {
+                let update = self.runtime.cancel_mining_block().await?;
+                self.mining = None;
+                return Ok(json!({
+                    "status": "cancelled",
+                    "reason": "target_chunk_unloaded",
+                    "update": mining_update_json(&update)
+                }));
+            }
+        };
         if mcagent_core::player::mining::vanilla_block_is_air(target_state) == Some(true) {
             let update = self.runtime.tick_mining_block_vanilla(false).await?;
             self.mining = None;
@@ -507,7 +546,19 @@ impl AgentSession {
             }));
         }
 
-        let submerged = self.player_eye_is_submerged()?;
+        let submerged = match self.player_eye_is_submerged() {
+            Ok(submerged) => submerged,
+            Err(error) => {
+                let update = self.runtime.cancel_mining_block().await?;
+                self.mining = None;
+                return Ok(json!({
+                    "status": "cancelled",
+                    "reason": "eye_block_unavailable",
+                    "error": error.to_string(),
+                    "update": mining_update_json(&update)
+                }));
+            }
+        };
         let update = self.runtime.tick_mining_block_vanilla(submerged).await?;
         if update.completed {
             self.mining = None;
@@ -1190,8 +1241,8 @@ mod tests {
             .unwrap();
         let sneaking = mining_target_distance(0.5, 64.0, 0.5, true, BlockPos::new(0, 64, 3))
             .unwrap();
-        assert!(standing < sneaking);
-        assert!((standing - 1.88).abs() < 1.0e-9);
+        assert!(standing > sneaking);
+        assert!((standing - (10.2544_f64).sqrt()).abs() < 1.0e-9);
     }
 
     #[test]
