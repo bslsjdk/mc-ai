@@ -2497,7 +2497,8 @@ mod tests {
 
     #[test]
     fn vertical_look_preserves_yaw_and_coincident_points_are_rejected() {
-        let (yaw, pitch, _) = vanilla_look_angles([1.0, 64.0, 2.0], [1.0, 65.0, 2.0], 725.0).unwrap();
+        let (yaw, pitch, _) =
+            vanilla_look_angles([1.0, 64.0, 2.0], [1.0, 65.0, 2.0], 725.0).unwrap();
         assert!((yaw - 5.0).abs() < 1.0e-5, "wrapped yaw {yaw}");
         assert_eq!(pitch, -90.0);
         assert!(matches!(
