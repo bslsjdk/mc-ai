@@ -1,0 +1,324 @@
+//! Driving a bot to a destination: plan, walk, notice, replan.
+//!
+//! [`crate::astar`] answers "is there a route" and [`crate::exec`] answers "what do
+//! I send this tick". Neither answers the question a caller actually has, which is
+//! "get me to this block and tell me when I am there, or tell me why you cannot".
+//! That is this module, and the reason it is a state machine rather than a loop is
+//! that every one of its transitions is something that happens in a live game:
+//!
+//! * the plan is made once and then walked;
+//! * a stuck edge means the world is not what the plan assumed — replan;
+//! * a server correction means the plan was made from a position the player is no
+//!   longer at — replan;
+//! * replanning can fail, and repeated replanning can mean the destination is not
+//!   actually reachable — give up with a reason instead of spinning.
+//!
+//! The replan budget is the important part. A bot that replans without a bound is
+//! indistinguishable from a bot that is stuck, except it burns CPU: every tick it
+//! produces a fresh plausible-looking plan that it immediately abandons. So the
+//! budget is explicit, and exhausting it is a reported outcome.
+//!
+//! Like [`crate::exec`], the world is passed per call rather than borrowed for the
+//! pilot's lifetime. A live session actor must be able to apply block updates
+//! between ticks, and holding a borrow would make that impossible.
+
+use crate::astar::{NavOptions, Navigator, Node, PathError};
+use crate::blocks::BlockTable;
+use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
+use crate::world::BlockView;
+
+/// How the pilot behaves. The defaults walk a 20 tps server without surprises.
+#[derive(Debug, Clone)]
+pub struct PilotConfig {
+    /// How many times a route may be replanned before the pilot gives up.
+    pub max_replans: u32,
+    /// Radius, in blocks, for snapping the goal onto a standable cell.
+    ///
+    /// Callers routinely ask for the block *above* the one to stand on, or for a
+    /// block that is inside a wall by accident. Snapping turns that into a nearby
+    /// legal cell rather than a `GoalNotStanding` error. Zero disables it.
+    pub goal_snap_radius: i32,
+    /// Forwarded to the planner.
+    pub nav: NavOptions,
+    /// Forwarded to the executor.
+    pub exec: ExecutorConfig,
+}
+
+impl Default for PilotConfig {
+    fn default() -> Self {
+        Self {
+            max_replans: 8,
+            goal_snap_radius: 2,
+            nav: NavOptions::default(),
+            exec: ExecutorConfig::default(),
+        }
+    }
+}
+
+/// Why the pilot stopped trying.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PilotError {
+    /// The goal could not be reached from here, with the planner's own reason.
+    NoPath(PathError),
+    /// The replan budget ran out. The node is where the player was last seen.
+    GaveUp { at: Node, replans: u32 },
+}
+
+impl std::fmt::Display for PilotError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoPath(error) => write!(formatter, "{error}"),
+            Self::GaveUp { at, replans } => write!(
+                formatter,
+                "gave up at ({}, {}, {}) after {replans} replans",
+                at.x, at.y, at.z
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PilotError {}
+
+/// What the caller should do after one [`Pilot::step`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PilotStep {
+    /// Send this movement for this tick.
+    Move(MoveTick),
+    /// A route was completed; the caller sends nothing this tick.
+    EdgeDone,
+    /// The goal was reached.
+    Arrived(Node),
+    /// The pilot stopped. It will not resume; drop it and report.
+    Failed,
+}
+
+/// Counters worth showing in a log line when something goes wrong.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PilotStats {
+    /// Routes planned, including the first one.
+    pub plans: u32,
+    /// Replans triggered by a stuck edge or a correction.
+    pub replans: u32,
+    /// Edges completed.
+    pub edges: u32,
+    /// Ticks spent moving.
+    pub ticks: u32,
+}
+
+/// Walks a player to a goal, replanning when the world disagrees.
+pub struct Pilot {
+    config: PilotConfig,
+    goal: Option<Node>,
+    executor: Option<Executor>,
+    /// Set when the player is already standing on the goal, so there is no route to
+    /// walk and no executor to drive.
+    done: Option<Node>,
+    error: Option<PilotError>,
+    stats: PilotStats,
+}
+
+impl Pilot {
+    pub const fn new(config: PilotConfig) -> Self {
+        Self {
+            config,
+            goal: None,
+            executor: None,
+            done: None,
+            error: None,
+            stats: PilotStats::default(),
+        }
+    }
+
+    /// Aim at `goal`. Any route in progress is discarded.
+    ///
+    /// The goal is snapped lazily on the first step, because snapping needs a
+    /// `Navigator` and that needs the caller's current position to be meaningful:
+    /// a goal that is unreachable from here may be reachable from a nearby cell.
+    pub fn set_goal(&mut self, goal: Node) {
+        self.goal = Some(goal);
+        self.executor = None;
+        self.done = None;
+        self.error = None;
+        self.stats = PilotStats::default();
+    }
+
+    pub fn goal(&self) -> Option<Node> {
+        self.goal
+    }
+
+    pub fn stats(&self) -> PilotStats {
+        self.stats
+    }
+
+    /// Why the pilot stopped, once it has.
+    pub fn error(&self) -> Option<&PilotError> {
+        self.error.as_ref()
+    }
+
+    /// True when the pilot has stopped for good.
+    pub const fn is_failed(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// Throw away the current route and plan again from the next position given.
+    ///
+    /// Called by the caller after a server correction, or by [`Self::step`] when the
+    /// executor reports being stuck. Exposed because a correction is information the
+    /// pilot cannot see: only the caller knows the server disagreed.
+    pub fn invalidate(&mut self) {
+        self.executor = None;
+        self.done = None;
+    }
+
+    /// Advance one tick from the caller's authoritative position.
+    ///
+    /// `position` and `on_ground` come from the client, not from the executor's own
+    /// simulation: the client owns the truth, and a plan made from a simulation that
+    /// has drifted is a plan for a different world.
+    pub fn step<V: BlockView + ?Sized>(
+        &mut self,
+        world: &V,
+        table: &BlockTable,
+        position: [f64; 3],
+        on_ground: bool,
+    ) -> PilotStep {
+        if self.error.is_some() {
+            return PilotStep::Failed;
+        }
+        if let Some(at) = self.done {
+            return PilotStep::Arrived(at);
+        }
+        let Some(goal) = self.goal else {
+            // No goal means nothing to do, which is not a failure.
+            return PilotStep::Arrived(node_at(position));
+        };
+
+        if self.executor.is_none() && !self.plan(world, table, position, goal, on_ground) {
+            return PilotStep::Failed;
+        }
+        if let Some(at) = self.done {
+            return PilotStep::Arrived(at);
+        }
+
+        let Some(executor) = self.executor.as_mut() else {
+            return PilotStep::Failed;
+        };
+
+        match executor.step(world, table) {
+            Step::Move(tick) => {
+                self.stats.ticks += 1;
+                PilotStep::Move(tick)
+            }
+            Step::EdgeDone { .. } => {
+                self.stats.edges += 1;
+                PilotStep::EdgeDone
+            }
+            Step::Arrived { at } => {
+                self.executor = None;
+                self.done = Some(at);
+                PilotStep::Arrived(at)
+            }
+            Step::Stuck { at, .. } => {
+                // The world is not what the plan assumed. Drop the route and try
+                // again from where the player actually is; the replan budget is what
+                // stops this from becoming an infinite loop.
+                self.executor = None;
+                self.stats.replans += 1;
+                if self.stats.replans > self.config.max_replans {
+                    self.error = Some(PilotError::GaveUp {
+                        at,
+                        replans: self.stats.replans,
+                    });
+                    return PilotStep::Failed;
+                }
+                // Replan immediately rather than next tick: the caller asked for a
+                // movement this tick, and returning "nothing" would stall the bot
+                // for a tick on every obstacle.
+                if !self.plan(world, table, position, goal, on_ground) {
+                    return PilotStep::Failed;
+                }
+                if let Some(at) = self.done {
+                    return PilotStep::Arrived(at);
+                }
+                match self.executor.as_mut().map(|exec| exec.step(world, table)) {
+                    Some(Step::Move(tick)) => PilotStep::Move(tick),
+                    Some(Step::EdgeDone { .. }) => PilotStep::EdgeDone,
+                    Some(Step::Arrived { at }) => {
+                        self.executor = None;
+                        self.done = Some(at);
+                        PilotStep::Arrived(at)
+                    }
+                    Some(Step::Stuck { .. }) | None => PilotStep::EdgeDone,
+                }
+            }
+        }
+    }
+
+    /// Plan from `position` to `goal`, storing the executor.
+    ///
+    /// `on_ground` is the caller's real state and is passed straight through to the
+    /// executor: a route can start mid-fall (the planner settles such a start), and
+    /// claiming the player is grounded would make the first tick's friction wrong.
+    ///
+    /// Returns `true` when there is now something to drive: either an executor, or
+    /// the `done` marker when the player is already standing on the goal. That
+    /// second case is why `done` exists — a route with no edges must read as
+    /// "arrived", not as "no executor, therefore failure".
+    fn plan<V: BlockView + ?Sized>(
+        &mut self,
+        world: &V,
+        table: &BlockTable,
+        position: [f64; 3],
+        goal: Node,
+        on_ground: bool,
+    ) -> bool {
+        let start = node_at(position);
+        let mut navigator = Navigator::with_options(world, table, self.config.nav.clone());
+
+        // Snap the goal before planning, and not the start: a goal that is one block
+        // off is the caller's convenience to ask for, while a start that is not a
+        // legal node is a real problem and must be reported by the planner (it
+        // settles the player and plans from wherever they land).
+        let goal = if self.config.goal_snap_radius > 0 {
+            match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
+                Some(snapped) => snapped,
+                None => {
+                    self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+                    return false;
+                }
+            }
+        } else {
+            goal
+        };
+
+        match navigator.find_path(start, goal) {
+            Ok(path) => {
+                if path.edges.is_empty() {
+                    self.done = Some(goal);
+                    self.executor = None;
+                    return true;
+                }
+                self.executor = Some(Executor::start(
+                    self.config.exec.clone(),
+                    path,
+                    position,
+                    on_ground,
+                ));
+                self.stats.plans += 1;
+                true
+            }
+            Err(error) => {
+                self.error = Some(PilotError::NoPath(error));
+                false
+            }
+        }
+    }
+}
+
+fn node_at(position: [f64; 3]) -> Node {
+    Node::new(
+        position[0].floor() as i32,
+        position[1].floor() as i32,
+        position[2].floor() as i32,
+    )
+}

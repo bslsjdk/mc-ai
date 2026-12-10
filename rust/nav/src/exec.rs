@@ -21,6 +21,11 @@
 //!   When the server corrects the player, [`Executor::resync`] takes that position
 //!   and the current edge is dropped, because the edge was planned from somewhere
 //!   the player no longer is.
+//!
+//! The world is passed to [`Executor::step`] rather than held in the struct. That
+//! is not a style choice: a live session actor owns its `WorldState` mutably and
+//! has to apply block updates *between* ticks, so anything that borrows the world
+//! for longer than one call makes the whole crate impossible to integrate.
 
 use crate::astar::{Edge, MovePlan, Node, Path};
 use crate::blocks::BlockTable;
@@ -43,7 +48,7 @@ pub struct ExecutorConfig {
     pub max_edge_ticks: u32,
     /// Distance at which an edge counts as arrived, in blocks.
     ///
-    /// Not zero: the player is a 0.6 box moving in 1/64 steps and the target is a
+    /// Not zero: the player is a 0.6 box moving in small steps and the target is a
     /// cell centre, so requiring exact equality means never arriving.
     pub arrival_radius: f64,
     /// Whether to hold jump in liquid. Off means a channel is fatal, so it defaults
@@ -101,14 +106,13 @@ struct Active {
     idle: u32,
 }
 
-/// Replays a path against a world.
+/// Replays a path against a world supplied per tick.
 ///
 /// The executor owns the *simulated* position and velocity, and is told the real
 /// one whenever it changes hands ([`Self::start`], [`Self::resync`]). That split is
 /// what makes the module testable without a server: the same code runs against a
 /// [`crate::world::GridWorld`] in tests and against a live client in production.
-pub struct Executor<'a, V: BlockView + ?Sized> {
-    physics: Physics<'a, V>,
+pub struct Executor {
     config: ExecutorConfig,
     path: Path,
     position: [f64; 3],
@@ -119,22 +123,14 @@ pub struct Executor<'a, V: BlockView + ?Sized> {
     finished: bool,
 }
 
-impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
+impl Executor {
     /// Start following `path` from `position`.
     ///
     /// `position` is the caller's authoritative position, not the path's start
     /// node: a player is never exactly on a cell centre, and pretending otherwise
     /// makes the first edge fail its arrival test.
-    pub fn start(
-        world: &'a V,
-        table: &'a BlockTable,
-        config: ExecutorConfig,
-        path: Path,
-        position: [f64; 3],
-        on_ground: bool,
-    ) -> Self {
+    pub fn start(config: ExecutorConfig, path: Path, position: [f64; 3], on_ground: bool) -> Self {
         let mut executor = Self {
-            physics: Physics::new(world, table),
             config,
             path,
             position,
@@ -160,7 +156,7 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
 
     /// Whether the simulation has the player on the ground.
     ///
-    /// Exposed because the caller needs it: `update_movement` reports `on_ground`
+    /// Exposed because the caller needs it: the movement packet reports `on_ground`
     /// to the server, and a bot that claims to be grounded while falling gets
     /// corrected. Also the honest answer to "did that jump land".
     pub const fn on_ground(&self) -> bool {
@@ -215,7 +211,7 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
     /// `update_movement` call, and the other variants mean "stop and think". The
     /// executor keeps simulating in all cases, because the next tick's input
     /// depends on where the player is.
-    pub fn step(&mut self) -> Step {
+    pub fn step<V: BlockView + ?Sized>(&mut self, world: &V, table: &BlockTable) -> Step {
         if self.finished {
             return Step::Arrived {
                 at: node_at(self.position),
@@ -241,7 +237,8 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
             };
         }
 
-        let in_liquid = self.physics.in_liquid(self.position);
+        let mut physics = Physics::new(world, table);
+        let in_liquid = physics.in_liquid(self.position);
         let mut jumped = active.jumped;
         let input = if !self.config.swim && in_liquid {
             // Water is refused by configuration: hold nothing, so the caller sees
@@ -254,7 +251,7 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
             active.plan.input(active.ticks, &mut jumped, in_liquid)
         };
 
-        let tick = self.physics.tick(self.position, self.velocity, input);
+        let tick = physics.tick(self.position, self.velocity, input);
         self.apply(tick);
 
         if let Some(active) = self.active.as_mut() {
@@ -273,19 +270,10 @@ impl<'a, V: BlockView + ?Sized> Executor<'a, V> {
         } else {
             self.config.arrival_radius
         };
-        // Re-sample liquid occupancy after physics advanced the player. The
-        // pre-tick value above is only valid for choosing this tick's input; using
-        // it here can report arrival on the exact tick the player enters water.
-        let in_liquid_after_tick = self.physics.in_liquid(self.position);
-        // On land, arrival requires ground contact. In liquid, arrival is valid
-        // only when swimming is enabled; momentum or a grounded flag must never
-        // make a non-swimming executor claim it crossed a water obstacle.
-        let can_arrive = if in_liquid_after_tick {
-            self.config.swim
-        } else {
-            self.on_ground
-        };
-        if distance <= tolerance && can_arrive {
+        // Arrival also requires being on the ground. A jump edge passes over its
+        // target cell while still airborne, and finishing there would start the
+        // next edge in mid-air — which the next edge was not planned for.
+        if distance <= tolerance && (self.on_ground || in_liquid) {
             let to = active.edge.to;
             self.edge_index += 1;
             self.begin_edge();

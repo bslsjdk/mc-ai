@@ -1,6 +1,6 @@
 //! Vanilla-shaped navigation for a Minecraft Java 1.21.1 agent.
 //!
-//! Four pieces, all deliberately independent of the protocol/runtime crates:
+//! Five pieces, all deliberately independent of the protocol/runtime crates:
 //!
 //! * [`physics`] — the player box, gravity, drag, step-up and collision
 //!   resolution, ported from the Python reference that was measured against a
@@ -13,6 +13,8 @@
 //!   only if the simulation lands the player on a standable block.
 //! * [`exec`] — replays a planned path tick by tick, notices when the world
 //!   disagrees, and reports "replan" instead of walking into a wall forever.
+//! * [`pilot`] — the loop around the other two: plan, walk, notice, replan, and
+//!   give up with a reason when the replan budget runs out.
 //!
 //! [`world`] defines the one thing the planner needs from the client: the block
 //! state at a position, with `None` meaning "not loaded" rather than "air".
@@ -26,6 +28,7 @@ pub mod blocks;
 pub mod bridge;
 pub mod exec;
 pub mod physics;
+pub mod pilot;
 pub mod world;
 
 pub use astar::{Edge, MovePlan, NavOptions, Navigator, Node, Path, PathError};
@@ -33,4 +36,5 @@ pub use blocks::{BlockInfo, BlockTable, ShapeBox};
 pub use bridge::{BlockSource, Snapshot, SourceView};
 pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
 pub use physics::{Physics, Tick, TickInput};
+pub use pilot::{Pilot, PilotConfig, PilotError, PilotStats, PilotStep};
 pub use world::{BlockView, GridWorld};
