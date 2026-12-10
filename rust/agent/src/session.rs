@@ -9,6 +9,7 @@ use mcagent_core::{
         movement::MovementSample,
     },
     runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
+    world::registry::RegistryStore,
 };
 use mcagent_nav::{
     BlockTable, Physics, Pilot, PilotConfig, PilotStep, astar::Node, bridge::SourceView,
@@ -314,6 +315,7 @@ impl AgentSession {
     /// the server's item registry. Components are preserved verbatim.
     pub fn inventory_snapshot(&self) -> Value {
         let inventory = self.runtime.state().inventory();
+        let registries = self.runtime.state().world().registries();
         let player_slots = inventory
             .player()
             .slots
@@ -322,7 +324,7 @@ impl AgentSession {
             .map(|(slot, stack)| {
                 json!({
                     "slot": slot,
-                    "stack": item_stack_json(stack)
+                    "stack": item_stack_json(stack, registries)
                 })
             })
             .collect::<Vec<_>>();
@@ -330,7 +332,7 @@ impl AgentSession {
             .map(|slot| {
                 json!({
                     "slot": slot,
-                    "stack": inventory.hotbar_slot(slot).map(item_stack_json)
+                    "stack": inventory.hotbar_slot(slot).map(|stack| item_stack_json(stack, registries))
                 })
             })
             .collect::<Vec<_>>();
@@ -344,7 +346,7 @@ impl AgentSession {
                     .map(|(slot, stack)| {
                         json!({
                             "slot": slot,
-                            "stack": item_stack_json(stack)
+                            "stack": item_stack_json(stack, registries)
                         })
                     })
                     .collect::<Vec<_>>();
@@ -362,7 +364,7 @@ impl AgentSession {
                     "title": window.title.as_ref(),
                     "properties": properties,
                     "slots": slots,
-                    "cursor": item_stack_json(&window.container.cursor)
+                    "cursor": item_stack_json(&window.container.cursor, registries)
                 })
             })
         });
@@ -374,7 +376,7 @@ impl AgentSession {
             "offhand": inventory.offhand().map(item_stack_json),
             "opened_window_id": inventory.opened_window(),
             "active_window": active_window,
-            "cursor": item_stack_json(inventory.cursor()),
+            "cursor": item_stack_json(inventory.cursor(), registries),
             "pending_action_ids": self.runtime.pending_inventory_action_ids()
         })
     }
@@ -504,9 +506,17 @@ fn node_json(node: Node) -> Value {
     json!({ "x": node.x, "y": node.y, "z": node.z })
 }
 
-fn item_stack_json(stack: &ItemStack) -> Value {
+fn item_stack_json(stack: &ItemStack, registries: &RegistryStore) -> Value {
+    let item_name = if stack.is_empty() {
+        None
+    } else {
+        registries
+            .registry_entry("minecraft:item", stack.item_id)
+            .map(|entry| entry.key.as_str())
+    };
     json!({
         "item_id": if stack.is_empty() { Value::Null } else { json!(stack.item_id) },
+        "item_name": item_name,
         "count": stack.count,
         "max_count": stack.max_count,
         "empty": stack.is_empty(),
@@ -740,8 +750,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        AgentError, required_confirmation, required_hotbar_slot, required_i16, required_i32,
-        tool_definitions,
+        AgentError, item_stack_json, required_confirmation, required_hotbar_slot, required_i16,
+        required_i32, tool_definitions,
     };
 
     #[test]
@@ -786,6 +796,35 @@ mod tests {
             required_hotbar_slot(&json!({ "slot": -1 })),
             Err(AgentError::InvalidHotbarSlot(-1))
         ));
+    }
+
+    #[test]
+    fn item_names_are_resolved_from_the_server_registry_not_a_static_table() {
+        use mcagent_core::{player::inventory::ItemStack, world::registry::RegistryStore};
+
+        let mut registries = RegistryStore::new();
+        registries
+            .apply_registry_data(&json!({
+                "id": "minecraft:item",
+                "entries": [
+                    { "key": "modded:custom_ore", "value": null },
+                    { "key": "minecraft:stone", "value": null }
+                ]
+            }))
+            .unwrap();
+
+        let custom = item_stack_json(&ItemStack::new(0, 3, 64), &registries);
+        assert_eq!(custom["item_name"], "modded:custom_ore");
+        assert_eq!(custom["item_id"], 0);
+        assert_eq!(custom["count"], 3);
+
+        let unknown = item_stack_json(&ItemStack::new(99, 1, 64), &registries);
+        assert_eq!(unknown["item_name"], Value::Null);
+        assert_eq!(unknown["item_id"], 99);
+
+        let empty = item_stack_json(&ItemStack::empty(), &registries);
+        assert_eq!(empty["item_name"], Value::Null);
+        assert_eq!(empty["item_id"], Value::Null);
     }
 
     #[test]
