@@ -47,10 +47,10 @@ pub use bridge::{BlockSource, Snapshot, SourceView};
 pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
 pub use physics::{Physics, Tick, TickInput};
 pub use pilot::{Pilot, PilotConfig, PilotError, PilotStats, PilotStep};
+pub use place::{BreakCheck, Placement, Refusal, can_place, check_break, standing_still_valid};
 pub use raycast::{
     OutlineBox, OutlineTable, RayFace, RaycastError, RaycastHit, RaycastOptions, UnsupportedOutline,
 };
-pub use place::{BreakCheck, Placement, Refusal, can_place, check_break, standing_still_valid};
 pub use scan::{
     Bounds, FoundBlock, ScanReport, closest, find, find_ranges, find_ranges_with_stats, find_states,
 };
