@@ -82,10 +82,24 @@ fn a_wall_in_the_way_is_never_smoothed_through() {
         .expect("the finite wall can be walked around");
     for (index, edge) in path.edges.iter().enumerate() {
         let from = path.nodes[index];
-        // No single edge may jump over the wall's row: a shortcut crossing x=6
-        // would have to pass through stone, which the replay would reject.
-        if from.x < 6 && edge.to.x > 6 {
-            panic!("a shortcut crossed the wall: {:?} -> {:?}", from, edge.to);
+        // The wall occupies x=[6, 7), z=[-40, 41). A shortcut may cross
+        // the wall's x-plane only outside that z interval; merely crossing x=6
+        // is not enough to call it a collision (the route may go around an end).
+        let from_x = f64::from(from.x) + 0.5;
+        let to_x = f64::from(edge.to.x) + 0.5;
+        let wall_plane_x = 6.5;
+        let dx = to_x - from_x;
+        if dx.abs() > f64::EPSILON
+            && (wall_plane_x - from_x) * (wall_plane_x - to_x) <= 0.0
+        {
+            let t = (wall_plane_x - from_x) / dx;
+            let crossing_z =
+                f64::from(from.z) + 0.5 + t * f64::from(edge.to.z - from.z);
+            assert!(
+                crossing_z < -40.0 || crossing_z > 41.0,
+                "edge {index} crosses the wall at z={crossing_z}: {from:?} -> {:?}",
+                edge.to
+            );
         }
     }
 }
