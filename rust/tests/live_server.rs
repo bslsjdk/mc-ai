@@ -1829,11 +1829,13 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         let single_throw_packets =
             settle_live_screen_updates(&mut client, "single throw authoritative slot update").await;
+        let single_throw_inventory_echoes: Vec<_> = single_throw_packets
+            .iter()
+            .filter(|(name, _)| matches!(name.as_str(), "set_slot" | "window_items"))
+            .collect();
         assert!(
-            single_throw_packets.iter().all(|(name, _)| {
-                name != "set_slot" && name != "window_items"
-            }),
-            "this server run unexpectedly echoed inventory state for a predicted throw: {single_throw_packets:?}"
+            single_throw_inventory_echoes.is_empty(),
+            "this server run unexpectedly echoed inventory state for a predicted throw: {single_throw_inventory_echoes:?}"
         );
         let throw_one_action = wait_for_inventory_action_event(
             &mut client,
@@ -1960,11 +1962,13 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
 
         let full_throw_packets =
             settle_live_screen_updates(&mut client, "full-stack throw authoritative slot update").await;
+        let full_throw_inventory_echoes: Vec<_> = full_throw_packets
+            .iter()
+            .filter(|(name, _)| matches!(name.as_str(), "set_slot" | "window_items"))
+            .collect();
         assert!(
-            full_throw_packets.iter().all(|(name, _)| {
-                name != "set_slot" && name != "window_items"
-            }),
-            "this server run unexpectedly echoed inventory state for a predicted full-stack throw: {full_throw_packets:?}"
+            full_throw_inventory_echoes.is_empty(),
+            "this server run unexpectedly echoed inventory state for a predicted full-stack throw: {full_throw_inventory_echoes:?}"
         );
         let throw_all_action = wait_for_inventory_action_event(
             &mut client,
