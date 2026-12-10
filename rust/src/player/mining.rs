@@ -1003,8 +1003,8 @@ mod tests {
 
     #[test]
     fn vanilla_sword_and_shears_defaults_match_their_ordered_rules() {
-        use super::MiningToolComponent;
         use super::ItemStack;
+        use super::MiningToolComponent;
 
         let registries = synthetic_tool_registry();
         let sword = MiningToolComponent::from_item_stack_with_registry(
@@ -1073,8 +1073,8 @@ mod tests {
 
     #[test]
     fn explicit_tool_component_overrides_the_vanilla_item_default() {
-        use super::MiningToolComponent;
         use super::ItemStack;
+        use super::MiningToolComponent;
         use serde_json::json;
 
         let registries = synthetic_tool_registry();
