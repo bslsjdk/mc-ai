@@ -300,8 +300,8 @@ mod tests {
     fn climbable_semantics_are_preserved_independently_of_collision_kind() {
         let table = table();
         let mut world = world();
-        world.set(1, 0, 0, 4_654); // ladder, solid collision and CLIMB flag
-        world.set(0, 0, 1, 6_837); // vine, passable and CLIMB flag
+        world.set(1, 0, 0, LADDER); // ladder, solid collision and CLIMB flag
+        world.set(0, 0, 1, VINE); // vine, passable and CLIMB flag
         let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
         let ladder = at(&columns, 1, 0);
         let vine = at(&columns, 0, 1);
@@ -320,21 +320,6 @@ mod tests {
         let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
         assert_eq!(at(&columns, 1, 0).kind, ColumnKind::Water);
         assert_eq!(at(&columns, -1, 0).kind, ColumnKind::Lava);
-    }
-
-    #[test]
-    fn climbable_semantics_are_preserved_independently_of_collision_kind() {
-        let table = table();
-        let mut world = world();
-        world.set(1, 0, 0, LADDER);
-        world.set(0, 0, 1, VINE);
-        let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
-        let ladder = at(&columns, 1, 0);
-        let vine = at(&columns, 0, 1);
-        assert!(ladder.climbable, "ladder must preserve its climb flag");
-        assert!(vine.climbable, "vine must preserve its climb flag");
-        assert_eq!(ladder.kind, ColumnKind::Solid);
-        assert_eq!(vine.kind, ColumnKind::Air);
     }
 
     #[test]
