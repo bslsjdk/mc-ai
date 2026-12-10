@@ -1074,8 +1074,8 @@ mod tests {
         assert_eq!(tool.damage_per_block, 1);
         assert_eq!(tool.mining_speed(1, &registries).unwrap(), 8.0);
         assert!(tool.is_correct_for_drops(1, &registries).unwrap());
-        assert_eq!(tool.mining_speed(2, &registries).unwrap(), 1.0);
-        assert!(!tool.is_correct_for_drops(2, &registries).unwrap());
+        assert_eq!(tool.mining_speed(82, &registries).unwrap(), 1.0);
+        assert!(!tool.is_correct_for_drops(82, &registries).unwrap());
     }
 
     #[test]
@@ -1089,29 +1089,29 @@ mod tests {
             &registries,
         )
         .unwrap();
-        assert_eq!(sword.mining_speed(0, &registries).unwrap(), 15.0);
-        assert!(sword.is_correct_for_drops(0, &registries).unwrap());
+        assert_eq!(sword.mining_speed(122, &registries).unwrap(), 15.0);
+        assert!(sword.is_correct_for_drops(122, &registries).unwrap());
         assert_eq!(sword.mining_speed(1, &registries).unwrap(), 1.5);
         assert!(!sword.is_correct_for_drops(1, &registries).unwrap());
         assert_eq!(sword.damage_per_block, 2);
 
         let shears = MiningToolComponent::from_item_stack_with_registry(
-            &ItemStack::new(2, 1, 1),
+            &ItemStack::new(983, 1, 1),
             &registries,
         )
         .unwrap();
-        assert_eq!(shears.mining_speed(0, &registries).unwrap(), 15.0);
-        assert!(shears.is_correct_for_drops(0, &registries).unwrap());
-        assert_eq!(shears.mining_speed(2, &registries).unwrap(), 15.0);
-        assert!(!shears.is_correct_for_drops(2, &registries).unwrap());
-        assert_eq!(shears.mining_speed(3, &registries).unwrap(), 5.0);
-        assert_eq!(shears.mining_speed(4, &registries).unwrap(), 2.0);
-        assert_eq!(shears.mining_speed(5, &registries).unwrap(), 2.0);
+        assert_eq!(shears.mining_speed(122, &registries).unwrap(), 15.0);
+        assert!(shears.is_correct_for_drops(122, &registries).unwrap());
+        assert_eq!(shears.mining_speed(82, &registries).unwrap(), 15.0);
+        assert!(!shears.is_correct_for_drops(82, &registries).unwrap());
+        assert_eq!(shears.mining_speed(35, &registries).unwrap(), 5.0);
+        assert_eq!(shears.mining_speed(317, &registries).unwrap(), 2.0);
+        assert_eq!(shears.mining_speed(318, &registries).unwrap(), 2.0);
         assert_eq!(shears.damage_per_block, 1);
     }
 
     #[test]
-    fn vanilla_non_tool_items_use_hand_defaults_and_modded_defaults_fail_closed() {
+    fn vanilla_non_tool_items_use_hand_defaults_and_unknown_item_ids_fail_closed() {
         use super::ItemStack;
         use super::{MiningAdapterError, MiningToolComponent};
 
@@ -1132,13 +1132,13 @@ mod tests {
         assert_eq!(stick.default_mining_speed, 1.0);
         assert_eq!(stick.damage_per_block, 1);
 
-        assert_eq!(
-            MiningToolComponent::from_item_stack_with_registry(
-                &ItemStack::new(5, 1, 1),
-                &registries,
-            ),
-            Err(MiningAdapterError::UnknownDefaultToolComponent)
-        );
+        let vanilla_non_tool = MiningToolComponent::from_item_stack_with_registry(
+            &ItemStack::new(5, 1, 1),
+            &registries,
+        )
+        .unwrap();
+        assert_eq!(vanilla_non_tool.default_mining_speed, 1.0);
+        assert_eq!(vanilla_non_tool.damage_per_block, 1);
         assert_eq!(
             MiningToolComponent::from_item_stack_with_registry(
                 &ItemStack::new(i32::MAX, 1, 1),
