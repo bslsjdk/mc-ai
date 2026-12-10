@@ -415,10 +415,6 @@ fn vanilla_attribute_definition(name: &str) -> Option<(i32, f32)> {
         .copied()
 }
 
-fn vanilla_attribute_registry_id(name: &str) -> Option<i32> {
-    vanilla_attribute_definition(name).map(|(id, _)| id)
-}
-
 fn vanilla_mob_effect_registry_id(name: &str) -> Option<i32> {
     match name {
         "minecraft:haste" => Some(2),
@@ -1034,15 +1030,15 @@ mod tests {
         assert_eq!(context.haste_amplifier, Some(1));
         assert_eq!(context.fatigue_amplifier, None);
         assert_eq!(
-            super::vanilla_attribute_registry_id("minecraft:player.block_break_speed"),
+            super::vanilla_attribute_definition("minecraft:player.block_break_speed").map(|(id, _)| id),
             Some(5)
         );
         assert_eq!(
-            super::vanilla_attribute_registry_id("minecraft:player.mining_efficiency"),
+            super::vanilla_attribute_definition("minecraft:player.mining_efficiency").map(|(id, _)| id),
             Some(19)
         );
         assert_eq!(
-            super::vanilla_attribute_registry_id("minecraft:player.submerged_mining_speed"),
+            super::vanilla_attribute_definition("minecraft:player.submerged_mining_speed").map(|(id, _)| id),
             Some(28)
         );
         assert_eq!(
