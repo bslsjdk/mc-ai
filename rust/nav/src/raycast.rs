@@ -518,8 +518,8 @@ impl OutlineTable {
             let at_endpoint = t_exit >= 1.0 - TIE_EPSILON;
             let mut tied_axes = [0_usize; 3];
             let mut tied_count = 0_usize;
-            for axis in 0..3 {
-                if (t_max[axis] - t_exit).abs() <= TIE_EPSILON {
+            for (axis, next_boundary) in t_max.iter().enumerate() {
+                if (*next_boundary - t_exit).abs() <= TIE_EPSILON {
                     tied_axes[tied_count] = axis;
                     tied_count += 1;
                 }
@@ -545,11 +545,10 @@ impl OutlineTable {
             };
             for mask in 1..mask_end {
                 let mut neighbour = cell;
-                for bit in 0..tied_count {
+                for (bit, axis) in tied_axes.iter().take(tied_count).enumerate() {
                     if mask & (1 << bit) != 0 {
-                        let axis = tied_axes[bit];
-                        neighbour[axis] = neighbour[axis]
-                            .checked_add(step[axis])
+                        neighbour[*axis] = neighbour[*axis]
+                            .checked_add(step[*axis])
                             .ok_or(RaycastError::CoordinateOutOfRange)?;
                     }
                 }
@@ -566,12 +565,11 @@ impl OutlineTable {
                 return Ok(None);
             }
 
-            for bit in 0..tied_count {
-                let axis = tied_axes[bit];
-                cell[axis] = cell[axis]
-                    .checked_add(step[axis])
+            for axis in tied_axes.iter().take(tied_count) {
+                cell[*axis] = cell[*axis]
+                    .checked_add(step[*axis])
                     .ok_or(RaycastError::CoordinateOutOfRange)?;
-                t_max[axis] += t_delta[axis];
+                t_max[*axis] += t_delta[*axis];
             }
             t_enter = t_exit;
         }
