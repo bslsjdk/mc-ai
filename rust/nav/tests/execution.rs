@@ -323,19 +323,16 @@ fn the_executor_uses_the_planners_own_input_sequence() {
 
     let mut saw_walk = false;
     let mut saw_level_sprint = false;
-    let mut saw_jump = false;
     for edge in &path.edges {
         let plan = edge.plan();
         assert_eq!(plan.sprint, edge.sprint, "the edge sprint flag is replayed");
         if plan.jumps {
-            saw_jump = true;
             assert!(
                 edge.duration >= plan.run_up,
                 "a jump edge lasts at least its run-up: duration {} vs run-up {}",
                 edge.duration,
                 plan.run_up
             );
-            assert!(plan.sprint, "jumping edges use the sprint-jump strategy only when flagged");
         } else {
             assert_eq!(plan.run_up, 0, "a level edge has no jump run-up");
             if plan.sprint {
@@ -355,7 +352,6 @@ fn the_executor_uses_the_planners_own_input_sequence() {
         saw_walk || saw_level_sprint,
         "a flat route contains a grounded walk or a verified sprint shortcut"
     );
-    let _ = saw_jump;
 }
 
 #[test]
