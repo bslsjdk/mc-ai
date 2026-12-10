@@ -98,9 +98,7 @@ fn snapshot_cell_count(bounds: SnapshotBounds) -> Result<u64, SnapshotError> {
         }
         Ok((i64::from(hi) - i64::from(lo) + 1) as u128)
     };
-    let cells = extent(min.0, max.0)?
-        * extent(min.1, max.1)?
-        * extent(min.2, max.2)?;
+    let cells = extent(min.0, max.0)? * extent(min.1, max.1)? * extent(min.2, max.2)?;
     Ok(u64::try_from(cells).unwrap_or(u64::MAX))
 }
 
