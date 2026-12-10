@@ -8,13 +8,23 @@ inventory, recipe, or world state.
 
 ## Current tool surface
 
-Player, navigation, and mining:
+Player, navigation, mining, and placement:
 - observe: synchronized player status, inventory snapshot, navigation task, and mining task.
 - navigate_to: start a route to a feet-block coordinate.
 - cancel_navigation: stop the active route.
 - select_hotbar_slot: select a vanilla hotbar slot.
 - start_mining_block: start vanilla block breaking for a loaded target within reach.
 - cancel_mining_block: send vanilla ABORT_DESTROY_BLOCK for the active target.
+- place_block: place a supported simple-state vanilla block on a camera-targeted clicked face after collision/reach preflight.
+
+Placement takes the clicked block, face, and normalized cursor coordinates from the host
+camera-targeting layer. It checks the exact supplied face hit point against reach and
+uses the merged collision-shape preflight before writing PlayerInteractBlock. The
+server remains authoritative; "sent" is not a placement acknowledgement. The first
+version supports only vanilla block items whose state range contains exactly one
+state. Orientation/state-dependent blocks such as slabs, stairs, doors, and logs are
+rejected until their vanilla state resolver is implemented. Modded block registries
+are not yet mapped to the pinned vanilla shape table.
 
 The host should call AgentSession::tick() once per client player tick. It advances
 the active navigation or mining state machine; do not invoke it at LLM tool-call
