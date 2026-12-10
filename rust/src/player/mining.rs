@@ -386,9 +386,9 @@ fn vanilla_item_name(item_id: i32) -> Option<&'static str> {
         .map(String::as_str)
 }
 
-fn vanilla_attribute_registry_id(name: &str) -> Option<i32> {
-    static ATTRIBUTE_IDS: OnceLock<HashMap<String, i32>> = OnceLock::new();
-    ATTRIBUTE_IDS
+fn vanilla_attribute_definition(name: &str) -> Option<(i32, f32)> {
+    static ATTRIBUTES: OnceLock<HashMap<String, (i32, f32)>> = OnceLock::new();
+    ATTRIBUTES
         .get_or_init(|| {
             let attributes: Value = serde_json::from_str(include_str!(
                 "../../../mcagent/data/pc/1.21.1/attributes.json"
@@ -402,12 +402,21 @@ fn vanilla_attribute_registry_id(name: &str) -> Option<i32> {
                 .filter_map(|(id, attribute)| {
                     let id = i32::try_from(id).ok()?;
                     let resource = attribute.get("resource")?.as_str()?.to_owned();
-                    Some((resource, id))
+                    let default = attribute
+                        .get("default")?
+                        .as_f64()
+                        .map(|value| value as f32)
+                        .filter(|value| value.is_finite())?;
+                    Some((resource, (id, default)))
                 })
                 .collect()
         })
         .get(name)
         .copied()
+}
+
+fn vanilla_attribute_registry_id(name: &str) -> Option<i32> {
+    vanilla_attribute_definition(name).map(|(id, _)| id)
 }
 
 fn vanilla_mob_effect_registry_id(name: &str) -> Option<i32> {
@@ -705,13 +714,15 @@ fn player_attribute(
     _registries: &RegistryStore,
     name: &'static str,
 ) -> Result<f32, MiningAdapterError> {
-    let id =
-        vanilla_attribute_registry_id(name).ok_or(MiningAdapterError::MissingAttribute(name))?;
+    let (id, default) =
+        vanilla_attribute_definition(name).ok_or(MiningAdapterError::MissingAttribute(name))?;
+    // Vanilla's built-in attribute instance starts at its catalogue default.
+    // The server may omit unchanged default-valued attributes from updates, so
+    // absence from PlayerState is not the same as an unknown attribute.
     let value = player
         .attributes()
         .get(&id)
-        .ok_or(MiningAdapterError::MissingPlayerAttribute(name))?
-        .value() as f32;
+        .map_or(default, |attribute| attribute.value() as f32);
     if !value.is_finite() || value < 0.0 {
         return Err(MiningAdapterError::InvalidPlayerAttribute(name));
     }
@@ -918,6 +929,53 @@ mod tests {
             super::MiningToolComponent::from_item_stack(&stack),
             Err(super::MiningAdapterError::UnknownDefaultToolComponent)
         );
+    }
+
+    #[test]
+    fn absent_mining_attributes_use_vanilla_defaults_and_synced_values_override_them() {
+        use crate::entity::{AttributeState, AttributeUpdate};
+        use crate::world::registry::RegistryStore;
+        use serde_json::json;
+
+        let registries = RegistryStore::new();
+        let mut player = super::PlayerState::default();
+        player.apply_join(42, &json!({ "gamemode": "survival" }));
+
+        let defaults = super::PlayerMiningModifiers::from_player(&player, &registries).unwrap();
+        assert_eq!(defaults.mining_efficiency, 0.0);
+        assert_eq!(defaults.block_break_speed, 1.0);
+        assert_eq!(defaults.submerged_mining_speed, 0.2);
+        assert_eq!(defaults.haste_amplifier, None);
+        assert_eq!(defaults.fatigue_amplifier, None);
+
+        player.apply_attribute_updates(vec![
+            AttributeUpdate {
+                attribute_id: 19,
+                state: AttributeState {
+                    base: 3.0,
+                    modifiers: Vec::new(),
+                },
+            },
+            AttributeUpdate {
+                attribute_id: 5,
+                state: AttributeState {
+                    base: 1.5,
+                    modifiers: Vec::new(),
+                },
+            },
+            AttributeUpdate {
+                attribute_id: 28,
+                state: AttributeState {
+                    base: 0.5,
+                    modifiers: Vec::new(),
+                },
+            },
+        ]);
+        let synchronized =
+            super::PlayerMiningModifiers::from_player(&player, &registries).unwrap();
+        assert_eq!(synchronized.mining_efficiency, 3.0);
+        assert_eq!(synchronized.block_break_speed, 1.5);
+        assert_eq!(synchronized.submerged_mining_speed, 0.5);
     }
 
     #[test]
