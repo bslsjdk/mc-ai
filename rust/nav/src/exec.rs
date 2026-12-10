@@ -124,12 +124,7 @@ impl Executor {
     /// `position` is the caller's authoritative position, not the path's start
     /// node: a player is never exactly on a cell centre, and pretending otherwise
     /// makes the first edge fail its arrival test.
-    pub fn start(
-        config: ExecutorConfig,
-        path: Path,
-        position: [f64; 3],
-        on_ground: bool,
-    ) -> Self {
+    pub fn start(config: ExecutorConfig, path: Path, position: [f64; 3], on_ground: bool) -> Self {
         let mut executor = Self {
             config,
             path,
@@ -211,11 +206,7 @@ impl Executor {
     /// `update_movement` call, and the other variants mean "stop and think". The
     /// executor keeps simulating in all cases, because the next tick's input
     /// depends on where the player is.
-    pub fn step<V: BlockView + ?Sized>(
-        &mut self,
-        world: &V,
-        table: &BlockTable,
-    ) -> Step {
+    pub fn step<V: BlockView + ?Sized>(&mut self, world: &V, table: &BlockTable) -> Step {
         if self.finished {
             return Step::Arrived {
                 at: node_at(self.position),
