@@ -58,9 +58,11 @@ The named block search uses the pinned Vanilla 1.21.1 block-state ranges, accept
 `oak_log` or `minecraft:oak_log`, and rejects unknown/modded names instead of guessing.
 Its horizontal radius is limited to 0..=12, vertical offsets must span at most 16 blocks,
 and the query is capped at 10,625 cells with at most 64 returned matches. Unloaded cells
-are skipped, results are nearest-first, and the operation sends no movement or interaction
-packets. It supplies target coordinates for the Agent to reason about; it does not select
-a face, perform a camera raycast, navigate, or mine automatically.
+are skipped and counted separately: `known_cells`, `unknown_cells`, and `complete` tell
+the caller whether a zero-match result covers the full requested volume or only its loaded
+part. Results are nearest-first, and the operation sends no movement or interaction packets.
+It supplies target coordinates for the Agent to reason about; it does not select a face,
+perform a camera raycast, navigate, or mine automatically.
 
 The host supplies LLM function calls to AgentSession::call_tool and drives
 tick_navigation at the client movement cadence. It must continue calling
