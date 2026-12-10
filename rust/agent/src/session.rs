@@ -1327,9 +1327,7 @@ fn parse_block_search_query(arguments: &Value) -> Result<BlockSearchQuery, Agent
         let path = normalized.strip_prefix("minecraft:").unwrap_or(&normalized);
         if path.is_empty()
             || !path.chars().all(|character| {
-                character.is_ascii_lowercase()
-                    || character.is_ascii_digit()
-                    || character == '_'
+                character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
             })
         {
             return Err(AgentError::InvalidStringArgument("blocks"));
@@ -1426,9 +1424,7 @@ fn scan_named_blocks<V: BlockView + ?Sized>(
             let name = query
                 .targets
                 .iter()
-                .find(|target| {
-                    (target.min_state_id..=target.max_state_id).contains(&block.state)
-                })
+                .find(|target| (target.min_state_id..=target.max_state_id).contains(&block.state))
                 .map(|target| target.name.as_str())
                 .unwrap_or("minecraft:unknown");
             json!({
@@ -2116,8 +2112,8 @@ mod tests {
     use super::{
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
         face_name, floor_to_i32, hand_name, item_stack_json, mining_interaction_reach,
-        mining_target_distance, optional_survey_radius, parse_face, parse_hand,
-        placement_hit_distance, parse_block_search_query, required_confirmation, required_f32,
+        mining_target_distance, optional_survey_radius, parse_block_search_query, parse_face,
+        parse_hand, placement_hit_distance, required_confirmation, required_f32,
         required_hotbar_slot, required_i16, required_i32, scan_named_blocks, terrain_column_json,
         tool_definitions, validate_placement_hit, vanilla_block_state_range,
         vanilla_single_state_block_state,
@@ -2267,7 +2263,10 @@ mod tests {
         let result = scan_named_blocks(&world, [0.5, 64.0, 0.5], &query).unwrap();
 
         assert_eq!(result["scanned_cells"], 49);
-        assert_eq!(result["matches_total"], 2, "unloaded and out-of-bounds cells are skipped");
+        assert_eq!(
+            result["matches_total"], 2,
+            "unloaded and out-of-bounds cells are skipped"
+        );
         assert_eq!(result["returned"], 1);
         assert_eq!(result["truncated"], true);
         assert_eq!(result["blocks"][0]["name"], "minecraft:chest");
