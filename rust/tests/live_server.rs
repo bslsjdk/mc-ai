@@ -8,11 +8,11 @@ use mcagent_core::{
     player::{
         interaction::{BlockPos, Face, MiningMode},
         inventory::{SlotClickAction, vanilla_item_id},
-        mining::{vanilla_block_hardness, vanilla_block_is_air},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
             InventoryUpdate, PredictedDropResolution,
         },
+        mining::{vanilla_block_hardness, vanilla_block_is_air},
     },
     protocol::{
         Reader, Writer,
