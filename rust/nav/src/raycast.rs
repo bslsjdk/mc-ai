@@ -456,11 +456,13 @@ impl OutlineTable {
 
         let mut cell = [0_i32; 3];
         for axis in 0..3 {
-            let floored = start[axis].floor();
-            if floored < f64::from(i32::MIN) || floored > f64::from(i32::MAX) {
-                return Err(RaycastError::CoordinateOutOfRange);
+            for coordinate in [start[axis], end[axis]] {
+                let floored = coordinate.floor();
+                if floored < f64::from(i32::MIN) || floored > f64::from(i32::MAX) {
+                    return Err(RaycastError::CoordinateOutOfRange);
+                }
             }
-            cell[axis] = floored as i32;
+            cell[axis] = start[axis].floor() as i32;
         }
 
         let mut step = [0_i32; 3];
@@ -491,46 +493,38 @@ impl OutlineTable {
             if let Some(hit) = self.hit_in_cell(view, cell, segment, t_enter, t_exit)? {
                 return Ok(Some(hit));
             }
-            let tied_axes: Vec<usize> = (0..3)
-                .filter(|axis| (t_max[*axis] - t_exit).abs() <= TIE_EPSILON)
-                .collect();
-
-            if t_exit >= 1.0 - TIE_EPSILON {
-                // Include the endpoint's adjacent cell(s) when the segment ends
-                // exactly on a voxel face, edge, or corner.
-                let full_mask = (1_usize << tied_axes.len()).saturating_sub(1);
-                for mask in 1..=full_mask {
-                    let mut neighbour = cell;
-                    for (bit, axis) in tied_axes.iter().enumerate() {
-                        if mask & (1 << bit) != 0 {
-                            neighbour[*axis] += step[*axis];
-                        }
-                    }
-                    visited += 1;
-                    if visited > limit {
-                        return Err(RaycastError::TooManySteps { limit });
-                    }
-                    if let Some(hit) = self.hit_in_cell(
-                        view, neighbour, segment, t_exit, t_exit,
-                    )? {
-                        return Ok(Some(hit));
-                    }
+            let at_endpoint = t_exit >= 1.0 - TIE_EPSILON;
+            let mut tied_axes = [0_usize; 3];
+            let mut tied_count = 0_usize;
+            for axis in 0..3 {
+                if (t_max[axis] - t_exit).abs() <= TIE_EPSILON {
+                    tied_axes[tied_count] = axis;
+                    tied_count += 1;
                 }
-                return Ok(None);
             }
-            if tied_axes.is_empty() {
-                return Err(RaycastError::InvalidRay);
+
+            if tied_count == 0 {
+                return if at_endpoint {
+                    Ok(None)
+                } else {
+                    Err(RaycastError::InvalidRay)
+                };
             }
 
             // At an edge/corner crossing, visit every side-adjacent cell at the
-            // crossing point before entering the diagonal cell. This prevents a
-            // thin outline exactly on a voxel boundary from being skipped.
-            let full_mask = (1_usize << tied_axes.len()) - 1;
-            for mask in 1..full_mask {
+            // crossing point before entering the diagonal cell. At the endpoint,
+            // include the diagonal cell because there is no next loop pass.
+            // The fixed-size axis buffer avoids a heap allocation per DDA step.
+            let full_mask = (1_usize << tied_count) - 1;
+            let mask_end = if at_endpoint { full_mask + 1 } else { full_mask };
+            for mask in 1..mask_end {
                 let mut neighbour = cell;
-                for (bit, axis) in tied_axes.iter().enumerate() {
+                for bit in 0..tied_count {
                     if mask & (1 << bit) != 0 {
-                        neighbour[*axis] += step[*axis];
+                        let axis = tied_axes[bit];
+                        neighbour[axis] = neighbour[axis]
+                            .checked_add(step[axis])
+                            .ok_or(RaycastError::CoordinateOutOfRange)?;
                     }
                 }
                 visited += 1;
@@ -538,14 +532,21 @@ impl OutlineTable {
                     return Err(RaycastError::TooManySteps { limit });
                 }
                 if let Some(hit) = self.hit_in_cell(
-                    view, neighbour, segment, t_exit, t_exit,
+                    view, neighbour, start, delta, distance, t_exit, t_exit, options.held_item_id,
                 )? {
                     return Ok(Some(hit));
                 }
             }
 
-            for axis in tied_axes {
-                cell[axis] += step[axis];
+            if at_endpoint {
+                return Ok(None);
+            }
+
+            for bit in 0..tied_count {
+                let axis = tied_axes[bit];
+                cell[axis] = cell[axis]
+                    .checked_add(step[axis])
+                    .ok_or(RaycastError::CoordinateOutOfRange)?;
                 t_max[axis] += t_delta[axis];
             }
             t_enter = t_exit;
@@ -802,6 +803,40 @@ mod tests {
             .unwrap();
         assert!(hit.is_some());
         assert!((hit.unwrap().distance - 1.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn endpoint_on_positive_x_boundary_includes_adjacent_block() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(1, 0, 0, 1);
+        let hit = table
+            .raycast(
+                &world,
+                [0.5, 0.5, 0.5],
+                [1.0, 0.5, 0.5],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.block, (1, 0, 0));
+        assert_eq!(hit.face, RayFace::West);
+        assert!((hit.distance - 0.5).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn ray_rejects_endpoints_outside_the_supported_coordinate_range() {
+        let table = OutlineTable::builtin().unwrap();
+        let world = GridWorld::new(-64, 384);
+        assert_eq!(
+            table.raycast(
+                &world,
+                [0.5, 0.5, 0.5],
+                [f64::from(i32::MAX) + 1.0, 0.5, 0.5],
+                RaycastOptions::default(),
+            ),
+            Err(RaycastError::CoordinateOutOfRange)
+        );
     }
 
     #[test]
