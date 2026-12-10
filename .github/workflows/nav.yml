@@ -72,7 +72,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cargo fmt --manifest-path rust/nav/Cargo.toml --all
+          cargo fmt --manifest-path rust/nav/Cargo.toml
           paths="rust/nav/src rust/nav/tests rust/nav/Cargo.toml rust/nav/data"
           if git diff --quiet -- $paths; then
             echo "already formatted"
@@ -92,7 +92,7 @@ jobs:
           failing the build over line breaking."
           target_branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           git fetch origin "$target_branch"
-          git rebase "origin/$target_branch"
+          git rebase --autostash "origin/$target_branch"
           git push origin HEAD:"$target_branch"
 
       - name: Clippy
