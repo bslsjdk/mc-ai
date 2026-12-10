@@ -289,7 +289,7 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
     // A pilot that replans without a bound is indistinguishable from a stuck bot
     // except that it burns CPU. This pins the bound and its reporting.
     let table = table();
-    let world = flat();
+    let mut world = flat();
     let config = PilotConfig {
         max_replans: 0,
         ..PilotConfig::default()
