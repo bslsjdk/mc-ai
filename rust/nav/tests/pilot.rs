@@ -223,7 +223,10 @@ fn a_goal_reached_after_the_world_changes_mid_route() {
             PilotStep::Failed => break,
         }
     }
-    assert!(built, "the wall was actually built, so the test is not vacuous");
+    assert!(
+        built,
+        "the wall was actually built, so the test is not vacuous"
+    );
     let at = arrived.unwrap_or_else(|| {
         panic!(
             "the pilot should route around a new wall, ended at ({}, {}, {}), error {:?}",
@@ -233,11 +236,7 @@ fn a_goal_reached_after_the_world_changes_mid_route() {
             pilot.error()
         )
     });
-    assert!(
-        at.x >= 9,
-        "and it did reach the far side, at x = {}",
-        at.x
-    );
+    assert!(at.x >= 9, "and it did reach the far side, at x = {}", at.x);
     assert!(
         pilot.stats().replans > 0,
         "by replanning at least once, stats {:?}",

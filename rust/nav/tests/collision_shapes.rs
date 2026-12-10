@@ -39,7 +39,12 @@ fn boxes(table: &BlockTable, state: i32) -> Vec<[i8; 6]> {
         .iter()
         .map(|piece| {
             [
-                piece.min_x, piece.min_y, piece.min_z, piece.max_x, piece.max_y, piece.max_z,
+                piece.min_x,
+                piece.min_y,
+                piece.min_z,
+                piece.max_x,
+                piece.max_y,
+                piece.max_z,
             ]
         })
         .collect()
@@ -164,8 +169,8 @@ fn snow_depth_follows_the_layers_property() {
         "four layers is 3/8 of a block"
     );
     // Layer counts are monotonic and start from *no* collision: vanilla's snow
-// layer only collides from two layers up, because one layer is thin enough to
-// walk through. Heights are `(layers - 1) / 8` blocks, i.e. 4 units per layer.
+    // layer only collides from two layers up, because one layer is thin enough to
+    // walk through. Heights are `(layers - 1) / 8` blocks, i.e. 4 units per layer.
     let mut heights = Vec::new();
     for index in 0..8 {
         let shape = table.shape(5_772 + index);
@@ -173,7 +178,16 @@ fn snow_depth_follows_the_layers_property() {
     }
     assert_eq!(
         heights,
-        vec![None, Some(4), Some(8), Some(12), Some(16), Some(20), Some(24), Some(28)],
+        vec![
+            None,
+            Some(4),
+            Some(8),
+            Some(12),
+            Some(16),
+            Some(20),
+            Some(24),
+            Some(28)
+        ],
         "snow heights are (layers - 1) / 8, and one layer has no collider at all"
     );
 }
