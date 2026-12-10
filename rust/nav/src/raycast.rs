@@ -1,0 +1,804 @@
+//! Vanilla 1.21.1 block-outline ray casting.
+//!
+//! This is deliberately separate from blocks::ShapeBox: that table contains
+//! collision geometry quantized to 1/32-block units, while vanilla outline
+//! shapes contain coordinates such as thirds and position-dependent offsets.
+//! The generated outline asset therefore stores f64 coordinates.
+//!
+//! The first runtime implementation is strict. It returns an explicit error
+//! rather than guessing when an outline depends on a block entity, placement
+//! offset, interaction shape, out-of-cell geometry, or an unloaded block.
+//! Fluids are not considered (FluidHandling.NONE).
+
+use std::collections::{HashMap, HashSet};
+
+use crate::world::BlockView;
+
+const BUILTIN_OUTLINES: &str = include_str!("../data/block_outline_table.json");
+const TIE_EPSILON: f64 = 1.0e-10;
+const INTERSECTION_EPSILON: f64 = 1.0e-9;
+const DEFAULT_MAX_STEPS: usize = 1024;
+
+/// One axis-aligned box in a block state's vanilla outline shape.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutlineBox {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl OutlineBox {
+    fn contains(&self, point: [f64; 3]) -> bool {
+        (0..3).all(|axis| {
+            point[axis] >= self.min[axis] - INTERSECTION_EPSILON
+                && point[axis] <= self.max[axis] + INTERSECTION_EPSILON
+        })
+    }
+}
+
+/// The face through which a ray enters (or leaves, when it starts inside) an outline box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RayFace {
+    Down,
+    Up,
+    North,
+    South,
+    West,
+    East,
+}
+
+/// Why a state cannot yet be ray-cast with the static outline table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsupportedOutline {
+    WorldDependent,
+    InteractionShape,
+    PositionalOffset,
+    OutOfCell,
+}
+
+/// Failure while loading the generated table or tracing through the world.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RaycastError {
+    InvalidTable(String),
+    InvalidRay,
+    DegenerateRay,
+    CoordinateOutOfRange,
+    TooManySteps { limit: usize },
+    UnloadedBlock { x: i32, y: i32, z: i32 },
+    UnknownState { state_id: i32 },
+    UnsupportedState {
+        state_id: i32,
+        reason: UnsupportedOutline,
+    },
+}
+
+impl std::fmt::Display for RaycastError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidTable(reason) => write!(formatter, "invalid outline table: {reason}"),
+            Self::InvalidRay => formatter.write_str("ray coordinates must be finite"),
+            Self::DegenerateRay => formatter.write_str("ray start and end must differ"),
+            Self::CoordinateOutOfRange => {
+                formatter.write_str("ray coordinates exceed the supported block range")
+            }
+            Self::TooManySteps { limit } => {
+                write!(formatter, "ray exceeded the {limit}-cell traversal limit")
+            }
+            Self::UnloadedBlock { x, y, z } => {
+                write!(formatter, "ray entered unloaded block ({x}, {y}, {z})")
+            }
+            Self::UnknownState { state_id } => {
+                write!(formatter, "block state {state_id} is not in the pinned 1.21.1 table")
+            }
+            Self::UnsupportedState { state_id, reason } => {
+                write!(formatter, "block state {state_id} needs unsupported outline context: {reason:?}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RaycastError {}
+
+/// One successful block-outline intersection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RaycastHit {
+    pub block: (i32, i32, i32),
+    pub state_id: i32,
+    pub point: [f64; 3],
+    pub face: RayFace,
+    /// Distance from the ray start to the hit point, in blocks.
+    pub distance: f64,
+    /// True when the ray started inside the selected outline box.
+    pub inside_block: bool,
+}
+
+/// Runtime context needed by the outline variants extracted from vanilla.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RaycastOptions {
+    /// Item ID in the active hand. Only relevant to blocks with a held-item outline.
+    pub held_item_id: Option<u16>,
+    /// Maximum number of visited cells, including super-cover corner neighbours.
+    pub max_steps: usize,
+}
+
+impl RaycastOptions {
+    pub fn with_held_item(mut self, item_id: u16) -> Self {
+        self.held_item_id = Some(item_id);
+        self
+    }
+
+    fn step_limit(self) -> usize {
+        if self.max_steps == 0 {
+            DEFAULT_MAX_STEPS
+        } else {
+            self.max_steps
+        }
+    }
+}
+
+/// Parsed outline geometry for all Vanilla 1.21.1 block states.
+pub struct OutlineTable {
+    max_state: u16,
+    state_shapes: Vec<u16>,
+    shapes: Vec<Vec<OutlineBox>>,
+    /// state id -> (required held item id, alternate shape id)
+    held_shapes: HashMap<u16, (u16, u16)>,
+    world_dependent: HashSet<u16>,
+    interaction_shape: HashSet<u16>,
+    positional_offset: HashSet<u16>,
+    out_of_cell: HashSet<u16>,
+}
+
+impl OutlineTable {
+    /// Parse the checked-in outline asset. The table is compiled once and then
+    /// shared immutably by all ray queries.
+    pub fn builtin() -> Result<Self, RaycastError> {
+        Self::from_json(BUILTIN_OUTLINES)
+    }
+
+    /// Parse a generated outline JSON document.
+    ///
+    /// All state IDs and shape references are checked before the table becomes
+    /// usable. Invalid generated data is a startup error, never a silent miss.
+    pub fn from_json(json: &str) -> Result<Self, RaycastError> {
+        let value: serde_json::Value = serde_json::from_str(json)
+            .map_err(|error| RaycastError::InvalidTable(error.to_string()))?;
+
+        let read_u64 = |object: &serde_json::Value, key: &str| -> Result<u64, RaycastError> {
+            object
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .ok_or_else(|| RaycastError::InvalidTable(format!("missing or invalid {key}")))
+        };
+
+        let format_version = read_u64(&value, "formatVersion")?;
+        if format_version != 1 {
+            return Err(RaycastError::InvalidTable(format!(
+                "unsupported formatVersion {format_version}"
+            )));
+        }
+        if value.get("minecraftVersion").and_then(serde_json::Value::as_str) != Some("1.21.1") {
+            return Err(RaycastError::InvalidTable(
+                "asset is not pinned to Minecraft 1.21.1".to_owned(),
+            ));
+        }
+
+        let max_state = u16::try_from(read_u64(&value, "maxState")?)
+            .map_err(|_| RaycastError::InvalidTable("maxState exceeds u16".to_owned()))?;
+        let raw_shapes = value
+            .get("shapes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| RaycastError::InvalidTable("missing shapes array".to_owned()))?;
+        let mut shapes = Vec::with_capacity(raw_shapes.len());
+        for (shape_index, raw_shape) in raw_shapes.iter().enumerate() {
+            let boxes = raw_shape.as_array().ok_or_else(|| {
+                RaycastError::InvalidTable(format!("shape {shape_index} is not an array"))
+            })?;
+            let mut compiled = Vec::with_capacity(boxes.len());
+            for (box_index, raw_box) in boxes.iter().enumerate() {
+                let coordinates = raw_box.as_array().ok_or_else(|| {
+                    RaycastError::InvalidTable(format!(
+                        "shape {shape_index} box {box_index} is not an array"
+                    ))
+                })?;
+                if coordinates.len() != 6 {
+                    return Err(RaycastError::InvalidTable(format!(
+                        "shape {shape_index} box {box_index} must have six coordinates"
+                    )));
+                }
+                let mut values = [0.0; 6];
+                for (slot, raw) in values.iter_mut().zip(coordinates) {
+                    *slot = raw.as_f64().ok_or_else(|| {
+                        RaycastError::InvalidTable(format!(
+                            "shape {shape_index} box {box_index} has a non-number coordinate"
+                        ))
+                    })?;
+                    if !slot.is_finite() {
+                        return Err(RaycastError::InvalidTable(format!(
+                            "shape {shape_index} box {box_index} has a non-finite coordinate"
+                        )));
+                    }
+                }
+                let min = [values[0], values[1], values[2]];
+                let max = [values[3], values[4], values[5]];
+                if (0..3).any(|axis| min[axis] >= max[axis]) {
+                    return Err(RaycastError::InvalidTable(format!(
+                        "shape {shape_index} box {box_index} is inverted or empty"
+                    )));
+                }
+                compiled.push(OutlineBox { min, max });
+            }
+            shapes.push(compiled);
+        }
+        if shapes.is_empty() {
+            return Err(RaycastError::InvalidTable(
+                "outline table has no shapes".to_owned(),
+            ));
+        }
+
+        let raw_state_shapes = value
+            .get("stateShapes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| RaycastError::InvalidTable("missing stateShapes array".to_owned()))?;
+        if raw_state_shapes.len() != usize::from(max_state) + 1 {
+            return Err(RaycastError::InvalidTable(format!(
+                "stateShapes has {} entries; expected {}",
+                raw_state_shapes.len(),
+                usize::from(max_state) + 1
+            )));
+        }
+        let mut state_shapes = Vec::with_capacity(raw_state_shapes.len());
+        for (state_id, raw_shape_id) in raw_state_shapes.iter().enumerate() {
+            let shape_id = raw_shape_id.as_u64().ok_or_else(|| {
+                RaycastError::InvalidTable(format!("state {state_id} has an invalid shape id"))
+            })?;
+            let shape_id = usize::try_from(shape_id).map_err(|_| {
+                RaycastError::InvalidTable(format!("state {state_id} shape id exceeds usize"))
+            })?;
+            if shape_id >= shapes.len() {
+                return Err(RaycastError::InvalidTable(format!(
+                    "state {state_id} references missing shape {shape_id}"
+                )));
+            }
+            state_shapes.push(shape_id as u16);
+        }
+
+        let read_state_set = |category: &str| -> Result<HashSet<u16>, RaycastError> {
+            let raw = value
+                .get("unsupportedStates")
+                .and_then(|entry| entry.get(category))
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| {
+                    RaycastError::InvalidTable(format!(
+                        "missing unsupportedStates.{category} array"
+                    ))
+                })?;
+            let mut states = HashSet::with_capacity(raw.len());
+            for entry in raw {
+                let id = entry.as_u64().ok_or_else(|| {
+                    RaycastError::InvalidTable(format!(
+                        "unsupportedStates.{category} contains a non-integer"
+                    ))
+                })?;
+                let id = u16::try_from(id).map_err(|_| {
+                    RaycastError::InvalidTable(format!(
+                        "unsupportedStates.{category} state exceeds u16"
+                    ))
+                })?;
+                if id > max_state || !states.insert(id) {
+                    return Err(RaycastError::InvalidTable(format!(
+                        "unsupportedStates.{category} has an invalid or duplicate state {id}"
+                    )));
+                }
+            }
+            Ok(states)
+        };
+
+        let mut held_shapes = HashMap::new();
+        let raw_held = value
+            .get("held")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| RaycastError::InvalidTable("missing held array".to_owned()))?;
+        for entry in raw_held {
+            let fields = entry.as_array().ok_or_else(|| {
+                RaycastError::InvalidTable("held entry is not an array".to_owned())
+            })?;
+            if fields.len() != 4 {
+                return Err(RaycastError::InvalidTable(
+                    "held entry must have four fields".to_owned(),
+                ));
+            }
+            let state = fields[0].as_u64().ok_or_else(|| {
+                RaycastError::InvalidTable("held state id is invalid".to_owned())
+            })?;
+            let item = fields[1].as_u64().ok_or_else(|| {
+                RaycastError::InvalidTable("held item id is invalid".to_owned())
+            })?;
+            let shape = fields[3].as_u64().ok_or_else(|| {
+                RaycastError::InvalidTable("held shape id is invalid".to_owned())
+            })?;
+            let state = u16::try_from(state)
+                .map_err(|_| RaycastError::InvalidTable("held state exceeds u16".to_owned()))?;
+            let item = u16::try_from(item)
+                .map_err(|_| RaycastError::InvalidTable("held item exceeds u16".to_owned()))?;
+            let shape = u16::try_from(shape)
+                .map_err(|_| RaycastError::InvalidTable("held shape exceeds u16".to_owned()))?;
+            if state > max_state || usize::from(shape) >= shapes.len() {
+                return Err(RaycastError::InvalidTable(
+                    "held entry refers to an unknown state or shape".to_owned(),
+                ));
+            }
+            if held_shapes.insert(state, (item, shape)).is_some() {
+                return Err(RaycastError::InvalidTable(format!(
+                    "state {state} has multiple held-item outline overrides"
+                )));
+            }
+        }
+
+        let raw_held_states = value
+            .get("heldContextStates")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| {
+                RaycastError::InvalidTable("missing heldContextStates array".to_owned())
+            })?;
+        let declared_held: HashSet<u16> = raw_held_states
+            .iter()
+            .map(|entry| {
+                let id = entry.as_u64().ok_or_else(|| {
+                    RaycastError::InvalidTable("heldContextStates has a non-integer".to_owned())
+                })?;
+                u16::try_from(id).map_err(|_| {
+                    RaycastError::InvalidTable("heldContextStates state exceeds u16".to_owned())
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        if declared_held.len() != raw_held_states.len()
+            || declared_held != held_shapes.keys().copied().collect()
+        {
+            return Err(RaycastError::InvalidTable(
+                "heldContextStates does not match held overrides".to_owned(),
+            ));
+        }
+
+        Ok(Self {
+            max_state,
+            state_shapes,
+            shapes,
+            held_shapes,
+            world_dependent: read_state_set("worldDependent")?,
+            interaction_shape: read_state_set("interactionShape")?,
+            positional_offset: read_state_set("positionalOffset")?,
+            out_of_cell: read_state_set("outOfCell")?,
+        })
+    }
+
+    pub const fn max_state(&self) -> u16 {
+        self.max_state
+    }
+
+    pub fn shape_count(&self) -> usize {
+        self.shapes.len()
+    }
+
+    pub fn state_count(&self) -> usize {
+        self.state_shapes.len()
+    }
+
+    /// Outline boxes for one state under the supplied held-item context.
+    ///
+    /// The function returns an error for state classes where the static asset
+    /// is insufficient to reproduce vanilla's live outline.
+    pub fn outline(
+        &self,
+        state_id: i32,
+        held_item_id: Option<u16>,
+    ) -> Result<&[OutlineBox], RaycastError> {
+        let state = u16::try_from(state_id)
+            .ok()
+            .filter(|state| *state <= self.max_state)
+            .ok_or(RaycastError::UnknownState { state_id })?;
+
+        let reason = if self.world_dependent.contains(&state) {
+            Some(UnsupportedOutline::WorldDependent)
+        } else if self.interaction_shape.contains(&state) {
+            Some(UnsupportedOutline::InteractionShape)
+        } else if self.positional_offset.contains(&state) {
+            Some(UnsupportedOutline::PositionalOffset)
+        } else if self.out_of_cell.contains(&state) {
+            Some(UnsupportedOutline::OutOfCell)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(RaycastError::UnsupportedState { state_id, reason });
+        }
+
+        let shape = match (self.held_shapes.get(&state), held_item_id) {
+            (Some((required_item, alternate_shape)), Some(held_item))
+                if *required_item == held_item =>
+            {
+                *alternate_shape
+            }
+            _ => self.state_shapes[usize::from(state)],
+        };
+        Ok(&self.shapes[usize::from(shape)])
+    }
+
+    /// Trace a finite segment through loaded blocks using a super-cover DDA.
+    ///
+    /// Returns the first outline hit, Ok(None) for a completely loaded miss,
+    /// and an error if any traversed cell lacks enough information to establish
+    /// the vanilla outline result.
+    pub fn raycast<V: BlockView + ?Sized>(
+        &self,
+        view: &V,
+        start: [f64; 3],
+        end: [f64; 3],
+        options: RaycastOptions,
+    ) -> Result<Option<RaycastHit>, RaycastError> {
+        if !start.iter().chain(end.iter()).all(|value| value.is_finite()) {
+            return Err(RaycastError::InvalidRay);
+        }
+        let delta = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+        let distance = delta[0].hypot(delta[1]).hypot(delta[2]);
+        if !distance.is_finite() {
+            return Err(RaycastError::InvalidRay);
+        }
+        if distance <= f64::EPSILON {
+            return Err(RaycastError::DegenerateRay);
+        }
+
+        let mut cell = [0_i32; 3];
+        for axis in 0..3 {
+            let floored = start[axis].floor();
+            if floored < f64::from(i32::MIN) || floored > f64::from(i32::MAX) {
+                return Err(RaycastError::CoordinateOutOfRange);
+            }
+            cell[axis] = floored as i32;
+        }
+
+        let mut step = [0_i32; 3];
+        let mut t_delta = [f64::INFINITY; 3];
+        let mut t_max = [f64::INFINITY; 3];
+        for axis in 0..3 {
+            if delta[axis] > 0.0 {
+                step[axis] = 1;
+                t_delta[axis] = 1.0 / delta[axis];
+                t_max[axis] = (f64::from(cell[axis]) + 1.0 - start[axis]) / delta[axis];
+            } else if delta[axis] < 0.0 {
+                step[axis] = -1;
+                t_delta[axis] = -1.0 / delta[axis];
+                t_max[axis] = (start[axis] - f64::from(cell[axis])) / -delta[axis];
+            }
+        }
+
+        let mut t_enter = 0.0;
+        let mut visited = 0_usize;
+        let limit = options.step_limit();
+
+        loop {
+            visited += 1;
+            if visited > limit {
+                return Err(RaycastError::TooManySteps { limit });
+            }
+            let t_exit = t_max[0].min(t_max[1]).min(t_max[2]).min(1.0);
+            if let Some(hit) = self.hit_in_cell(
+                view, cell, start, delta, distance, t_enter, t_exit, options.held_item_id,
+            )? {
+                return Ok(Some(hit));
+            }
+            if t_exit >= 1.0 - TIE_EPSILON {
+                return Ok(None);
+            }
+
+            let tied_axes: Vec<usize> = (0..3)
+                .filter(|axis| (t_max[*axis] - t_exit).abs() <= TIE_EPSILON)
+                .collect();
+            if tied_axes.is_empty() {
+                return Err(RaycastError::InvalidRay);
+            }
+
+            // At an edge/corner crossing, visit every side-adjacent cell at the
+            // crossing point before entering the diagonal cell. This prevents a
+            // thin outline exactly on a voxel boundary from being skipped.
+            let full_mask = (1_usize << tied_axes.len()) - 1;
+            for mask in 1..full_mask {
+                let mut neighbour = cell;
+                for (bit, axis) in tied_axes.iter().enumerate() {
+                    if mask & (1 << bit) != 0 {
+                        neighbour[*axis] += step[*axis];
+                    }
+                }
+                visited += 1;
+                if visited > limit {
+                    return Err(RaycastError::TooManySteps { limit });
+                }
+                if let Some(hit) = self.hit_in_cell(
+                    view, neighbour, start, delta, distance, t_exit, t_exit, options.held_item_id,
+                )? {
+                    return Ok(Some(hit));
+                }
+            }
+
+            for axis in tied_axes {
+                cell[axis] += step[axis];
+                t_max[axis] += t_delta[axis];
+            }
+            t_enter = t_exit;
+        }
+    }
+
+    fn hit_in_cell<V: BlockView + ?Sized>(
+        &self,
+        view: &V,
+        cell: [i32; 3],
+        start: [f64; 3],
+        delta: [f64; 3],
+        distance: f64,
+        interval_start: f64,
+        interval_end: f64,
+        held_item_id: Option<u16>,
+    ) -> Result<Option<RaycastHit>, RaycastError> {
+        let state_id = view
+            .block_state(cell[0], cell[1], cell[2])
+            .ok_or(RaycastError::UnloadedBlock {
+                x: cell[0],
+                y: cell[1],
+                z: cell[2],
+            })?;
+        let boxes = self.outline(state_id, held_item_id)?;
+        let mut best: Option<(f64, RayFace, bool)> = None;
+
+        for outline in boxes {
+            if let Some((t, face, inside)) = intersect_outline(start, delta, cell, *outline) {
+                if t + INTERSECTION_EPSILON < interval_start
+                    || t - INTERSECTION_EPSILON > interval_end
+                {
+                    continue;
+                }
+                if best.is_none_or(|(best_t, _, _)| t < best_t) {
+                    best = Some((t, face, inside));
+                }
+            }
+        }
+
+        Ok(best.map(|(t, face, inside_block)| RaycastHit {
+            block: (cell[0], cell[1], cell[2]),
+            state_id,
+            point: [
+                start[0] + delta[0] * t,
+                start[1] + delta[1] * t,
+                start[2] + delta[2] * t,
+            ],
+            face,
+            distance: distance * t.clamp(0.0, 1.0),
+            inside_block,
+        }))
+    }
+}
+
+fn intersect_outline(
+    start: [f64; 3],
+    delta: [f64; 3],
+    cell: [i32; 3],
+    outline: OutlineBox,
+) -> Option<(f64, RayFace, bool)> {
+    let mut near = f64::NEG_INFINITY;
+    let mut far = f64::INFINITY;
+    let mut near_face = None;
+    let mut far_face = None;
+    let mut inside = true;
+
+    for axis in 0..3 {
+        let min = f64::from(cell[axis]) + outline.min[axis];
+        let max = f64::from(cell[axis]) + outline.max[axis];
+        if start[axis] < min - INTERSECTION_EPSILON
+            || start[axis] > max + INTERSECTION_EPSILON
+        {
+            inside = false;
+        }
+
+        if delta[axis].abs() <= f64::EPSILON {
+            if start[axis] < min || start[axis] > max {
+                return None;
+            }
+            continue;
+        }
+
+        let (axis_near, axis_far, entry_face, exit_face) = if delta[axis] > 0.0 {
+            (
+                (min - start[axis]) / delta[axis],
+                (max - start[axis]) / delta[axis],
+                min_face(axis),
+                max_face(axis),
+            )
+        } else {
+            (
+                (max - start[axis]) / delta[axis],
+                (min - start[axis]) / delta[axis],
+                max_face(axis),
+                min_face(axis),
+            )
+        };
+
+        if axis_near > near {
+            near = axis_near;
+            near_face = Some(entry_face);
+        }
+        if axis_far < far {
+            far = axis_far;
+            far_face = Some(exit_face);
+        }
+        if near > far + INTERSECTION_EPSILON {
+            return None;
+        }
+    }
+
+    let (t, face, started_inside) = if inside || near < 0.0 {
+        (far, far_face?, true)
+    } else {
+        (near, near_face?, false)
+    };
+    if !t.is_finite() || t < -INTERSECTION_EPSILON || t > 1.0 + INTERSECTION_EPSILON {
+        return None;
+    }
+    Some((t.clamp(0.0, 1.0), face, started_inside))
+}
+
+const fn min_face(axis: usize) -> RayFace {
+    match axis {
+        0 => RayFace::West,
+        1 => RayFace::Down,
+        _ => RayFace::North,
+    }
+}
+
+const fn max_face(axis: usize) -> RayFace {
+    match axis {
+        0 => RayFace::East,
+        1 => RayFace::Up,
+        _ => RayFace::South,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::world::GridWorld;
+
+    use super::{OutlineTable, RayFace, RaycastError, RaycastOptions, UnsupportedOutline};
+
+    #[test]
+    fn builtin_outline_asset_covers_every_pinned_state() {
+        let table = OutlineTable::builtin().unwrap();
+        assert_eq!(table.max_state(), 26_683);
+        assert_eq!(table.state_count(), 26_684);
+        assert_eq!(table.shape_count(), 706);
+        assert_eq!(table.outline(1, None).unwrap().len(), 1, "stone is a full cube");
+    }
+
+    #[test]
+    fn ray_hits_full_cube_outline_and_returns_vanilla_face() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(0, 0, 0, 1);
+
+        let hit = table
+            .raycast(
+                &world,
+                [0.5, 0.5, -1.0],
+                [0.5, 0.5, 2.0],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(hit.block, (0, 0, 0));
+        assert_eq!(hit.state_id, 1);
+        assert_eq!(hit.face, RayFace::North);
+        assert!((hit.point[2] - 0.0).abs() < 1.0e-9);
+        assert!((hit.distance - 1.0).abs() < 1.0e-9);
+        assert!(!hit.inside_block);
+    }
+
+    #[test]
+    fn ray_miss_requires_loaded_cells_and_never_treats_unknown_as_air() {
+        let table = OutlineTable::builtin().unwrap();
+        let world = GridWorld::new(-64, 384);
+        let miss = table
+            .raycast(
+                &world,
+                [0.5, 0.5, 0.5],
+                [0.5, 0.5, 3.5],
+                RaycastOptions::default(),
+            )
+            .unwrap();
+        assert!(miss.is_none());
+
+        let mut unloaded = GridWorld::new(-64, 384);
+        unloaded.mark_unloaded(0, 0, 1);
+        assert_eq!(
+            table.raycast(
+                &unloaded,
+                [0.5, 0.5, 0.5],
+                [0.5, 0.5, 3.5],
+                RaycastOptions::default(),
+            ),
+            Err(RaycastError::UnloadedBlock { x: 0, y: 0, z: 1 })
+        );
+    }
+
+    #[test]
+    fn world_dependent_and_interaction_shapes_fail_closed() {
+        let table = OutlineTable::builtin().unwrap();
+        assert!(matches!(
+            table.outline(12_562, None),
+            Err(RaycastError::UnsupportedState {
+                reason: UnsupportedOutline::WorldDependent,
+                ..
+            })
+        ));
+        assert!(matches!(
+            table.outline(7_398, None),
+            Err(RaycastError::UnsupportedState {
+                reason: UnsupportedOutline::InteractionShape,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn offset_and_out_of_cell_shapes_fail_closed() {
+        let table = OutlineTable::builtin().unwrap();
+        assert!(matches!(
+            table.outline(39, None),
+            Err(RaycastError::UnsupportedState {
+                reason: UnsupportedOutline::PositionalOffset,
+                ..
+            })
+        ));
+        assert!(matches!(
+            table.outline(2_023, None),
+            Err(RaycastError::UnsupportedState {
+                reason: UnsupportedOutline::OutOfCell,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn held_item_override_is_used_only_for_the_matching_item() {
+        let table = OutlineTable::builtin().unwrap();
+        assert_eq!(
+            table.outline(10_367, Some(444)).unwrap().len(),
+            1,
+            "the extracted light-held variant uses a full block outline"
+        );
+        assert_eq!(
+            table.outline(10_367, None).unwrap(),
+            table.outline(10_367, Some(1)).unwrap(),
+            "unrelated held items must retain the default outline"
+        );
+    }
+
+    #[test]
+    fn malformed_tables_are_rejected() {
+        let broken = r#"{
+            "formatVersion":1,
+            "minecraftVersion":"1.21.1",
+            "maxState":0,
+            "shapes":[[]],
+            "stateShapes":[1],
+            "held":[],
+            "heldContextStates":[],
+            "unsupportedStates":{
+                "worldDependent":[],
+                "interactionShape":[],
+                "positionalOffset":[],
+                "outOfCell":[]
+            }
+        }"#;
+        assert!(matches!(
+            OutlineTable::from_json(broken),
+            Err(RaycastError::InvalidTable(_))
+        ));
+    }
+}
