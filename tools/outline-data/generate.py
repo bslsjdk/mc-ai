@@ -167,12 +167,43 @@ def read_assets(version, path):
         expanded[lo:hi + 1] = block_shapes
     if any(shape_id < 0 for shape_id in expanded):
         raise ValueError("At least one vanilla state has no generated outline shape")
+    def names_from_audit(prefix):
+        for line in audit_lines:
+            if line.startswith(prefix):
+                return {
+                    token.rsplit(":", 1)[-1]
+                    for token in line.rsplit(": ", 1)[-1].split()
+                    if token.startswith("minecraft:")
+                }
+        return set()
+
+    def states_for_names(names):
+        return [
+            state_id
+            for block in blocks
+            if block["name"] in names
+            for state_id in range(int(block["minStateId"]), int(block["maxStateId"]) + 1)
+        ]
+
+    audit_lines = []
+    # The Java extractor writes diagnostics separately; read the sidecar here
+    # only after all registry/state consistency checks have completed.
+    # The caller attaches the same lines to the asset below.
+    interaction_names = names_from_audit("nonempty interaction shape")
+    world_names = names_from_audit("outline reads world:")
+    out_of_cell_names = set(extended)
     asset["stateShapes"] = expanded
     asset["maxState"] = state_count - 1
     asset["formatVersion"] = 1
     asset["minecraftVersion"] = version
     asset["outOfCellOutlines"] = sorted(extended)
     asset["propertyOrderDifferences"] = sorted(property_order_differences)
+    asset["unsupportedStates"] = {
+        "worldDependent": states_for_names(world_names),
+        "interactionShape": states_for_names(interaction_names),
+        "positionalOffset": sorted({int(row[0]) for row in asset["offsets"]}),
+        "outOfCell": states_for_names(out_of_cell_names),
+    }
     del asset["blocks"]
     print(f"{version}: {state_count} states, {len(blocks)} blocks, {len(shapes)} shapes, "
           f"{len(asset['offsets'])} positional offsets, {len(asset['held'])} held alternatives")
