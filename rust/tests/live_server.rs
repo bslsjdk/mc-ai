@@ -8,6 +8,7 @@ use mcagent_core::{
     player::{
         interaction::{BlockPos, Face, MiningMode},
         inventory::{SlotClickAction, vanilla_item_id},
+        mining::{vanilla_block_hardness, vanilla_block_is_air},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
             InventoryUpdate, PredictedDropResolution,
@@ -20,7 +21,7 @@ use mcagent_core::{
     },
     recipe_runtime::CookingKind,
     runtime::{BeaconEffect, ClientRuntime, LecternButton},
-    world::runtime::ClientWorld,
+    world::{runtime::ClientWorld, state::BlockPosition},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -7422,16 +7423,80 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
         );
         let mining_position =
             BlockPos::new(chest_position[0], chest_position[1], chest_position[2]);
+        let mining_world_position = BlockPosition::new(
+            mining_position.x,
+            mining_position.y,
+            mining_position.z,
+        );
+
+        // Wait for the authoritative block_change to reach the client's
+        // loaded WorldState. RCON confirms server placement independently;
+        // this loop confirms the high-level API sees the same live block.
+        let block_sync_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mining_state_id = loop {
+            if let Some(state_id) = client
+                .state()
+                .world()
+                .block_state(mining_world_position)
+                .expect("read mining target from loaded WorldState")
+                && vanilla_block_is_air(state_id) == Some(false)
+                && vanilla_block_hardness(state_id) == Some(0.0)
+            {
+                break state_id;
+            }
+
+            assert!(
+                tokio::time::Instant::now() < block_sync_deadline,
+                "timed out waiting for authoritative torch block state in ClientWorld"
+            );
+            let remaining = block_sync_deadline
+                .saturating_duration_since(tokio::time::Instant::now());
+            let update = tokio::time::timeout(remaining, client.next_update())
+                .await
+                .expect("timed out waiting for torch block state packet")
+                .expect("decode torch block state packet")
+                .expect("server connection remains open while synchronizing torch");
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            if update.packet.state == ProtocolState::Play {
+                answer_play_control(&client, name, &data).await;
+                assert_ne!(
+                    name, "kick_disconnect",
+                    "server disconnected while synchronizing torch target: {data}"
+                );
+            }
+        };
+
+        assert_eq!(vanilla_block_is_air(mining_state_id), Some(false));
+        assert_eq!(vanilla_block_hardness(mining_state_id), Some(0.0));
+        assert!(
+            client.state().inventory().player_inventory_synced(),
+            "high-level mining requires a complete server-authoritative player inventory sync"
+        );
+
+        // This directly exercises the new Runtime adapter: world state, held
+        // hotbar stack, player attributes/effects, block registry mapping,
+        // requiresTool metadata and ground state are all taken from the live
+        // protocol session rather than hand-supplied break-delta inputs.
+        let context = client
+            .mining_break_context(mining_position, false)
+            .expect("build mining context from synchronized live client state");
+        assert_eq!(context.hardness, 0.0);
+        assert!(context.calculate_delta().unwrap().is_infinite());
+        assert!(
+            context.calculate_delta().unwrap().is_sign_positive(),
+            "zero-hardness survival mining must produce positive infinity"
+        );
+
         let mining = client
-            .start_mining_block(
+            .start_mining_block_vanilla(
                 mining_position,
                 Face::West,
                 MiningMode::Survival,
                 false,
-                f32::INFINITY,
             )
             .await
-            .expect("send Vanilla survival instant-break action");
+            .expect("send survival mining through the high-level Runtime API");
         assert!(mining.completed);
         assert_eq!(mining.local_break, Some(mining_position));
         assert_eq!(mining.packets.len(), 1);
