@@ -1030,15 +1030,18 @@ mod tests {
         assert_eq!(context.haste_amplifier, Some(1));
         assert_eq!(context.fatigue_amplifier, None);
         assert_eq!(
-            super::vanilla_attribute_definition("minecraft:player.block_break_speed").map(|(id, _)| id),
+            super::vanilla_attribute_definition("minecraft:player.block_break_speed")
+                .map(|(id, _)| id),
             Some(5)
         );
         assert_eq!(
-            super::vanilla_attribute_definition("minecraft:player.mining_efficiency").map(|(id, _)| id),
+            super::vanilla_attribute_definition("minecraft:player.mining_efficiency")
+                .map(|(id, _)| id),
             Some(19)
         );
         assert_eq!(
-            super::vanilla_attribute_definition("minecraft:player.submerged_mining_speed").map(|(id, _)| id),
+            super::vanilla_attribute_definition("minecraft:player.submerged_mining_speed")
+                .map(|(id, _)| id),
             Some(28)
         );
         assert_eq!(
