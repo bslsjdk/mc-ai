@@ -103,26 +103,11 @@ impl Edge {
     /// the mapping exact: walk, jump, sprint-jump.
     pub fn plan(self) -> MovePlan {
         if !self.jump {
-            MovePlan {
-                yaw: self.yaw,
-                sprint: false,
-                jumps: false,
-                run_up: 0,
-            }
+            MovePlan { yaw: self.yaw, sprint: false, jumps: false, run_up: 0 }
         } else if self.sprint {
-            MovePlan {
-                yaw: self.yaw,
-                sprint: true,
-                jumps: true,
-                run_up: SPRINT_RUN_UP,
-            }
+            MovePlan { yaw: self.yaw, sprint: true, jumps: true, run_up: SPRINT_RUN_UP }
         } else {
-            MovePlan {
-                yaw: self.yaw,
-                sprint: false,
-                jumps: true,
-                run_up: 0,
-            }
+            MovePlan { yaw: self.yaw, sprint: false, jumps: true, run_up: 0 }
         }
     }
 }
