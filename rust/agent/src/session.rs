@@ -16,7 +16,8 @@ use mcagent_core::{
     world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
 };
 use mcagent_nav::{
-    BlockTable, Physics, Pilot, PilotConfig, PilotStep, astar::Node, bridge::SourceView,
+    BlockTable, BlockView, Bounds, Physics, Pilot, PilotConfig, PilotStep, astar::Node,
+    bridge::SourceView, find_ranges,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
@@ -93,6 +94,43 @@ pub enum AgentError {
     BlockInteractionOutOfReach { distance: f64, reach: f64 },
     #[error("placement coordinate overflow")]
     PlacementCoordinateOverflow,
+    #[error("blocks must be a non-empty array of at most 16 vanilla block names")]
+    InvalidBlockNames,
+    #[error("unknown Vanilla 1.21.1 block name: {0}")]
+    UnknownVanillaBlockName(String),
+    #[error("block search radius must be between 0 and 12, got {0}")]
+    InvalidBlockSearchRadius(i32),
+    #[error("block search vertical offsets must be ordered, within -16..=16, and span at most 16")]
+    InvalidBlockSearchVerticalRange,
+    #[error("block search result limit must be between 1 and 64, got {0}")]
+    InvalidBlockSearchLimit(i32),
+    #[error("block search coordinates overflow the world coordinate range")]
+    BlockSearchCoordinateOverflow,
+    #[error("block search volume is too large: {0} cells")]
+    BlockSearchVolumeTooLarge(u64),
+}
+
+const DEFAULT_BLOCK_SEARCH_RADIUS: i32 = 8;
+const MAX_BLOCK_SEARCH_RADIUS: i32 = 12;
+const MAX_BLOCK_SEARCH_Y_SPAN: i32 = 16;
+const MAX_BLOCK_SEARCH_CELLS: u64 = 10_625;
+const DEFAULT_BLOCK_SEARCH_LIMIT: usize = 32;
+const MAX_BLOCK_SEARCH_LIMIT: usize = 64;
+
+#[derive(Debug, Clone)]
+struct NamedBlockRange {
+    name: String,
+    min_state_id: i32,
+    max_state_id: i32,
+}
+
+#[derive(Debug, Clone)]
+struct BlockSearchQuery {
+    targets: Vec<NamedBlockRange>,
+    radius: i32,
+    y_min_offset: i32,
+    y_max_offset: i32,
+    limit: usize,
 }
 
 struct NavigationTask {
@@ -311,6 +349,24 @@ impl AgentSession {
                 Ok(json!({ "status": "failed", "error": error }))
             }
         }
+    }
+
+    /// Find named Vanilla blocks in a bounded volume around the player.
+    /// Results are exact block-state matches, nearest-first, and read-only.
+    pub fn find_blocks(&self, arguments: &Value) -> Result<Value, AgentError> {
+        let query = parse_block_search_query(arguments)?;
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        let position = [movement.x, movement.y, movement.z];
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        scan_named_blocks(&view, position, &query)
     }
 
     /// Current player and task summary. Missing values remain JSON null rather
@@ -1004,6 +1060,7 @@ impl AgentSession {
     pub async fn call_tool(&mut self, name: &str, arguments: &Value) -> Result<Value, AgentError> {
         match name {
             "observe" => Ok(self.observe()),
+            "find_blocks" => self.find_blocks(arguments),
             "navigate_to" => {
                 let x = required_i32(arguments, "x")?;
                 let y = required_i32(arguments, "y")?;
@@ -1154,6 +1211,178 @@ impl AgentSession {
 
 fn node_json(node: Node) -> Value {
     json!({ "x": node.x, "y": node.y, "z": node.z })
+}
+
+fn vanilla_block_state_range(block_path: &str) -> Option<(i32, i32)> {
+    static RANGES: OnceLock<std::collections::HashMap<String, (i32, i32)>> = OnceLock::new();
+    let ranges = RANGES.get_or_init(|| {
+        let blocks: Value =
+            serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/blocks.json"))
+                .expect("pinned Minecraft 1.21.1 blocks.json must be valid");
+        blocks
+            .as_array()
+            .expect("pinned blocks.json must contain an array")
+            .iter()
+            .filter_map(|block| {
+                let name = block.get("name")?.as_str()?;
+                let min = block
+                    .get("minStateId")?
+                    .as_i64()
+                    .and_then(|value| i32::try_from(value).ok())?;
+                let max = block
+                    .get("maxStateId")?
+                    .as_i64()
+                    .and_then(|value| i32::try_from(value).ok())?;
+                Some((name.to_owned(), (min, max)))
+            })
+            .collect()
+    });
+    ranges.get(block_path).copied()
+}
+
+fn parse_block_search_query(arguments: &Value) -> Result<BlockSearchQuery, AgentError> {
+    let names = arguments
+        .get("blocks")
+        .and_then(Value::as_array)
+        .filter(|names| !names.is_empty() && names.len() <= 16)
+        .ok_or(AgentError::InvalidBlockNames)?;
+
+    let mut seen = std::collections::HashSet::new();
+    let mut targets = Vec::with_capacity(names.len());
+    for value in names {
+        let raw = value
+            .as_str()
+            .ok_or(AgentError::InvalidStringArgument("blocks"))?;
+        let normalized = raw.trim().to_ascii_lowercase();
+        let path = normalized.strip_prefix("minecraft:").unwrap_or(&normalized);
+        if path.is_empty()
+            || !path.chars().all(|character| {
+                character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || character == '_'
+            })
+        {
+            return Err(AgentError::InvalidStringArgument("blocks"));
+        }
+        if !seen.insert(path.to_owned()) {
+            continue;
+        }
+        let (min_state_id, max_state_id) = vanilla_block_state_range(path)
+            .ok_or_else(|| AgentError::UnknownVanillaBlockName(format!("minecraft:{path}")))?;
+        targets.push(NamedBlockRange {
+            name: format!("minecraft:{path}"),
+            min_state_id,
+            max_state_id,
+        });
+    }
+    if targets.is_empty() {
+        return Err(AgentError::InvalidBlockNames);
+    }
+
+    let radius = arguments
+        .get("radius")
+        .map(|_| required_i32(arguments, "radius"))
+        .unwrap_or(Ok(DEFAULT_BLOCK_SEARCH_RADIUS))?;
+    if !(0..=MAX_BLOCK_SEARCH_RADIUS).contains(&radius) {
+        return Err(AgentError::InvalidBlockSearchRadius(radius));
+    }
+    let y_min_offset = arguments
+        .get("y_min_offset")
+        .map(|_| required_i32(arguments, "y_min_offset"))
+        .unwrap_or(Ok(-8))?;
+    let y_max_offset = arguments
+        .get("y_max_offset")
+        .map(|_| required_i32(arguments, "y_max_offset"))
+        .unwrap_or(Ok(8))?;
+    if !(-16..=16).contains(&y_min_offset)
+        || !(-16..=16).contains(&y_max_offset)
+        || y_min_offset > y_max_offset
+        || y_max_offset - y_min_offset > MAX_BLOCK_SEARCH_Y_SPAN
+    {
+        return Err(AgentError::InvalidBlockSearchVerticalRange);
+    }
+    let raw_limit = arguments
+        .get("limit")
+        .map(|_| required_i32(arguments, "limit"))
+        .unwrap_or(Ok(DEFAULT_BLOCK_SEARCH_LIMIT as i32))?;
+    if !(1..=MAX_BLOCK_SEARCH_LIMIT as i32).contains(&raw_limit) {
+        return Err(AgentError::InvalidBlockSearchLimit(raw_limit));
+    }
+
+    Ok(BlockSearchQuery {
+        targets,
+        radius,
+        y_min_offset,
+        y_max_offset,
+        limit: raw_limit as usize,
+    })
+}
+
+fn scan_named_blocks<V: BlockView + ?Sized>(
+    view: &V,
+    position: [f64; 3],
+    query: &BlockSearchQuery,
+) -> Result<Value, AgentError> {
+    let centre = (
+        floor_to_i32(position[0])?,
+        floor_to_i32(position[1])?,
+        floor_to_i32(position[2])?,
+    );
+    let min_y = centre
+        .1
+        .checked_add(query.y_min_offset)
+        .ok_or(AgentError::BlockSearchCoordinateOverflow)?;
+    let max_y = centre
+        .1
+        .checked_add(query.y_max_offset)
+        .ok_or(AgentError::BlockSearchCoordinateOverflow)?;
+    let bounds = Bounds::around(centre, query.radius, min_y, max_y);
+    let scanned_cells = bounds.cell_count();
+    if scanned_cells > MAX_BLOCK_SEARCH_CELLS {
+        return Err(AgentError::BlockSearchVolumeTooLarge(scanned_cells));
+    }
+
+    let ranges = query
+        .targets
+        .iter()
+        .map(|target| (target.min_state_id, target.max_state_id))
+        .collect::<Vec<_>>();
+    let mut found = find_ranges(view, bounds, position, &ranges);
+    let matches_total = found.len();
+    found.truncate(query.limit);
+    let blocks = found
+        .into_iter()
+        .map(|block| {
+            let name = query
+                .targets
+                .iter()
+                .find(|target| {
+                    (target.min_state_id..=target.max_state_id).contains(&block.state)
+                })
+                .map(|target| target.name.as_str())
+                .unwrap_or("minecraft:unknown");
+            json!({
+                "name": name,
+                "state_id": block.state,
+                "position": { "x": block.x, "y": block.y, "z": block.z },
+                "distance_horizontal": block.distance_squared.sqrt()
+            })
+        })
+        .collect::<Vec<_>>();
+
+    Ok(json!({
+        "status": "found",
+        "centre": { "x": centre.0, "feet_y": centre.1, "z": centre.2 },
+        "bounds": {
+            "min": [bounds.min.0, bounds.min.1, bounds.min.2],
+            "max": [bounds.max.0, bounds.max.1, bounds.max.2]
+        },
+        "scanned_cells": scanned_cells,
+        "matches_total": matches_total,
+        "returned": blocks.len(),
+        "truncated": matches_total > blocks.len(),
+        "blocks": blocks
+    }))
 }
 
 fn vanilla_single_state_block_state(item_path: &str) -> Option<i32> {
@@ -1453,6 +1682,30 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "find_blocks",
+                "description": "Find named Vanilla 1.21.1 block types in a bounded loaded-world volume. Returns exact coordinates nearest-first. Unloaded cells are skipped, never treated as air. This is read-only: it does not navigate, mine, or interact.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "blocks": {
+                            "type": "array",
+                            "items": { "type": "string", "pattern": "^(minecraft:)?[a-z0-9_]+$" },
+                            "minItems": 1,
+                            "maxItems": 16
+                        },
+                        "radius": { "type": "integer", "minimum": 0, "maximum": 12, "default": 8 },
+                        "y_min_offset": { "type": "integer", "minimum": -16, "maximum": 16, "default": -8 },
+                        "y_max_offset": { "type": "integer", "minimum": -16, "maximum": 16, "default": 8 },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 64, "default": 32 }
+                    },
+                    "required": ["blocks"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "navigate_to",
                 "description": "Navigate to a feet-block coordinate using loaded vanilla 1.21.1 world data. Unknown or unloaded terrain is not assumed to be air.",
                 "parameters": {
@@ -1722,10 +1975,10 @@ mod tests {
 
     use super::{
         AgentError, adjacent_block, block_interaction_reach, face_name, floor_to_i32, hand_name,
-        item_stack_json, mining_interaction_reach, mining_target_distance, parse_face, parse_hand,
-        placement_hit_distance, required_confirmation, required_f32, required_hotbar_slot,
-        required_i16, required_i32, tool_definitions, validate_placement_hit,
-        vanilla_single_state_block_state,
+        item_stack_json, mining_interaction_reach, mining_target_distance, parse_block_search_query,
+        parse_face, parse_hand, placement_hit_distance, required_confirmation, required_f32,
+        required_hotbar_slot, required_i16, required_i32, scan_named_blocks, tool_definitions,
+        validate_placement_hit, vanilla_block_state_range, vanilla_single_state_block_state,
     };
 
     #[test]
@@ -1735,7 +1988,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 17);
+        assert_eq!(definitions.len(), 18);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
