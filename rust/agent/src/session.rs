@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use mcagent_core::{
     player::{
-        interaction::{BlockPos, BlockUse, Face, Hand, MiningMode, MiningUpdate},
+        interaction::{BlockPos, BlockUse, Face, Hand, ItemUse, MiningMode, MiningUpdate},
         inventory::ItemStack,
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
@@ -85,6 +85,8 @@ pub enum AgentError {
     PlacementRefused(String),
     #[error("the hit cursor is outside the clicked face or does not match that face")]
     InvalidPlacementHit,
+    #[error("block interaction is unavailable for game mode {0}")]
+    UnsupportedBlockInteractionGameMode(String),
     #[error("the placement hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
     PlacementOutOfReach { distance: f64, reach: f64 },
     #[error("placement coordinate overflow")]
@@ -412,16 +414,6 @@ impl AgentSession {
         if movement.has_vehicle {
             return Err(AgentError::MountedUnsupported);
         }
-        if self
-            .runtime
-            .state()
-            .player()
-            .abilities()
-            .is_some_and(|abilities| abilities.flying)
-        {
-            return Err(AgentError::FlyingUnsupported);
-        }
-
         let reach = mining_interaction_reach(mode);
         let distance = mining_target_distance(
             movement.x,
@@ -506,21 +498,6 @@ impl AgentSession {
                 return Err(error);
             }
         };
-        if self
-            .runtime
-            .state()
-            .player()
-            .abilities()
-            .is_some_and(|abilities| abilities.flying)
-        {
-            let update = self.runtime.cancel_mining_block().await?;
-            self.mining = None;
-            return Ok(json!({
-                "status": "cancelled",
-                "reason": "flying",
-                "update": mining_update_json(&update)
-            }));
-        }
         let reach = mining_interaction_reach(mode);
         let distance = mining_target_distance(
             movement.x,
@@ -647,16 +624,6 @@ impl AgentSession {
         if movement.has_vehicle {
             return Err(AgentError::MountedUnsupported);
         }
-        if self
-            .runtime
-            .state()
-            .player()
-            .abilities()
-            .is_some_and(|abilities| abilities.flying)
-        {
-            return Err(AgentError::FlyingUnsupported);
-        }
-
         let cursor = cursor.map(f64::from);
         validate_placement_hit(face, cursor)?;
         let distance = placement_hit_distance(
@@ -756,6 +723,127 @@ impl AgentSession {
             "item": item_name,
             "placed_state_id_preflight": placed_state,
             "preflight": "allowed",
+            "server_confirmed": Value::Null
+        }))
+    }
+
+    /// Activate a loaded block using the same face-hit and reach checks as placement.
+    ///
+    /// This is the generic right-click path for buttons, levers, doors, containers,
+    /// crafting stations and other block behaviors. The host camera-targeting layer
+    /// must provide the actual hit point; the server remains authoritative for the
+    /// block's interaction result and any Adventure-mode predicates.
+    pub async fn interact_block(
+        &mut self,
+        clicked: BlockPos,
+        face: Face,
+        cursor: [f32; 3],
+        inside_block: bool,
+        hand: Hand,
+    ) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+
+        let cursor = cursor.map(f64::from);
+        validate_placement_hit(face, cursor)?;
+        let distance = placement_hit_distance(
+            movement.x,
+            movement.y,
+            movement.z,
+            movement.sneaking,
+            clicked,
+            cursor,
+        )?;
+        let reach = block_interaction_reach(
+            self.runtime
+                .state()
+                .player()
+                .game_mode()
+                .ok_or(AgentError::GameModeUnavailable)?,
+        )?;
+        if distance > reach {
+            return Err(AgentError::PlacementOutOfReach { distance, reach });
+        }
+
+        let clicked_state = self
+            .runtime
+            .state()
+            .world()
+            .block_state(WorldBlockPosition::new(clicked.x, clicked.y, clicked.z))
+            .map_err(|error| AgentError::WorldQuery(error.to_string()))?
+            .ok_or(AgentError::PlacementClickedBlockUnavailable)?;
+        match mcagent_core::player::mining::vanilla_block_is_air(clicked_state) {
+            Some(false) => {}
+            Some(true) => return Err(AgentError::PlacementClickedBlockIsAir),
+            None => return Err(AgentError::PlacementClickedBlockUnavailable),
+        }
+
+        self.runtime
+            .interact_block(BlockUse {
+                hand,
+                position: clicked,
+                face,
+                cursor: cursor.map(|value| value as f32),
+                inside_block,
+            })
+            .await?;
+
+        Ok(json!({
+            "status": "sent",
+            "action": "interact_block",
+            "clicked": block_pos_json(clicked),
+            "face": face_name(face),
+            "hand": hand_name(hand),
+            "server_confirmed": Value::Null
+        }))
+    }
+
+    /// Use the selected item in one hand at the player's current rotation.
+    /// Long-duration actions (bows, food, shields) can be released with the
+    /// stop_using_item tool.
+    pub async fn use_item(&mut self, hand: Hand) -> Result<Value, AgentError> {
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        let movement = self.runtime.kinematics().movement;
+        if !movement.yaw.is_finite() || !movement.pitch.is_finite() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        self.runtime
+            .use_item(ItemUse {
+                hand,
+                yaw: movement.yaw,
+                pitch: movement.pitch,
+            })
+            .await?;
+        Ok(json!({
+            "status": "sent",
+            "action": "use_item",
+            "hand": hand_name(hand),
+            "server_confirmed": Value::Null
+        }))
+    }
+
+    /// Release a held item-use action (bow draw, eating, shield use, etc.).
+    pub async fn stop_using_item(&mut self) -> Result<Value, AgentError> {
+        self.runtime.stop_using_item().await?;
+        Ok(json!({
+            "status": "sent",
+            "action": "stop_using_item",
             "server_confirmed": Value::Null
         }))
     }
@@ -942,6 +1030,43 @@ impl AgentSession {
                 self.start_mining_block(BlockPos::new(x, y, z), face).await
             }
             "cancel_mining_block" => self.cancel_mining_block().await,
+            "interact_block" => {
+                let clicked = BlockPos::new(
+                    required_i32(arguments, "x")?,
+                    required_i32(arguments, "y")?,
+                    required_i32(arguments, "z")?,
+                );
+                let face = parse_face(
+                    arguments
+                        .get("face")
+                        .ok_or(AgentError::InvalidStringArgument("face"))?,
+                )?;
+                let cursor = [
+                    required_f32(arguments, "cursor_x")?,
+                    required_f32(arguments, "cursor_y")?,
+                    required_f32(arguments, "cursor_z")?,
+                ];
+                let inside_block = arguments
+                    .get("inside_block")
+                    .map(Value::as_bool)
+                    .unwrap_or(Some(false))
+                    .ok_or(AgentError::InvalidStringArgument("inside_block"))?;
+                let hand = parse_hand(
+                    arguments
+                        .get("hand")
+                        .ok_or(AgentError::InvalidStringArgument("hand"))?,
+                )?;
+                self.interact_block(clicked, face, cursor, inside_block, hand).await
+            }
+            "use_item" => {
+                let hand = parse_hand(
+                    arguments
+                        .get("hand")
+                        .ok_or(AgentError::InvalidStringArgument("hand"))?,
+                )?;
+                self.use_item(hand).await
+            }
+            "stop_using_item" => self.stop_using_item().await,
             "place_block" => {
                 let clicked = BlockPos::new(
                     required_i32(arguments, "x")?,
@@ -1176,6 +1301,29 @@ fn parse_face(value: &Value) -> Result<Face, AgentError> {
     }
 }
 
+fn parse_hand(value: &Value) -> Result<Hand, AgentError> {
+    match value.as_str() {
+        Some("main") => Ok(Hand::Main),
+        Some("off") => Ok(Hand::Off),
+        _ => Err(AgentError::InvalidStringArgument("hand")),
+    }
+}
+
+fn hand_name(hand: Hand) -> &'static str {
+    match hand {
+        Hand::Main => "main",
+        Hand::Off => "off",
+    }
+}
+
+fn block_interaction_reach(mode: GameMode) -> Result<f64, AgentError> {
+    match mode {
+        GameMode::Survival | GameMode::Adventure | GameMode::Spectator => Ok(4.5),
+        GameMode::Creative => Ok(5.0),
+        GameMode::Unknown => Err(AgentError::GameModeUnavailable),
+    }
+}
+
 fn face_name(face: Face) -> &'static str {
     match face {
         Face::Down => "down",
@@ -1379,6 +1527,59 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "interact_block",
+                "description": "Right-click a loaded block with the chosen hand. Used for buttons, levers, doors, containers, stations and other block interactions. Supply the host camera raycast hit face and normalized hit point. This sends the vanilla interaction packet; the server decides the block behavior.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "x": { "type": "integer", "description": "Clicked block X." },
+                        "y": { "type": "integer", "description": "Clicked block Y." },
+                        "z": { "type": "integer", "description": "Clicked block Z." },
+                        "face": {
+                            "type": "string",
+                            "enum": ["down", "up", "north", "south", "west", "east"]
+                        },
+                        "cursor_x": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "cursor_y": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "cursor_z": { "type": "number", "minimum": 0, "maximum": 1 },
+                        "inside_block": { "type": "boolean" },
+                        "hand": { "type": "string", "enum": ["main", "off"] }
+                    },
+                    "required": ["x", "y", "z", "face", "cursor_x", "cursor_y", "cursor_z", "hand"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "use_item",
+                "description": "Use the selected item once in the main or off hand at the player's current rotation. Long-duration uses can later be released with stop_using_item.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "hand": { "type": "string", "enum": ["main", "off"] }
+                    },
+                    "required": ["hand"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "stop_using_item",
+                "description": "Release the currently held item-use action, such as bow draw, eating, or shield use.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "place_block",
                 "description": "Place a simple single-state vanilla block from the selected main hand onto a camera-raycast block face. Supply the normalized hit point within the clicked block. Complex stateful blocks such as slabs, stairs, doors and logs are rejected until their vanilla placement-state resolver exists. The result reports packet sent, not server confirmation.",
                 "parameters": {
@@ -1516,11 +1717,13 @@ mod tests {
     use mcagent_core::player::interaction::{BlockPos, Face, MiningMode};
 
     use super::{
-        AgentError, adjacent_block, face_name, floor_to_i32, item_stack_json,
-        mining_interaction_reach, mining_target_distance, parse_face, placement_hit_distance,
-        required_confirmation, required_f32, required_hotbar_slot, required_i16, required_i32,
-        tool_definitions, validate_placement_hit, vanilla_single_state_block_state,
+        AgentError, adjacent_block, block_interaction_reach, face_name, floor_to_i32,
+        hand_name, item_stack_json, mining_interaction_reach, mining_target_distance,
+        parse_face, parse_hand, placement_hit_distance, required_confirmation, required_f32,
+        required_hotbar_slot, required_i16, required_i32, tool_definitions,
+        validate_placement_hit, vanilla_single_state_block_state,
     };
+    use mcagent_core::player::state::GameMode;
 
     #[test]
     fn tool_descriptors_are_unique_and_have_closed_object_schemas() {
@@ -1529,7 +1732,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 14);
+        assert_eq!(definitions.len(), 17);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -1616,6 +1819,32 @@ mod tests {
         assert!(matches!(
             required_f32(&json!({ "value": 1.0e300 }), "value"),
             Err(AgentError::InvalidNumberArgument("value"))
+        ));
+    }
+
+    #[test]
+    fn hands_accept_only_main_or_off_and_round_trip_to_wire_names() {
+        assert_eq!(hand_name(parse_hand(&json!("main")).unwrap()), "main");
+        assert_eq!(hand_name(parse_hand(&json!("off")).unwrap()), "off");
+        assert!(matches!(
+            parse_hand(&json!("left")),
+            Err(AgentError::InvalidStringArgument("hand"))
+        ));
+        assert!(matches!(
+            parse_hand(&json!(0)),
+            Err(AgentError::InvalidStringArgument("hand"))
+        ));
+    }
+
+    #[test]
+    fn block_interaction_reach_covers_vanilla_modes() {
+        assert_eq!(block_interaction_reach(GameMode::Survival).unwrap(), 4.5);
+        assert_eq!(block_interaction_reach(GameMode::Adventure).unwrap(), 4.5);
+        assert_eq!(block_interaction_reach(GameMode::Spectator).unwrap(), 4.5);
+        assert_eq!(block_interaction_reach(GameMode::Creative).unwrap(), 5.0);
+        assert!(matches!(
+            block_interaction_reach(GameMode::Unknown),
+            Err(AgentError::GameModeUnavailable)
         ));
     }
 
