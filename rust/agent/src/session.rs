@@ -114,7 +114,9 @@ pub enum AgentError {
     LookTargetUnavailable,
     #[error("look_at_block cannot target air")]
     LookTargetIsAir,
-    #[error("the local player's synchronized pose is invalid or unsupported: {0}")]
+    #[error("the local player's synchronized pose metadata is not a valid integer")]
+    InvalidPlayerPoseMetadata,
+    #[error("the local player's synchronized pose is unsupported: {0}")]
     UnsupportedPlayerPose(i64),
     #[error("look target coincides with the player's eye position")]
     LookTargetCoincident,
@@ -487,11 +489,7 @@ impl AgentSession {
             .player()
             .entity_metadata()
             .get(&6)
-            .map(|value| {
-                value
-                    .as_i64()
-                    .ok_or(AgentError::UnsupportedPlayerPose(i64::MIN))
-            })
+            .map(|value| value.as_i64().ok_or(AgentError::InvalidPlayerPoseMetadata))
             .transpose()?
             .unwrap_or(0);
         let eye_height =
