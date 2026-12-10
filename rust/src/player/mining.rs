@@ -1159,9 +1159,10 @@ mod tests {
     fn air_classification_distinguishes_all_vanilla_air_states_and_unknown_ids() {
         assert_eq!(super::vanilla_block_is_air(0), Some(true)); // air
         let ranges = super::vanilla_block_mining_ranges();
-        for range in ranges.iter().filter(|range| {
-            matches!(range.block_name.as_str(), "cave_air" | "void_air")
-        }) {
+        for range in ranges
+            .iter()
+            .filter(|range| matches!(range.block_name.as_str(), "cave_air" | "void_air"))
+        {
             assert_eq!(super::vanilla_block_is_air(range.min_state), Some(true));
         }
         assert_eq!(super::vanilla_block_is_air(10), Some(false)); // dirt
