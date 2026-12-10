@@ -26,15 +26,6 @@ pub struct OutlineBox {
     pub max: [f64; 3],
 }
 
-impl OutlineBox {
-    fn contains(&self, point: [f64; 3]) -> bool {
-        (0..3).all(|axis| {
-            point[axis] >= self.min[axis] - INTERSECTION_EPSILON
-                && point[axis] <= self.max[axis] + INTERSECTION_EPSILON
-        })
-    }
-}
-
 /// The face through which a ray enters (or leaves, when it starts inside) an outline box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RayFace {
@@ -259,7 +250,9 @@ impl OutlineTable {
                     "state {state_id} references missing shape {shape_id}"
                 )));
             }
-            state_shapes.push(shape_id as u16);
+            state_shapes.push(u16::try_from(shape_id).map_err(|_| {
+                RaycastError::InvalidTable(format!("state {state_id} shape id exceeds u16"))
+            })?);
         }
 
         let read_state_set = |category: &str| -> Result<HashSet<u16>, RaycastError> {
@@ -486,13 +479,33 @@ impl OutlineTable {
             )? {
                 return Ok(Some(hit));
             }
-            if t_exit >= 1.0 - TIE_EPSILON {
-                return Ok(None);
-            }
-
             let tied_axes: Vec<usize> = (0..3)
                 .filter(|axis| (t_max[*axis] - t_exit).abs() <= TIE_EPSILON)
                 .collect();
+
+            if t_exit >= 1.0 - TIE_EPSILON {
+                // Include the endpoint's adjacent cell(s) when the segment ends
+                // exactly on a voxel face, edge, or corner.
+                let full_mask = (1_usize << tied_axes.len()).saturating_sub(1);
+                for mask in 1..=full_mask {
+                    let mut neighbour = cell;
+                    for (bit, axis) in tied_axes.iter().enumerate() {
+                        if mask & (1 << bit) != 0 {
+                            neighbour[*axis] += step[*axis];
+                        }
+                    }
+                    visited += 1;
+                    if visited > limit {
+                        return Err(RaycastError::TooManySteps { limit });
+                    }
+                    if let Some(hit) = self.hit_in_cell(
+                        view, neighbour, start, delta, distance, t_exit, t_exit, options.held_item_id,
+                    )? {
+                        return Ok(Some(hit));
+                    }
+                }
+                return Ok(None);
+            }
             if tied_axes.is_empty() {
                 return Err(RaycastError::InvalidRay);
             }
@@ -724,6 +737,62 @@ mod tests {
             ),
             Err(RaycastError::UnloadedBlock { x: 0, y: 0, z: 1 })
         );
+    }
+
+    #[test]
+    fn outlines_preserve_non_cube_and_thin_vanilla_geometry() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut slab_world = GridWorld::new(-64, 384);
+        slab_world.set(0, 0, 0, 11_165); // oak_slab, bottom half
+
+        let lower_hit = table
+            .raycast(
+                &slab_world,
+                [0.5, 0.25, -1.0],
+                [0.5, 0.25, 2.0],
+                RaycastOptions::default(),
+            )
+            .unwrap();
+        assert!(lower_hit.is_some());
+
+        let upper_miss = table
+            .raycast(
+                &slab_world,
+                [0.5, 0.75, -1.0],
+                [0.5, 0.75, 2.0],
+                RaycastOptions::default(),
+            )
+            .unwrap();
+        assert!(upper_miss.is_none());
+
+        let mut pane_world = GridWorld::new(-64, 384);
+        pane_world.set(0, 0, 0, 6_810); // connected glass_pane
+        let through_gap = table
+            .raycast(
+                &pane_world,
+                [0.1, 0.5, -1.0],
+                [0.1, 0.5, 2.0],
+                RaycastOptions::default(),
+            )
+            .unwrap();
+        assert!(through_gap.is_none(), "a full-cube approximation would be wrong here");
+    }
+
+    #[test]
+    fn endpoint_on_voxel_boundary_includes_the_adjacent_block() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(0, 0, 0, 1);
+        let hit = table
+            .raycast(
+                &world,
+                [0.5, 0.5, -1.0],
+                [0.5, 0.5, 0.0],
+                RaycastOptions::default(),
+            )
+            .unwrap();
+        assert!(hit.is_some());
+        assert!((hit.unwrap().distance - 1.0).abs() < 1.0e-9);
     }
 
     #[test]
