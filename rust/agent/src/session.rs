@@ -89,8 +89,6 @@ pub enum AgentError {
     PlacementOutOfReach { distance: f64, reach: f64 },
     #[error("placement coordinate overflow")]
     PlacementCoordinateOverflow,
-    #[error("tool argument '{0}' is missing or is not a finite number")]
-    InvalidNumberArgument(&'static str),
 }
 
 struct NavigationTask {
