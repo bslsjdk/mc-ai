@@ -1,3 +1,50 @@
+# 最新检查点 — 2026-12-10 21:25 +05:00（Terrain survey PR 修复重复测试，CI 验收中）
+
+## 当前真实功能主线
+- 仓库：`bslsjdk/mc-ai`。
+- 默认开发分支：`mc-ai`（不是旧的 `main`）。
+- 本次恢复时主线 HEAD：`d35fd98aae483358f1f6d9fc6ea6f334e6d7e58d`。
+- 最新主线提交为 `style(nav): end scan.rs with a newline`；前一提交 `7ce10e7` 新增 bounded block scan（精确坐标、最近优先、范围匹配、忽略未加载格）。
+- 不重置分支、不 force-push，不把旧 `main` 或历史 `rust/core-bootstrap` 当作当前主线。
+
+## 本次恢复核对
+- README 显示项目目标仍是 Minecraft Java 1.21.1 / protocol 767 的独立客户端，Rust 为主实现，Python 保留作行为参考和测试 Oracle。
+- 当前 Agent 已提供 observe、navigate、mining、placement、inventory、block/item interaction 等语义工具。
+- 最新主线 Actions（SHA `d35fd98`）：Navigation core #128 success；Agent tool runtime #34 success；Navigation client adapter #34 success。#127 被取消，不当作失败。
+- 主线当前已有 navigation executor、bounded block scan；terrain survey 尚在 PR #35，不能写成已合并。
+- 最新公开 PR：#35 `feat(agent): expose bounded terrain survey observations`，base `mc-ai`，head 分支 `feat/agent-terrain-survey-current`。
+
+## PR #35 — Terrain survey（当前修复状态）
+- PR URL：`https://github.com/bslsjdk/mc-ai/pull/35`。
+- 原 head `c6aae242` 的 Navigation CI run `48588855122` 失败。已读取 job log，根因明确：`rust/nav/src/survey.rs` 中测试 `climbable_semantics_are_preserved_independently_of_collision_kind` 被重复定义两次（E0428），不是功能逻辑或 Clippy lint。
+- 在原分支上只做最小修复：删除重复测试块，并将保留测试改用已有 `LADDER` / `VINE` 常量。
+- 修复提交：`c2c55e2c91090a5cb49f519f5ebd7139affda229`，消息 `fix(nav): remove duplicate terrain survey test`。
+- 改动文件只有 `rust/nav/src/survey.rs`；通过 GitHub Contents API 更新文件，保留其他 PR 文件和分支历史。
+- 当前 head `c2c55e2` 的 PR workflows：Rust core `48592025094`、Agent tool runtime `48592025103`、Navigation core `48592025188`、Navigation client adapter `48592025345`、Live Minecraft server probes `48592025222`。记录时均为 in_progress；必须重新查询终态后才能验收。
+- PR #35 相对当前主线 compare 为 diverged：ahead 8 / behind 2，merge base 为 `c9ac369`；PR 信息曾返回 `mergeable=false`。CI 全绿后仍需处理与当前主线的同步/mergeability，不能直接假设可合并。
+- survey 的设计边界：半径严格 0..=8，默认 3，最大 289 列；只读，不发移动或交互包；使用同一 collision-shape 表；未加载区域保持 Unknown；climbable 与碰撞类别独立。
+
+## 并行 Agent / 分支工作保护
+- `qoder/records` 是长期交接文档分支，不承载功能代码；本次更新仅记录进度。
+- `qoder/general-session-oqp6b7` 历史 Python 客户端与 live probes 作为行为 Oracle；Qoder 提交 `b1ff275` 明确迁移了 10 个 live probe 脚本出 /tmp。
+- GitHub 分支还包含 `feat/*`、`fix/*`、`integrate/*`、`nav/*`、`rust/*`、`test/*` 及 Qoder 分支。提交作者元数据不能证明一个 GitHub 账号背后是哪一个 Agent；只记录分支和提交，不臆测 Agent 身份。
+- 历史 HANDOVER 已明确：旧 `nav/core`、`nav/physics-verified`、`feature/crafter-3x3` 等分支不可直接合并；先比较独有提交和当前主线，不覆盖其他 Agent 的工作。
+
+## 下一步执行顺序
+1. 查询 PR #35 head `c2c55e2` 五个 workflow 的最终状态；若失败，读取对应 job logs，按根因修复。
+2. 若五项通过，处理 PR #35 落后主线 2 个提交的问题；保持独立功能提交和历史，不强推覆盖。
+3. 确认 PR #35 可合并后合入 `mc-ai`，检查新主线 SHA 和对应 Actions。
+4. 后续优先把 terrain survey 的只读观测和 navigation planner/pilot 的决策闭环衔接起来；survey 本身不应替 Agent 决定跳跃、搭桥或绕行。
+5. 每个独立功能及时合并；每个阶段更新本文件，记录准确 SHA、测试证据、未完成事项和下一项可执行任务。
+
+## 本轮纪律
+- Core 单测、Clippy、格式、Live 1.21.1 真实服务器测试分别记录。
+- 不把 packet write、本地预测、单测或另一个 SHA 的 CI 通过冒充服务器确认。
+- 不覆盖并行分支，不重置默认开发分支。
+- 本检查点记录了恢复时事实；CI 尚未结束，不得标记 PR #35 完成。
+
+---
+
 # 最新检查点 — 2026-12-10 13:16 UTC（Static registry mining 修复与 Navigation executor 修复并行验收）
 
 ## 当前真实主线
