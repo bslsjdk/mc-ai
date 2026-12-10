@@ -121,6 +121,8 @@ pub struct RaycastHit {
 pub struct RaycastOptions {
     /// Main-hand item ID. Only relevant to blocks with a held-item outline.
     pub main_hand_item_id: Option<u16>,
+    /// Off-hand item ID. Vanilla's held-item shape context checks both hands.
+    pub off_hand_item_id: Option<u16>,
     /// Maximum number of visited cells, including super-cover corner neighbours.
     pub max_steps: usize,
 }
@@ -131,11 +133,17 @@ struct RaySegment {
     delta: [f64; 3],
     distance: f64,
     main_hand_item_id: Option<u16>,
+    off_hand_item_id: Option<u16>,
 }
 
 impl RaycastOptions {
     pub fn with_main_hand_item(mut self, item_id: u16) -> Self {
         self.main_hand_item_id = Some(item_id);
+        self
+    }
+
+    pub fn with_off_hand_item(mut self, item_id: u16) -> Self {
+        self.off_hand_item_id = Some(item_id);
         self
     }
 
@@ -410,6 +418,7 @@ impl OutlineTable {
         &self,
         state_id: i32,
         main_hand_item_id: Option<u16>,
+        off_hand_item_id: Option<u16>,
     ) -> Result<&[OutlineBox], RaycastError> {
         let state = u16::try_from(state_id)
             .ok()
@@ -431,13 +440,16 @@ impl OutlineTable {
             return Err(RaycastError::UnsupportedState { state_id, reason });
         }
 
-        let shape = match (self.held_shapes.get(&state), main_hand_item_id) {
-            (Some((required_item, alternate_shape)), Some(held_item))
-                if *required_item == held_item =>
-            {
-                *alternate_shape
-            }
-            _ => self.state_shapes[usize::from(state)],
+        let held_item_matches = self.held_shapes.get(&state).is_some_and(
+            |(required_item, _)| {
+                main_hand_item_id == Some(*required_item)
+                    || off_hand_item_id == Some(*required_item)
+            },
+        );
+        let shape = if held_item_matches {
+            self.held_shapes[&state].1
+        } else {
+            self.state_shapes[usize::from(state)]
         };
         Ok(&self.shapes[usize::from(shape)])
     }
@@ -474,6 +486,7 @@ impl OutlineTable {
             delta,
             distance,
             main_hand_item_id: options.main_hand_item_id,
+            off_hand_item_id: options.off_hand_item_id,
         };
 
         let mut cell = [0_i32; 3];
@@ -590,7 +603,11 @@ impl OutlineTable {
                     y: cell[1],
                     z: cell[2],
                 })?;
-        let boxes = self.outline(state_id, segment.main_hand_item_id)?;
+        let boxes = self.outline(
+            state_id,
+            segment.main_hand_item_id,
+            segment.off_hand_item_id,
+        )?;
         let mut best: Option<(f64, RayFace, bool)> = None;
 
         for outline in boxes {
@@ -718,7 +735,7 @@ mod tests {
         assert_eq!(table.state_count(), 26_684);
         assert_eq!(table.shape_count(), 706);
         assert_eq!(
-            table.outline(1, None).unwrap().len(),
+            table.outline(1, None, None).unwrap().len(),
             1,
             "stone is a full cube"
         );
@@ -872,14 +889,14 @@ mod tests {
     fn world_dependent_and_interaction_shapes_fail_closed() {
         let table = OutlineTable::builtin().unwrap();
         assert!(matches!(
-            table.outline(12_562, None),
+            table.outline(12_562, None, None),
             Err(RaycastError::UnsupportedState {
                 reason: UnsupportedOutline::WorldDependent,
                 ..
             })
         ));
         assert!(matches!(
-            table.outline(7_398, None),
+            table.outline(7_398, None, None),
             Err(RaycastError::UnsupportedState {
                 reason: UnsupportedOutline::InteractionShape,
                 ..
@@ -891,14 +908,14 @@ mod tests {
     fn offset_and_out_of_cell_shapes_fail_closed() {
         let table = OutlineTable::builtin().unwrap();
         assert!(matches!(
-            table.outline(39, None),
+            table.outline(39, None, None),
             Err(RaycastError::UnsupportedState {
                 reason: UnsupportedOutline::PositionalOffset,
                 ..
             })
         ));
         assert!(matches!(
-            table.outline(2_023, None),
+            table.outline(2_023, None, None),
             Err(RaycastError::UnsupportedState {
                 reason: UnsupportedOutline::OutOfCell,
                 ..
@@ -910,15 +927,26 @@ mod tests {
     fn held_item_override_is_used_only_for_the_matching_item() {
         let table = OutlineTable::builtin().unwrap();
         assert_eq!(
-            table.outline(10_367, Some(444)).unwrap().len(),
+            table.outline(10_367, Some(444), None).unwrap().len(),
             1,
             "the extracted light-held variant uses a full block outline"
         );
         assert_eq!(
-            table.outline(10_367, None).unwrap(),
-            table.outline(10_367, Some(1)).unwrap(),
+            table.outline(10_367, None, None).unwrap(),
+            table.outline(10_367, Some(1), None).unwrap(),
             "unrelated held items must retain the default outline"
         );
+    }
+
+    #[test]
+    fn held_item_outline_checks_both_hands() {
+        let table = OutlineTable::builtin().unwrap();
+        let default_shape = table.outline(10_367, None, None).unwrap();
+        let main_hand_shape = table.outline(10_367, Some(444), None).unwrap();
+        let off_hand_shape = table.outline(10_367, None, Some(444)).unwrap();
+        assert_eq!(main_hand_shape.len(), 1);
+        assert_eq!(off_hand_shape, main_hand_shape);
+        assert_ne!(default_shape, main_hand_shape);
     }
 
     #[test]
