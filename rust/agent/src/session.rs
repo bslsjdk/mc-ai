@@ -374,6 +374,7 @@ impl AgentSession {
                 "lava": counts[4],
                 "hazard": counts[5]
             },
+            "climbable_columns": columns.iter().filter(|column| column.climbable).count(),
             "pits_deepest_first": serialized_pits,
             "columns": serialized
         }))
@@ -1474,6 +1475,7 @@ fn terrain_column_json(column: Column) -> Value {
         "offset": { "x": column.dx, "z": column.dz },
         "position": { "x": column.x, "z": column.z },
         "kind": column_kind_name(column.kind),
+        "climbable": column.climbable,
         "surface_y": column.surface,
         "drop": column.drop,
         "has_floor": column.has_floor(),
@@ -1894,11 +1896,13 @@ mod tests {
             x: 11,
             z: -12,
             kind: ColumnKind::Unknown,
+            climbable: false,
             surface: None,
             drop: None,
         };
         let encoded = terrain_column_json(unknown);
         assert_eq!(encoded["kind"], "unknown");
+        assert_eq!(encoded["climbable"], false);
         assert_eq!(encoded["surface_y"], Value::Null);
         assert_eq!(encoded["drop"], Value::Null);
         assert_eq!(encoded["is_pit"], false);
@@ -1909,11 +1913,13 @@ mod tests {
             x: 10,
             z: -9,
             kind: ColumnKind::Lava,
+            climbable: false,
             surface: Some(-2.0),
             drop: Some(2.0),
         };
         let encoded = terrain_column_json(pit);
         assert_eq!(encoded["kind"], "lava");
+        assert_eq!(encoded["climbable"], false);
         assert_eq!(encoded["surface_y"], -2.0);
         assert_eq!(encoded["is_pit"], true);
         assert_eq!(column_kind_index(ColumnKind::Hazard), 5);
