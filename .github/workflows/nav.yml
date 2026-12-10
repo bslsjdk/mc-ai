@@ -109,7 +109,7 @@ jobs:
             echo "::endgroup::"
           }
           run --lib
-          for suite in physics_live_numbers collision_shapes execution pilot navigation water_diagnostics; do
+          for suite in physics_live_numbers collision_shapes execution pilot navigation smoothing water_diagnostics; do
             run --test "$suite"
           done
           exit $status
