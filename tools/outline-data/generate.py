@@ -106,7 +106,7 @@ def state_properties(block):
     return [tuple(sorted(zip((prop["name"] for prop in properties), combo))) for combo in itertools.product(*values)]
 
 
-def read_assets(version, path):
+def read_assets(version, path, audit_lines):
     blocks = json.loads((DATA / "1.21.1/blocks.json").read_text())
     items = {item["name"]: item["id"] for item in json.loads((DATA / "1.21.1/items.json").read_text())}
     shapes = {(): 0, ((0, 0, 0, 1, 1, 1),): 1}
@@ -185,10 +185,6 @@ def read_assets(version, path):
             for state_id in range(int(block["minStateId"]), int(block["maxStateId"]) + 1)
         ]
 
-    audit_lines = []
-    # The Java extractor writes diagnostics separately; read the sidecar here
-    # only after all registry/state consistency checks have completed.
-    # The caller attaches the same lines to the asset below.
     interaction_names = names_from_audit("nonempty interaction shape")
     world_names = names_from_audit("outline reads world:")
     out_of_cell_names = set(extended)
@@ -235,8 +231,9 @@ def main():
             subprocess.run(["java", "-cp", os.pathsep.join(map(str, [run, *vanilla])), "rosegold.outlines.Extract",
                             mappings, data, audit], cwd=run, check=True)
             path = run / f"{version}.json"
-            asset = read_assets(version, data)
-            asset["audit"] = audit.read_text(encoding="utf-8").splitlines()
+            audit_lines = audit.read_text(encoding="utf-8").splitlines()
+            asset = read_assets(version, data, audit_lines)
+            asset["audit"] = audit_lines
             path.write_text(json.dumps(asset, separators=(",", ":"), ensure_ascii=True) + "\n", encoding="utf-8")
             generated[version] = path
             for line in asset["audit"]:
