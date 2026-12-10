@@ -47,6 +47,6 @@ pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
 pub use physics::{Physics, Tick, TickInput};
 pub use pilot::{Pilot, PilotConfig, PilotError, PilotStats, PilotStep};
 pub use place::{BreakCheck, Placement, Refusal, can_place, check_break, standing_still_valid};
-pub use scan::{Bounds, FoundBlock, closest, find, find_ranges, find_states};
+pub use scan::{Bounds, FoundBlock, ScanReport, closest, find, find_ranges, find_ranges_with_stats, find_states};
 pub use survey::{Column, ColumnKind, pits, survey};
 pub use world::{BlockView, GridWorld};
