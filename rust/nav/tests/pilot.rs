@@ -164,7 +164,10 @@ fn an_unreachable_goal_fails_with_the_planners_reason() {
     let mut pilot = Pilot::new(config);
     pilot.set_goal(Node::new(0, 0, 8));
     let error = match pilot.step(&world, &table, [0.5, 0.0, 0.5], true) {
-        PilotStep::Failed => pilot.error().cloned().expect("planner failure has a reason"),
+        PilotStep::Failed => pilot
+            .error()
+            .cloned()
+            .expect("planner failure has a reason"),
         other => panic!("a solid goal with snapping disabled must fail, got {other:?}"),
     };
     assert!(
@@ -323,7 +326,10 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
     }
     match failed {
         Some(PilotError::GaveUp { replans, .. }) => {
-            assert_eq!(replans, 1, "the first failed edge exhausts a zero-replan budget");
+            assert_eq!(
+                replans, 1,
+                "the first failed edge exhausts a zero-replan budget"
+            );
         }
         other => panic!("a blocked edge must exhaust the replan budget, got {other:?}"),
     }
