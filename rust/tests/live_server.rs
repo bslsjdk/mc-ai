@@ -504,14 +504,63 @@ async fn settle_live_screen_updates(
     client: &mut ClientRuntime,
     context: &str,
 ) -> Vec<(String, serde_json::Value)> {
+    const QUIET_GAP: Duration = Duration::from_millis(150);
+    const MAX_SETTLE_TIME: Duration = Duration::from_secs(3);
+    const MAX_DRAINED_PACKETS: usize = 4096;
+
+    fn is_screen_update(name: &str) -> bool {
+        // World/entity traffic can continue indefinitely in a live server
+        // (for example, nearby mobs send metadata and movement updates).
+        // Only reset the quiet window for packets that can alter the active
+        // screen, its slots, cursor, properties, or recipe result.
+        name.contains("window")
+            || name.contains("slot")
+            || name.contains("container")
+            || name.contains("inventory")
+            || name.contains("cursor")
+            || name.contains("lectern")
+            || name.contains("recipe")
+    }
+
+    let hard_deadline = tokio::time::Instant::now() + MAX_SETTLE_TIME;
+    let mut quiet_deadline = tokio::time::Instant::now() + QUIET_GAP;
     let mut observed = Vec::new();
     loop {
-        match tokio::time::timeout(Duration::from_millis(150), client.next_update()).await {
-            Err(_) => break,
-            Ok(Ok(Some(update))) => {
+        let now = tokio::time::Instant::now();
+        if now >= quiet_deadline {
+            break;
+        }
+        if now >= hard_deadline {
+            panic!(
+                "screen updates did not quiesce within {:?} while settling {context}: drained={} last_packet={:?}",
+                MAX_SETTLE_TIME,
+                observed.len(),
+                observed.last().map(|(name, _)| name.as_str())
+            );
+        }
+
+        let remaining_quiet = quiet_deadline.saturating_duration_since(now);
+        let remaining_hard = hard_deadline.saturating_duration_since(now);
+        let wait = remaining_quiet.min(remaining_hard);
+        match tokio::time::timeout(wait, client.next_update()).await {
+            Err(_) => {
+                if tokio::time::Instant::now() >= quiet_deadline {
+                    break;
+                }
+                continue;
+            }
+            Ok(Ok(Some(update)) => {
                 let name = update.packet.name.as_deref().unwrap_or("<unknown>");
                 let data = update.packet.data.as_ref().cloned().unwrap_or_default();
                 observed.push((name.to_owned(), data.clone()));
+                if observed.len() > MAX_DRAINED_PACKETS {
+                    panic!(
+                        "screen update drain exceeded {MAX_DRAINED_PACKETS} packets while settling {context}; last_packet={name}"
+                    );
+                }
+                if is_screen_update(name) {
+                    quiet_deadline = tokio::time::Instant::now() + QUIET_GAP;
+                }
                 if update.packet.state == ProtocolState::Play {
                     answer_play_control(client, name, &data).await;
                     assert_ne!(
