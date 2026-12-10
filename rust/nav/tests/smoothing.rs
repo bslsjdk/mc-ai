@@ -160,9 +160,7 @@ fn a_smoothed_path_can_be_replayed_end_to_end() {
                 edge,
                 ticks: spent,
                 ..
-            } => panic!(
-                "a smoothed edge got stuck at edge {edge} after {spent} ticks"
-            ),
+            } => panic!("a smoothed edge got stuck at edge {edge} after {spent} ticks"),
             Step::EdgeDone { .. } | Step::Move(_) => {}
         }
         ticks += 1;
