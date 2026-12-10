@@ -6,7 +6,7 @@
 //! values. A later adapter can construct this context from synchronized player,
 //! inventory, effect, attribute, and block metadata.
 
-use std::{collections::HashSet, sync::OnceLock};
+use std::{collections::{HashMap, HashSet}, sync::OnceLock};
 
 use serde_json::Value;
 use thiserror::Error;
@@ -313,13 +313,8 @@ impl MiningToolComponent {
             return Self::from_item_stack(stack);
         }
 
-        let entry = registries
-            .registry_entry("minecraft:item", stack.item_id)
+        let item_name = vanilla_item_name(stack.item_id)
             .ok_or(MiningAdapterError::MissingItemRegistryEntry(stack.item_id))?;
-        let item_name = entry
-            .key
-            .strip_prefix("minecraft:")
-            .ok_or(MiningAdapterError::UnknownDefaultToolComponent)?;
         vanilla_default_tool_component(item_name, registries)
     }
 
@@ -358,10 +353,66 @@ impl MiningToolComponent {
     }
 }
 
-fn registry_block_id(registries: &RegistryStore, name: &str) -> Result<i32, MiningAdapterError> {
-    registries
-        .registry_id("minecraft:block", name)
+fn registry_block_id(_registries: &RegistryStore, name: &str) -> Result<i32, MiningAdapterError> {
+    vanilla_block_mining_ranges()
+        .iter()
+        .find(|range| format!("minecraft:{}", range.block_name) == name)
+        .map(|range| range.block_id)
         .ok_or_else(|| MiningAdapterError::MissingBlockRegistryEntry(name.to_owned()))
+}
+
+fn vanilla_item_name(item_id: i32) -> Option<&'static str> {
+    static ITEMS_BY_ID: OnceLock<HashMap<i32, String>> = OnceLock::new();
+    ITEMS_BY_ID
+        .get_or_init(|| {
+            let items: Value =
+                serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/items.json"))
+                    .expect("pinned Minecraft 1.21.1 item catalogue must be valid JSON");
+            items
+                .as_array()
+                .expect("pinned Minecraft 1.21.1 item catalogue must be an array")
+                .iter()
+                .filter_map(|item| {
+                    let id = i32::try_from(item.get("id")?.as_i64()?).ok()?;
+                    let name = item.get("name")?.as_str()?.to_owned();
+                    Some((id, name))
+                })
+                .collect()
+        })
+        .get(&item_id)
+        .map(String::as_str)
+}
+
+fn vanilla_attribute_registry_id(name: &str) -> Option<i32> {
+    static ATTRIBUTE_IDS: OnceLock<HashMap<String, i32>> = OnceLock::new();
+    ATTRIBUTE_IDS
+        .get_or_init(|| {
+            let attributes: Value = serde_json::from_str(include_str!(
+                "../../../mcagent/data/pc/1.21.1/attributes.json"
+            ))
+            .expect("pinned Minecraft 1.21.1 attribute catalogue must be valid JSON");
+            attributes
+                .as_array()
+                .expect("pinned Minecraft 1.21.1 attribute catalogue must be an array")
+                .iter()
+                .enumerate()
+                .filter_map(|(id, attribute)| {
+                    let id = i32::try_from(id).ok()?;
+                    let resource = attribute.get("resource")?.as_str()?.to_owned();
+                    Some((resource, id))
+                })
+                .collect()
+        })
+        .get(name)
+        .copied()
+}
+
+fn vanilla_mob_effect_registry_id(name: &str) -> Option<i32> {
+    match name {
+        "minecraft:haste" => Some(2),
+        "minecraft:mining_fatigue" => Some(3),
+        _ => None,
+    }
 }
 
 fn vanilla_default_tool_component(
@@ -487,6 +538,7 @@ fn optional_positive_f32(
 #[derive(Clone, Debug)]
 struct VanillaBlockMiningRange {
     block_name: String,
+    block_id: i32,
     min_state: i32,
     max_state: i32,
     hardness: f32,
@@ -525,6 +577,7 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
             .iter()
             .filter_map(|block| {
                 let name = block.get("name")?.as_str()?;
+                let block_id = i32::try_from(block.get("id")?.as_i64()?).ok()?;
                 let min_state = i32::try_from(block.get("minStateId")?.as_i64()?).ok()?;
                 let max_state = i32::try_from(block.get("maxStateId")?.as_i64()?).ok()?;
                 let hardness = block.get("hardness")?.as_f64()? as f32;
@@ -535,6 +588,7 @@ fn vanilla_block_mining_ranges() -> &'static [VanillaBlockMiningRange] {
                 (min_state <= max_state && hardness.is_finite()).then_some(
                     VanillaBlockMiningRange {
                         block_name: name.to_owned(),
+                        block_id,
                         min_state,
                         max_state,
                         hardness,
@@ -575,14 +629,11 @@ fn vanilla_block_mining_range(state_id: i32) -> Option<&'static VanillaBlockMini
 /// entry was not synchronized.
 fn vanilla_block_registry_id(
     state_id: i32,
-    registries: &RegistryStore,
+    _registries: &RegistryStore,
 ) -> Result<i32, MiningAdapterError> {
-    let range = vanilla_block_mining_range(state_id)
-        .ok_or(MiningAdapterError::UnknownBlockState(state_id))?;
-    let key = format!("minecraft:{}", range.block_name);
-    registries
-        .registry_id("minecraft:block", &key)
-        .ok_or(MiningAdapterError::MissingBlockRegistryEntry(key))
+    vanilla_block_mining_range(state_id)
+        .map(|range| range.block_id)
+        .ok_or(MiningAdapterError::UnknownBlockState(state_id))
 }
 
 /// Resolve hardness from the pinned Vanilla 1.21.1 block-state catalogue.
@@ -621,7 +672,7 @@ pub struct PlayerMiningModifiers {
 impl PlayerMiningModifiers {
     pub fn from_player(
         player: &PlayerState,
-        registries: &RegistryStore,
+        _registries: &RegistryStore,
     ) -> Result<Self, MiningAdapterError> {
         let mining_efficiency =
             player_attribute(player, registries, "minecraft:player.mining_efficiency")?;
@@ -648,11 +699,10 @@ impl PlayerMiningModifiers {
 
 fn player_attribute(
     player: &PlayerState,
-    registries: &RegistryStore,
+    _registries: &RegistryStore,
     name: &'static str,
 ) -> Result<f32, MiningAdapterError> {
-    let id = registries
-        .registry_id("minecraft:attribute", name)
+    let id = vanilla_attribute_registry_id(name)
         .ok_or(MiningAdapterError::MissingAttribute(name))?;
     let value = player
         .attributes()
@@ -667,11 +717,10 @@ fn player_attribute(
 
 fn player_effect_amplifier(
     player: &PlayerState,
-    registries: &RegistryStore,
+    _registries: &RegistryStore,
     name: &'static str,
 ) -> Result<Option<u8>, MiningAdapterError> {
-    let id = registries
-        .registry_id("minecraft:mob_effect", name)
+    let id = vanilla_mob_effect_registry_id(name)
         .ok_or(MiningAdapterError::MissingEffect(name))?;
     player
         .effects()
@@ -875,52 +924,27 @@ mod tests {
         use crate::world::registry::RegistryStore;
         use serde_json::json;
 
-        let mut registries = RegistryStore::new();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:block",
-                "entries": [{ "key": "minecraft:stone" }]
-            }))
-            .unwrap();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:attribute",
-                "entries": [
-                    { "key": "minecraft:player.mining_efficiency" },
-                    { "key": "minecraft:player.block_break_speed" },
-                    { "key": "minecraft:player.submerged_mining_speed" }
-                ]
-            }))
-            .unwrap();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:mob_effect",
-                "entries": [
-                    { "key": "minecraft:haste" },
-                    { "key": "minecraft:mining_fatigue" }
-                ]
-            }))
-            .unwrap();
+        let registries = RegistryStore::new();
 
         let mut player = super::PlayerState::default();
         player.apply_join(42, &json!({ "gamemode": "survival" }));
         player.apply_attribute_updates(vec![
             AttributeUpdate {
-                attribute_id: 0,
+                attribute_id: 19,
                 state: AttributeState {
                     base: 0.0,
                     modifiers: Vec::new(),
                 },
             },
             AttributeUpdate {
-                attribute_id: 1,
+                attribute_id: 5,
                 state: AttributeState {
                     base: 1.0,
                     modifiers: Vec::new(),
                 },
             },
             AttributeUpdate {
-                attribute_id: 2,
+                attribute_id: 28,
                 state: AttributeState {
                     base: 0.2,
                     modifiers: Vec::new(),
@@ -930,7 +954,7 @@ mod tests {
         player
             .apply_entity_effect(&json!({
                 "entityId": 42,
-                "effectId": 0,
+                "effectId": 2,
                 "amplifier": 1,
                 "duration": 200,
                 "flags": 0
@@ -950,6 +974,26 @@ mod tests {
         assert_eq!(context.tool_speed, 1.0);
         assert_eq!(context.haste_amplifier, Some(1));
         assert_eq!(context.fatigue_amplifier, None);
+        assert_eq!(
+            super::vanilla_attribute_registry_id("minecraft:player.block_break_speed"),
+            Some(5)
+        );
+        assert_eq!(
+            super::vanilla_attribute_registry_id("minecraft:player.mining_efficiency"),
+            Some(19)
+        );
+        assert_eq!(
+            super::vanilla_attribute_registry_id("minecraft:player.submerged_mining_speed"),
+            Some(28)
+        );
+        assert_eq!(
+            super::vanilla_mob_effect_registry_id("minecraft:haste"),
+            Some(2)
+        );
+        assert_eq!(
+            super::vanilla_mob_effect_registry_id("minecraft:mining_fatigue"),
+            Some(3)
+        );
         assert!((context.calculate_delta().unwrap() - (1.4 / 1.5 / 100.0)).abs() < 1.0e-7);
     }
 
@@ -958,32 +1002,8 @@ mod tests {
         use serde_json::json;
 
         let mut registries = RegistryStore::new();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:item",
-                "entries": [
-                    { "key": "minecraft:diamond_pickaxe" },
-                    { "key": "minecraft:wooden_sword" },
-                    { "key": "minecraft:shears" },
-                    { "key": "minecraft:mace" },
-                    { "key": "minecraft:stick" },
-                    { "key": "example:custom_pickaxe" }
-                ]
-            }))
-            .unwrap();
-        registries
-            .apply_registry_data(&json!({
-                "id": "minecraft:block",
-                "entries": [
-                    { "key": "minecraft:cobweb" },
-                    { "key": "minecraft:stone" },
-                    { "key": "minecraft:oak_leaves" },
-                    { "key": "minecraft:white_wool" },
-                    { "key": "minecraft:vine" },
-                    { "key": "minecraft:glow_lichen" }
-                ]
-            }))
-            .unwrap();
+        // Block and Item are static protocol-767 registries; only tag membership
+        // arrives from the server during Configuration.
         registries
             .apply_tags(&json!({
                 "tags": [{
@@ -991,7 +1011,7 @@ mod tests {
                     "tags": [
                         {
                             "tagName": "minecraft:incorrect_for_diamond_tool",
-                            "entries": [2]
+                            "entries": [82]
                         },
                         {
                             "tagName": "minecraft:mineable/pickaxe",
@@ -1003,11 +1023,11 @@ mod tests {
                         },
                         {
                             "tagName": "minecraft:leaves",
-                            "entries": [2]
+                            "entries": [82]
                         },
                         {
                             "tagName": "minecraft:wool",
-                            "entries": [3]
+                            "entries": [35]
                         }
                     ]
                 }]
@@ -1021,14 +1041,14 @@ mod tests {
         use super::{MiningToolComponent, vanilla_block_registry_id};
 
         let registries = synthetic_tool_registry();
-        // In the pinned 1.21.1 block data oak_leaves owns state IDs 237..=264,
-        // while its Block registry entry is ID 2 in this synthetic registry.
+        // In pinned 1.21.1 data oak_leaves owns state IDs 237..=264 and
+        // static Block registry ID 82; no dynamic registry_data is required.
         let block_registry_id = vanilla_block_registry_id(237, &registries).unwrap();
-        assert_eq!(block_registry_id, 2);
+        assert_eq!(block_registry_id, 82);
         assert_ne!(block_registry_id, 237);
 
         let shears = MiningToolComponent::from_item_stack_with_registry(
-            &super::ItemStack::new(2, 1, 1),
+            &super::ItemStack::new(983, 1, 1),
             &registries,
         )
         .unwrap();
@@ -1045,7 +1065,7 @@ mod tests {
         use super::MiningToolComponent;
 
         let registries = synthetic_tool_registry();
-        let pickaxe = ItemStack::new(0, 1, 1);
+        let pickaxe = ItemStack::new(840, 1, 1);
         let tool =
             MiningToolComponent::from_item_stack_with_registry(&pickaxe, &registries).unwrap();
 
@@ -1064,7 +1084,7 @@ mod tests {
 
         let registries = synthetic_tool_registry();
         let sword = MiningToolComponent::from_item_stack_with_registry(
-            &ItemStack::new(1, 1, 1),
+            &ItemStack::new(818, 1, 1),
             &registries,
         )
         .unwrap();
@@ -1096,7 +1116,7 @@ mod tests {
 
         let registries = synthetic_tool_registry();
         let mace = MiningToolComponent::from_item_stack_with_registry(
-            &ItemStack::new(3, 1, 1),
+            &ItemStack::new(1093, 1, 1),
             &registries,
         )
         .unwrap();
@@ -1104,7 +1124,7 @@ mod tests {
         assert_eq!(mace.damage_per_block, 2);
 
         let stick = MiningToolComponent::from_item_stack_with_registry(
-            &ItemStack::new(4, 1, 64),
+            &ItemStack::new(848, 1, 64),
             &registries,
         )
         .unwrap();
@@ -1120,10 +1140,10 @@ mod tests {
         );
         assert_eq!(
             MiningToolComponent::from_item_stack_with_registry(
-                &ItemStack::new(99, 1, 1),
+                &ItemStack::new(i32::MAX, 1, 1),
                 &registries,
             ),
-            Err(MiningAdapterError::MissingItemRegistryEntry(99))
+            Err(MiningAdapterError::MissingItemRegistryEntry(i32::MAX))
         );
     }
 
