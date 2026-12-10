@@ -1570,7 +1570,10 @@ fn vanilla_look_angles(
     target: [f64; 3],
     current_yaw: f32,
 ) -> Result<(f32, f32, f64), AgentError> {
-    if !eye.iter().chain(target.iter()).all(|value| value.is_finite())
+    if !eye
+        .iter()
+        .chain(target.iter())
+        .all(|value| value.is_finite())
         || !current_yaw.is_finite()
     {
         return Err(AgentError::InvalidLookCoordinates);
@@ -2485,8 +2488,7 @@ mod tests {
             ([0.5, 63.62, 2.5], 0.0, 45.0),
         ];
         for (target, expected_yaw, expected_pitch) in cases {
-            let (yaw, pitch, distance) =
-                vanilla_look_angles(eye, target, 37.0).unwrap();
+            let (yaw, pitch, distance) = vanilla_look_angles(eye, target, 37.0).unwrap();
             assert!((yaw - expected_yaw).abs() < 1.0e-5, "yaw {yaw}");
             assert!((pitch - expected_pitch).abs() < 1.0e-5, "pitch {pitch}");
             assert!(distance.is_finite() && distance > 0.0);
@@ -2495,9 +2497,7 @@ mod tests {
 
     #[test]
     fn vertical_look_preserves_yaw_and_coincident_points_are_rejected() {
-        let (yaw, pitch, _) =
-            vanilla_look_angles([1.0, 64.0, 2.0], [1.0, 65.0, 2.0], 725.0)
-                .unwrap();
+        let (yaw, pitch, _) = vanilla_look_angles([1.0, 64.0, 2.0], [1.0, 65.0, 2.0], 725.0).unwrap();
         assert!((yaw - 5.0).abs() < 1.0e-5, "wrapped yaw {yaw}");
         assert_eq!(pitch, -90.0);
         assert!(matches!(
