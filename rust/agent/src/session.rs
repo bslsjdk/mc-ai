@@ -1688,7 +1688,11 @@ fn vanilla_rotation_vector(yaw: f32, pitch: f32) -> Result<[f64; 3], AgentError>
     let yaw = f64::from(yaw).to_radians();
     let pitch = f64::from(pitch).to_radians();
     let horizontal = pitch.cos();
-    let direction = [-yaw.sin() * horizontal, -pitch.sin(), yaw.cos() * horizontal];
+    let direction = [
+        -yaw.sin() * horizontal,
+        -pitch.sin(),
+        yaw.cos() * horizontal,
+    ];
     if !direction.iter().all(|value| value.is_finite()) {
         return Err(AgentError::InvalidLookCoordinates);
     }
