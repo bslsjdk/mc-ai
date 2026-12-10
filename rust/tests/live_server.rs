@@ -959,6 +959,23 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "RCON failed to switch test player to survival: {mode_response}"
         );
 
+        // The disposable live server runs at normal difficulty. Natural hostile
+        // mobs can spawn in its flat world and kill the inventory probe halfway
+        // through a long ScreenHandler sequence, resetting the very inventory
+        // state under test. Resistance V makes this protocol-only player immune
+        // to ordinary damage without changing its survival inventory semantics.
+        let protection_response = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "effect give mcai_click minecraft:resistance 1000000 4 true",
+        )
+        .await;
+        assert!(
+            !protection_response.to_ascii_lowercase().contains("error"),
+            "RCON failed to protect the live inventory probe from environmental damage: {protection_response}"
+        );
+
         // Seed a deterministic hotbar stack through the test server's isolated
         // RCON channel, then wait for the authoritative Set Slot update.
         let response = rcon_command(
