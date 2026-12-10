@@ -17,6 +17,8 @@
 //!   give up with a reason when the replan budget runs out.
 //! * [`place`] — the same collision shapes answering a different question:
 //!   may this block go into that cell, and does breaking it drop the player.
+//! * [`survey`] — raw terrain observations for the caller that is deciding:
+//!   holes, steps, liquids and hazards around the player's feet.
 //!
 //! [`world`] defines the one thing the planner needs from the client: the block
 //! state at a position, with `None` meaning "not loaded" rather than "air".
@@ -32,6 +34,7 @@ pub mod exec;
 pub mod physics;
 pub mod pilot;
 pub mod place;
+pub mod survey;
 pub mod world;
 
 pub use astar::{Edge, MovePlan, NavOptions, Navigator, Node, Path, PathError};
@@ -41,4 +44,5 @@ pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
 pub use physics::{Physics, Tick, TickInput};
 pub use pilot::{Pilot, PilotConfig, PilotError, PilotStats, PilotStep};
 pub use place::{BreakCheck, Placement, Refusal, can_place, check_break, standing_still_valid};
+pub use survey::{Column, ColumnKind, pits, survey};
 pub use world::{BlockView, GridWorld};
