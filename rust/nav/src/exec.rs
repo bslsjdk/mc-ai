@@ -24,7 +24,7 @@
 
 use crate::astar::{Edge, MovePlan, Node, Path};
 use crate::blocks::BlockTable;
-use crate::physics::{Physics, TickInput, Tick};
+use crate::physics::{Physics, Tick, TickInput};
 use crate::world::BlockView;
 
 /// How the executor is configured. Defaults are what a 20 tps server expects.
