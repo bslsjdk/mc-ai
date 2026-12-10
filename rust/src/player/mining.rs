@@ -971,8 +971,7 @@ mod tests {
                 },
             },
         ]);
-        let synchronized =
-            super::PlayerMiningModifiers::from_player(&player, &registries).unwrap();
+        let synchronized = super::PlayerMiningModifiers::from_player(&player, &registries).unwrap();
         assert_eq!(synchronized.mining_efficiency, 3.0);
         assert_eq!(synchronized.block_break_speed, 1.5);
         assert_eq!(synchronized.submerged_mining_speed, 0.5);
