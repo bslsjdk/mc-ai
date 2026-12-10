@@ -1019,7 +1019,10 @@ mod tests {
             &registries,
         )
         .unwrap();
-        assert_eq!(shears.mining_speed(block_registry_id, &registries).unwrap(), 15.0);
+        assert_eq!(
+            shears.mining_speed(block_registry_id, &registries).unwrap(),
+            15.0
+        );
         assert_eq!(shears.mining_speed(237, &registries).unwrap(), 1.0);
     }
 
