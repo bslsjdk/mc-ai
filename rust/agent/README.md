@@ -8,11 +8,24 @@ inventory, recipe, or world state.
 
 ## Current tool surface
 
-Player and navigation:
-- observe: synchronized player state, inventory snapshot, and current navigation task.
+Player, navigation, and mining:
+- observe: synchronized player status, inventory snapshot, navigation task, and mining task.
 - navigate_to: start a route to a feet-block coordinate.
 - cancel_navigation: stop the active route.
 - select_hotbar_slot: select a vanilla hotbar slot.
+- start_mining_block: start vanilla block breaking for a loaded target within reach.
+- cancel_mining_block: send vanilla ABORT_DESTROY_BLOCK for the active target.
+
+The host should call AgentSession::tick() once per client player tick. It advances
+the active navigation or mining state machine; do not invoke it at LLM tool-call
+frequency. Mining requires a synchronized game mode and player position, a loaded
+known block, the current eye block for water-speed calculation, and an in-range
+target. Survival and Creative are supported. Adventure is rejected until
+CanBreak item predicates are modelled, and Spectator is rejected. The target
+block/face must be supplied by the host's current camera-targeting layer; this
+version checks reach and loaded block state but does not yet implement its own
+outline-shape raycast. The server remains authoritative for whether the block
+actually breaks.
 
 Inventory:
 - inventory_status: inspect player slots, hotbar, offhand, active container, cursor,
