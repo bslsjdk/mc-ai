@@ -2,14 +2,19 @@
 
 use mcagent_core::{
     player::{
+        interaction::{BlockPos, Face, MiningMode, MiningUpdate},
         inventory::ItemStack,
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
         },
         movement::MovementSample,
+        state::GameMode,
     },
     runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
-    world::registry::RegistryStore,
+    world::{
+        registry::RegistryStore,
+        state::BlockPosition as WorldBlockPosition,
+    },
 };
 use mcagent_nav::{
     BlockTable, Physics, Pilot, PilotConfig, PilotStep, astar::Node, bridge::SourceView,
@@ -27,6 +32,8 @@ pub enum AgentError {
     BlockTable(String),
     #[error("tool argument '{0}' is missing or is not a valid integer")]
     InvalidIntegerArgument(&'static str),
+    #[error("tool argument '{0}' is missing or is not a supported string")]
+    InvalidStringArgument(&'static str),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(i32),
     #[error("unknown agent tool: {0}")]
@@ -45,11 +52,36 @@ pub enum AgentError {
     NotCameraPlayer,
     #[error("dropping a full stack requires confirm=true")]
     DestructiveActionNotConfirmed,
+    #[error("the server has not synchronized the player's game mode")]
+    GameModeUnavailable,
+    #[error("automatic mining is not enabled for game mode {0}")]
+    UnsupportedMiningGameMode(String),
+    #[error("mining requires a loaded target block")]
+    MiningTargetUnavailable,
+    #[error("the target block is air")]
+    MiningTargetIsAir,
+    #[error("the target block is unbreakable")]
+    MiningTargetUnbreakable,
+    #[error("the player's eye block is not loaded; mining speed cannot be determined safely")]
+    MiningEyeBlockUnavailable,
+    #[error("world query failed: {0}")]
+    WorldQuery(String),
+    #[error("mining target is outside interaction range: {distance:.3} > {reach:.3}")]
+    MiningTargetOutOfReach { distance: f64, reach: f64 },
+    #[error("navigation and mining cannot run simultaneously in this client tick loop")]
+    ConflictingWorldTasks,
 }
 
 struct NavigationTask {
     pilot: Pilot,
     goal: Node,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MiningTask {
+    position: BlockPos,
+    face: Face,
+    progress: f32,
 }
 
 /// One ordered client session plus its current agent navigation task.
@@ -62,6 +94,7 @@ pub struct AgentSession {
     block_table: BlockTable,
     navigation: Option<NavigationTask>,
     navigation_ticks: u64,
+    mining: Option<MiningTask>,
 }
 
 impl AgentSession {
@@ -72,6 +105,7 @@ impl AgentSession {
             block_table,
             navigation: None,
             navigation_ticks: 0,
+            mining: None,
         })
     }
 
@@ -98,6 +132,7 @@ impl AgentSession {
             }
             if matches!(packet.packet.name.as_deref(), Some("login" | "respawn")) {
                 self.navigation = None;
+                self.mining = None;
             }
         }
         Ok(update)
@@ -106,6 +141,9 @@ impl AgentSession {
     /// Start a route to a feet-block coordinate. The planner reads live loaded
     /// chunks from ClientWorld and treats unknown/unloaded terrain as blocked.
     pub fn start_navigation(&mut self, goal: Node) -> Result<(), AgentError> {
+        if self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
         if !self.runtime.has_authoritative_position() {
             return Err(AgentError::PlayerPositionUnavailable);
         }
@@ -288,6 +326,17 @@ impl AgentSession {
                 })
             })
             .unwrap_or_else(|| json!({ "status": "idle" }));
+        let mining = self
+            .mining
+            .map(|task| {
+                json!({
+                    "status": "running",
+                    "position": block_pos_json(task.position),
+                    "face": face_name(task.face),
+                    "progress": task.progress
+                })
+            })
+            .unwrap_or_else(|| json!({ "status": "idle" }));
 
         json!({
             "protocol_version": self.runtime.protocol_version(),
@@ -306,8 +355,224 @@ impl AgentSession {
                 "inventory_synced": self.runtime.state().inventory().player_inventory_synced()
             },
             "inventory": self.inventory_snapshot(),
-            "navigation": navigation
+            "navigation": navigation,
+            "mining": mining
         })
+    }
+
+    /// Begin breaking the loaded block currently selected by the agent's
+    /// visual/world targeting layer. The client checks game mode, loaded block
+    /// state, eye-block fluid state, and vanilla interaction reach before
+    /// delegating break-delta calculation and packet sequencing to ClientRuntime.
+    pub async fn start_mining_block(
+        &mut self,
+        position: BlockPos,
+        face: Face,
+    ) -> Result<Value, AgentError> {
+        if self.navigation.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+        if self.mining.is_some_and(|task| task.position == position) {
+            return Ok(json!({
+                "status": "already_mining",
+                "position": block_pos_json(position),
+                "progress": self.mining.map(|task| task.progress).unwrap_or(0.0)
+            }));
+        }
+        let mode = self.mining_mode()?;
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            return Err(AgentError::FlyingUnsupported);
+        }
+
+        let reach = mining_interaction_reach(mode);
+        let distance = mining_target_distance(movement.x, movement.y, movement.z, movement.sneaking, position)?;
+        if distance > reach {
+            return Err(AgentError::MiningTargetOutOfReach { distance, reach });
+        }
+
+        let world_position = WorldBlockPosition::new(position.x, position.y, position.z);
+        let target_state = self
+            .runtime
+            .state()
+            .world()
+            .block_state(world_position)
+            .map_err(|error| AgentError::WorldQuery(error.to_string()))?
+            .ok_or(AgentError::MiningTargetUnavailable)?;
+        if mcagent_core::player::mining::vanilla_block_is_air(target_state).is_none() {
+            return Err(AgentError::MiningTargetUnavailable);
+        }
+        if mcagent_core::player::mining::vanilla_block_is_air(target_state) == Some(true) {
+            return Err(AgentError::MiningTargetIsAir);
+        }
+        if self.block_table.info(target_state).hardness().is_none() {
+            return Err(AgentError::MiningTargetUnbreakable);
+        }
+
+        let submerged = self.player_eye_is_submerged()?;
+        let update = self
+            .runtime
+            .start_mining_block_vanilla(position, face, mode, submerged)
+            .await?;
+        if !update.completed {
+            self.mining = Some(MiningTask {
+                position,
+                face,
+                progress: update.progress.unwrap_or(0.0),
+            });
+        } else {
+            self.mining = None;
+        }
+        Ok(json!({
+            "status": if update.completed { "completed" } else { "started" },
+            "position": block_pos_json(position),
+            "face": face_name(face),
+            "submerged": submerged,
+            "update": mining_update_json(&update)
+        }))
+    }
+
+    /// Advance the active mining state machine by one client player tick.
+    /// The host should call tick() at the client movement cadence, not ask the
+    /// language model to issue a tool call twenty times per second.
+    pub async fn tick_mining(&mut self) -> Result<Value, AgentError> {
+        let Some(task) = self.mining else {
+            return Ok(json!({ "status": "idle" }));
+        };
+        let movement = self.runtime.kinematics().movement;
+        if !self.runtime.has_authoritative_position() {
+            self.runtime.cancel_mining_block().await?;
+            self.mining = None;
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if !movement.is_camera || movement.has_vehicle {
+            let update = self.runtime.cancel_mining_block().await?;
+            self.mining = None;
+            return Ok(json!({
+                "status": "cancelled",
+                "reason": if movement.has_vehicle { "mounted" } else { "not_camera_player" },
+                "update": mining_update_json(&update)
+            }));
+        }
+
+        let mode = self.mining_mode()?;
+        let reach = mining_interaction_reach(mode);
+        let distance = mining_target_distance(
+            movement.x,
+            movement.y,
+            movement.z,
+            movement.sneaking,
+            task.position,
+        )?;
+        if distance > reach {
+            let update = self.runtime.cancel_mining_block().await?;
+            self.mining = None;
+            return Ok(json!({
+                "status": "cancelled",
+                "reason": "target_out_of_reach",
+                "distance": distance,
+                "reach": reach,
+                "update": mining_update_json(&update)
+            }));
+        }
+
+        let target_position =
+            WorldBlockPosition::new(task.position.x, task.position.y, task.position.z);
+        let target_state = self
+            .runtime
+            .state()
+            .world()
+            .block_state(target_position)
+            .map_err(|error| AgentError::WorldQuery(error.to_string()))?
+            .ok_or(AgentError::MiningTargetUnavailable)?;
+        if mcagent_core::player::mining::vanilla_block_is_air(target_state) == Some(true) {
+            let update = self.runtime.tick_mining_block_vanilla(false).await?;
+            self.mining = None;
+            return Ok(json!({
+                "status": "target_changed",
+                "reason": "server_block_is_air",
+                "update": mining_update_json(&update)
+            }));
+        }
+
+        let submerged = self.player_eye_is_submerged()?;
+        let update = self.runtime.tick_mining_block_vanilla(submerged).await?;
+        if update.completed {
+            self.mining = None;
+        } else if let Some(progress) = update.progress {
+            if let Some(task) = self.mining.as_mut() {
+                task.progress = progress;
+            }
+        }
+        Ok(json!({
+            "status": if update.completed { "completed" } else { "mining" },
+            "position": block_pos_json(task.position),
+            "face": face_name(task.face),
+            "progress": self.mining.map(|task| task.progress).or(update.progress),
+            "update": mining_update_json(&update)
+        }))
+    }
+
+    /// Cancel the active mining target using vanilla ABORT_DESTROY_BLOCK.
+    pub async fn cancel_mining_block(&mut self) -> Result<Value, AgentError> {
+        if self.mining.is_none() {
+            return Ok(json!({ "status": "idle" }));
+        }
+        let update = self.runtime.cancel_mining_block().await?;
+        self.mining = None;
+        Ok(json!({
+            "status": "cancelled",
+            "update": mining_update_json(&update)
+        }))
+    }
+
+    /// Advance every active client-side task by one tick.
+    pub async fn tick(&mut self) -> Result<Value, AgentError> {
+        let navigation = self.tick_navigation().await?;
+        let mining = self.tick_mining().await?;
+        Ok(json!({
+            "navigation": navigation,
+            "mining": mining
+        }))
+    }
+
+    fn mining_mode(&self) -> Result<MiningMode, AgentError> {
+        match self.runtime.state().player().game_mode() {
+            Some(GameMode::Survival) => Ok(MiningMode::Survival),
+            Some(GameMode::Creative) => Ok(MiningMode::Creative),
+            Some(mode) => Err(AgentError::UnsupportedMiningGameMode(format!("{mode:?}"))),
+            None => Err(AgentError::GameModeUnavailable),
+        }
+    }
+
+    fn player_eye_is_submerged(&self) -> Result<bool, AgentError> {
+        let movement = self.runtime.kinematics().movement;
+        let eye_height = if movement.sneaking { 1.27 } else { 1.62 };
+        let eye_position = WorldBlockPosition::new(
+            floor_to_i32(movement.x)?,
+            floor_to_i32(movement.y + eye_height)?,
+            floor_to_i32(movement.z)?,
+        );
+        let state_id = self
+            .runtime
+            .state()
+            .world()
+            .block_state(eye_position)
+            .map_err(|error| AgentError::WorldQuery(error.to_string()))?
+            .ok_or(AgentError::MiningEyeBlockUnavailable)?;
+        Ok(self.block_table.info(state_id).is_water())
     }
 
     /// Snapshot inventory state without mutating predictions or consuming events.
@@ -443,6 +708,18 @@ impl AgentSession {
                 self.runtime.select_hotbar_slot(slot).await?;
                 Ok(json!({ "status": "sent", "slot": slot }))
             }
+            "start_mining_block" => {
+                let x = required_i32(arguments, "x")?;
+                let y = required_i32(arguments, "y")?;
+                let z = required_i32(arguments, "z")?;
+                let face = parse_face(
+                    arguments
+                        .get("face")
+                        .ok_or(AgentError::InvalidStringArgument("face"))?,
+                )?;
+                self.start_mining_block(BlockPos::new(x, y, z), face).await
+            }
+            "cancel_mining_block" => self.cancel_mining_block().await,
             "inventory_status" => Ok(self.inventory_status()),
             "quick_move_inventory_slot" => {
                 let source_slot = required_i16(arguments, "source_slot")?;
@@ -504,6 +781,87 @@ impl AgentSession {
 
 fn node_json(node: Node) -> Value {
     json!({ "x": node.x, "y": node.y, "z": node.z })
+}
+
+
+fn mining_interaction_reach(mode: MiningMode) -> f64 {
+    match mode {
+        MiningMode::Creative => 5.0,
+        MiningMode::Survival => 4.5,
+        MiningMode::Adventure | MiningMode::Spectator => 0.0,
+    }
+}
+
+fn mining_target_distance(
+    x: f64,
+    feet_y: f64,
+    z: f64,
+    sneaking: bool,
+    target: BlockPos,
+) -> Result<f64, AgentError> {
+    if !x.is_finite() || !feet_y.is_finite() || !z.is_finite() {
+        return Err(AgentError::PlayerPositionUnavailable);
+    }
+    let eye_height = if sneaking { 1.27 } else { 1.62 };
+    let dx = f64::from(target.x) + 0.5 - x;
+    let dy = f64::from(target.y) + 0.5 - (feet_y + eye_height);
+    let dz = f64::from(target.z) + 0.5 - z;
+    Ok((dx.mul_add(dx, dy.mul_add(dy, dz * dz))).sqrt())
+}
+
+fn floor_to_i32(value: f64) -> Result<i32, AgentError> {
+    if !value.is_finite() || value < f64::from(i32::MIN) || value > f64::from(i32::MAX) {
+        return Err(AgentError::PlayerPositionUnavailable);
+    }
+    Ok(value.floor() as i32)
+}
+
+fn parse_face(value: &Value) -> Result<Face, AgentError> {
+    match value.as_str() {
+        Some("down") => Ok(Face::Down),
+        Some("up") => Ok(Face::Up),
+        Some("north") => Ok(Face::North),
+        Some("south") => Ok(Face::South),
+        Some("west") => Ok(Face::West),
+        Some("east") => Ok(Face::East),
+        _ => Err(AgentError::InvalidStringArgument("face")),
+    }
+}
+
+fn face_name(face: Face) -> &'static str {
+    match face {
+        Face::Down => "down",
+        Face::Up => "up",
+        Face::North => "north",
+        Face::South => "south",
+        Face::West => "west",
+        Face::East => "east",
+    }
+}
+
+fn block_pos_json(position: BlockPos) -> Value {
+    json!({ "x": position.x, "y": position.y, "z": position.z })
+}
+
+fn mining_update_json(update: &MiningUpdate) -> Value {
+    let packets = update
+        .packets
+        .iter()
+        .map(|packet| {
+            json!({
+                "status": packet.status.id(),
+                "position": block_pos_json(packet.position),
+                "face": face_name(packet.face),
+                "sequence": packet.sequence
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "packets": packets,
+        "local_break": update.local_break.map(block_pos_json),
+        "progress": update.progress,
+        "completed": update.completed
+    })
 }
 
 fn item_stack_json(stack: &ItemStack, registries: &RegistryStore) -> Value {
@@ -640,6 +998,39 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "start_mining_block",
+                "description": "Start vanilla block breaking for a loaded target within interaction reach. The target and face must come from the agent's current world/camera targeting; unsupported Adventure/Spectator modes are rejected.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "x": { "type": "integer", "description": "Target block X." },
+                        "y": { "type": "integer", "description": "Target block Y." },
+                        "z": { "type": "integer", "description": "Target block Z." },
+                        "face": {
+                            "type": "string",
+                            "enum": ["down", "up", "north", "south", "west", "east"]
+                        }
+                    },
+                    "required": ["x", "y", "z", "face"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "cancel_mining_block",
+                "description": "Abort the active block-breaking action using the vanilla ABORT_DESTROY_BLOCK packet.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "inventory_status",
                 "description": "Read player and open-container inventory state; also drain inventory prediction reconciliation events.",
                 "parameters": {
@@ -749,9 +1140,12 @@ pub fn tool_definitions() -> Vec<Value> {
 mod tests {
     use serde_json::{Value, json};
 
+    use mcagent_core::player::interaction::{BlockPos, MiningMode};
+
     use super::{
-        AgentError, item_stack_json, required_confirmation, required_hotbar_slot, required_i16,
-        required_i32, tool_definitions,
+        AgentError, face_name, floor_to_i32, item_stack_json, mining_interaction_reach,
+        mining_target_distance, parse_face, required_confirmation, required_hotbar_slot,
+        required_i16, required_i32, tool_definitions,
     };
 
     #[test]
@@ -761,7 +1155,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 11);
+        assert_eq!(definitions.len(), 13);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -771,6 +1165,46 @@ mod tests {
                 false
             );
         }
+    }
+
+
+    #[test]
+    fn mining_face_arguments_accept_only_vanilla_faces() {
+        assert_eq!(face_name(parse_face(&json!("up")).unwrap()), "up");
+        assert_eq!(face_name(parse_face(&json!("north")).unwrap()), "north");
+        assert!(matches!(
+            parse_face(&json!("diagonal")),
+            Err(AgentError::InvalidStringArgument("face"))
+        ));
+        assert!(matches!(
+            parse_face(&json!(1)),
+            Err(AgentError::InvalidStringArgument("face"))
+        ));
+    }
+
+    #[test]
+    fn mining_reach_uses_vanilla_mode_defaults_and_eye_position() {
+        assert_eq!(mining_interaction_reach(MiningMode::Survival), 4.5);
+        assert_eq!(mining_interaction_reach(MiningMode::Creative), 5.0);
+        let standing = mining_target_distance(0.5, 64.0, 0.5, false, BlockPos::new(0, 64, 3))
+            .unwrap();
+        let sneaking = mining_target_distance(0.5, 64.0, 0.5, true, BlockPos::new(0, 64, 3))
+            .unwrap();
+        assert!(standing < sneaking);
+        assert!((standing - 1.88).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn floor_to_i32_rejects_non_finite_and_overflow_coordinates() {
+        assert_eq!(floor_to_i32(-0.1).unwrap(), -1);
+        assert!(matches!(
+            floor_to_i32(f64::NAN),
+            Err(AgentError::PlayerPositionUnavailable)
+        ));
+        assert!(matches!(
+            floor_to_i32(f64::INFINITY),
+            Err(AgentError::PlayerPositionUnavailable)
+        ));
     }
 
     #[test]
