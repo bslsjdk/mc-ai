@@ -1602,13 +1602,13 @@ mod tests {
         world.set(0, 0, 0, 18_372);
 
         // Enter the full-cube raycast shape through an empty gap, then hit
-        // the north rail. The corrected face is West, but the hit point must
-        // remain on the later OUTLINE intersection at z=0.125.
+        // the north-west support post. The corrected face is West, but the
+        // hit point must remain on the later OUTLINE intersection.
         let hit = table
             .raycast(
                 &world,
-                [-1.0, 0.5, 0.55],
-                [2.0, 0.5, -0.35],
+                [-0.5, 0.5, 0.99],
+                [1.5, 0.5, -1.81],
                 RaycastOptions::default(),
             )
             .unwrap()
@@ -1616,7 +1616,7 @@ mod tests {
 
         assert_eq!(hit.state_id, 18_372);
         assert_eq!(hit.face, RayFace::West);
-        let expected = [5.0 / 12.0, 0.5, 0.125];
+        let expected = [33.0 / 280.0, 0.5, 0.125];
         for axis in 0..3 {
             assert!(
                 (hit.point[axis] - expected[axis]).abs() < 1.0e-9,
