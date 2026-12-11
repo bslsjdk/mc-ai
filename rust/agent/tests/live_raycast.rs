@@ -644,10 +644,9 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "RCON failed to summon the interaction-probe villager: {summoned:?}"
         );
 
-        // The camera was already positioned toward this exact location before
-        // the villager was summoned. Do not teleport to the same pose again:
-        // Vanilla sends no correction packet for an unchanged position/rotation,
-        // so waiting for another movement update would time out.
+        // This probes the vanilla entity-interact packet and authoritative
+        // merchant response. Entity camera-ray selection is supplied by the host
+        // layer and is deliberately not claimed by this AgentSession test.
         let villager_deadline = Instant::now() + Duration::from_secs(15);
         let mut recent_entity_packets = Vec::new();
         let villager_id = loop {
