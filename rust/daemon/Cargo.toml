@@ -1,0 +1,16 @@
+[package]
+name = "mcagent-daemon"
+version = "0.1.0"
+edition = "2024"
+description = "Headless bot daemon: drives AgentSession at player-tick cadence and exposes an HTTP tool bridge for the brain"
+publish = false
+
+[[bin]]
+name = "mcagent-daemon"
+path = "src/main.rs"
+
+[dependencies]
+mcagent-core = { path = "../" }
+mcagent-agent = { path = "../agent" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
