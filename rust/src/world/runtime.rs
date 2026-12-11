@@ -174,10 +174,21 @@ impl ClientWorld {
                 }
                 let event_type = field_u8(data, "byte1")?;
                 let event_data = field_u8(data, "byte2")?;
+                let expected_block_entity_type = self
+                    .registries
+                    .registry_id("minecraft:block_entity_type", "minecraft:shulker_box");
                 let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
                     "Join Game before block_action",
                 ))?;
-                let applied = world.apply_shulker_block_action(position, event_type, event_data);
+                let state_block_id = world
+                    .block_state(position)?
+                    .and_then(shulker_block_id_from_state);
+                let has_shulker_block_entity = world
+                    .block_entity(position)
+                    .is_some_and(|entity| Some(entity.type_id) == expected_block_entity_type);
+                let applied = state_block_id == Some(block_id)
+                    && has_shulker_block_entity
+                    && world.apply_shulker_block_action(position, event_type, event_data);
                 Ok(WorldUpdate::BlockActionChanged {
                     position,
                     event_type,
@@ -242,6 +253,28 @@ impl ClientWorld {
 
     pub fn block_entity(&self, position: BlockPosition) -> Option<&BlockEntitySnapshot> {
         self.world.as_ref()?.block_entity(position)
+    }
+
+    /// Current Vanilla outline animation progress for a valid synchronized Shulker BE.
+    ///
+    /// None means that the authoritative Shulker block entity is absent or unknown;
+    /// Vanilla then uses the full-cube fallback, equivalent to zero extension.
+    pub fn shulker_outline_progress(&self, position: BlockPosition) -> Option<f32> {
+        let expected_type = self
+            .registries
+            .registry_id("minecraft:block_entity_type", "minecraft:shulker_box")?;
+        let world = self.world.as_ref()?;
+        let block_entity = world.block_entity(position)?;
+        if block_entity.type_id != expected_type {
+            return None;
+        }
+        let state_id = world.block_state(position).ok().flatten()?;
+        shulker_block_id_from_state(state_id)?;
+        Some(
+            world
+                .shulker_animation(position)
+                .map_or(0.0, |animation| animation.current_progress()),
+        )
     }
 
     /// Advance synchronized client-side block-entity animation state by one game tick.
@@ -316,6 +349,13 @@ impl ClientWorld {
             applied,
         })
     }
+}
+
+fn shulker_block_id_from_state(state_id: i32) -> Option<i32> {
+    if !(12562..=12663).contains(&state_id) {
+        return None;
+    }
+    Some(613 + (state_id - 12562) / 6)
 }
 
 fn parse_chunk_block_entities(
