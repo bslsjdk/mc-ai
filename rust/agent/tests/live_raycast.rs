@@ -867,28 +867,37 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert!(swap_result["last_known_client_hands"].is_object());
         assert_eq!(swap_result["server_confirmed"], Value::Null);
 
-        let main_hand_after = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            &format!("data get entity {USERNAME} SelectedItem"),
-        )
-        .await;
-        assert!(
-            main_hand_after.contains("minecraft:emerald"),
-            "Vanilla did not move Emerald to the main hand: {main_hand_after:?}"
-        );
-        let off_hand_after = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            &format!("data get entity {USERNAME} Inventory[{{Slot:-106b}}]"),
-        )
-        .await;
-        assert!(
-            off_hand_after.contains("minecraft:stone"),
-            "Vanilla did not move Stone to the offhand: {off_hand_after:?}"
-        );
+        // RCON is a separate connection from the client action packet. Poll
+        // the server-authoritative NBT until its main-thread tick has applied
+        // the action; a single immediate RCON query can legitimately observe
+        // the pre-action hands even though the packet is already in flight.
+        let server_swap_deadline = Instant::now() + Duration::from_secs(8);
+        let (main_hand_after, off_hand_after) = loop {
+            let main_hand = rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                &format!("data get entity {USERNAME} SelectedItem"),
+            )
+            .await;
+            let off_hand = rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                &format!("data get entity {USERNAME} Inventory[{{Slot:-106b}}]"),
+            )
+            .await;
+            if main_hand.contains("minecraft:emerald") && off_hand.contains("minecraft:stone") {
+                break (main_hand, off_hand);
+            }
+            assert!(
+                Instant::now() < server_swap_deadline,
+                "Vanilla did not apply the offhand swap before the deadline: main={main_hand:?}, off={off_hand:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert!(main_hand_after.contains("minecraft:emerald"));
+        assert!(off_hand_after.contains("minecraft:stone"));
 
         let swap_deadline = Instant::now() + Duration::from_secs(15);
         loop {
