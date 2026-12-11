@@ -783,9 +783,11 @@ mod tests {
     }
 
     #[test]
-    fn player_drop_actions_use_dig_packet_status_namespace() {
+    fn player_drop_and_hand_swap_actions_use_dig_packet_status_namespace() {
         assert_eq!(PlayerAction::DropItem.payload()["status"], 4);
         assert_eq!(PlayerAction::DropAllItems.payload()["status"], 3);
+        assert_eq!(PlayerAction::ReleaseUseItem.payload()["status"], 5);
+        assert_eq!(PlayerAction::SwapItemWithOffhand.payload()["status"], 6);
     }
 
     #[test]
