@@ -372,14 +372,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "RCON did not place the piston head: {piston:?}"
         );
         let piston_state = wait_for_piston_head_state(&mut session).await;
-        wait_for_target_and_pose(
-            &mut session,
-            piston_state,
-            [0.5, 64.0, 5.5],
-            180.0,
-            0.4,
-        )
-        .await;
+        wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 5.5], 180.0, 0.4).await;
 
         let protruding_hit = session
             .call_tool("raycast_target", &json!({}))
