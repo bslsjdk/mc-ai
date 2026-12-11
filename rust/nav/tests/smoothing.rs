@@ -231,3 +231,77 @@ fn a_smoothed_path_can_be_replayed_end_to_end() {
         assert!(ticks < 2000, "replay did not terminate");
     }
 }
+
+/// Replay a path to completion with the standalone executor and count the ticks
+/// it takes to arrive. No authoritative samples: the executor's own physics is
+/// the oracle, which is exactly how the two paths below can be compared fairly.
+fn replay_ticks(
+    world: &mcagent_nav::world::GridWorld,
+    table: &BlockTable,
+    path: mcagent_nav::Path,
+    position: [f64; 3],
+    goal: Node,
+) -> u32 {
+    use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
+    let mut executor = Executor::start(ExecutorConfig::default(), path, position, true);
+    let mut ticks = 0u32;
+    loop {
+        match executor.step(world, table) {
+            Step::Arrived { at } => {
+                assert_eq!(at, goal, "replay must end at the goal");
+                return ticks;
+            }
+            Step::Stuck { edge, .. } => {
+                panic!("path got stuck at edge {edge} during the speed comparison")
+            }
+            Step::EdgeDone { .. } | Step::Move(_) => {}
+        }
+        ticks += 1;
+        assert!(ticks < 4000, "replay did not terminate");
+    }
+}
+
+#[test]
+fn smoothing_makes_a_long_straight_run_noticeably_faster() {
+    // The whole point of smoothing is speed: "the bot runs without stopping at
+    // every cell and sprints instead of walking". A test that only checks the
+    // edge count or arrival would pass even if someone regressed the sprint
+    // back to a walk and the bot quietly got slower. This pins the actual cost.
+    use mcagent_nav::astar::NavOptions;
+
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(24, 0, 0);
+
+    let mut smooth = Navigator::new(&world, &table);
+    let smooth_path = smooth
+        .find_path(start, goal)
+        .expect("smoothed route exists");
+    assert!(
+        smooth_path.edges.iter().any(|edge| edge.sprint),
+        "the fast route must actually contain a sprint edge"
+    );
+    let position = smooth.start_position(start);
+
+    let raw_options = NavOptions {
+        smooth_paths: false,
+        ..NavOptions::default()
+    };
+    let mut raw_nav = Navigator::with_options(&world, &table, raw_options);
+    let raw_path = raw_nav.find_path(start, goal).expect("raw route exists");
+
+    let smooth_ticks = replay_ticks(&world, &table, smooth_path, position, goal);
+    let raw_ticks = replay_ticks(&world, &table, raw_path, position, goal);
+
+    assert!(
+        smooth_ticks < raw_ticks,
+        "sprinting shortcut ({smooth_ticks} ticks) must beat the walk-every-cell route ({raw_ticks} ticks)"
+    );
+    // A sprint is 1.3x the terminal speed of a walk. Demand a real margin so a
+    // accidental partial regression cannot hide as "technically faster".
+    assert!(
+        smooth_ticks * 100 < raw_ticks * 92,
+        "the gain should be substantial: smoothed {smooth_ticks} vs raw {raw_ticks} ticks"
+    );
+}
