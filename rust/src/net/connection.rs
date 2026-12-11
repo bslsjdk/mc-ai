@@ -41,6 +41,13 @@ pub enum ConnectionError {
     },
     #[error("inbound packet ID {0} is negative")]
     InvalidPacketId(i32),
+    #[error("failed to decode inbound {state:?} packet {packet_name} (ID {packet_id}): {source}")]
+    DecodeInboundPacket {
+        state: ProtocolState,
+        packet_id: i32,
+        packet_name: String,
+        source: CodecError,
+    },
     #[error("login compression packet has an invalid threshold")]
     InvalidCompressionThreshold,
     #[error("a protocol transition acknowledgement is pending")]
@@ -209,7 +216,14 @@ impl MinecraftConnection {
         };
 
         let name = packet.name.clone();
-        let data = decode_packet(state_schema, packet, &body)?;
+        let data = decode_packet(state_schema, packet, &body).map_err(|source| {
+            ConnectionError::DecodeInboundPacket {
+                state,
+                packet_id,
+                packet_name: name.clone(),
+                source,
+            }
+        })?;
 
         if state == ProtocolState::Login && name == "compress" {
             let threshold = data
