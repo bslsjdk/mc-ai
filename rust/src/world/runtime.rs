@@ -30,6 +30,7 @@ pub enum WorldUpdate {
         position: BlockPosition,
         type_id: i32,
         has_nbt: bool,
+        applied: bool,
     },
     SectionBlocksChanged {
         records: usize,
@@ -130,7 +131,7 @@ impl ClientWorld {
                 let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
                     "Join Game before tile_entity_data",
                 ))?;
-                world.set_block_entity(
+                let applied = world.set_block_entity(
                     position,
                     BlockEntitySnapshot { type_id, nbt_data },
                 );
@@ -138,6 +139,7 @@ impl ClientWorld {
                     position,
                     type_id,
                     has_nbt,
+                    applied,
                 })
             }
             "unload_chunk" => {
@@ -565,7 +567,8 @@ mod tests {
             WorldUpdate::BlockEntityChanged {
                 position,
                 type_id: 9,
-                has_nbt: true
+                has_nbt: true,
+                applied: true
             }
         );
         let snapshot = client.block_entity(position).unwrap();
