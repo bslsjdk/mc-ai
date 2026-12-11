@@ -1,111 +1,94 @@
 # MC-AI handover checkpoint
 
-Updated: 2026-12-10
-Implementation baseline: merge commit `c0ca4ac29b20ff47e15dfda5bfa4f7a318c3547b` (PR #43).
-Previous implementation baseline: `131ae94719cbe62b9659185e0063deff35aa6929` (main before PR #43).
-This document is a recovery anchor, not a substitute for checking the live repository state.
+Updated: 2026-12-11
+Current baseline: `a02c1dcd0aa5937a6dac2c08987e516eef88c5d8` (PR #45 squash merge).
+
+This is a recovery anchor, not a substitute for checking the live repository.
 
 ## 1. Current repository state
 
 - Repository: `bslsjdk/mc-ai`
-- Active development branch: `mc-ai`
-- Primary implementation: Rust, targeting Minecraft Java 1.21.1 / protocol 767.
-- Python under `mcagent/` and `dev/probes/` remains a reference/oracle and live-probe surface; new production implementation work belongs on the Rust line.
-- PR #43, `feat(nav): add vanilla 1.21.1 block-outline raycasting`, merged at `c0ca4ac29b20ff47e15dfda5bfa4f7a318c3547b`.
-- PR #42's pose-aware `look_at_block` was already merged and is preserved.
-- PR #41's `Column.climbable` restoration and live-test settling fix was already merged.
-- At the last inspection before this record update, there were no open PRs. Re-fetch the PR list when resuming.
+- Default / active branch: `mc-ai`
+- Current implementation baseline: `a02c1dcd0aa5937a6dac2c08987e516eef88c5d8`
+- Primary implementation: Rust, Minecraft Java 1.21.1 / protocol 767.
+- Python under `mcagent/` and `dev/probes/` remains reference/oracle and live-probe surface; new production implementation belongs on Rust.
+- No open PRs immediately after merging PR #45.
+- PR #45 (`feat(nav): reproduce vanilla positional outline offsets`) was marked ready after all exact-head checks passed, then squash-merged.
+- The three push-triggered workflows on merge HEAD all passed: Agent Tool Runtime, Navigation Core, Navigation Client Adapter.
+- PR #45 exact-head checks all passed: Rust Core, Navigation Core, Navigation Client Adapter, Agent Tool Runtime, Live Minecraft Server Probes.
+- Live run `48710309487` passed its disposable 1.21.1 server job, including the explicit `AgentSession::raycast_target` probe (step 8), Rust live protocol integration, and Python reference-client probes.
 
 ## 2. Merged functionality
 
 ### Navigation and terrain
-
-- Terrain survey reports loaded/unknown columns, surface information, pits, steps, liquids, hazards, and climbability as a property separate from collision kind.
+- Terrain survey reports loaded/unknown columns, surface information, pits, steps, liquids, hazards, and climbability.
 - Bounded block search returns exact loaded-world coordinates, nearest first.
-- Navigation uses pinned 1.21.1 collision shapes and a shared physics/executor model.
-- The `Column.climbable` field is present on main after PR #41.
+- Navigation uses pinned 1.21.1 collision shapes and shared physics/executor state.
+- `Column.climbable` remains present after PR #41.
 
-### Camera targeting
+### Agent action surface
+- `observe`, `survey_terrain`, `find_blocks`, `look_at_block`, `raycast_target`, `navigate_to`, `cancel_navigation`, mining, block interaction, item use, placement, and inventory tools are implemented in the Rust Agent layer.
+- The host calls `AgentSession::tick()` at client player-tick cadence, not at LLM tool-call frequency.
+- Server state remains authoritative. A sent packet is not an acknowledgement that an action succeeded.
+- Observation and action stay separate: `raycast_target` is read-only and sends no movement or interaction packet.
 
-- `look_at_block` uses the synchronized player pose and eye-height table to turn the local camera toward a loaded block centre. It does not prove line of sight or select a hit face.
-- `raycast_target` is a separate, read-only Agent tool. It traces the current camera ray through the generated Vanilla 1.21.1 OUTLINE shapes and returns the first hit block/state, exact point, face, distance, and inside-shape flag, or a complete miss.
-- The ray uses synchronized position, pose eye height, yaw/pitch, mode-specific block reach, and both main/offhand item contexts.
-- Server item registry IDs are converted through registry keys to the pinned vanilla item ID table; modded items cannot accidentally match a vanilla held-item special case.
-- The raycast sends no movement or interaction packet. It does not mine, place, or click. A later action must independently validate its request and the server remains authoritative.
-
-### Outline data
-
-- Generator: `tools/outline-data/generate.py`
-- Vanilla reflection extractor: `tools/outline-data/Extract.java`
-- Workflow: `.github/workflows/generate-outline-data.yml`
-- Asset: `rust/nav/data/block_outline_table.json`
-- Mojang server bundle SHA-1: `59353fb40c36d304f2035d51e7d6e6baa98dc05c`
-- Mojang official mappings SHA-1: `03f8985492bda0afc0898465341eb0acef35f570`
+### Camera targeting and outline geometry
+- `look_at_block` uses synchronized player pose and pose-specific eye height to rotate toward a loaded block centre. It does not prove line of sight or select a hit face.
+- `raycast_target` traces the current camera ray against generated Vanilla 1.21.1 OUTLINE shapes; it returns hit block/state, exact point, face, distance and inside-shape flag, or a complete miss.
+- Ray inputs include synchronized position, pose eye height, yaw/pitch, game-mode reach, and both main/offhand item contexts.
+- Server item registry IDs are resolved through registry keys before comparing against the pinned Vanilla item table.
+- Outline geometry remains separate from navigation collision geometry.
+- PR #45 added exact XZ/XYZ position-seeded outline offsets. The Rust implementation preserves Java integer/long wrapping and float intermediate behavior.
+- The generated asset contains 87 positional-offset states with four official-server samples each (348 vectors). Rust regression tests compare the formulas against all 348 vectors.
+- Generator: `tools/outline-data/generate.py`; extractor: `tools/outline-data/Extract.java`; workflow: `.github/workflows/generate-outline-data.yml`; asset: `rust/nav/data/block_outline_table.json`.
+- Pinned Mojang server bundle SHA-1: `59353fb40c36d304f2035d51e7d6e6baa98dc05c`; official mappings SHA-1: `03f8985492bda0afc0898465341eb0acef35f570`.
 - Generated inventory: 26,684 states / 1,060 blocks / 706 unique shapes / 1,863 AABBs / 87 offset states / 64 held-item alternate shapes.
-- Outline geometry is deliberately separate from the navigation collision geometry. Do not merge the tables or substitute one for the other.
-- The extractor checks registry/state IDs, block names, property combinations, held-item names, and the official bundle's embedded hashes.
 
-## 3. Exact verification evidence
+## 3. Remaining raycast limitations
 
-PR #43 head: `6755d90c0b2cadbdc5aff8009784ef751633bccb`.
+The implementation still fails closed rather than guessing for:
+- 17 shulker-box variants (102 state IDs) whose outline reads block-entity/world data.
+- 7 blocks with a separate non-empty interaction shape (59 state IDs): cauldrons, composter, hopper, and scaffolding variants. Confirm vanilla targeting semantics before changing this guard.
+- Four block types with outline boxes outside their own cell: bamboo, lectern, piston head, pitcher crop.
+- Fluids (current policy is equivalent to `FluidHandling.NONE`).
+- Unloaded cells and unknown state IDs.
 
-All five required PR workflows passed on that exact head:
-- Agent Tool Runtime: format, Clippy, tests.
-- Rust Core: format, tests, lint.
-- Navigation Core: format, Clippy, tests.
-- Navigation Client Adapter: format, Clippy, tests.
-- Live Minecraft 1.21.1 integration: Rust protocol integration and Python reference-client probes.
+Do not remove a guard until the required context is represented in the runtime and parity is proven against the pinned Vanilla 1.21.1 oracle.
 
-The merge commit is `c0ca4ac29b20ff47e15dfda5bfa4f7a318c3547b`. After merge, the push-triggered Agent Tool Runtime, Navigation Core, and Navigation Client Adapter workflows also passed on the merge commit. The PR live-server workflow had already passed on the exact PR head; the live workflow is configured for pull requests and Rust-path pushes, not every top-level merge push.
+## 4. Other-agent / parallel branch preservation
 
-The outline generator succeeded in workflow run `48607067321`, and the generated asset was committed before PR #43.
+Branches were compared against the post-merge `mc-ai` HEAD. A branch being behind does not mean it should be deleted; preserve divergent work and inspect its commits before any cherry-pick or merge.
 
-Never infer that later commits are covered by these results. Check current Actions again after every follow-up change.
+### Divergent branches with unique commits
+- `feat/mining-break-delta`: 3 commits ahead / 244 behind; changes 2 files. Preserve and inspect the break-progress/delta work before reusing.
+- `fix/mining-static-registry-ids`: 3 ahead / 183 behind; changes `rust/src/player/mining.rs`. Preserve the mining registry-ID fix.
+- `feat/nav-live-world-executor`: 10 ahead / 168 behind; changes nav-client adapter, executor, tests and workflow.
+- `fix/nav-pilot-test-harness`: 7 ahead / 154 behind; overlaps the same nav-client/executor area. Compare with `feat/nav-live-world-executor`; do not merge both blindly.
+- `feature/crafter-3x3`: 1 ahead / 291 behind; changes inventory/client/runtime and Vanilla behavior docs.
+- `rust/crafter-3x3`: 6 ahead / 291 behind; overlaps the Crafter 3x3 implementation and adds live-server tests. Treat these as related concurrent work; reconcile once, do not duplicate.
+- `fix/nav-swim-disabled-arrival`: 1 ahead / 181 behind; small executor change.
+- `nav/core`: 2 ahead / 273 behind; includes extensive stale navigation implementation and committed `target/` build artifacts. Do not merge wholesale.
+- `nav/physics-verified`: 3 ahead / 283 behind; old navigation/physics implementation. Preserve for evidence, not as a direct merge candidate.
+- `test/runtime-mining-context-live`: 3 ahead / 184 behind; live-server tests in `rust/tests/live_server.rs`.
+- `qoder/records`: 105 ahead / 859 behind, docs-only divergence. Do not merge wholesale; verified protocol findings are already preserved in `docs/records/PROTOCOL-NOTES.md`.
 
-## 4. Deliberate limitations — not yet full Vanilla parity
+### Branches with no unique commits relative to current HEAD
+The following compared as 0 ahead and behind-only at inspection time: `feat/agent-block-placement`, `feat/agent-block-search`, `feat/agent-block-search-current`, `feat/agent-interaction-tools`, `feat/agent-inventory-tools`, `feat/agent-live-raycast-probe`, `feat/agent-look-at-block`, `feat/agent-look-at-block-current`, `feat/agent-mining-tools`, `feat/agent-outline-raycast`, `feat/agent-terrain-survey`, `feat/agent-terrain-survey-current`, `feat/agent-tool-runtime`, `feat/mining-default-tool-components`, `feat/mining-input-adapter`, `feat/mining-input-adapter-verified*`, `feat/nav-client-world-adapter`, `feat/runtime-mining-context`, `feat/runtime-player-interactions`, `fix/crafter-partial-property-validation`, `fix/nav-climbable-live-settling-final`, `fix/nav-overhanging-colliders-current`, `fix/nav-pilot-authoritative-state-current`, `fix/nav-post-tick-liquid-arrival`, `fix/nav-restore-climbable-latest`, `fix/nav-snow-collision-shapes`, `fix/player-self-velocity-routing`, and the current mining integration branches. Recompare before reviving.
+- `qoder/general-session-oqp6b7` is a historical Python/reference branch and is far behind current Rust main.
 
-The current runtime fails closed rather than using approximate collision boxes for states with unmodelled outline context:
+## 5. Next executable work
 
-- 17 shulker-box variants read block-entity/world data while constructing their outline (102 state IDs).
-- 7 blocks expose a separate non-empty interaction shape (59 state IDs): cauldrons, composter, hopper, and scaffolding variants.
-- 87 states have a positional-offset function. The extractor captures offset metadata, but the raycast runtime currently rejects these states rather than silently ignoring offsets.
-- Four block types can produce boxes outside their cell: bamboo, lectern, piston head, and pitcher crop.
-- Fluid shapes are excluded (the current raycast policy is equivalent to no fluid handling).
-- The current interaction path is a raycast query plus separate action tools; it is not yet a single atomic vanilla-target-and-interact operation.
-- No dedicated live-server test currently calls `AgentSession::raycast_target` end-to-end. The raycaster has unit coverage, the Agent helper/tool descriptor tests pass, and the live Rust protocol suite passes, but that is not the same evidence as a direct end-to-end target query.
+1. **Inspect and reconcile preserved mining branches** (`feat/mining-break-delta`, `fix/mining-static-registry-ids`, `test/runtime-mining-context-live`) against current Rust mining code. Do not cherry-pick without checking exact file overlap and live evidence.
+2. **Inspect and reconcile Crafter 3x3 work** across `feature/crafter-3x3` and `rust/crafter-3x3`; use the live-server tests and current inventory action reconciliation as the oracle.
+3. **Implement world-dependent shulker outlines** only after determining the exact synchronized block-entity representation available from ClientWorld; do not infer open state from block state ID alone.
+4. **Resolve interaction-shape semantics** from Vanilla 1.21.1 source before deciding whether these states need a separate targeting shape or can use the extracted outline.
+5. **Support out-of-cell outlines** with bounded neighbour-cell coverage and preserve super-cover DDA ordering.
+6. Keep observation and action separate until packet timing and server acknowledgement behavior are verified.
 
-## 5. Other agents and branch preservation
+## 6. Recovery / merge discipline
 
-At the last branch comparison, the following feature branches had `ahead_by=0` against `mc-ai` and were therefore stale ancestors, not sources of additional unmerged work:
-
-- `feat/agent-block-placement`
-- `feat/agent-block-search` and `feat/agent-block-search-current`
-- `feat/agent-interaction-tools`
-- `feat/agent-inventory-tools`
-- `feat/agent-look-at-block` (superseded by PR #42)
-- `feat/agent-look-at-block-current`
-- `feat/agent-mining-tools`
-- `feat/agent-terrain-survey` and `feat/agent-terrain-survey-current`
-- `feat/agent-tool-runtime`
-- `feature/agent-action-reconciliation-api`
-
-Qoder's `qoder/general-session-oqp6b7` was far behind main and remains a historical Python reference/probe line. Qoder's `qoder/records` was a divergent docs-only branch (105 ahead / 811 behind at the comparison); it was not merged wholesale because its old handover describes an obsolete branch workflow. The verified protocol notes from that branch are preserved separately in [PROTOCOL-NOTES.md](PROTOCOL-NOTES.md).
-
-Do not assume these branch states remain current. Compare them again before reviving any agent work.
-
-## 6. Next executable tasks
-
-1. **Add a direct live AgentSession raycast probe.** In an Agent-owned integration-test target, connect to the disposable 1.21.1 server, establish authoritative player pose/inventory, use RCON to place a known full-cube target at a controlled coordinate, orient the player, call `raycast_target`, and assert exact state, face, point, and distance. Add miss and unloaded/unsupported cases where the server setup can make them deterministic. Extend the live workflow to run this Agent integration target.
-2. **Implement exact positional offsets.** Keep the state/position lookup bounded and deterministic; compare hit point and face against a live vanilla client or server-side oracle across representative offset blocks before removing the fail-closed guard.
-3. **Model world-dependent shulker outlines.** Read the corresponding block-entity data from the synchronized world state and use the same closed/open rules as vanilla. Do not infer open state from the block ID alone.
-4. **Model interaction-shape overrides.** Extract and apply the separate interaction shape for the seven affected block families, then verify the chosen hit face against Vanilla 1.21.1 behavior.
-5. **Handle out-of-cell outlines** with the required neighbouring-cell coverage and maintain the DDA super-cover guarantees.
-6. **Only after those checks**, consider combining raycast output with mining/place/interact tools. Keep observation and action separate until packet timing and server acknowledgement behavior are verified.
-
-## 7. Recovery procedure
-
-1. Read this file, then inspect `mc-ai` HEAD, the latest commits, open PRs, branch refs, and current Actions.
-2. Re-open the PR #43 merge commit and current files if any details differ from this checkpoint.
-3. Inspect the latest feature branches and their commit comparisons; do not revive stale branches just because they exist.
-4. Start with task 1 above. Commit small, compilable increments and merge completed subtasks once their exact-head checks pass.
-5. Before ending an interrupted session, update this checkpoint with the new SHA, actual test evidence, remaining blocker, and next command or task.
+1. Inspect current `mc-ai` HEAD, recent commits, open PRs, all relevant branch refs, and Actions at session start.
+2. Before writing a file, fetch its current blob SHA. Never overwrite a concurrent update.
+3. Compare each divergent branch against current HEAD and inspect its unique commits/files before cherry-picking.
+4. Merge each independently completed feature promptly after exact-head CI and required live tests pass.
+5. Record commit SHAs, test evidence, remaining limitations, parallel-agent work and the next concrete task here before interruption.
