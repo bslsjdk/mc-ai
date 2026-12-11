@@ -549,9 +549,12 @@ impl OutlineTable {
         let state = self.validate_state_id(state_id)?;
         self.validate_static_outline_context(state_id, state, true)?;
         let shape = self.selected_shape(state, main_hand_item_id, off_hand_item_id);
-        let offset = self.position_offsets.get(&state).map_or([0.0; 3], |parameters| {
-            vanilla_outline_offset(position, *parameters)
-        });
+        let offset = self
+            .position_offsets
+            .get(&state)
+            .map_or([0.0; 3], |parameters| {
+                vanilla_outline_offset(position, *parameters)
+            });
         Ok((shape, offset))
     }
 
@@ -746,9 +749,8 @@ impl OutlineTable {
 /// offsetter. The first multiply is intentionally 32-bit (Java int semantics);
 /// all later arithmetic wraps at 64 bits (Java long semantics).
 fn vanilla_block_position_hash(x: i32, z: i32) -> i64 {
-    let mut seed = i64::from(x.wrapping_mul(3_129_871))
-        ^ i64::from(z).wrapping_mul(116_129_781)
-        ^ 0_i64;
+    let mut seed =
+        i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781) ^ 0_i64;
     seed = seed
         .wrapping_mul(seed)
         .wrapping_mul(42_317_861)
@@ -761,8 +763,10 @@ fn vanilla_outline_offset(position: [i32; 3], parameters: OffsetParameters) -> [
     let hash = vanilla_block_position_hash(position[0], position[2]);
     let horizontal = |bits: u32| {
         let fraction = bits as f32 / 15.0_f32;
-        ((f64::from(fraction) - 0.5) * 0.5)
-            .clamp(-f64::from(parameters.max_horizontal), f64::from(parameters.max_horizontal))
+        ((f64::from(fraction) - 0.5) * 0.5).clamp(
+            -f64::from(parameters.max_horizontal),
+            f64::from(parameters.max_horizontal),
+        )
     };
     let x = horizontal((hash & 0x0f) as u32);
     let z = horizontal(((hash >> 8) & 0x0f) as u32);
