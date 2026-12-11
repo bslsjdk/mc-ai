@@ -644,26 +644,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "RCON failed to summon the interaction-probe villager: {summoned:?}"
         );
 
-        let teleport = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            &format!("tp {USERNAME} 0.5 64 3.0 180 25.0"),
-        )
-        .await;
-        assert!(
-            teleport.contains("Teleported"),
-            "RCON did not turn the interaction probe toward the villager: {teleport:?}"
-        );
-        wait_for_target_and_pose(
-            &mut session,
-            NORTH_SHULKER_STATE,
-            [0.5, 64.0, 3.0],
-            180.0,
-            25.0,
-        )
-        .await;
-
+        // The camera was already positioned toward this exact location before
+        // the villager was summoned. Do not teleport to the same pose again:
+        // Vanilla sends no correction packet for an unchanged position/rotation,
+        // so waiting for another movement update would time out.
         let villager_deadline = Instant::now() + Duration::from_secs(15);
         let villager_id = loop {
             let snapshot = session
