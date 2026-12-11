@@ -649,6 +649,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         // Vanilla sends no correction packet for an unchanged position/rotation,
         // so waiting for another movement update would time out.
         let villager_deadline = Instant::now() + Duration::from_secs(15);
+        let mut recent_entity_packets = Vec::new();
         let villager_id = loop {
             let snapshot = session
                 .observe_entities(16.0, false)
@@ -672,9 +673,44 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
                 break i32::try_from(row["entity_id"].as_i64().unwrap())
                     .expect("villager entity ID fits i32");
             }
-            let update = next_update(&mut session, villager_deadline).await;
+            let update = match tokio::time::timeout_at(villager_deadline, session.next_update()).await {
+                Ok(Ok(Some(update))) => update,
+                Ok(Ok(None)) => panic!(
+                    "server disconnected before the summoned villager was tracked; snapshot={snapshot}, recent_packets={recent_entity_packets:?}"
+                ),
+                Ok(Err(error)) => panic!(
+                    "failed while waiting for summoned villager tracking: {error:?}; snapshot={snapshot}, recent_packets={recent_entity_packets:?}"
+                ),
+                Err(_) => {
+                    let tracked = session
+                        .runtime()
+                        .state()
+                        .entities()
+                        .store()
+                        .iter()
+                        .map(|entity| {
+                            let name = session.runtime().state().world().registries()
+                                .registry_entry("minecraft:entity_type", entity.entity_type)
+                                .map(|entry| entry.key.clone());
+                            json!({
+                                "entity_id": entity.entity_id,
+                                "entity_type": entity.entity_type,
+                                "entity_name": name,
+                                "position": entity.transform.position
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    panic!(
+                        "timed out waiting for summoned villager spawn; observed_snapshot={snapshot}, tracked_store={tracked:?}, existing_ids={existing_ids:?}, recent_packets={recent_entity_packets:?}"
+                    );
+                }
+            };
             let name = update.packet.name.as_deref().unwrap_or("<unknown>");
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            recent_entity_packets.push(format!("{name}: {data}"));
+            if recent_entity_packets.len() > 20 {
+                recent_entity_packets.remove(0);
+            }
             answer_control(&session, update.packet.state, name, &data).await;
         };
 
