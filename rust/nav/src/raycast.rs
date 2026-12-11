@@ -1656,3 +1656,170 @@ mod tests {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod shulker_outline_tests {
+    use super::{OutlineTable, RayFace, RaycastOptions, UnsupportedOutline, RaycastError};
+    use crate::world::{BlockView, GridWorld};
+
+    struct ShulkerWorld {
+        grid: GridWorld,
+        progress: Option<f32>,
+    }
+
+    impl ShulkerWorld {
+        fn new(state_id: i32, progress: Option<f32>) -> Self {
+            let mut grid = GridWorld::new(-64, 384);
+            grid.set(0, 0, 0, state_id);
+            Self { grid, progress }
+        }
+    }
+
+    impl BlockView for ShulkerWorld {
+        fn block_state(&self, x: i32, y: i32, z: i32) -> Option<i32> {
+            self.grid.block_state(x, y, z)
+        }
+
+        fn shulker_animation_progress(&self, x: i32, y: i32, z: i32) -> Option<f32> {
+            if (x, y, z) == (0, 0, 0) {
+                self.progress
+            } else {
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_outline_extends_exactly_half_a_block_in_all_six_facings() {
+        let table = OutlineTable::builtin().unwrap();
+        let cases = [
+            (
+                0,
+                [0.5, 0.5, -0.7],
+                [0.5, 0.5, -0.2],
+                [0.5, 0.5, -0.5],
+                RayFace::North,
+            ),
+            (
+                1,
+                [1.7, 0.5, 0.5],
+                [1.2, 0.5, 0.5],
+                [1.5, 0.5, 0.5],
+                RayFace::East,
+            ),
+            (
+                2,
+                [0.5, 0.5, 1.7],
+                [0.5, 0.5, 1.2],
+                [0.5, 0.5, 1.5],
+                RayFace::South,
+            ),
+            (
+                3,
+                [-0.7, 0.5, 0.5],
+                [-0.2, 0.5, 0.5],
+                [-0.5, 0.5, 0.5],
+                RayFace::West,
+            ),
+            (
+                4,
+                [0.5, 1.7, 0.5],
+                [0.5, 1.2, 0.5],
+                [0.5, 1.5, 0.5],
+                RayFace::Up,
+            ),
+            (
+                5,
+                [0.5, -0.7, 0.5],
+                [0.5, -0.2, 0.5],
+                [0.5, -0.5, 0.5],
+                RayFace::Down,
+            ),
+        ];
+
+        for (facing, start, end, expected_point, expected_face) in cases {
+            let world = ShulkerWorld::new(12562 + facing, Some(1.0));
+            let hit = table
+                .raycast(&world, start, end, RaycastOptions::default())
+                .unwrap()
+                .unwrap_or_else(|| panic!("facing {facing} must hit its extended outline"));
+            assert_eq!(hit.block, (0, 0, 0), "facing {facing}");
+            assert_eq!(hit.state_id, 12562 + facing, "facing {facing}");
+            assert_eq!(hit.face, expected_face, "facing {facing}");
+            for axis in 0..3 {
+                assert!(
+                    (hit.point[axis] - expected_point[axis]).abs() <= 1.0e-9,
+                    "facing {facing}, axis {axis}: {:?} != {:?}",
+                    hit.point,
+                    expected_point
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn closed_or_missing_shulker_context_uses_the_full_cube_fallback() {
+        let table = OutlineTable::builtin().unwrap();
+        let start = [1.7, 0.5, 0.5];
+        let end = [1.2, 0.5, 0.5];
+
+        for progress in [Some(0.0), None] {
+            let world = ShulkerWorld::new(12563, progress);
+            assert_eq!(
+                table
+                    .raycast(&world, start, end, RaycastOptions::default())
+                    .unwrap(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_ray_through_an_unloaded_possible_shulker_extension_fails_closed() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut grid = GridWorld::new(-64, 384);
+        grid.mark_unloaded(0, 0, 0);
+        let world = grid;
+        let result = table.raycast(
+            &world,
+            [1.7, 0.5, 0.5],
+            [1.2, 0.5, 0.5],
+            RaycastOptions::default(),
+        );
+        assert!(matches!(
+            result,
+            Err(RaycastError::UnloadedBlock { x: 0, y: 0, z: 0 })
+        ));
+    }
+
+    #[test]
+    fn invalid_shulker_animation_progress_is_not_silently_clamped() {
+        let table = OutlineTable::builtin().unwrap();
+        let world = ShulkerWorld::new(12563, Some(f32::NAN));
+        assert!(matches!(
+            table.raycast(
+                &world,
+                [1.7, 0.5, 0.5],
+                [1.2, 0.5, 0.5],
+                RaycastOptions::default()
+            ),
+            Err(RaycastError::UnsupportedState {
+                state_id: 12563,
+                reason: UnsupportedOutline::WorldDependent
+            })
+        ));
+    }
+
+    #[test]
+    fn public_static_outline_api_still_requires_world_context() {
+        let table = OutlineTable::builtin().unwrap();
+        assert!(matches!(
+            table.outline(12562, None, None),
+            Err(RaycastError::UnsupportedState {
+                state_id: 12562,
+                reason: UnsupportedOutline::WorldDependent
+            })
+        ));
+    }
+}
