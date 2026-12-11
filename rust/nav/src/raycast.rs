@@ -1450,25 +1450,179 @@ mod tests {
     }
 
     #[test]
+    fn raycast_correction_table_covers_exact_pinned_state_ranges() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut expected = (7_398_u16..=7_405).collect::<Vec<_>>();
+        expected.extend(9_225..=9_234);
+        expected.extend(18_372..=18_403);
+        expected.extend(19_372..=19_380);
+        expected.sort_unstable();
+
+        let mut actual = table.raycast_shapes.keys().copied().collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(
+            actual, expected,
+            "the correction map must cover exactly the pinned Vanilla states"
+        );
+
+        for state in actual {
+            let shape_id = table.raycast_shapes[&state];
+            let shape = &table.shapes[usize::from(shape_id)];
+            assert!(
+                !shape.is_empty(),
+                "state {state} has an empty correction shape"
+            );
+            assert!(
+                table.outline(i32::from(state), None, None).is_ok(),
+                "state {state} must remain available to the OUTLINE query"
+            );
+            for bounds in shape {
+                for axis in 0..3 {
+                    assert!(
+                        bounds.min[axis] >= 0.0 && bounds.max[axis] <= 1.0,
+                        "state {state} correction geometry escaped its cell: {bounds:?}"
+                    );
+                    assert!(
+                        bounds.min[axis] <= bounds.max[axis],
+                        "state {state} has inverted correction bounds: {bounds:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn raycast_shape_corrects_only_the_face_and_preserves_outline_hit_point() {
         let table = OutlineTable::builtin().unwrap();
-        let mut world = GridWorld::new(-64, 384);
-        world.set(0, 0, 0, 7_398); // empty cauldron
+        let expected = [0.875, 0.8671875, 0.875];
 
+        // Empty, water-filled (all three levels), lava and powder-snow
+        // cauldrons share the same vanilla OUTLINE and raycast shapes.
+        for state_id in 7_398..=7_405 {
+            let mut world = GridWorld::new(-64, 384);
+            world.set(0, 0, 0, state_id);
+
+            let hit = table
+                .raycast(
+                    &world,
+                    [-0.5, 1.125, -0.5],
+                    [1.5, 0.75, 1.5],
+                    RaycastOptions::default(),
+                )
+                .unwrap()
+                .unwrap();
+
+            assert_eq!(hit.block, (0, 0, 0));
+            assert_eq!(hit.state_id, state_id);
+            assert_eq!(hit.face, RayFace::Up, "state {state_id}");
+            for axis in 0..3 {
+                assert!(
+                    (hit.point[axis] - expected[axis]).abs() < 1.0e-9,
+                    "state {state_id}, axis {axis}: expected {}, got {}",
+                    expected[axis],
+                    hit.point[axis]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hopper_raycast_shapes_correct_faces_for_every_horizontal_spout_direction() {
+        let table = OutlineTable::builtin().unwrap();
+        let cases = [
+            (9_226, RayFace::North, [0.5, 0.5, 1.0 / 12.0]),
+            (9_231, RayFace::North, [0.5, 0.5, 1.0 / 12.0]),
+            (9_227, RayFace::South, [0.5, 0.5, 11.0 / 12.0]),
+            (9_232, RayFace::South, [0.5, 0.5, 11.0 / 12.0]),
+            (9_228, RayFace::West, [1.0 / 12.0, 0.5, 0.5]),
+            (9_233, RayFace::West, [1.0 / 12.0, 0.5, 0.5]),
+            (9_229, RayFace::East, [11.0 / 12.0, 0.5, 0.5]),
+            (9_234, RayFace::East, [11.0 / 12.0, 0.5, 0.5]),
+        ];
+
+        for (state_id, expected_face, expected_point) in cases {
+            let (start, end) = match expected_face {
+                RayFace::North => ([0.5, 0.85, -0.5], [0.5, 0.25, 0.5]),
+                RayFace::South => ([0.5, 0.85, 1.5], [0.5, 0.25, 0.5]),
+                RayFace::West => ([-0.5, 0.85, 0.5], [0.5, 0.25, 0.5]),
+                RayFace::East => ([1.5, 0.85, 0.5], [0.5, 0.25, 0.5]),
+                _ => unreachable!("hopper case must use a horizontal facing"),
+            };
+            let mut world = GridWorld::new(-64, 384);
+            world.set(0, 0, 0, state_id);
+
+            let hit = table
+                .raycast(&world, start, end, RaycastOptions::default())
+                .unwrap()
+                .unwrap_or_else(|| panic!("hopper state {state_id} was missed"));
+
+            assert_eq!(hit.state_id, state_id);
+            assert_eq!(hit.face, expected_face, "hopper state {state_id}");
+            for axis in 0..3 {
+                assert!(
+                    (hit.point[axis] - expected_point[axis]).abs() < 1.0e-9,
+                    "hopper state {state_id}, axis {axis}: expected {}, got {}",
+                    expected_point[axis],
+                    hit.point[axis]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn composter_ray_shape_corrects_top_entry_while_preserving_inner_wall_hit() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(0, 0, 0, 19_372); // empty composter
+
+        // Enter through the open top, then meet the inner west wall. The
+        // raycast shape is a full cube, so Vanilla corrects the face to Up
+        // while retaining the later OUTLINE intersection on the wall.
         let hit = table
             .raycast(
                 &world,
-                [-0.5, 1.125, -0.5],
-                [1.5, 0.75, 1.5],
+                [1.25, 2.0, 0.5],
+                [-0.25, 0.0, 0.5],
                 RaycastOptions::default(),
             )
             .unwrap()
             .unwrap();
 
-        assert_eq!(hit.block, (0, 0, 0));
-        assert_eq!(hit.state_id, 7_398);
+        assert_eq!(hit.state_id, 19_372);
         assert_eq!(hit.face, RayFace::Up);
-        let expected = [0.875, 0.8671875, 0.875];
+        let expected = [0.125, 0.5, 0.5];
+        for axis in 0..3 {
+            assert!(
+                (hit.point[axis] - expected[axis]).abs() < 1.0e-9,
+                "axis {axis}: expected {}, got {}",
+                expected[axis],
+                hit.point[axis]
+            );
+        }
+    }
+
+    #[test]
+    fn scaffolding_ray_shape_corrects_empty_gap_entry_to_cube_face() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(0, 0, 0, 18_372);
+
+        // Enter the full-cube raycast shape through an empty gap, then hit
+        // the north-west support post. The corrected face is West, but the
+        // hit point must remain on the later OUTLINE intersection.
+        let hit = table
+            .raycast(
+                &world,
+                [-0.5, 0.5, 0.99],
+                [1.5, 0.5, -1.81],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(hit.state_id, 18_372);
+        assert_eq!(hit.face, RayFace::West);
+        let expected = [33.0 / 280.0, 0.5, 0.125];
         for axis in 0..3 {
             assert!(
                 (hit.point[axis] - expected[axis]).abs() < 1.0e-9,
