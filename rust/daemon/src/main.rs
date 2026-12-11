@@ -79,10 +79,12 @@ fn flatten_text(value: &Value) -> String {
         Value::Bool(flag) => flag.to_string(),
         Value::Array(items) => items.iter().map(flatten_text).collect(),
         Value::Object(object) => {
-            if let Some(tagged) = object.get("$mcai_nbt").and_then(Value::as_object) {
-                if let Some(inner) = tagged.get("value") {
-                    return flatten_text(inner);
-                }
+            if let Some(inner) = object
+                .get("$mcai_nbt")
+                .and_then(Value::as_object)
+                .and_then(|tagged| tagged.get("value"))
+            {
+                return flatten_text(inner);
             }
             let mut out = String::new();
             if let Some(text) = object.get("text") {
