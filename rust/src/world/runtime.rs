@@ -4,6 +4,7 @@ use thiserror::Error;
 use super::{
     chunk::ChunkDecodeError,
     registry::{DimensionInfo, RegistryError, RegistryStore},
+    shulker::VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
     state::{BlockEntitySnapshot, BlockPosition, WorldError, WorldState},
 };
 
@@ -174,9 +175,6 @@ impl ClientWorld {
                 }
                 let event_type = field_u8(data, "byte1")?;
                 let event_data = field_u8(data, "byte2")?;
-                let expected_block_entity_type = self
-                    .registries
-                    .registry_id("minecraft:block_entity_type", "minecraft:shulker_box");
                 let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
                     "Join Game before block_action",
                 ))?;
@@ -185,7 +183,9 @@ impl ClientWorld {
                     .and_then(shulker_block_id_from_state);
                 let has_shulker_block_entity = world
                     .block_entity(position)
-                    .is_some_and(|entity| Some(entity.type_id) == expected_block_entity_type);
+                    .is_some_and(|entity| {
+                        entity.type_id == VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
+                    });
                 let applied = state_block_id == Some(block_id)
                     && has_shulker_block_entity
                     && world.apply_shulker_block_action(position, event_type, event_data);
@@ -260,12 +260,9 @@ impl ClientWorld {
     /// None means that the authoritative Shulker block entity is absent or unknown;
     /// Vanilla then uses the full-cube fallback, equivalent to zero extension.
     pub fn shulker_outline_progress(&self, position: BlockPosition) -> Option<f32> {
-        let expected_type = self
-            .registries
-            .registry_id("minecraft:block_entity_type", "minecraft:shulker_box")?;
         let world = self.world.as_ref()?;
         let block_entity = world.block_entity(position)?;
-        if block_entity.type_id != expected_type {
+        if block_entity.type_id != VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID {
             return None;
         }
         let state_id = world.block_state(position).ok().flatten()?;
