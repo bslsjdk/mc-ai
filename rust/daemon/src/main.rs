@@ -124,6 +124,39 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
 /// then advance the agent by one player tick. Keeping this as a single task
 /// means packets and ticks are ordered through one `AgentSession` owner.
 async fn drive(bot: &SharedBot) {
+    // Login phase: drain packets back-to-back with a long deadline. Chunks and
+    // the spawn position arrive as a burst; a short tick window here would let
+    // only one packet through per window, delaying keep-alive replies until the
+    // server times us out. This mirrors the live probes' login loop.
+    let login_deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let update = {
+            let mut guard = bot.lock().await;
+            match timeout_at(login_deadline, guard.session.next_update()).await {
+                Ok(Ok(update)) => update,
+                _ => break,
+            }
+        };
+        let Some(update) = update else { break };
+        let name = update
+            .packet
+            .name
+            .as_deref()
+            .unwrap_or("<unknown>")
+            .to_owned();
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        let state = update.packet.state;
+        let guard = bot.lock().await;
+        answer_control(&guard.session, state, &name, &data).await;
+        if guard.session.runtime().has_authoritative_position() {
+            drop(guard);
+            let mut ready = bot.lock().await;
+            ready.ready = true;
+            break;
+        }
+    }
+
+    // Play phase: one packet window then one agent tick, at ~20 tps.
     loop {
         let end = Instant::now() + Duration::from_millis(50);
         // Drain all packets that arrive during this tick window. Using
