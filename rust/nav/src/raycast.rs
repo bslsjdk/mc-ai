@@ -769,11 +769,12 @@ impl OutlineTable {
                     for axis in 0..3 {
                         match candidate_offset[axis] {
                             -1 => {
-                                let shulker_margin = if candidate_offset.iter().filter(|v| **v != 0).count() == 1 {
-                                    SHULKER_MAX_EXTENSION
-                                } else {
-                                    0.0
-                                };
+                                let shulker_margin =
+                                    if candidate_offset.iter().filter(|v| **v != 0).count() == 1 {
+                                        SHULKER_MAX_EXTENSION
+                                    } else {
+                                        0.0
+                                    };
                                 let margin = self.out_of_cell_above[axis].max(shulker_margin);
                                 if margin <= OUT_OF_CELL_EPSILON {
                                     candidate_relevant = false;
@@ -921,13 +922,9 @@ fn consider_outline_hit(
     interval_start: f64,
     interval_end: f64,
 ) {
-    let Some((t, face, inside_block)) = intersect_outline(
-        segment.start,
-        segment.delta,
-        origin,
-        *outline,
-        offset,
-    ) else {
+    let Some((t, face, inside_block)) =
+        intersect_outline(segment.start, segment.delta, origin, *outline, offset)
+    else {
         return;
     };
     if t + INTERSECTION_EPSILON < interval_start
@@ -1657,10 +1654,9 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod shulker_outline_tests {
-    use super::{OutlineTable, RayFace, RaycastOptions, UnsupportedOutline, RaycastError};
+    use super::{OutlineTable, RayFace, RaycastError, RaycastOptions, UnsupportedOutline};
     use crate::world::{BlockView, GridWorld};
 
     struct ShulkerWorld {
