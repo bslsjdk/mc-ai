@@ -10,7 +10,6 @@
 /// the server-synchronized dynamic registry set.
 pub const VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID: i32 = 23;
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShulkerAnimationStage {
     Closed,
