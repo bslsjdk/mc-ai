@@ -48,6 +48,10 @@ pub enum AgentError {
     InvalidNumberArgument(&'static str),
     #[error("tool argument '{0}' is missing or is not a boolean")]
     InvalidBooleanArgument(&'static str),
+    #[error("Crafter input slot must be in 0..=8, got {0}")]
+    InvalidCrafterSlot(i32),
+    #[error("the active Crafter has not synchronized all ten properties yet")]
+    CrafterPropertiesUnavailable,
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(i32),
     #[error("unknown agent tool: {0}")]
@@ -1470,12 +1474,14 @@ impl AgentSession {
         slot: u8,
         enabled: bool,
     ) -> Result<Value, AgentError> {
-        let before = self
+        if slot >= 9 {
+            return Err(AgentError::InvalidCrafterSlot(i32::from(slot)));
+        }
+        let properties = self
             .runtime
-            .state()
-            .crafter_slot_enabled(slot)
-            .map_err(ClientRuntimeError::from)?;
-        let before = before.ok_or(ClientRuntimeError::CrafterSlotStateUnavailable(slot))?;
+            .crafter_properties()?
+            .ok_or(AgentError::CrafterPropertiesUnavailable)?;
+        let before = properties.enabled_slots[usize::from(slot)];
         if before == enabled {
             return Ok(json!({
                 "status": "unchanged",
@@ -2578,11 +2584,8 @@ fn required_bool_argument(arguments: &Value, name: &'static str) -> Result<bool,
 
 fn required_crafter_slot(arguments: &Value) -> Result<u8, AgentError> {
     let raw = required_i32(arguments, "slot")?;
-    let slot = u8::try_from(raw).map_err(|_| AgentError::Runtime(ClientRuntimeError::InvalidCrafterSlot(raw as u8)))?;
-    if slot > 8 {
-        return Err(AgentError::InvalidIntegerArgument("slot"));
-    }
-    Ok(slot)
+    let slot = u8::try_from(raw).ok().filter(|slot| *slot < 9);
+    slot.ok_or(AgentError::InvalidCrafterSlot(raw))
 }
 
 fn required_confirmation(arguments: &Value) -> bool {
