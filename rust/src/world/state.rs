@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::protocol::Reader;
@@ -44,6 +45,15 @@ impl BlockPosition {
     pub const fn local_z(self) -> usize {
         self.z.rem_euclid(16) as usize
     }
+}
+
+/// A server-synchronized block-entity snapshot attached to one loaded block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockEntitySnapshot {
+    /// Raw Vanilla 1.21.1 block-entity type registry ID from the packet.
+    pub type_id: i32,
+    /// Decoded anonymous NBT payload. Some packet updates carry no payload.
+    pub nbt_data: Option<Value>,
 }
 
 /// A loaded 16x16 chunk column with sparse server updates over the palette base.
@@ -152,6 +162,7 @@ pub struct WorldState {
     pub min_y: i32,
     pub height: i32,
     chunks: HashMap<(i32, i32), ChunkColumn>,
+    block_entities: HashMap<BlockPosition, BlockEntitySnapshot>,
 }
 
 impl WorldState {
@@ -163,11 +174,15 @@ impl WorldState {
             min_y,
             height,
             chunks: HashMap::new(),
+            block_entities: HashMap::new(),
         })
     }
 
     pub fn insert_chunk(&mut self, chunk: ChunkColumn) -> Option<ChunkColumn> {
-        self.chunks.insert((chunk.x, chunk.z), chunk)
+        let (x, z) = (chunk.x, chunk.z);
+        self.block_entities
+            .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
+        self.chunks.insert((x, z), chunk)
     }
 
     pub fn decode_and_insert_chunk(
@@ -183,7 +198,51 @@ impl WorldState {
     }
 
     pub fn unload_chunk(&mut self, x: i32, z: i32) -> bool {
-        self.chunks.remove(&(x, z)).is_some()
+        let existed = self.chunks.remove(&(x, z)).is_some();
+        self.block_entities
+            .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
+        existed
+    }
+
+    /// Replace all block-entity snapshots belonging to a newly received chunk.
+    pub fn replace_chunk_block_entities(
+        &mut self,
+        chunk_x: i32,
+        chunk_z: i32,
+        entries: impl IntoIterator<Item = (BlockPosition, BlockEntitySnapshot)>,
+    ) {
+        self.block_entities
+            .retain(|position, _| position.chunk_x() != chunk_x || position.chunk_z() != chunk_z);
+        self.block_entities.extend(entries);
+    }
+
+    /// Apply one authoritative tile-entity-data packet.
+    pub fn set_block_entity(
+        &mut self,
+        position: BlockPosition,
+        snapshot: BlockEntitySnapshot,
+    ) -> bool {
+        let Some(max_y) = self.min_y.checked_add(self.height) else {
+            return false;
+        };
+        if position.y < self.min_y
+            || position.y >= max_y
+            || !self
+                .chunks
+                .contains_key(&(position.chunk_x(), position.chunk_z()))
+        {
+            return false;
+        }
+        self.block_entities.insert(position, snapshot);
+        true
+    }
+
+    pub fn block_entity(&self, position: BlockPosition) -> Option<&BlockEntitySnapshot> {
+        self.block_entities.get(&position)
+    }
+
+    pub fn block_entity_count(&self) -> usize {
+        self.block_entities.len()
     }
 
     pub fn chunk(&self, x: i32, z: i32) -> Option<&ChunkColumn> {
