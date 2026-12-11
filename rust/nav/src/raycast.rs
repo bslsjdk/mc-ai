@@ -949,11 +949,7 @@ fn consider_outline_hit(
         return;
     }
     let hit = RaycastHit {
-        block: (
-            context.origin[0],
-            context.origin[1],
-            context.origin[2],
-        ),
+        block: (context.origin[0], context.origin[1], context.origin[2]),
         state_id: context.state_id,
         point: [
             segment.start[0] + segment.delta[0] * t,
