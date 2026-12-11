@@ -222,7 +222,10 @@ impl WorldState {
         position: BlockPosition,
         snapshot: BlockEntitySnapshot,
     ) -> bool {
-        if !self.chunks.contains_key(&(position.chunk_x(), position.chunk_z())) {
+        if !self
+            .chunks
+            .contains_key(&(position.chunk_x(), position.chunk_z()))
+        {
             return false;
         }
         self.block_entities.insert(position, snapshot);
