@@ -3016,6 +3016,7 @@ mod tests {
     use super::{
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
         entity_interaction_origin_distance, face_name, floor_to_i32, hand_name,
+        validate_entity_interaction_hit,
         is_hostile_entity_name, item_stack_json, mining_interaction_reach, mining_target_distance,
         optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
         parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
