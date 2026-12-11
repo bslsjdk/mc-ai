@@ -74,8 +74,11 @@ fn smoothing_can_be_turned_off() {
 fn a_wall_in_the_way_is_never_smoothed_through() {
     let table = table();
     let mut world = flat();
-    // A full-height wall across the direct line; the route must go around it.
-    world.fill((6, 0, -40), (6, 4, 40), STONE);
+    // A full-height but short wall across the direct line: long enough that a
+    // straight shortcut would have to pass through stone, short enough that the
+    // detour stays cheap. The point is "smoothing never crosses the wall", not
+    // "the planner can detour 40 blocks", which would just burn CI seconds.
+    world.fill((6, 0, -6), (6, 4, 6), STONE);
     let mut navigator = Navigator::new(&world, &table);
     let path = navigator
         .find_path(Node::new(0, 0, 0), Node::new(12, 0, 0))
@@ -84,8 +87,8 @@ fn a_wall_in_the_way_is_never_smoothed_through() {
         let from = path.nodes[index];
         // No single edge may cross the wall's column *within its z span*:
         // that would have to pass through stone, which the replay rejects.
-        // Crossing x=6 at z=-41 is a legal detour around the wall's end.
-        let within_wall = (-40..=40).contains(&from.z) && (-40..=40).contains(&edge.to.z);
+        // Crossing x=6 at z=-7 is a legal detour around the wall's end.
+        let within_wall = (-6..=6).contains(&from.z) && (-6..=6).contains(&edge.to.z);
         if from.x < 6 && edge.to.x > 6 && within_wall {
             panic!("a shortcut crossed the wall: {:?} -> {:?}", from, edge.to);
         }
