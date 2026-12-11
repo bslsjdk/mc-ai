@@ -32,6 +32,12 @@ pub enum WorldUpdate {
         has_nbt: bool,
         applied: bool,
     },
+    BlockActionChanged {
+        position: BlockPosition,
+        event_type: u8,
+        event_data: u8,
+        applied: bool,
+    },
     SectionBlocksChanged {
         records: usize,
         applied: usize,
@@ -156,6 +162,30 @@ impl ClientWorld {
                     applied,
                 })
             }
+            "block_action" => {
+                let position = parse_position(
+                    data.get("location")
+                        .ok_or(ClientWorldError::MissingField("location"))?,
+                )?;
+                let block_id = field_i32(data, "blockId")?;
+                // Pinned 1.21.1 minecraft-data block IDs for all 17 Shulker variants.
+                if !(613..=629).contains(&block_id) {
+                    return Ok(WorldUpdate::Ignored);
+                }
+                let event_type = field_u8(data, "byte1")?;
+                let event_data = field_u8(data, "byte2")?;
+                let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
+                    "Join Game before block_action",
+                ))?;
+                let applied =
+                    world.apply_shulker_block_action(position, event_type, event_data);
+                Ok(WorldUpdate::BlockActionChanged {
+                    position,
+                    event_type,
+                    event_data,
+                    applied,
+                })
+            }
             "unload_chunk" => {
                 let x = field_i32(data, "chunkX")?;
                 let z = field_i32(data, "chunkZ")?;
@@ -213,6 +243,13 @@ impl ClientWorld {
 
     pub fn block_entity(&self, position: BlockPosition) -> Option<&BlockEntitySnapshot> {
         self.world.as_ref()?.block_entity(position)
+    }
+
+    /// Advance synchronized client-side block-entity animation state by one game tick.
+    pub fn tick_block_entities(&mut self) {
+        if let Some(world) = self.world.as_mut() {
+            world.tick_shulker_animations();
+        }
     }
 
     fn apply_section_block_updates(
@@ -347,6 +384,19 @@ fn field_i32(value: &Value, field: &'static str) -> Result<i32, ClientWorldError
         .get(field)
         .and_then(Value::as_i64)
         .and_then(|number| i32::try_from(number).ok())
+        .ok_or_else(|| ClientWorldError::InvalidField {
+            field,
+            value: value
+                .get(field)
+                .map_or_else(|| "missing".into(), Value::to_string),
+        })
+}
+
+fn field_u8(value: &Value, field: &'static str) -> Result<u8, ClientWorldError> {
+    value
+        .get(field)
+        .and_then(Value::as_u64)
+        .and_then(|number| u8::try_from(number).ok())
         .ok_or_else(|| ClientWorldError::InvalidField {
             field,
             value: value
