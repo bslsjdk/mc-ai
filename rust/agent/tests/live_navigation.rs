@@ -1,0 +1,370 @@
+//! Live navigation probe against a disposable Vanilla 1.21.1 server.
+//!
+//! This drives `AgentSession` navigation on a *real* loaded world, closing the
+//! gap between the synthetic-unit-tested navigator and an actual client:
+//! `navigate_to` plans from live chunks, every `tick_navigation` emits one
+//! vanilla movement packet, and authoritative server position corrections
+//! rebase the pilot through `next_update`.
+//!
+//! The route is reached by real client movement only — no `/tp`, `/give` or
+//! other game commands drive the walk. RCON is used solely to lay a
+//! deterministic floor and set the spawn, exactly as in the raycast probe.
+
+use std::{env, time::Duration};
+
+use mcagent_agent::AgentSession;
+use mcagent_core::{
+    player::state::GameMode,
+    protocol::schema::ProtocolState,
+    runtime::{ClientPacketUpdate, ClientRuntime},
+};
+use mcagent_nav::astar::Node;
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::{Instant, timeout_at},
+};
+
+const USERNAME: &str = "mcai_nav";
+const PLAYER_UUID: &str = "00000000-0000-0000-0000-000000000044";
+const START: [f64; 3] = [0.5, 64.0, 0.5];
+/// Goal feet-block: a 12-block straight sprint over the laid floor.
+const GOAL: Node = Node::new(0, 64, 12);
+
+async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
+    let mut length = [0_u8; 4];
+    stream
+        .read_exact(&mut length)
+        .await
+        .expect("read RCON length");
+    let length = i32::from_le_bytes(length);
+    assert!(
+        (10..=65_536).contains(&length),
+        "invalid RCON packet length {length}"
+    );
+
+    let mut packet = vec![0_u8; length as usize];
+    stream
+        .read_exact(&mut packet)
+        .await
+        .expect("read RCON payload");
+    let request_id = i32::from_le_bytes(packet[0..4].try_into().unwrap());
+    let packet_type = i32::from_le_bytes(packet[4..8].try_into().unwrap());
+    let payload = String::from_utf8_lossy(&packet[8..packet.len() - 2]).into_owned();
+    (request_id, packet_type, payload)
+}
+
+async fn rcon_send(stream: &mut TcpStream, request_id: i32, packet_type: i32, payload: &str) {
+    let mut packet = Vec::with_capacity(payload.len() + 14);
+    packet.extend_from_slice(&((8 + payload.len() + 2) as i32).to_le_bytes());
+    packet.extend_from_slice(&request_id.to_le_bytes());
+    packet.extend_from_slice(&packet_type.to_le_bytes());
+    packet.extend_from_slice(payload.as_bytes());
+    packet.extend_from_slice(&[0, 0]);
+    stream.write_all(&packet).await.expect("write RCON packet");
+}
+
+async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
+    let mut stream = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        TcpStream::connect((host, port)),
+    )
+    .await
+    .expect("RCON connection timed out")
+    .expect("connect RCON");
+
+    rcon_send(&mut stream, 1, 3, password).await;
+    let auth = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON authentication timed out");
+    assert_eq!(auth.0, 1);
+    assert_eq!(auth.1, 2);
+    assert_ne!(auth.0, -1, "RCON authentication rejected");
+
+    rcon_send(&mut stream, 2, 2, command).await;
+    let response = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON command timed out");
+    assert_eq!(response.0, 2);
+    assert_eq!(response.1, 0);
+    response.2
+}
+
+async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str, data: &Value) {
+    match (state, name) {
+        (ProtocolState::Login, "success") => {
+            session
+                .runtime()
+                .send_packet(
+                    "settings",
+                    &json!({
+                        "locale": "en_us",
+                        "viewDistance": 8,
+                        "chatFlags": 0,
+                        "chatColors": true,
+                        "skinParts": 127,
+                        "mainHand": 1,
+                        "enableTextFiltering": false,
+                        "enableServerListing": true
+                    }),
+                )
+                .await
+                .expect("send client settings");
+        }
+        (ProtocolState::Login, "login_plugin_request") => {
+            let message_id = data["messageId"].as_i64().expect("plugin message ID");
+            session
+                .runtime()
+                .send_packet(
+                    "login_plugin_response",
+                    &json!({ "messageId": message_id, "data": null }),
+                )
+                .await
+                .expect("decline unsupported login plugin request");
+        }
+        (
+            ProtocolState::Login | ProtocolState::Configuration | ProtocolState::Play,
+            "cookie_request",
+        ) => {
+            let key = data["cookie"].as_str().expect("cookie key");
+            session
+                .runtime()
+                .send_packet("cookie_response", &json!({ "key": key, "value": null }))
+                .await
+                .expect("reply to cookie request");
+        }
+        (ProtocolState::Configuration, "select_known_packs") => {
+            session
+                .runtime()
+                .send_packet("select_known_packs", &json!({ "packs": [] }))
+                .await
+                .expect("reply with empty known-pack intersection");
+        }
+        (ProtocolState::Configuration | ProtocolState::Play, "keep_alive") => {
+            session
+                .runtime()
+                .send_packet("keep_alive", &json!({ "keepAliveId": data["keepAliveId"] }))
+                .await
+                .expect("reply to keep-alive");
+        }
+        (ProtocolState::Configuration | ProtocolState::Play, "ping") => {
+            session
+                .runtime()
+                .send_packet("pong", &json!({ "id": data["id"] }))
+                .await
+                .expect("reply to ping");
+        }
+        (ProtocolState::Configuration, "add_resource_pack") => {
+            session
+                .runtime()
+                .send_packet(
+                    "resource_pack_receive",
+                    &json!({ "uuid": data["uuid"], "result": 1 }),
+                )
+                .await
+                .expect("decline optional server resource pack");
+        }
+        (_, "disconnect" | "kick_disconnect") => {
+            panic!("server disconnected navigation probe: {data}");
+        }
+        _ => {}
+    }
+}
+
+async fn next_update(session: &mut AgentSession, deadline: Instant) -> ClientPacketUpdate {
+    timeout_at(deadline, session.next_update())
+        .await
+        .expect("timed out waiting for live server packet")
+        .expect("decode and apply live server packet")
+        .expect("server keeps AgentSession connection open")
+}
+
+async fn wait_for_login_and_inventory(session: &mut AgentSession) {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut joined = false;
+    loop {
+        let runtime = session.runtime();
+        if joined
+            && runtime.has_authoritative_position()
+            && runtime.state().inventory().player_inventory_synced()
+            && runtime.state().player().game_mode() == Some(GameMode::Creative)
+        {
+            return;
+        }
+
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play && name == "login" {
+            joined = true;
+        }
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+async fn wait_for_pose(session: &mut AgentSession, position: [f64; 3]) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let movement = session.runtime().kinematics().movement;
+        if (movement.x - position[0]).abs() < 0.06
+            && (movement.y - position[1]).abs() < 0.06
+            && (movement.z - position[2]).abs() < 0.06
+        {
+            return;
+        }
+
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+/// Consume everything the server sends within one movement window so that
+/// authoritative position corrections reach the pilot before the next tick.
+async fn drain_updates(session: &mut AgentSession, window: Duration) {
+    let end = Instant::now() + window;
+    while let Ok(Ok(Some(update))) = timeout_at(end, session.next_update()).await {
+        let name = update
+            .packet
+            .name
+            .as_deref()
+            .unwrap_or("<unknown>")
+            .to_owned();
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, &name, &data).await;
+    }
+}
+
+#[tokio::test]
+async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
+    let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
+        eprintln!("skipping live navigation test: MCAI_LIVE_SERVER_HOST is not set");
+        return;
+    };
+    let port = env::var("MCAI_LIVE_SERVER_PORT")
+        .unwrap_or_else(|_| "25570".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_LIVE_SERVER_PORT must be a u16");
+    let rcon_host = env::var("MCAI_RCON_HOST").unwrap_or_else(|_| host.clone());
+    let rcon_port = env::var("MCAI_RCON_PORT")
+        .unwrap_or_else(|_| "25580".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_RCON_PORT must be a u16");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
+
+    timeout_at(Instant::now() + Duration::from_secs(180), async {
+        // Deterministic corridor: floor at y=63, feet at y=64. Spawn near the
+        // start so the server does not reject the post-login placement.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamerule doDaylightCycle false",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "fill -2 63 -2 2 63 24 minecraft:stone",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setworldspawn 0 64 0",
+        )
+        .await;
+        rcon_command(&rcon_host, rcon_port, &rcon_password, "gamerule spawnRadius 0").await;
+
+        let runtime = ClientRuntime::connect(&host, port)
+            .await
+            .expect("connect live ClientRuntime");
+        let mut session = AgentSession::new(runtime).expect("construct AgentSession");
+        session
+            .runtime_mut()
+            .begin_login(&host, port, USERNAME, PLAYER_UUID)
+            .await
+            .expect("begin vanilla login");
+
+        wait_for_login_and_inventory(&mut session).await;
+
+        let teleport = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("tp {USERNAME} 0.5 64 0.5 0 0"),
+        )
+        .await;
+        assert!(
+            teleport.contains("Teleported"),
+            "RCON did not place the navigation player at the start: {teleport:?}"
+        );
+        wait_for_pose(&mut session, START).await;
+
+        // Enter through the public tool surface the brain actually calls.
+        let accepted = session
+            .call_tool(
+                "navigate_to",
+                &json!({ "x": GOAL.x, "y": GOAL.y, "z": GOAL.z }),
+            )
+            .await
+            .expect("navigate_to should be accepted");
+        assert_eq!(
+            accepted["status"], "accepted",
+            "navigate_to did not start a route: {accepted}"
+        );
+
+        // Drive one navigation tick per movement window. Position corrections
+        // are applied by `next_update` and rebase the pilot automatically.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut saw_moving = false;
+        let mut last_status = Value::Null;
+        let result = loop {
+            if Instant::now() > deadline {
+                panic!("navigation did not converge within 120s; last status: {last_status}");
+            }
+            let tick = session.tick_navigation().await.expect("tick_navigation");
+            last_status = tick.clone();
+            match tick["status"].as_str().unwrap_or("") {
+                "moving" => saw_moving = true,
+                "edge_done" => {}
+                "arrived" => break "arrived",
+                "failed" => panic!("navigation reported failure: {tick}"),
+                other => panic!("unexpected navigation status {other:?}: {tick}"),
+            }
+            drain_updates(&mut session, Duration::from_millis(60)).await;
+        };
+        assert_eq!(result, "arrived");
+        assert!(
+            saw_moving,
+            "pilot never emitted a movement tick; route was not driven on the live world"
+        );
+
+        // A arrived status is only meaningful when the authoritative server
+        // position actually reached the goal (no paper-only arrival).
+        let movement = session.runtime().kinematics().movement;
+        let dx = movement.x - (f64::from(GOAL.x) + 0.5);
+        let dz = movement.z - (f64::from(GOAL.z) + 0.5);
+        let distance = (dx * dx + dz * dz).sqrt();
+        assert!(
+            distance < 1.5,
+            "server did not accept arrival at goal: player=({:.2},{:.2}) goal=({:.2},{:.2}) dist={distance:.2}",
+            movement.x,
+            movement.z,
+            f64::from(GOAL.x) + 0.5,
+            f64::from(GOAL.z) + 0.5,
+        );
+    })
+    .await
+    .expect("live navigation probe exceeded its time budget");
+}
