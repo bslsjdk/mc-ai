@@ -141,10 +141,7 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
             // is a hard barrier and distant loaded-world queries stay unknown.
             session
                 .runtime()
-                .send_packet(
-                    "chunk_batch_received",
-                    &json!({ "chunksPerTick": 7.0 }),
-                )
+                .send_packet("chunk_batch_received", &json!({ "chunksPerTick": 7.0 }))
                 .await
                 .expect("acknowledge completed chunk batch");
         }
