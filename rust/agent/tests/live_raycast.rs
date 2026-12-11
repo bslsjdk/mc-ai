@@ -257,9 +257,7 @@ async fn wait_for_shulker_context(session: &mut AgentSession, expected_state: i3
         let client_world = session.runtime().state().world();
         let observed_state = target_state(session);
         let observed_be_type = client_world.block_entity(TARGET).map(|entity| entity.type_id);
-        let expected_be_type = client_world
-            .registries()
-            .registry_id("minecraft:block_entity_type", "minecraft:shulker_box");
+        let expected_be_type = Some(VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID);
         let observed_progress = client_world.shulker_outline_progress(TARGET);
         if observed_state == Some(expected_state) && observed_progress == Some(0.0) {
             return;
