@@ -79,12 +79,21 @@ fn flatten_text(value: &Value) -> String {
         Value::Bool(flag) => flag.to_string(),
         Value::Array(items) => items.iter().map(flatten_text).collect(),
         Value::Object(object) => {
-            if let Some(inner) = object
-                .get("$mcai_nbt")
-                .and_then(Value::as_object)
-                .and_then(|tagged| tagged.get("value"))
-            {
-                return flatten_text(inner);
+            if let Some(tagged) = object.get("$mcai_nbt").and_then(Value::as_object) {
+                let kind = tagged.get("type").and_then(Value::as_str).unwrap_or("");
+                let payload = tagged.get("value").unwrap_or(&Value::Null);
+                return match kind {
+                    // NBT list stores its elements under value.values. Chat
+                    // components put their runs here (e.g. colored text).
+                    "list" => payload
+                        .get("values")
+                        .map(flatten_text)
+                        .unwrap_or_default(),
+                    "compound" => flatten_text(payload),
+                    _ if payload.is_string() => flatten_text(payload),
+                    // Numeric/style tags (bold, color flags) are not text.
+                    _ => String::new(),
+                };
             }
             let mut out = String::new();
             if let Some(text) = object.get("text") {
