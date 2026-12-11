@@ -562,7 +562,10 @@ mod tests {
         );
         let snapshot = client.block_entity(position).unwrap();
         assert_eq!(snapshot.type_id, 9);
-        assert_eq!(snapshot.nbt_data.as_ref().unwrap()["id"], "minecraft:barrel");
+        assert_eq!(
+            snapshot.nbt_data.as_ref().unwrap()["id"],
+            "minecraft:barrel"
+        );
 
         let replacement_chunk_data: Vec<_> = one_section_bytes()
             .into_iter()
