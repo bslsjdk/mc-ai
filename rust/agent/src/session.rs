@@ -96,8 +96,6 @@ pub enum AgentError {
     EntityTargetUnavailable(i32),
     #[error("the local player cannot interact with its own entity")]
     EntityTargetIsSelf,
-    #[error("entity target {0} has no synchronized entity-type registry entry")]
-    EntityTypeUnavailable(i32),
     #[error("entity target is outside interaction reach: {distance:.3} >= {reach:.3}")]
     EntityInteractionOutOfReach { distance: f64, reach: f64 },
     #[error("entity interaction requires survival, creative or adventure mode")]
@@ -859,14 +857,18 @@ impl AgentSession {
             .store()
             .get(entity_id)
             .ok_or(AgentError::EntityTargetUnavailable(entity_id))?;
+        // The protocol supplies a numeric entity-type ID in spawn_entity.
+        // Entity type is a built-in vanilla registry, not a prerequisite for
+        // encoding use_entity; keep the raw ID and treat the registry key as
+        // optional metadata rather than rejecting otherwise valid targets.
+        let entity_type_id = target.entity_type;
         let entity_type = self
             .runtime
             .state()
             .world()
             .registries()
-            .registry_entry("minecraft:entity_type", target.entity_type)
-            .map(|entry| entry.key.clone())
-            .ok_or(AgentError::EntityTypeUnavailable(target.entity_type))?;
+            .registry_entry("minecraft:entity_type", entity_type_id)
+            .map(|entry| entry.key.clone());
         let target_position = target.transform.position;
 
         // Vanilla PlayerEntity.canInteractWithEntityIn checks the shortest
@@ -904,6 +906,7 @@ impl AgentSession {
             "action": "interact_entity",
             "entity_id": entity_id,
             "entity_type": entity_type,
+            "entity_type_id": entity_type_id,
             "hand": hand_name(hand),
             "eye_position": eye,
             "entity_origin": target_position,
@@ -2681,7 +2684,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "interact_entity",
-                "description": "Right-click a currently tracked entity with the chosen hand. The host must provide an entity selected by the current camera-targeting layer. The client rejects self, stale, unknown-type and out-of-range targets using the synchronized player entity_interaction_range attribute (Vanilla default 3.0). Uses the normal vanilla entity-interact packet; the server remains authoritative. This tool exposes the vanilla interact form only; interact-at targeting is not exposed.",
+                "description": "Right-click a currently tracked entity with the chosen hand. The host must provide an entity selected by the current camera-targeting layer. The client rejects self, stale and out-of-range targets using the synchronized player entity_interaction_range attribute (Vanilla default 3.0); entity type names are optional metadata, not packet prerequisites. Uses the normal vanilla entity-interact packet; the server remains authoritative. This tool exposes the vanilla interact form only; interact-at targeting is not exposed.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -3056,6 +3059,7 @@ mod tests {
             function["parameters"]["properties"]["hand"]["enum"],
             json!(["main", "off"])
         );
+        assert!(function["description"].as_str().unwrap().contains("entity type names are optional"));
         assert!(
             !function["parameters"]["properties"]
                 .as_object()
