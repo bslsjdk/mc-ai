@@ -735,21 +735,16 @@ impl OutlineTable {
         interval_start: f64,
         interval_end: f64,
     ) -> Result<Option<RaycastHit>, RaycastError> {
-        // Every generated out-of-cell outline extends along only one axis.
-        // Therefore the owning block can only be this cell or one of its six
-        // face neighbours; diagonal and wider searches are unnecessary.
-        const CANDIDATE_OFFSETS: [[i32; 3]; 7] = [
-            [0, 0, 0],
-            [-1, 0, 0],
-            [1, 0, 0],
-            [0, -1, 0],
-            [0, 1, 0],
-            [0, 0, -1],
-            [0, 0, 1],
-        ];
+        // Position offsets can make a shape protrude along multiple axes.
+        // The generated asset proves every extension is less than one block,
+        // so the owner is within the 3x3x3 neighbourhood of this DDA cell.
+        const AXIS_OFFSETS: [i32; 3] = [0, -1, 1];
 
         let mut best: Option<(f64, RaycastHit)> = None;
-        for candidate_offset in CANDIDATE_OFFSETS {
+        for dx in AXIS_OFFSETS {
+            for dy in AXIS_OFFSETS {
+                for dz in AXIS_OFFSETS {
+                    let candidate_offset = [dx, dy, dz];
             let mut origin = [0_i32; 3];
             let mut coordinate_valid = true;
             for axis in 0..3 {
@@ -770,25 +765,30 @@ impl OutlineTable {
                 min: [0.0; 3],
                 max: [1.0; 3],
             };
-            let candidate_axis = (0..3).find(|axis| candidate_offset[*axis] != 0);
-            if let Some(axis) = candidate_axis {
+            let mut candidate_relevant = true;
+            for axis in 0..3 {
                 match candidate_offset[axis] {
                     -1 => {
                         let margin = self.out_of_cell_above[axis];
                         if margin <= OUT_OF_CELL_EPSILON {
-                            continue;
+                            candidate_relevant = false;
+                            break;
                         }
                         search_bounds.max[axis] += margin;
                     }
                     1 => {
                         let margin = self.out_of_cell_below[axis];
                         if margin <= OUT_OF_CELL_EPSILON {
-                            continue;
+                            candidate_relevant = false;
+                            break;
                         }
                         search_bounds.min[axis] -= margin;
                     }
-                    _ => unreachable!("candidate offsets are unit face neighbours"),
+                    _ => {}
                 }
+            }
+            if !candidate_relevant {
+                continue;
             }
             if !ray_interval_intersects_box(
                 segment.start,
@@ -846,6 +846,7 @@ impl OutlineTable {
                     inside_block,
                 };
                 best = Some((t, hit));
+                }
             }
         }
 
@@ -886,8 +887,8 @@ const OUT_OF_CELL_EPSILON: f64 = 1.0e-12;
 
 /// Calculate a conservative per-axis extension bound for every state marked
 /// out-of-cell. Position-seeded XZ/XYZ offsets are included in the bound.
-/// The current DDA implementation uses face neighbours, so a state extending
-/// along more than one axis or by a full block is rejected at table load.
+/// The DDA searches the 3x3x3 neighbourhood, so a state extending by a full
+/// block or more is rejected at table load.
 fn calculate_out_of_cell_margins(
     out_of_cell: &HashSet<u16>,
     state_shapes: &[u16],
@@ -939,15 +940,7 @@ fn calculate_out_of_cell_margins(
             }
         }
 
-        let protruding_axes = (0..3)
-            .filter(|axis| {
-                state_below[*axis] > OUT_OF_CELL_EPSILON
-                    || state_above[*axis] > OUT_OF_CELL_EPSILON
-            })
-            .count();
-        if protruding_axes > 1
-            || state_below.iter().chain(state_above.iter()).any(|margin| *margin >= 1.0)
-        {
+        if state_below.iter().chain(state_above.iter()).any(|margin| *margin >= 1.0) {
             return Err(RaycastError::InvalidTable(format!(
                 "out-of-cell state {state} exceeds the bounded face-neighbour model"
             )));
@@ -1458,7 +1451,7 @@ mod tests {
     }
 
     #[test]
-    fn out_of_cell_neighbour_search_is_bounded_to_one_axis_and_one_cell() {
+    fn out_of_cell_neighbour_search_is_bounded_to_one_cell_per_axis() {
         let table = OutlineTable::builtin().unwrap();
         assert_eq!(table.out_of_cell_below, [0.25, 0.25, 0.25]);
         assert_eq!(table.out_of_cell_above, [0.25, 0.25, 0.25]);
