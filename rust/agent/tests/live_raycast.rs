@@ -228,6 +228,7 @@ async fn wait_for_target_and_pose(
     pitch: f32,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut pose_reasserted = false;
     loop {
         let movement = session.runtime().kinematics().movement;
         let position_matches = (movement.x - position[0]).abs() < 0.05
@@ -248,11 +249,29 @@ async fn wait_for_target_and_pose(
             .get(&6)
             .and_then(Value::as_i64)
             == Some(0);
-        if position_matches
-            && rotation_matches
-            && standing_pose
-            && target_state(session) == Some(expected_state)
-        {
+        let target_matches = target_state(session) == Some(expected_state);
+        if position_matches && rotation_matches && target_matches && !standing_pose && !pose_reasserted {
+            // RCON teleports update server position but do not drive the normal
+            // client movement cadence. Send one ordinary movement frame so the
+            // server can reconcile its standing pose before the raycast.
+            session
+                .runtime()
+                .send_packet(
+                    "position_look",
+                    &json!({
+                        "x": movement.x,
+                        "y": movement.y,
+                        "z": movement.z,
+                        "yaw": movement.yaw,
+                        "pitch": movement.pitch,
+                        "onGround": movement.on_ground
+                    }),
+                )
+                .await
+                .expect("reassert live probe position after RCON teleport");
+            pose_reasserted = true;
+        }
+        if position_matches && rotation_matches && standing_pose && target_matches {
             return;
         }
 
