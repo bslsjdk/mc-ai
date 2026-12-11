@@ -5,6 +5,12 @@
 //! current progress (Vanilla calls getAnimationProgress(1.0F)); interpolation is
 //! exposed separately for consumers that need render-time progress.
 
+/// Built-in Minecraft Java 1.21.1 BlockEntityType registry ID for
+/// `minecraft:shulker_box`. This registry is client-known and is not part of
+/// the server-synchronized dynamic registry set.
+pub const VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID: i32 = 23;
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShulkerAnimationStage {
     Closed,
