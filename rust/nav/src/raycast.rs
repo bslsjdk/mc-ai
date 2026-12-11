@@ -1037,6 +1037,95 @@ mod tests {
     }
 
     #[test]
+    fn every_positional_offset_matches_official_vanilla_samples() {
+        let table = OutlineTable::builtin().unwrap();
+        let asset: serde_json::Value = serde_json::from_str(super::BUILTIN_OUTLINES).unwrap();
+        let positions = asset["offsetSamplePositions"]
+            .as_array()
+            .expect("official offset sample positions");
+        let samples = asset["offsetSamples"]
+            .as_array()
+            .expect("official offset samples");
+        assert_eq!(positions.len(), 4);
+        assert_eq!(samples.len(), 87);
+        assert_eq!(table.position_offsets.len(), samples.len());
+
+        for row in samples {
+            let fields = row.as_array().expect("offset sample row");
+            let state = u16::try_from(fields[0].as_u64().unwrap()).unwrap();
+            let parameters = *table
+                .position_offsets
+                .get(&state)
+                .expect("offset sample state has parameters");
+            let per_position = fields[1].as_array().expect("per-position offset samples");
+            assert_eq!(per_position.len(), positions.len());
+
+            for (sample_index, (raw_position, raw_expected)) in
+                positions.iter().zip(per_position).enumerate()
+            {
+                let xyz = raw_position.as_array().expect("sample position");
+                let position = [
+                    i32::try_from(xyz[0].as_i64().unwrap()).unwrap(),
+                    i32::try_from(xyz[1].as_i64().unwrap()).unwrap(),
+                    i32::try_from(xyz[2].as_i64().unwrap()).unwrap(),
+                ];
+                let expected_xyz = raw_expected.as_array().expect("expected offset vector");
+                let expected = [
+                    expected_xyz[0].as_f64().unwrap(),
+                    expected_xyz[1].as_f64().unwrap(),
+                    expected_xyz[2].as_f64().unwrap(),
+                ];
+                let actual = super::vanilla_outline_offset(position, parameters);
+                for axis in 0..3 {
+                    assert!(
+                        (actual[axis] - expected[axis]).abs() <= 1.0e-12,
+                        "state {state}, sample {sample_index}, axis {axis}: actual {}, vanilla {}",
+                        actual[axis],
+                        expected[axis]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn raycast_translates_position_dependent_outline_before_intersection() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(91, 17, -31, 39); // mangrove_propagule, an XZ-offset outline state
+
+        // Vanilla's extracted offset at (91, 17, -31) is
+        // (-0.0833333283662796, 0, -0.04999999701976776).
+        let shifted_x = 91.0 + 0.5 - 0.0833333283662796;
+        let shifted_y = 17.9;
+        let hit = table
+            .raycast(
+                &world,
+                [shifted_x, shifted_y, -33.0],
+                [shifted_x, shifted_y, -29.0],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.block, (91, 17, -31));
+        assert_eq!(hit.state_id, 39);
+        assert_eq!(hit.face, RayFace::North);
+        assert!((hit.point[2] - (-31.0 + 0.4375 - 0.04999999701976776)).abs() < 1.0e-9);
+
+        // This ray would intersect the unshifted outline, but lies outside
+        // Vanilla's translated outline and therefore must miss.
+        let unshifted_ray = table
+            .raycast(
+                &world,
+                [91.5, shifted_y, -33.0],
+                [91.5, shifted_y, -29.0],
+                RaycastOptions::default(),
+            )
+            .unwrap();
+        assert!(unshifted_ray.is_none());
+    }
+
+    #[test]
     fn offset_and_out_of_cell_shapes_fail_closed() {
         let table = OutlineTable::builtin().unwrap();
         assert!(matches!(
