@@ -922,6 +922,15 @@ mod shulker_block_action_tests {
             }))
             .unwrap();
         client
+            .apply_registry_packet(&json!({
+                "id": "minecraft:block_entity_type",
+                "entries": [
+                    { "key": "minecraft:shulker_box" },
+                    { "key": "minecraft:chest" }
+                ]
+            }))
+            .unwrap();
+        client
             .apply_play_packet("login", &json!({ "worldState": { "dimension": 0 } }))
             .unwrap();
         let chunk_data: Vec<_> = one_section_bytes()
@@ -937,29 +946,56 @@ mod shulker_block_action_tests {
         client
     }
 
+    fn place_shulker(client: &mut ClientWorld, position: BlockPosition, state_id: i32, be_type: i32) {
+        client
+            .apply_play_packet(
+                "block_change",
+                &json!({
+                    "location": { "x": position.x, "y": position.y, "z": position.z },
+                    "type": state_id
+                }),
+            )
+            .unwrap();
+        client
+            .apply_play_packet(
+                "tile_entity_data",
+                &json!({
+                    "location": { "x": position.x, "y": position.y, "z": position.z },
+                    "action": be_type,
+                    "nbtData": null
+                }),
+            )
+            .unwrap();
+    }
+
+    fn block_action(
+        client: &mut ClientWorld,
+        position: BlockPosition,
+        block_id: i32,
+        event_type: u8,
+        event_data: u8,
+    ) -> WorldUpdate {
+        client
+            .apply_play_packet(
+                "block_action",
+                &json!({
+                    "location": { "x": position.x, "y": position.y, "z": position.z },
+                    "byte1": event_type,
+                    "byte2": event_data,
+                    "blockId": block_id
+                }),
+            )
+            .unwrap()
+    }
+
     #[test]
     fn shulker_block_action_updates_animation_and_ticks_independently() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
-        client
-            .apply_play_packet(
-                "block_change",
-                &json!({ "location": { "x": 0, "y": -64, "z": 0 }, "type": 12562 }),
-            )
-            .unwrap();
+        place_shulker(&mut client, position, 12562, 0);
 
         assert_eq!(
-            client
-                .apply_play_packet(
-                    "block_action",
-                    &json!({
-                        "location": { "x": 0, "y": -64, "z": 0 },
-                        "byte1": 1,
-                        "byte2": 1,
-                        "blockId": 613
-                    }),
-                )
-                .unwrap(),
+            block_action(&mut client, position, 613, 1, 1),
             WorldUpdate::BlockActionChanged {
                 position,
                 event_type: 1,
@@ -974,38 +1010,29 @@ mod shulker_block_action_tests {
         let animation = client.world().unwrap().shulker_animation(position).unwrap();
         assert_eq!(animation.stage(), ShulkerAnimationStage::Opened);
         assert!((animation.current_progress() - 1.0).abs() <= 1.0e-6);
+        assert_eq!(client.shulker_outline_progress(position), Some(1.0));
     }
 
     #[test]
-    fn shulker_block_action_requires_matching_block_id_and_loaded_shulker_state() {
+    fn block_action_requires_matching_state_block_id_and_shulker_block_entity() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
-        let wrong_block = client
+        client
             .apply_play_packet(
-                "block_action",
+                "block_change",
                 &json!({
                     "location": { "x": 0, "y": -64, "z": 0 },
-                    "byte1": 1,
-                    "byte2": 1,
-                    "blockId": 612
+                    "type": 12562
                 }),
             )
             .unwrap();
-        assert_eq!(wrong_block, WorldUpdate::Ignored);
 
-        let not_shulker = client
-            .apply_play_packet(
-                "block_action",
-                &json!({
-                    "location": { "x": 0, "y": -64, "z": 0 },
-                    "byte1": 1,
-                    "byte2": 1,
-                    "blockId": 613
-                }),
-            )
-            .unwrap();
         assert_eq!(
-            not_shulker,
+            block_action(&mut client, position, 612, 1, 1),
+            WorldUpdate::Ignored
+        );
+        assert_eq!(
+            block_action(&mut client, position, 613, 1, 1),
             WorldUpdate::BlockActionChanged {
                 position,
                 event_type: 1,
@@ -1013,43 +1040,46 @@ mod shulker_block_action_tests {
                 applied: false
             }
         );
-        assert!(
-            client
-                .world()
-                .unwrap()
-                .shulker_animation(position)
-                .is_none()
+        assert!(client.world().unwrap().shulker_animation(position).is_none());
+
+        // A chest block entity at a Shulker state is not valid Shulker outline context.
+        client
+            .apply_play_packet(
+                "tile_entity_data",
+                &json!({
+                    "location": { "x": 0, "y": -64, "z": 0 },
+                    "action": 1,
+                    "nbtData": null
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            block_action(&mut client, position, 613, 1, 1),
+            WorldUpdate::BlockActionChanged {
+                position,
+                event_type: 1,
+                event_data: 1,
+                applied: false
+            }
         );
+        assert_eq!(client.shulker_outline_progress(position), None);
+    }
+
+    #[test]
+    fn a_valid_closed_shulker_block_entity_reports_zero_progress_without_event() {
+        let mut client = loaded_world();
+        let position = BlockPosition::new(0, -64, 0);
+        place_shulker(&mut client, position, 12562, 0);
+        assert_eq!(client.shulker_outline_progress(position), Some(0.0));
     }
 
     #[test]
     fn block_replacement_clears_shulker_animation_state() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
-        client
-            .apply_play_packet(
-                "block_change",
-                &json!({ "location": { "x": 0, "y": -64, "z": 0 }, "type": 12562 }),
-            )
-            .unwrap();
-        client
-            .apply_play_packet(
-                "block_action",
-                &json!({
-                    "location": { "x": 0, "y": -64, "z": 0 },
-                    "byte1": 1,
-                    "byte2": 1,
-                    "blockId": 613
-                }),
-            )
-            .unwrap();
-        assert!(
-            client
-                .world()
-                .unwrap()
-                .shulker_animation(position)
-                .is_some()
-        );
+        place_shulker(&mut client, position, 12562, 0);
+        block_action(&mut client, position, 613, 1, 1);
+        assert!(client.world().unwrap().shulker_animation(position).is_some());
 
         client
             .apply_play_packet(
@@ -1057,12 +1087,7 @@ mod shulker_block_action_tests {
                 &json!({ "location": { "x": 0, "y": -64, "z": 0 }, "type": 5 }),
             )
             .unwrap();
-        assert!(
-            client
-                .world()
-                .unwrap()
-                .shulker_animation(position)
-                .is_none()
-        );
+        assert!(client.world().unwrap().shulker_animation(position).is_none());
+        assert_eq!(client.shulker_outline_progress(position), None);
     }
 }
