@@ -3068,8 +3068,16 @@ mod tests {
             .find(|tool| tool["function"]["name"] == "swap_offhand")
             .expect("offhand swap tool exists");
         assert_eq!(tool["function"]["parameters"]["properties"], json!({}));
-        assert_eq!(tool["function"]["parameters"]["additionalProperties"], false);
-        assert!(tool["function"]["description"].as_str().unwrap().contains("SWAP_ITEM_WITH_OFFHAND"));
+        assert_eq!(
+            tool["function"]["parameters"]["additionalProperties"],
+            false
+        );
+        assert!(
+            tool["function"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("SWAP_ITEM_WITH_OFFHAND")
+        );
     }
 
     #[test]
