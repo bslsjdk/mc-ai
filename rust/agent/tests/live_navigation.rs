@@ -351,6 +351,16 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             "fill -2 60 -2 2 63 24 minecraft:stone",
         )
         .await;
+        // The preceding live_raycast probe leaves a Shulker at (0,65,4).
+        // Both probes share this disposable server, so clear the full player
+        // volume before the navigation test checks its corridor for air.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "fill -2 64 -2 2 66 24 minecraft:air",
+        )
+        .await;
         rcon_command(
             &rcon_host,
             rcon_port,
@@ -387,14 +397,6 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             spawn.z
         );
 
-        // Diagnose what the navigator actually sees on the live world before
-        // planning, so a coordinate/state mismatch is obvious in CI logs.
-        let survey = session
-            .call_tool("survey_terrain", &json!({ "radius": 6 }))
-            .await
-            .expect("survey_terrain");
-        eprintln!("NAV SURVEY AT START: {survey}");
-
         // Stage-by-stage advance toward the far goal ("边跑边规划"). The brain
         // picks a nearby waypoint inside the currently loaded/simulated radius,
         // the pilot drives there by real vanilla movement, then the brain picks
@@ -413,6 +415,16 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             let next_z = (current_z + WAYPOINT_STEP).min(GOAL_Z);
             let waypoint = Node::new(0, GOAL.y, next_z);
             wait_for_loaded_segment(&mut session, current_z, next_z).await;
+
+            if segments == 0 {
+                // Survey only after the chunk-batch barrier and corridor
+                // assertions, so diagnostics reflect the synchronized world.
+                let survey = session
+                    .call_tool("survey_terrain", &json!({ "radius": 6 }))
+                    .await
+                    .expect("survey_terrain after corridor load");
+                eprintln!("NAV SURVEY AFTER LOAD: {survey}");
+            }
 
             let accepted = session
                 .call_tool(
