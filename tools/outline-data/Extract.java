@@ -243,9 +243,11 @@ public class Extract {
                         for (int i = 0; i < 3; i++) originOffset[i] = offsetFields[i].getDouble(vec);
                         record(diagnostics, originOffset[1] != 0 ? "XYZ offset" : "XZ offset", name);
                     }
+                    var offsetSamples = new ArrayList<double[]>();
                     if (moves) {
                         if (!offsets) throw new IllegalStateException("Outline changes position without an offset function");
                         var neutral = translate(shape, originOffset, -1);
+                        offsetSamples.add(originOffset.clone());
                         for (int pos = 0; pos < elsewhere.size(); pos++) {
                             Object vec = offset.invoke(state, getter, elsewhere.get(pos));
                             double[] shift = new double[3];
@@ -253,6 +255,7 @@ public class Extract {
                             if (!sameTranslation(translate(neutral, shift, 1), samples.get(pos))) {
                                 throw new IllegalStateException("Outline position changes by more than its offset");
                             }
+                            offsetSamples.add(shift);
                         }
                         record(diagnostics, "position-dependent outline", name);
                         writeBoxes(writer, neutral);
@@ -277,6 +280,11 @@ public class Extract {
                         }
                     } else {
                         writer.write('\t');
+                    }
+                    writer.write('\t');
+                    for (double[] sample : offsetSamples) {
+                        for (double coordinate : sample) writer.write(Double.toString(coordinate) + ",");
+                        writer.write(';');
                     }
                     writer.newLine();
                 } catch (InvocationTargetException e) {
