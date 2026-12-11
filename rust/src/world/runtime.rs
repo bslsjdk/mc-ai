@@ -946,7 +946,12 @@ mod shulker_block_action_tests {
         client
     }
 
-    fn place_shulker(client: &mut ClientWorld, position: BlockPosition, state_id: i32, be_type: i32) {
+    fn place_shulker(
+        client: &mut ClientWorld,
+        position: BlockPosition,
+        state_id: i32,
+        be_type: i32,
+    ) {
         client
             .apply_play_packet(
                 "block_change",
@@ -1040,7 +1045,13 @@ mod shulker_block_action_tests {
                 applied: false
             }
         );
-        assert!(client.world().unwrap().shulker_animation(position).is_none());
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_none()
+        );
 
         // A chest block entity at a Shulker state is not valid Shulker outline context.
         client
@@ -1079,7 +1090,13 @@ mod shulker_block_action_tests {
         let position = BlockPosition::new(0, -64, 0);
         place_shulker(&mut client, position, 12562, 0);
         block_action(&mut client, position, 613, 1, 1);
-        assert!(client.world().unwrap().shulker_animation(position).is_some());
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_some()
+        );
 
         client
             .apply_play_packet(
