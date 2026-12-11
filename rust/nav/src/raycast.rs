@@ -1636,9 +1636,7 @@ mod tests {
     #[test]
     fn block_outline_raycast_ignores_fluid_only_states() {
         let table = OutlineTable::builtin().unwrap();
-        let states = (80_i32..=95)
-            .chain(96..=111)
-            .chain(12_960..=12_961);
+        let states = (80_i32..=95).chain(96..=111).chain(12_960..=12_961);
 
         for state_id in states {
             let mut world = GridWorld::new(-64, 384);
