@@ -1,3 +1,49 @@
+# Live recovery checkpoint — 2026-12-12 00:08 +05:00
+
+This section supersedes older live-state statements below. Recheck GitHub before acting; the branch inventory is intentionally preserved.
+
+## Live repository state
+
+- Repository: `bslsjdk/mc-ai`; default branch remains `mc-ai`.
+- Current main HEAD: `780f99f5b16f86f9e94ad9c0456b44eb527994e2` (`docs: checkpoint entity interaction feature and protocol fix`).
+- Only open PR at recovery: #54, `feat(agent): add vanilla offhand swap action`.
+- PR #54 originally failed exact-head Live Minecraft Server probe at `rust/agent/tests/live_raycast.rs:185`: timeout waiting for a server packet after the swap. Rust Core, Agent Tool Runtime and Bot Daemon / HTTP bridge passed.
+- Root-cause hypothesis grounded in test sequence: the probe opened a merchant ScreenHandler and did not close it before requiring authoritative offhand slot synchronization. The merchant screen does not expose the offhand slot; window-0/player inventory does. This is a test setup issue to verify, not yet a proven server/runtime defect.
+- Follow-up commit on PR #54: `261f116b95cd9935927c76f2230d5f82aef09d46`, closes the merchant screen with the Vanilla `close_window` packet and mirrors the local close because the server does not echo the client's own close packet. This commit has not yet produced visible Actions runs or status checks; do not treat the fix as validated or merge PR #54 until exact-head live checks pass.
+- PR #54 remains open and mergeable; do not merge based on the previous green unit/runtime checks alone.
+
+## Concurrent branch preservation
+
+Current branch refs include:
+- Agent tools: `feat/agent-block-placement`, `feat/agent-block-search`, `feat/agent-block-search-current`, `feat/agent-entity-interact`, `feat/agent-interaction-tools`, `feat/agent-inventory-tools`, `feat/agent-live-raycast-probe`, `feat/agent-look-at-block`, `feat/agent-look-at-block-current`, `feat/agent-mining-tools`, `feat/agent-outline-raycast`, `feat/agent-terrain-survey`, `feat/agent-terrain-survey-current`, `feat/agent-tool-runtime`.
+- Mining: `feat/mining-break-delta`, `feat/mining-default-tool-components`, `feat/mining-input-adapter`, `feat/mining-input-adapter-verified*`, `integrate/live-mining-context-probe-current`, `integrate/mining-break-delta*`, `integrate/mining-static-registry-ids-current`, `test/runtime-mining-context-live`.
+- Navigation: `feat/nav-client-world-adapter`, `feat/nav-interaction-face-correction`, `feat/nav-live-world-executor`, `feat/nav-raycast-correction-regressions`, `feat/nav-shulker-animation-state`, `feat/nav-shulker-outline-context`, `fix/nav-*`, `nav/core`, `nav/physics-verified`, `test/nav-block-only-fluid-semantics`.
+- Crafter: `feature/crafter-3x3`, `rust/crafter-3x3`.
+- Other: `feature/agent-action-reconciliation-api`, `rust/core-bootstrap`, `rust/verify-pr49-live-20261211`, `qoder/general-session-oqp6b7`, `qoder/records`.
+
+Compared against current main `780f99f5`:
+- `nav/core`: diverged, 2 unique commits / 326 behind, 172 changed files; preserve and inspect carefully, never merge wholesale.
+- `feat/nav-live-world-executor`: diverged, 10 unique / 221 behind, 5 changed files.
+- `fix/nav-pilot-test-harness`: diverged, 7 unique / 207 behind, 5 changed files.
+- `feat/mining-break-delta`: diverged, 3 unique / 297 behind, 2 changed files.
+- `test/runtime-mining-context-live`: diverged, 3 unique / 237 behind, 1 changed file.
+- `feature/crafter-3x3`: diverged, 1 unique / 344 behind, 5 changed files.
+- `rust/crafter-3x3`: diverged, 6 unique / 344 behind, 6 changed files.
+- `qoder/general-session-oqp6b7`: 0 unique commits and 912 behind; reference/oracle history, not a feature merge candidate.
+- `qoder/records`: 106 unique commits / 912 behind, only 3 changed files; docs-only historical records, do not merge wholesale.
+
+The large behind counts reflect substantial history divergence and are not proof that unique branch work is obsolete. Before integration, inspect the branch's unique commits, per-file diff, test evidence and overlap against current main. Do not infer agent identity from commit author alone.
+
+## Next executable actions
+
+1. Wait for or explicitly arrange exact-head CI on `261f116b95cd9935927c76f2230d5f82aef09d46`; no status checks were visible at checkpoint time.
+2. If live still times out, inspect which packet is expected after closing the merchant and whether the active player ScreenHandler sends window-0 slot 45 plus selected hotbar slot updates. Do not weaken the assertion to packet-write success or RCON-only confirmation.
+3. Merge PR #54 promptly only after exact-head Rust Core, Agent Runtime, Bot Daemon / HTTP bridge and full live server/reference-client checks all pass.
+4. Continue branch-by-branch preservation/integration for mining, navigation executor and Crafter work. Reconcile overlapping branches once; never blindly merge both alternatives.
+5. Update this checkpoint with the exact next commit, CI evidence and remaining issues after each milestone.
+
+---
+
 # MC-AI handover checkpoint
 
 Updated: 2026-12-11
