@@ -198,10 +198,10 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)
 
     let mut content_len = 0usize;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse().unwrap_or(0);
-            }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("content-length")
+        {
+            content_len = v.trim().parse().unwrap_or(0);
         }
     }
     while buf.len() < header_end + content_len {
@@ -228,7 +228,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 async fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.as_bytes().len()
+        body.len()
     );
     let _ = stream.write_all(response.as_bytes()).await;
     let _ = stream.flush().await;
