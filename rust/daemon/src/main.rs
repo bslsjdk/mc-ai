@@ -85,10 +85,7 @@ fn flatten_text(value: &Value) -> String {
                 return match kind {
                     // NBT list stores its elements under value.values. Chat
                     // components put their runs here (e.g. colored text).
-                    "list" => payload
-                        .get("values")
-                        .map(flatten_text)
-                        .unwrap_or_default(),
+                    "list" => payload.get("values").map(flatten_text).unwrap_or_default(),
                     "compound" => flatten_text(payload),
                     _ if payload.is_string() => flatten_text(payload),
                     // Numeric/style tags (bold, color flags) are not text.
