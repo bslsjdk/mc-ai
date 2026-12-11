@@ -1435,7 +1435,7 @@ impl AgentSession {
             "status": "sent",
             "action": "swap_offhand",
             "selected_hotbar_slot": selected_slot,
-            "before": {
+            "last_known_client_hands": {
                 "main_hand": before_main_hand,
                 "off_hand": before_off_hand
             },
