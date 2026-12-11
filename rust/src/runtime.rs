@@ -734,6 +734,13 @@ impl ClientRuntime {
         Ok(())
     }
 
+    /// Return one active Crafter input slot's server-synchronized enabled state.
+    /// This remains available as soon as that slot's property arrives, without
+    /// waiting for the other eight slots or the triggered property.
+    pub fn crafter_slot_enabled(&self, slot: u8) -> Result<Option<bool>, ClientRuntimeError> {
+        Ok(self.state.crafter_slot_enabled(slot)?)
+    }
+
     /// Return the active Crafter's authoritative ten handler properties.
     pub fn crafter_properties(
         &self,
