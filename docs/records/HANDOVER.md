@@ -187,3 +187,34 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 3. After raycast PR is merged, inspect out-of-cell outline branch and Shulker live context coverage. Preserve super-cover DDA ordering and fail-closed behavior for unknown/unloaded world data.
 4. Reconcile mining and Crafter branches against current mainline source; do not cherry-pick duplicate semantics.
 5. Update this checkpoint after every merge or meaningful validation result. Never claim untested work complete.
+
+
+---
+
+## 2026-12-11 22:38 +05 session checkpoint
+
+### Mainline after PR #50
+- Baseline immediately before this checkpoint update: `4ee4a0861330224110d584c5b3dcc3ac224a3999` (squash merge of PR #50).
+- PR #50 `feat/nav: match Vanilla raycast face correction` is merged. Exact-head workflows all passed on `2ebb9a24c36c16733e8719e5dceedd867d646e9f`: Rust Core `48838114468`, Navigation Core `48838115016`, Navigation Client Adapter `48838114210`, Agent Tool Runtime `48838114126`, Live Minecraft Server Probes `48838114101`. The live run completed the Rust protocol, AgentSession raycast, navigation, daemon HTTP bridge, and live reference-client probe stages successfully.
+- Generator workflow passed at `504b990e0f9828247d04876d0e2187147ec140d7`; extracted 59 state-specific `getRaycastShape` correction states / 712 unique shapes.
+- PR #49 is merged (`a9f302def732b20cd947da6c47be211c7de09964`); its exact-head five workflows passed. It supplies Shulker animation/context and bounded out-of-cell outline raycasting. PR #48 is closed unmerged and its animation foundation is superseded by #49.
+- Mainline passive-perception movement probe run `48837572106` completed successfully after the grounded 0.5-block threshold correction.
+- PR #50 merge commit is the last verified feature baseline. Push-triggered workflow lookup for that merge SHA returned no runs; do not claim post-merge push CI passed without new evidence.
+
+### Current raycast capability
+- Current `rust/nav/src/raycast.rs` contains all of: bounded 3x3x3 out-of-cell owner search, conservative per-axis margins including positional offsets, Shulker axial extension, unloaded-neighbour fail-closed checks, and the separate 59-state Vanilla raycast-face correction table.
+- `feat/raycast-out-of-cell-outlines` remains 19 commits ahead / 44 behind after PR #50, but source inspection confirms its out-of-cell core and regression cases are present on main; main additionally contains Shulker and face-correction work. Treat the branch as superseded evidence, not a merge candidate. Keep it until branch cleanup is explicitly planned.
+- `feat/nav-shulker-outline-context` is 77 ahead / 21 behind after PR #50; PR #49 is already merged. Do not merge the branch wholesale or duplicate its feature.
+
+### Parallel work rechecked against baseline `4ee4a086...`
+- Navigation executor: `feat/nav-live-world-executor` 10 ahead / 214 behind; `fix/nav-pilot-test-harness` 7 ahead / 200 behind. Their nav-client crate and executor/pilot function surfaces are present on main; main includes later authoritative-state synchronization and tests. Preserve branches as historical evidence; no wholesale merge.
+- Mining: `feat/mining-break-delta` 3 ahead / 290 behind; its function surface is present on main. `fix/mining-static-registry-ids` 3 ahead / 229 behind; main now uses `vanilla_attribute_definition` to bind pinned attribute IDs and defaults together, superseding the older standalone ID helper. `test/runtime-mining-context-live` 3 ahead / 230 behind; inspect its 69-line live-test delta only if a current coverage gap is found. Do not cherry-pick blindly.
+- Crafter 3x3: `feature/crafter-3x3` 1 ahead / 337 behind; `rust/crafter-3x3` 6 ahead / 337 behind. All async live-test function names from the latter are present in current `rust/tests/live_server.rs`; main has an additional inventory action-event helper. Current inventory runtime has newer Crafter/result-slot prediction logic and replacement tests. Preserve both branches; no wholesale merge.
+- `qoder/records` remains docs-only, 106 ahead / 905 behind; do not merge wholesale. `qoder/general-session-oqp6b7` is 905 behind with no unique commits relative to its merge base.
+- Branch ahead/behind counts are snapshots at this baseline; recompare before any future integration.
+
+### Next executable task
+1. Inspect current raycast coverage after #50 and verify the new correction geometry against additional live Vanilla cases, especially cauldron / composter / hopper / scaffolding state variants. Existing generator extraction proves 59 state entries, but do not assume every face-correction scenario is covered by the current single regression case.
+2. Inspect the remaining live-test delta on `test/runtime-mining-context-live` and confirm whether all of its 69 lines are already covered by current main; port only a genuinely missing assertion.
+3. Audit Crafting/Crafter result-slot prediction against Vanilla 1.21.1, including partial QUICK_MOVE, recipe remainders, cursor state, and action timeout reconciliation. Current safe rejection paths must remain fail-closed until server-authoritative parity is demonstrated.
+4. Keep server state authoritative, observation separate from action, and merge each completed feature promptly after exact-head Rust + live-server + reference-client checks.
