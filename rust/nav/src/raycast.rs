@@ -786,11 +786,12 @@ impl OutlineTable {
                                 search_bounds.max[axis] = 1.0 + margin;
                             }
                             1 => {
-                                let shulker_margin = if candidate_offset.iter().filter(|v| **v != 0).count() == 1 {
-                                    SHULKER_MAX_EXTENSION
-                                } else {
-                                    0.0
-                                };
+                                let shulker_margin =
+                                    if candidate_offset.iter().filter(|v| **v != 0).count() == 1 {
+                                        SHULKER_MAX_EXTENSION
+                                    } else {
+                                        0.0
+                                    };
                                 let margin = self.out_of_cell_below[axis].max(shulker_margin);
                                 if margin <= OUT_OF_CELL_EPSILON {
                                     candidate_relevant = false;
