@@ -1144,9 +1144,10 @@ mod shulker_block_action_tests {
         assert_eq!(client.block_entity(position).unwrap().type_id, 23);
         assert!((client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6);
 
-        // The next six-state group is a different color block ID, but all
-        // color variants share BlockEntityType.SHULKER_BOX. Vanilla retains the
-        // existing BE instance, including its in-flight animation progress.
+        // The next six-state group is a different Block instance/color.
+        // Although it shares BlockEntityType.SHULKER_BOX, Vanilla removes the
+        // previous BE because oldState.isOf(newState.getBlock()) is false,
+        // then constructs a new closed BE for the new color variant.
         client
             .apply_play_packet(
                 "block_change",
@@ -1161,10 +1162,10 @@ mod shulker_block_action_tests {
                 .world()
                 .unwrap()
                 .shulker_animation(position)
-                .is_some()
+                .is_none()
         );
-        assert_eq!(client.block_entity(position).unwrap().type_id, 23);
-        assert!((client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6);
+        assert!(client.block_entity(position).is_none());
+        assert_eq!(client.shulker_outline_progress(position), Some(0.0));
     }
 
     #[test]
