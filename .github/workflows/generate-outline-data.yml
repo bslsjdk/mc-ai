@@ -6,6 +6,7 @@ on:
     branches:
       - feat/agent-outline-raycast
       - feat/raycast-positional-offsets
+      - feat/raycast-vanilla-face-correction
     paths:
       - tools/outline-data/**
       - mcagent/data/pc/1.21.1/blocks.json
