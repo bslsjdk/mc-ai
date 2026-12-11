@@ -111,7 +111,21 @@ impl ClientWorld {
                 let x = field_i32(data, "x")?;
                 let z = field_i32(data, "z")?;
                 let bytes = field_bytes(data, "chunkData")?;
-                let block_entities = parse_chunk_block_entities(data, x, z)?;
+                let (min_y, max_y) = {
+                    let world = self
+                        .world
+                        .as_ref()
+                        .ok_or(ClientWorldError::MissingField("Join Game before map_chunk"))?;
+                    (
+                        world.min_y,
+                        world
+                            .min_y
+                            .checked_add(world.height)
+                            .ok_or(ClientWorldError::CoordinateOverflow)?,
+                    )
+                };
+                let block_entities =
+                    parse_chunk_block_entities(data, x, z, min_y, max_y)?;
                 let world = self
                     .world
                     .as_mut()
@@ -273,13 +287,18 @@ fn parse_chunk_block_entities(
     packet: &Value,
     chunk_x: i32,
     chunk_z: i32,
+    min_y: i32,
+    max_y: i32,
 ) -> Result<Vec<(BlockPosition, BlockEntitySnapshot)>, ClientWorldError> {
     let Some(entries) = packet.get("blockEntities") else {
         return Ok(Vec::new());
     };
     let entries = entries
         .as_array()
-        .ok_or(ClientWorldError::MissingField("blockEntities"))?;
+        .ok_or_else(|| ClientWorldError::InvalidField {
+            field: "blockEntities",
+            value: entries.to_string(),
+        })?;
     let base_x = chunk_x
         .checked_mul(16)
         .ok_or(ClientWorldError::CoordinateOverflow)?;
@@ -296,6 +315,12 @@ fn parse_chunk_block_entities(
             return Err(ClientWorldError::InvalidField {
                 field: "block entity local coordinates",
                 value: format!("x={local_x}, z={local_z}"),
+            });
+        }
+        if !(min_y..max_y).contains(&y) {
+            return Err(ClientWorldError::InvalidField {
+                field: "block entity y coordinate",
+                value: y.to_string(),
             });
         }
         let position = BlockPosition::new(
