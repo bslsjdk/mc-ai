@@ -25,7 +25,7 @@ fn flat() -> GridWorld {
 }
 
 #[test]
-fn a_jump_edge_survives_the_blocked-move_early_stop() {
+fn a_jump_edge_survives_the_blocked_move_early_stop() {
     // The one-block hole spans the whole loaded z range, so there is no way
     // around it: the only route uses a jump edge. This guards the simulate_move
     // early stop from rejecting a *legal* jump that briefly returns over its
