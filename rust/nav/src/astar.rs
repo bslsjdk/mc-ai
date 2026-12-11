@@ -852,6 +852,17 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 if ticks >= 4 && !strategy.jumps() {
                     return None;
                 }
+                // A dry jump that left the ground and came back down on the
+                // starting cell hit a wall: it can never reach a new node, and
+                // the final `landed == from` check rejects it anyway. Stop now
+                // instead of burning the rest of the tick budget — a no-path
+                // search retries blocked jumps across thousands of nodes, where
+                // 40 ticks each adds up to tens of seconds. Liquid is exempt: a
+                // swimmer bobs vertically and briefly re-enters its own cell
+                // while crossing a channel.
+                if saw_air && landed == from && !in_water {
+                    return None;
+                }
             }
             // A water move is deliberately *not* cut short at the first block
             // boundary. Crossing a channel is one action -- walk in, sink, swim

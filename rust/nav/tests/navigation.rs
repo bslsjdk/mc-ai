@@ -25,6 +25,48 @@ fn flat() -> GridWorld {
 }
 
 #[test]
+fn a_jump_edge_survives_the_blocked-move_early_stop() {
+    // The one-block hole spans the whole loaded z range, so there is no way
+    // around it: the only route uses a jump edge. This guards the simulate_move
+    // early stop from rejecting a *legal* jump that briefly returns over its
+    // starting cell on take-off.
+    let table = table();
+    let mut world = flat();
+    for z in -64..=64 {
+        world.set(4, -1, z, 0);
+    }
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
+        .expect("a one-block channel must be jumpable");
+    assert!(
+        path.edges.iter().any(|edge| edge.jump),
+        "crossing a full-width channel requires a jump edge: {:?}",
+        path.edges
+    );
+    assert!(
+        path.nodes.iter().any(|node| node.x > 4),
+        "the route must reach the far bank: {:?}",
+        path.nodes
+    );
+}
+
+#[test]
+fn an_unreachable_goal_still_reports_no_path() {
+    // Pairs with the jump test: a wall that cannot be jumped must still be
+    // reported unreachable after the early stop, not silently accepted.
+    let table = table();
+    let mut world = flat();
+    world.fill((4, 0, -64), (4, 6, 64), STONE);
+    let mut navigator = Navigator::new(&world, &table);
+    let result = navigator.find_path(Node::new(0, 0, 0), Node::new(8, 0, 0));
+    assert!(
+        result.is_err(),
+        "a full-height wall cannot be crossed: {result:?}"
+    );
+}
+
+#[test]
 fn a_straight_walk_on_flat_ground_is_planned() {
     let table = table();
     let world = flat();
