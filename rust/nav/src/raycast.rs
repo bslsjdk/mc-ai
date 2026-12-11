@@ -156,6 +156,12 @@ impl RaycastOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct OffsetParameters {
+    max_horizontal: f32,
+    vertical_multiplier: f32,
+}
+
 /// Parsed outline geometry for all Vanilla 1.21.1 block states.
 pub struct OutlineTable {
     max_state: u16,
@@ -165,7 +171,8 @@ pub struct OutlineTable {
     held_shapes: HashMap<u16, (u16, u16)>,
     world_dependent: HashSet<u16>,
     interaction_shape: HashSet<u16>,
-    positional_offset: HashSet<u16>,
+    /// State-specific limits used by Vanilla's position-seeded outline offset.
+    position_offsets: HashMap<u16, OffsetParameters>,
     out_of_cell: HashSet<u16>,
 }
 
@@ -320,6 +327,62 @@ impl OutlineTable {
             Ok(states)
         };
 
+        let declared_offsets = read_state_set("positionalOffset")?;
+        let raw_offsets = value
+            .get("offsets")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| RaycastError::InvalidTable("missing offsets array".to_owned()))?;
+        let mut position_offsets = HashMap::with_capacity(raw_offsets.len());
+        for entry in raw_offsets {
+            let fields = entry.as_array().ok_or_else(|| {
+                RaycastError::InvalidTable("offset entry is not an array".to_owned())
+            })?;
+            if fields.len() != 3 {
+                return Err(RaycastError::InvalidTable(
+                    "offset entry must have three fields".to_owned(),
+                ));
+            }
+            let raw_state = fields[0].as_u64().ok_or_else(|| {
+                RaycastError::InvalidTable("offset state id is invalid".to_owned())
+            })?;
+            let state = u16::try_from(raw_state)
+                .map_err(|_| RaycastError::InvalidTable("offset state exceeds u16".to_owned()))?;
+            let raw_horizontal = fields[1].as_f64().ok_or_else(|| {
+                RaycastError::InvalidTable("horizontal offset limit is invalid".to_owned())
+            })?;
+            let raw_vertical = fields[2].as_f64().ok_or_else(|| {
+                RaycastError::InvalidTable("vertical offset multiplier is invalid".to_owned())
+            })?;
+            let max_horizontal = raw_horizontal as f32;
+            let vertical_multiplier = raw_vertical as f32;
+            if state > max_state
+                || !raw_horizontal.is_finite()
+                || !raw_vertical.is_finite()
+                || !max_horizontal.is_finite()
+                || !vertical_multiplier.is_finite()
+                || max_horizontal < 0.0
+                || vertical_multiplier < 0.0
+                || position_offsets
+                    .insert(
+                        state,
+                        OffsetParameters {
+                            max_horizontal,
+                            vertical_multiplier,
+                        },
+                    )
+                    .is_some()
+            {
+                return Err(RaycastError::InvalidTable(format!(
+                    "offset entry for state {state} is invalid or duplicated"
+                )));
+            }
+        }
+        if position_offsets.keys().copied().collect::<HashSet<_>>() != declared_offsets {
+            return Err(RaycastError::InvalidTable(
+                "offset table does not match unsupportedStates.positionalOffset".to_owned(),
+            ));
+        }
+
         let mut held_shapes = HashMap::new();
         let raw_held = value
             .get("held")
@@ -393,7 +456,7 @@ impl OutlineTable {
             held_shapes,
             world_dependent: read_state_set("worldDependent")?,
             interaction_shape: read_state_set("interactionShape")?,
-            positional_offset: read_state_set("positionalOffset")?,
+            position_offsets,
             out_of_cell: read_state_set("outOfCell")?,
         })
     }
@@ -420,16 +483,29 @@ impl OutlineTable {
         main_hand_item_id: Option<u16>,
         off_hand_item_id: Option<u16>,
     ) -> Result<&[OutlineBox], RaycastError> {
-        let state = u16::try_from(state_id)
+        let state = self.validate_state_id(state_id)?;
+        self.validate_static_outline_context(state_id, state, false)?;
+        Ok(self.selected_shape(state, main_hand_item_id, off_hand_item_id))
+    }
+
+    fn validate_state_id(&self, state_id: i32) -> Result<u16, RaycastError> {
+        u16::try_from(state_id)
             .ok()
             .filter(|state| *state <= self.max_state)
-            .ok_or(RaycastError::UnknownState { state_id })?;
+            .ok_or(RaycastError::UnknownState { state_id })
+    }
 
+    fn validate_static_outline_context(
+        &self,
+        state_id: i32,
+        state: u16,
+        has_block_position: bool,
+    ) -> Result<(), RaycastError> {
         let reason = if self.world_dependent.contains(&state) {
             Some(UnsupportedOutline::WorldDependent)
         } else if self.interaction_shape.contains(&state) {
             Some(UnsupportedOutline::InteractionShape)
-        } else if self.positional_offset.contains(&state) {
+        } else if !has_block_position && self.position_offsets.contains_key(&state) {
             Some(UnsupportedOutline::PositionalOffset)
         } else if self.out_of_cell.contains(&state) {
             Some(UnsupportedOutline::OutOfCell)
@@ -439,7 +515,15 @@ impl OutlineTable {
         if let Some(reason) = reason {
             return Err(RaycastError::UnsupportedState { state_id, reason });
         }
+        Ok(())
+    }
 
+    fn selected_shape(
+        &self,
+        state: u16,
+        main_hand_item_id: Option<u16>,
+        off_hand_item_id: Option<u16>,
+    ) -> &[OutlineBox] {
         let held_item_matches = self
             .held_shapes
             .get(&state)
@@ -452,7 +536,23 @@ impl OutlineTable {
         } else {
             self.state_shapes[usize::from(state)]
         };
-        Ok(&self.shapes[usize::from(shape)])
+        &self.shapes[usize::from(shape)]
+    }
+
+    fn outline_at(
+        &self,
+        state_id: i32,
+        position: [i32; 3],
+        main_hand_item_id: Option<u16>,
+        off_hand_item_id: Option<u16>,
+    ) -> Result<(&[OutlineBox], [f64; 3]), RaycastError> {
+        let state = self.validate_state_id(state_id)?;
+        self.validate_static_outline_context(state_id, state, true)?;
+        let shape = self.selected_shape(state, main_hand_item_id, off_hand_item_id);
+        let offset = self.position_offsets.get(&state).map_or([0.0; 3], |parameters| {
+            vanilla_outline_offset(position, *parameters)
+        });
+        Ok((shape, offset))
     }
 
     /// Trace a finite segment through loaded blocks using a super-cover DDA.
@@ -604,8 +704,9 @@ impl OutlineTable {
                     y: cell[1],
                     z: cell[2],
                 })?;
-        let boxes = self.outline(
+        let (boxes, offset) = self.outline_at(
             state_id,
+            cell,
             segment.main_hand_item_id,
             segment.off_hand_item_id,
         )?;
@@ -613,7 +714,7 @@ impl OutlineTable {
 
         for outline in boxes {
             if let Some((t, face, inside)) =
-                intersect_outline(segment.start, segment.delta, cell, *outline)
+                intersect_outline(segment.start, segment.delta, cell, *outline, offset)
             {
                 if t + INTERSECTION_EPSILON < interval_start
                     || t - INTERSECTION_EPSILON > interval_end
@@ -641,11 +742,41 @@ impl OutlineTable {
     }
 }
 
+/// Reproduces the position hash used by Vanilla 1.21.1's block model/outline
+/// offsetter. The first multiply is intentionally 32-bit (Java int semantics);
+/// all later arithmetic wraps at 64 bits (Java long semantics).
+fn vanilla_block_position_hash(x: i32, z: i32) -> i64 {
+    let mut seed = i64::from(x.wrapping_mul(3_129_871))
+        ^ i64::from(z).wrapping_mul(116_129_781)
+        ^ 0_i64;
+    seed = seed
+        .wrapping_mul(seed)
+        .wrapping_mul(42_317_861)
+        .wrapping_add(seed.wrapping_mul(11));
+    seed >> 16
+}
+
+/// Calculate the exact XZ/XYZ offsets from the Vanilla 1.21.1 block settings.
+fn vanilla_outline_offset(position: [i32; 3], parameters: OffsetParameters) -> [f64; 3] {
+    let hash = vanilla_block_position_hash(position[0], position[2]);
+    let horizontal = |bits: u32| {
+        let fraction = bits as f32 / 15.0_f32;
+        ((f64::from(fraction) - 0.5) * 0.5)
+            .clamp(-f64::from(parameters.max_horizontal), f64::from(parameters.max_horizontal))
+    };
+    let x = horizontal((hash & 0x0f) as u32);
+    let z = horizontal(((hash >> 8) & 0x0f) as u32);
+    let vertical_fraction = ((hash >> 4) & 0x0f) as u32 as f32 / 15.0_f32;
+    let y = (f64::from(vertical_fraction) - 1.0) * f64::from(parameters.vertical_multiplier);
+    [x, y, z]
+}
+
 fn intersect_outline(
     start: [f64; 3],
     delta: [f64; 3],
     cell: [i32; 3],
     outline: OutlineBox,
+    offset: [f64; 3],
 ) -> Option<(f64, RayFace, bool)> {
     let mut near = f64::NEG_INFINITY;
     let mut far = f64::INFINITY;
@@ -654,8 +785,8 @@ fn intersect_outline(
     let mut inside = true;
 
     for axis in 0..3 {
-        let min = f64::from(cell[axis]) + outline.min[axis];
-        let max = f64::from(cell[axis]) + outline.max[axis];
+        let min = f64::from(cell[axis]) + outline.min[axis] + offset[axis];
+        let max = f64::from(cell[axis]) + outline.max[axis] + offset[axis];
         if start[axis] < min - INTERSECTION_EPSILON || start[axis] > max + INTERSECTION_EPSILON {
             inside = false;
         }
