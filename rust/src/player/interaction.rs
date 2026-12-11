@@ -735,7 +735,7 @@ mod tests {
         let attack = EntityInteraction::Attack;
         assert_eq!(attack.payload(17, true)["mouse"], 1);
         assert_eq!(attack.payload(17, true)["sneaking"], true);
-        assert!(attack.payload(17, true).get("hand").is_none());
+        assert!(attack.payload(17, true)["hand"].is_null());
 
         let interact_at = EntityInteraction::InteractAt {
             hand: Hand::Off,
