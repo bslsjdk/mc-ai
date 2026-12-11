@@ -7,7 +7,10 @@ use thiserror::Error;
 
 use crate::protocol::Reader;
 
-use super::{chunk::{ChunkDecodeError, ChunkSection, decode_sections}, shulker::ShulkerAnimation};
+use super::{
+    chunk::{ChunkDecodeError, ChunkSection, decode_sections},
+    shulker::ShulkerAnimation,
+};
 
 /// Absolute block coordinates in the current dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
