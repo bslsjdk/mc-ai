@@ -4,7 +4,9 @@ use std::sync::OnceLock;
 
 use mcagent_core::{
     player::{
-        interaction::{BlockPos, BlockUse, Face, Hand, ItemUse, MiningMode, MiningUpdate},
+        interaction::{
+            BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
+        },
         inventory::{ItemStack, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
@@ -90,6 +92,16 @@ pub enum AgentError {
     PlacementClickedBlockUnavailable,
     #[error("the clicked position is air")]
     PlacementClickedBlockIsAir,
+    #[error("entity target {0} is not present in the current synchronized entity table")]
+    EntityTargetUnavailable(i32),
+    #[error("the local player cannot interact with its own entity")]
+    EntityTargetIsSelf,
+    #[error("entity target is outside interaction reach: {distance:.3} >= {reach:.3}")]
+    EntityInteractionOutOfReach { distance: f64, reach: f64 },
+    #[error("entity interaction requires survival, creative or adventure mode")]
+    UnsupportedEntityInteractionGameMode,
+    #[error("the synchronized entity interaction range is invalid")]
+    InvalidEntityInteractionRange,
     #[error("the target block cell is not geometrically placeable: {0}")]
     PlacementRefused(String),
     #[error("the hit cursor is outside the clicked face or does not match that face")]
@@ -788,6 +800,124 @@ impl AgentSession {
         }))
     }
 
+    /// Send a normal right-click entity interaction to a currently tracked target.
+    ///
+    /// The host must supply an entity selected by its current camera-targeting
+    /// layer. This method revalidates that the target is still tracked, is not
+    /// the local player, and remains within the synchronized Vanilla entity
+    /// interaction range. The tracked entity origin is inside its bounding box,
+    /// so using distance to that point is a conservative (never over-reaching)
+    /// preflight; it may reject some valid edge-of-hitbox clicks. Server state
+    /// remains authoritative for whether the interaction is accepted.
+    pub async fn interact_entity(
+        &mut self,
+        entity_id: i32,
+        hand: Hand,
+    ) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+
+        match self
+            .runtime
+            .state()
+            .player()
+            .game_mode()
+            .ok_or(AgentError::GameModeUnavailable)?
+        {
+            GameMode::Survival | GameMode::Creative | GameMode::Adventure => {}
+            GameMode::Spectator | GameMode::Unknown => {
+                return Err(AgentError::UnsupportedEntityInteractionGameMode);
+            }
+        }
+
+        let local_entity_id = self.runtime.state().player().entity_id();
+        if local_entity_id == Some(entity_id) {
+            return Err(AgentError::EntityTargetIsSelf);
+        }
+
+        let target = self
+            .runtime
+            .state()
+            .entities()
+            .store()
+            .get(entity_id)
+            .ok_or(AgentError::EntityTargetUnavailable(entity_id))?;
+        // The protocol supplies a numeric entity-type ID in spawn_entity.
+        // Entity type is a built-in vanilla registry, not a prerequisite for
+        // encoding use_entity; keep the raw ID and treat the registry key as
+        // optional metadata rather than rejecting otherwise valid targets.
+        let entity_type_id = target.entity_type;
+        let entity_type = self
+            .runtime
+            .state()
+            .world()
+            .registries()
+            .registry_entry("minecraft:entity_type", entity_type_id)
+            .map(|entry| entry.key.clone());
+        let target_position = target.transform.position;
+
+        // Vanilla PlayerEntity.canInteractWithEntityIn checks the shortest
+        // distance from the eye to the target AABB. The tracked entity origin
+        // is contained by that AABB, so this point-distance preflight is
+        // conservative without inventing entity dimensions for every type.
+        let pose_id = self
+            .runtime
+            .state()
+            .player()
+            .entity_metadata()
+            .get(&6)
+            .map(|value| value.as_i64().ok_or(AgentError::InvalidPlayerPoseMetadata))
+            .transpose()?
+            .unwrap_or(0);
+        let eye_height =
+            player_eye_height(pose_id).ok_or(AgentError::UnsupportedPlayerPose(pose_id))?;
+        let eye = [movement.x, movement.y + eye_height, movement.z];
+        let distance = entity_interaction_origin_distance(eye, target_position)?;
+        let reach = player_entity_interaction_range(self.runtime.state().player().attributes())?;
+        if distance >= reach {
+            return Err(AgentError::EntityInteractionOutOfReach { distance, reach });
+        }
+
+        self.runtime
+            .interact_entity(
+                entity_id,
+                EntityInteraction::Interact { hand },
+                movement.sneaking,
+            )
+            .await?;
+
+        Ok(json!({
+            "status": "sent",
+            "action": "interact_entity",
+            "entity_id": entity_id,
+            "entity_type": entity_type,
+            "entity_type_id": entity_type_id,
+            "hand": hand_name(hand),
+            "eye_position": eye,
+            "entity_origin": target_position,
+            "distance": distance,
+            "reach": reach,
+            "reach_preflight": "conservative_entity_origin",
+            "line_of_sight_checked": false,
+            "server_confirmed": Value::Null
+        }))
+    }
+
     /// Begin breaking the loaded block currently selected by the agent's
     /// visual/world targeting layer. The client checks game mode, loaded block
     /// state, eye-block fluid state, and vanilla interaction reach before
@@ -1462,6 +1592,15 @@ impl AgentSession {
                 self.start_mining_block(BlockPos::new(x, y, z), face).await
             }
             "cancel_mining_block" => self.cancel_mining_block().await,
+            "interact_entity" => {
+                let entity_id = required_i32(arguments, "entity_id")?;
+                let hand = parse_hand(
+                    arguments
+                        .get("hand")
+                        .ok_or(AgentError::InvalidStringArgument("hand"))?,
+                )?;
+                self.interact_entity(entity_id, hand).await
+            }
             "interact_block" => {
                 let clicked = BlockPos::new(
                     required_i32(arguments, "x")?,
@@ -2095,6 +2234,69 @@ fn optional_observe_entities_radius(arguments: &Value) -> Result<f64, AgentError
 }
 
 /// World-axis bearing matching vanilla: -Z is north, +Z south, -X west, +X east.
+const VANILLA_ENTITY_INTERACTION_RANGE_ATTRIBUTE: &str =
+    "minecraft:player.entity_interaction_range";
+const VANILLA_DEFAULT_ENTITY_INTERACTION_RANGE: f64 = 3.0;
+
+/// Resolve the pinned 1.21.1 attribute ID from the same catalogue used by
+/// mining attribute capture. AttributeState already contains the server's
+/// effective base and modifiers; the default is used only before attributes
+/// have been synchronized.
+fn player_entity_interaction_range(
+    attributes: &std::collections::BTreeMap<i32, mcagent_core::entity::AttributeState>,
+) -> Result<f64, AgentError> {
+    static ATTRIBUTE_ID: OnceLock<i32> = OnceLock::new();
+    let attribute_id = *ATTRIBUTE_ID.get_or_init(|| {
+        let values: Value = serde_json::from_str(include_str!(
+            "../../../mcagent/data/pc/1.21.1/attributes.json"
+        ))
+        .expect("pinned 1.21.1 attribute catalogue must be valid JSON");
+        values
+            .as_array()
+            .expect("pinned attribute catalogue must be an array")
+            .iter()
+            .position(|entry| {
+                entry.get("resource").and_then(Value::as_str)
+                    == Some(VANILLA_ENTITY_INTERACTION_RANGE_ATTRIBUTE)
+            })
+            .and_then(|index| i32::try_from(index).ok())
+            .expect("pinned entity interaction range attribute must exist")
+    });
+    let reach = attributes
+        .get(&attribute_id)
+        .map(mcagent_core::entity::AttributeState::value)
+        .unwrap_or(VANILLA_DEFAULT_ENTITY_INTERACTION_RANGE);
+    if !reach.is_finite() || !(0.0..=64.0).contains(&reach) {
+        return Err(AgentError::InvalidEntityInteractionRange);
+    }
+    Ok(reach)
+}
+
+/// Conservative sufficient range test: the tracked entity's feet/origin lies
+/// within its Vanilla bounding box, so distance to the origin cannot be less
+/// than distance to that box. This can reject edge-of-box hits, never expand
+/// vanilla reach.
+fn entity_interaction_origin_distance(eye: [f64; 3], target: [f64; 3]) -> Result<f64, AgentError> {
+    if eye
+        .iter()
+        .chain(target.iter())
+        .any(|value| !value.is_finite())
+    {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    let distance = (0..3)
+        .map(|axis| {
+            let delta = eye[axis] - target[axis];
+            delta * delta
+        })
+        .sum::<f64>()
+        .sqrt();
+    if !distance.is_finite() {
+        return Err(AgentError::InvalidLookCoordinates);
+    }
+    Ok(distance)
+}
+
 fn world_bearing(dx: f64, dz: f64) -> &'static str {
     if dx.abs() >= dz.abs() {
         if dx >= 0.0 { "east" } else { "west" }
@@ -2481,6 +2683,22 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "interact_entity",
+                "description": "Right-click a currently tracked entity with the chosen hand. The host must provide an entity selected by the current camera-targeting layer. The client rejects self, stale and out-of-range targets using the synchronized player entity_interaction_range attribute (Vanilla default 3.0); entity type names are optional metadata, not packet prerequisites. Uses the normal vanilla entity-interact packet; the server remains authoritative. This tool exposes the vanilla interact form only; interact-at targeting is not exposed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "entity_id": { "type": "integer", "description": "Entity ID from the current synchronized observe_entities snapshot and camera target." },
+                        "hand": { "type": "string", "enum": ["main", "off"] }
+                    },
+                    "required": ["entity_id", "hand"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "use_item",
                 "description": "Use the selected item once in the main or off hand at the player's current rotation. Long-duration uses can later be released with stop_using_item.",
                 "parameters": {
@@ -2649,12 +2867,13 @@ mod tests {
 
     use super::{
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
-        face_name, floor_to_i32, hand_name, is_hostile_entity_name, item_stack_json,
-        mining_interaction_reach, mining_target_distance, optional_observe_entities_radius,
-        optional_survey_radius, parse_block_search_query, parse_face, parse_hand,
-        placement_hit_distance, player_eye_height, required_confirmation, required_f32,
-        required_hotbar_slot, required_i16, required_i32, scan_named_blocks, terrain_column_json,
-        tool_definitions, validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
+        entity_interaction_origin_distance, face_name, floor_to_i32, hand_name,
+        is_hostile_entity_name, item_stack_json, mining_interaction_reach, mining_target_distance,
+        optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
+        parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
+        player_eye_height, required_confirmation, required_f32, required_hotbar_slot, required_i16,
+        required_i32, scan_named_blocks, terrain_column_json, tool_definitions,
+        validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
         vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
         world_bearing,
     };
@@ -2759,7 +2978,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 22);
+        assert_eq!(definitions.len(), 23);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -2769,6 +2988,89 @@ mod tests {
                 false
             );
         }
+    }
+
+    #[test]
+    fn entity_interaction_distance_uses_full_three_dimensional_eye_to_origin_distance() {
+        let distance =
+            entity_interaction_origin_distance([0.5, 65.62, 0.5], [0.5, 64.0, 2.5]).unwrap();
+        assert!((distance - (1.62_f64 * 1.62 + 2.0 * 2.0).sqrt()).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn entity_interaction_distance_rejects_non_finite_positions() {
+        assert!(matches!(
+            entity_interaction_origin_distance([f64::NAN, 0.0, 0.0], [0.0; 3]),
+            Err(AgentError::InvalidLookCoordinates)
+        ));
+        assert!(matches!(
+            entity_interaction_origin_distance([0.0; 3], [0.0, f64::INFINITY, 0.0]),
+            Err(AgentError::InvalidLookCoordinates)
+        ));
+    }
+
+    #[test]
+    fn entity_interaction_range_uses_synced_attribute_and_vanilla_default() {
+        use mcagent_core::entity::{AttributeModifier, AttributeOperation, AttributeState};
+        let mut attributes = std::collections::BTreeMap::new();
+
+        assert_eq!(player_entity_interaction_range(&attributes).unwrap(), 3.0);
+
+        // The pinned 1.21.1 attributes.json places player.entity_interaction_range at ID 9.
+        attributes.insert(
+            9,
+            AttributeState {
+                base: 4.0,
+                modifiers: vec![AttributeModifier {
+                    id: "test".to_owned(),
+                    amount: 0.5,
+                    operation: AttributeOperation::AddMultipliedTotal,
+                }],
+            },
+        );
+        assert_eq!(player_entity_interaction_range(&attributes).unwrap(), 6.0);
+
+        attributes.insert(
+            9,
+            AttributeState {
+                base: f64::NAN,
+                modifiers: Vec::new(),
+            },
+        );
+        assert!(matches!(
+            player_entity_interaction_range(&attributes),
+            Err(AgentError::InvalidEntityInteractionRange)
+        ));
+    }
+
+    #[test]
+    fn entity_interaction_tool_schema_is_closed_and_non_attack_only() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "interact_entity")
+            .expect("entity interaction tool exists");
+        let function = &tool["function"];
+        assert_eq!(function["parameters"]["additionalProperties"], false);
+        assert_eq!(
+            function["parameters"]["required"],
+            json!(["entity_id", "hand"])
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["hand"]["enum"],
+            json!(["main", "off"])
+        );
+        assert!(
+            function["description"]
+                .as_str()
+                .unwrap()
+                .contains("entity type names are optional")
+        );
+        assert!(
+            !function["parameters"]["properties"]
+                .as_object()
+                .unwrap()
+                .contains_key("mode")
+        );
     }
 
     #[test]

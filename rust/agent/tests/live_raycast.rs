@@ -618,6 +618,140 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             (opened_hit["distance"].as_f64().unwrap() - 0.5).abs() < 0.03,
             "opened Shulker extension should be hit at 0.5 blocks: {opened_hit}"
         );
+
+        // Prove the new AgentSession entity interaction reaches Vanilla. Spawn
+        // a deterministic farmer in front of the client and wait until its
+        // synchronized entity record is present before sending the normal
+        // right-click interact packet.
+        let existing_entities = session
+            .observe_entities(16.0, false)
+            .expect("observe entities before the interaction probe");
+        let existing_ids = existing_entities["entities"]
+            .as_array()
+            .expect("entity snapshot array")
+            .iter()
+            .filter_map(|row| row["entity_id"].as_i64())
+            .collect::<Vec<_>>();
+        let summoned = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "summon minecraft:villager 0.5 64 1.5 {NoAI:1b,PersistenceRequired:1b,VillagerData:{type:\"minecraft:plains\",profession:\"minecraft:farmer\",level:2}}",
+        )
+        .await;
+        assert!(
+            summoned.to_ascii_lowercase().contains("summoned"),
+            "RCON failed to summon the interaction-probe villager: {summoned:?}"
+        );
+
+        // This probes the vanilla entity-interact packet and authoritative
+        // merchant response. Entity camera-ray selection is supplied by the host
+        // layer and is deliberately not claimed by this AgentSession test.
+        let villager_deadline = Instant::now() + Duration::from_secs(15);
+        let mut recent_entity_packets = Vec::new();
+        let villager_id = loop {
+            let snapshot = session
+                .observe_entities(16.0, false)
+                .expect("observe entities while waiting for the villager");
+            let rows = snapshot["entities"]
+                .as_array()
+                .expect("observed entity rows");
+            let found = rows.iter().find(|row| {
+                row["entity_id"]
+                    .as_i64()
+                    .is_some_and(|id| !existing_ids.contains(&id))
+                    && row["position"][0]
+                        .as_f64()
+                        .is_some_and(|x| (x - 0.5).abs() < 0.75)
+                    && row["position"][2]
+                        .as_f64()
+                        .is_some_and(|z| (z - 1.5).abs() < 0.75)
+            });
+            if let Some(row) = found {
+                break i32::try_from(row["entity_id"].as_i64().unwrap())
+                    .expect("villager entity ID fits i32");
+            }
+            let update = match tokio::time::timeout_at(villager_deadline, session.next_update()).await {
+                Ok(Ok(Some(update))) => update,
+                Ok(Ok(None)) => panic!(
+                    "server disconnected before the summoned villager was tracked; snapshot={snapshot}, recent_packets={recent_entity_packets:?}"
+                ),
+                Ok(Err(error)) => panic!(
+                    "failed while waiting for summoned villager tracking: {error:?}; snapshot={snapshot}, recent_packets={recent_entity_packets:?}"
+                ),
+                Err(_) => {
+                    let tracked = session
+                        .runtime()
+                        .state()
+                        .entities()
+                        .store()
+                        .iter()
+                        .map(|entity| {
+                            let name = session.runtime().state().world().registries()
+                                .registry_entry("minecraft:entity_type", entity.entity_type)
+                                .map(|entry| entry.key.clone());
+                            json!({
+                                "entity_id": entity.entity_id,
+                                "entity_type": entity.entity_type,
+                                "entity_name": name,
+                                "position": entity.transform.position
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    panic!(
+                        "timed out waiting for summoned villager spawn; observed_snapshot={snapshot}, tracked_store={tracked:?}, existing_ids={existing_ids:?}, recent_packets={recent_entity_packets:?}"
+                    );
+                }
+            };
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            recent_entity_packets.push(format!("{name}: {data}"));
+            if recent_entity_packets.len() > 20 {
+                recent_entity_packets.remove(0);
+            }
+            answer_control(&session, update.packet.state, name, &data).await;
+        };
+
+        let interaction = session
+            .call_tool(
+                "interact_entity",
+                &json!({ "entity_id": villager_id, "hand": "main" }),
+            )
+            .await
+            .expect("AgentSession should send a normal villager interaction");
+        assert_eq!(interaction["status"], "sent");
+        assert_eq!(interaction["action"], "interact_entity");
+        assert_eq!(interaction["entity_id"], villager_id);
+        assert!(
+            interaction["entity_type"].is_null()
+                || interaction["entity_type"] == "minecraft:villager",
+            "optional entity registry name, when present, must be correct: {interaction}"
+        );
+        assert!(interaction["entity_type_id"].as_i64().is_some());
+        assert_eq!(interaction["server_confirmed"], Value::Null);
+        assert_eq!(interaction["line_of_sight_checked"], false);
+        assert!(
+            interaction["distance"].as_f64().unwrap()
+                < interaction["reach"].as_f64().unwrap(),
+            "entity interaction preflight must remain inside Vanilla reach: {interaction}"
+        );
+
+        let merchant_deadline = Instant::now() + Duration::from_secs(15);
+        let mut merchant_opened = false;
+        while !merchant_opened {
+            let update = next_update(&mut session, merchant_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+            if name == "open_window" {
+                assert_eq!(
+                    data["inventoryType"].as_i64(),
+                    Some(19),
+                    "Vanilla 1.21.1 merchant interaction must open the merchant screen"
+                );
+                merchant_opened = true;
+            }
+        }
     })
     .await
     .expect("live Agent raycast probe exceeded its time budget");
