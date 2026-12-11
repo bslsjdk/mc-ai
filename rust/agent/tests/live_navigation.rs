@@ -272,7 +272,7 @@ async fn wait_for_loaded_segment(session: &mut AgentSession, from_z: i32, to_z: 
             ),
             Ok(Err(error)) => {
                 panic!("failed decoding world update for corridor z={from_z}..={to_z}: {error:?}")
-            },
+            }
             Err(error) => panic!(
                 "timed out loading corridor z={from_z}..={to_z}: {:?} ({error})",
                 corridor_segment_snapshot(session, from_z, to_z)
