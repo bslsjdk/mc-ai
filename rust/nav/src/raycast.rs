@@ -802,13 +802,13 @@ impl OutlineTable {
                         continue;
                     }
 
-                    let state_id = view
-                        .block_state(origin[0], origin[1], origin[2])
-                        .ok_or(RaycastError::UnloadedBlock {
+                    let state_id = view.block_state(origin[0], origin[1], origin[2]).ok_or(
+                        RaycastError::UnloadedBlock {
                             x: origin[0],
                             y: origin[1],
                             z: origin[2],
-                        })?;
+                        },
+                    )?;
                     let state = self.validate_state_id(state_id)?;
                     if candidate_offset != [0, 0, 0] && !self.out_of_cell.contains(&state) {
                         continue;
@@ -821,9 +821,13 @@ impl OutlineTable {
                         segment.off_hand_item_id,
                     )?;
                     for outline in boxes {
-                        let Some((t, face, inside_block)) =
-                            intersect_outline(segment.start, segment.delta, origin, *outline, offset)
-                        else {
+                        let Some((t, face, inside_block)) = intersect_outline(
+                            segment.start,
+                            segment.delta,
+                            origin,
+                            *outline,
+                            offset,
+                        ) else {
                             continue;
                         };
                         if t + INTERSECTION_EPSILON < interval_start
@@ -910,10 +914,13 @@ fn calculate_out_of_cell_margins(
             shape_ids.push(*held_shape);
         }
 
-        let parameters = position_offsets.get(state).copied().unwrap_or(OffsetParameters {
-            max_horizontal: 0.0,
-            vertical_multiplier: 0.0,
-        });
+        let parameters = position_offsets
+            .get(state)
+            .copied()
+            .unwrap_or(OffsetParameters {
+                max_horizontal: 0.0,
+                vertical_multiplier: 0.0,
+            });
         let mut state_below = [0.0_f64; 3];
         let mut state_above = [0.0_f64; 3];
         for shape_id in shape_ids {
@@ -942,7 +949,11 @@ fn calculate_out_of_cell_margins(
             }
         }
 
-        if state_below.iter().chain(state_above.iter()).any(|margin| *margin >= 1.0) {
+        if state_below
+            .iter()
+            .chain(state_above.iter())
+            .any(|margin| *margin >= 1.0)
+        {
             return Err(RaycastError::InvalidTable(format!(
                 "out-of-cell state {state} exceeds the bounded neighbour model"
             )));
@@ -974,8 +985,7 @@ fn ray_interval_intersects_box(
         let min = f64::from(cell[axis]) + bounds.min[axis];
         let max = f64::from(cell[axis]) + bounds.max[axis];
         if delta[axis].abs() <= f64::EPSILON {
-            if start[axis] < min - INTERSECTION_EPSILON
-                || start[axis] > max + INTERSECTION_EPSILON
+            if start[axis] < min - INTERSECTION_EPSILON || start[axis] > max + INTERSECTION_EPSILON
             {
                 return false;
             }
