@@ -4,7 +4,7 @@ use thiserror::Error;
 use super::{
     chunk::ChunkDecodeError,
     registry::{DimensionInfo, RegistryError, RegistryStore},
-    state::{BlockPosition, WorldError, WorldState},
+    state::{BlockEntitySnapshot, BlockPosition, WorldError, WorldState},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,11 @@ pub enum WorldUpdate {
     BlockChanged {
         position: BlockPosition,
         applied: bool,
+    },
+    BlockEntityChanged {
+        position: BlockPosition,
+        type_id: i32,
+        has_nbt: bool,
     },
     SectionBlocksChanged {
         records: usize,
@@ -105,12 +110,35 @@ impl ClientWorld {
                 let x = field_i32(data, "x")?;
                 let z = field_i32(data, "z")?;
                 let bytes = field_bytes(data, "chunkData")?;
+                let block_entities = parse_chunk_block_entities(data, x, z)?;
                 let world = self
                     .world
                     .as_mut()
                     .ok_or(ClientWorldError::MissingField("Join Game before map_chunk"))?;
                 world.decode_and_insert_chunk(x, z, &bytes)?;
+                world.replace_chunk_block_entities(x, z, block_entities);
                 Ok(WorldUpdate::ChunkLoaded { x, z })
+            }
+            "tile_entity_data" => {
+                let position = parse_position(
+                    data.get("location")
+                        .ok_or(ClientWorldError::MissingField("location"))?,
+                )?;
+                let type_id = field_i32(data, "action")?;
+                let nbt_data = data.get("nbtData").filter(|value| !value.is_null()).cloned();
+                let has_nbt = nbt_data.is_some();
+                let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
+                    "Join Game before tile_entity_data",
+                ))?;
+                world.set_block_entity(
+                    position,
+                    BlockEntitySnapshot { type_id, nbt_data },
+                );
+                Ok(WorldUpdate::BlockEntityChanged {
+                    position,
+                    type_id,
+                    has_nbt,
+                })
             }
             "unload_chunk" => {
                 let x = field_i32(data, "chunkX")?;
@@ -165,6 +193,13 @@ impl ClientWorld {
             Some(world) => Ok(world.block_state(position)?),
             None => Ok(None),
         }
+    }
+
+    pub fn block_entity(
+        &self,
+        position: BlockPosition,
+    ) -> Option<&BlockEntitySnapshot> {
+        self.world.as_ref()?.block_entity(position)
     }
 
     fn apply_section_block_updates(
@@ -232,6 +267,58 @@ impl ClientWorld {
             applied,
         })
     }
+}
+
+fn parse_chunk_block_entities(
+    packet: &Value,
+    chunk_x: i32,
+    chunk_z: i32,
+) -> Result<Vec<(BlockPosition, BlockEntitySnapshot)>, ClientWorldError> {
+    let Some(entries) = packet.get("blockEntities") else {
+        return Ok(Vec::new());
+    };
+    let entries = entries
+        .as_array()
+        .ok_or(ClientWorldError::MissingField("blockEntities"))?;
+    let base_x = chunk_x
+        .checked_mul(16)
+        .ok_or(ClientWorldError::CoordinateOverflow)?;
+    let base_z = chunk_z
+        .checked_mul(16)
+        .ok_or(ClientWorldError::CoordinateOverflow)?;
+    let mut parsed = Vec::with_capacity(entries.len());
+
+    for entry in entries {
+        let local_x = field_i32(entry, "x")?;
+        let y = field_i32(entry, "y")?;
+        let local_z = field_i32(entry, "z")?;
+        if !(0..16).contains(&local_x) || !(0..16).contains(&local_z) {
+            return Err(ClientWorldError::InvalidField {
+                field: "block entity local coordinates",
+                value: format!("x={local_x}, z={local_z}"),
+            });
+        }
+        let position = BlockPosition::new(
+            base_x
+                .checked_add(local_x)
+                .ok_or(ClientWorldError::CoordinateOverflow)?,
+            y,
+            base_z
+                .checked_add(local_z)
+                .ok_or(ClientWorldError::CoordinateOverflow)?,
+        );
+        let type_id = field_i32(entry, "type")?;
+        let nbt_data = entry
+            .get("nbtData")
+            .filter(|value| !value.is_null())
+            .cloned();
+        parsed.push((
+            position,
+            BlockEntitySnapshot { type_id, nbt_data },
+        ));
+    }
+
+    Ok(parsed)
 }
 
 fn field_i32(value: &Value, field: &'static str) -> Result<i32, ClientWorldError> {
