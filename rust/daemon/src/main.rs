@@ -288,7 +288,7 @@ async fn drive(bot: &SharedBot) {
         // Passive perception: refresh the surroundings snapshot in the
         // background. Read-only, so it never interrupts the tick we just ran.
         ticks = ticks.wrapping_add(1);
-        if ticks % PERCEPTION_REFRESH_TICKS == 0 {
+        if ticks.is_multiple_of(PERCEPTION_REFRESH_TICKS) {
             refresh_perception(bot).await;
         }
     }
