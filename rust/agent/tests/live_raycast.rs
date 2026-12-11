@@ -250,7 +250,12 @@ async fn wait_for_target_and_pose(
             .and_then(Value::as_i64)
             == Some(0);
         let target_matches = target_state(session) == Some(expected_state);
-        if position_matches && rotation_matches && target_matches && !standing_pose && !pose_reasserted {
+        if position_matches
+            && rotation_matches
+            && target_matches
+            && !standing_pose
+            && !pose_reasserted
+        {
             // RCON teleports update server position but do not drive the normal
             // client movement cadence. Send one ordinary movement frame so the
             // server can reconcile its standing pose before the raycast.
