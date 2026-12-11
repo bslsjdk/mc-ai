@@ -3,6 +3,7 @@ name: Live Minecraft server probes
 on:
   push:
     branches:
+      - "mc-ai"
       - "rust/**"
     paths:
       - "mcagent/**"
