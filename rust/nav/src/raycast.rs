@@ -774,7 +774,10 @@ impl OutlineTable {
                                     candidate_relevant = false;
                                     break;
                                 }
-                                search_bounds.max[axis] += margin;
+                                // The candidate is one cell below/behind. Only
+                                // its protruding slab can intersect this DDA cell.
+                                search_bounds.min[axis] = 1.0;
+                                search_bounds.max[axis] = 1.0 + margin;
                             }
                             1 => {
                                 let margin = self.out_of_cell_below[axis];
@@ -782,7 +785,10 @@ impl OutlineTable {
                                     candidate_relevant = false;
                                     break;
                                 }
-                                search_bounds.min[axis] -= margin;
+                                // The candidate is one cell above/ahead. Its
+                                // protruding slab lies immediately before zero.
+                                search_bounds.min[axis] = -margin;
+                                search_bounds.max[axis] = 0.0;
                             }
                             _ => {}
                         }
