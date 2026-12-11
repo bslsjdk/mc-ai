@@ -826,7 +826,8 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .expect("AgentSession should send the vanilla offhand swap");
         assert_eq!(swap_result["status"], "sent");
         assert_eq!(swap_result["action"], "swap_offhand");
-        assert_eq!(swap_result["selected_hotbar_slot"], selected_slot);
+        // The preflight result is a packet-write receipt; authoritative slot
+        // identity is checked below against the live server and client inventory.
         assert!(swap_result["last_known_client_hands"].is_object());
         assert_eq!(swap_result["server_confirmed"], Value::Null);
 
