@@ -3054,12 +3054,11 @@ mod tests {
         is_hostile_entity_name, item_stack_json, mining_interaction_reach, mining_target_distance,
         optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
         parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
-        player_eye_height, required_confirmation, required_f32, required_hotbar_slot, required_i16,
-        required_bool_argument, required_crafter_slot, required_i32, scan_named_blocks,
-        terrain_column_json, tool_definitions,
-        validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
-        vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
-        world_bearing,
+        player_eye_height, required_bool_argument, required_confirmation, required_crafter_slot,
+        required_f32, required_hotbar_slot, required_i16, required_i32, scan_named_blocks,
+        terrain_column_json, tool_definitions, validate_placement_hit, vanilla_block_state_range,
+        vanilla_look_angles, vanilla_outline_held_item_id, vanilla_rotation_vector,
+        vanilla_single_state_block_state, world_bearing,
     };
 
     #[test]
@@ -3107,7 +3106,10 @@ mod tests {
             .find(|tool| tool["function"]["name"] == "crafter_status")
             .expect("Crafter status tool exists");
         assert_eq!(status["function"]["parameters"]["properties"], json!({}));
-        assert_eq!(status["function"]["parameters"]["additionalProperties"], false);
+        assert_eq!(
+            status["function"]["parameters"]["additionalProperties"],
+            false
+        );
 
         let toggle = definitions
             .iter()
@@ -3117,13 +3119,22 @@ mod tests {
             toggle["function"]["parameters"]["required"],
             json!(["slot", "enabled"])
         );
-        assert_eq!(toggle["function"]["parameters"]["properties"]["slot"]["minimum"], 0);
-        assert_eq!(toggle["function"]["parameters"]["properties"]["slot"]["maximum"], 8);
+        assert_eq!(
+            toggle["function"]["parameters"]["properties"]["slot"]["minimum"],
+            0
+        );
+        assert_eq!(
+            toggle["function"]["parameters"]["properties"]["slot"]["maximum"],
+            8
+        );
         assert_eq!(
             toggle["function"]["parameters"]["properties"]["enabled"]["type"],
             "boolean"
         );
-        assert_eq!(toggle["function"]["parameters"]["additionalProperties"], false);
+        assert_eq!(
+            toggle["function"]["parameters"]["additionalProperties"],
+            false
+        );
     }
 
     #[test]
