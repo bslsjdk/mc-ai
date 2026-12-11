@@ -1,6 +1,65 @@
 # MC-AI handover checkpoint
 
 Updated: 2026-12-11
+Current baseline: `3e3b0aad6d9b9d0c1ac16c5c4f962697c46877a4` (PR #47 squash merge).
+
+This is a recovery anchor, not a substitute for checking the live repository.
+
+## Latest verified checkpoint — 2026-12-11 17:50 +05:00
+
+### Repository / merge state
+- Repository: `bslsjdk/mc-ai`; default branch remains `mc-ai`. Do not switch to old `main`.
+- Current HEAD: `3e3b0aad6d9b9d0c1ac16c5c4f962697c46877a4`.
+- PR #47 (`feat/world: track synchronized block entity snapshots`) was marked ready and squash-merged from exact head `a74ac4893d3c5cd87e9d862487e286583abb154c`, with expected-head protection.
+- PR #47 exact-head workflows all passed: Rust Core `48747988037`, Agent Tool Runtime `48747988128`, Navigation Client Adapter `48747988103`, Live Minecraft Server Probes `48747988031`. The full Live workflow reached completed/success, not merely its Rust substep.
+- PR #47 adds block-entity type IDs and optional NBT snapshots keyed by absolute block position; parses `map_chunk` and `tile_entity_data`; clears snapshots on chunk replacement/unload; ignores orphan updates for unloaded chunks; validates local coordinates, overflow and active dimension Y bounds. Null NBT remains `None`.
+- PR #47 does NOT implement Shulker animation or dynamic outline behavior.
+- After merge, open PR list was empty. The push-triggered Navigation Client Adapter run `48785768673` was in_progress and Agent Tool Runtime run `48785768581` was queued at the last check. Recheck these exact runs and all latest-head checks before claiming post-merge CI complete.
+- Last repository metadata reported pushed_at `2026-12-11T12:47:58Z`; current mainline commit before PR #47 was `674c315f7c429decc55f44c5a759366ca537972a`.
+
+### Current implementation boundaries
+- Rust is production implementation for Minecraft Java 1.21.1 / protocol 767.
+- `mcagent/` Python and `dev/probes/` remain reference/oracle and live-probe tools, not new production implementation.
+- The merged raycast supports exact Vanilla OUTLINE shapes, positional offsets, and bounded 3x3x3 neighbour-cell checks for out-of-cell protrusions.
+- Remaining raycast limitations are Shulker block-entity/animation context, separate interaction shapes for cauldrons/composter/hopper/scaffolding, fluids (FluidHandling.NONE), unloaded cells and unknown states. Keep fail-closed behavior until parity is proven.
+- The PR #47 snapshot transport is a prerequisite for Shulker context, but not sufficient: animation progress is not persisted in Shulker NBT.
+
+### Next executable task: Shulker dynamic OUTLINE context
+1. Start a separate feature branch from current `mc-ai` HEAD, e.g. `feat/nav-shulker-outline-context`; do not mix this with unrelated mining/Crafter work.
+2. Re-check Vanilla 1.21.1 source (prefer mcsrc.dev; if unavailable, use the already identified decompiled reference) for `ShulkerBoxBlock.getOutlineShape`, `ShulkerBoxBlockEntity`, `onSyncedBlockEvent`, and `ShulkerEntity.calculateBoundingBox`.
+3. Known behavior from the Qoder checkpoint: Shulker outline reads the block entity and uses facing plus `0.5 * animationProgress`; absent block entity falls back to full cube. Synced block event type 1 updates viewer count; data 1 starts opening, data 0 starts closing. Client BE tick changes progress by 0.1 per tick; interpolation uses previous/current progress. NBT does not contain animation progress.
+4. Therefore implement a read-only `block_action`/synced-block-event state record and an explicit-tick deterministic Shulker animation state machine. Do not treat each network packet as a game tick. Define behavior for missing/stale BE/event context and keep fail-closed or exact Vanilla fallback.
+5. Thread explicit outline context into `OutlineTable::raycast`; keep collision and outline shapes separate.
+6. Add deterministic unit tests for closed/opening/opened/closing, six facings, interpolation endpoints, event transitions, unload/replacement cleanup and unknown context.
+7. Add disposable 1.21.1 server probes for representative facing/animation states and compare exact hit block, face and hit point against the Vanilla reference client. Only then remove the Shulker fail-closed guard.
+8. Merge promptly after exact-head Rust/Core/Agent/Nav and required Live workflow checks all pass.
+
+### Parallel-agent preservation
+- At this checkpoint there are many historical feature/fix branches; the live branch inventory included `feat/agent-*`, `feat/mining-*`, `feat/nav-*`, `fix/nav-*`, `integrate/*`, `feature/crafter-3x3`, `rust/crafter-3x3`, `test/runtime-mining-context-live`, `nav/core`, `nav/physics-verified`, `qoder/records`, and `qoder/general-session-oqp6b7`.
+- Do not infer agent identity from GitHub author name. Track work by branch, unique commits, PR and Actions.
+- Preserve divergent mining work: `feat/mining-break-delta`, `fix/mining-static-registry-ids`, `test/runtime-mining-context-live`. Inspect and compare unique commits before cherry-picking.
+- Preserve divergent navigation work: `feat/nav-live-world-executor` and `fix/nav-pilot-test-harness` overlap in nav-client/executor/tests/workflow; reconcile once, never merge both blindly.
+- Preserve Crafter 3x3 work across `feature/crafter-3x3` and `rust/crafter-3x3`; compare against current HEAD and use live-server evidence. Do not duplicate.
+- `qoder/records` is a docs-only historical branch; do not merge wholesale. Its latest handover/protocol notes informed this checkpoint. `qoder/general-session-oqp6b7` is the Python reference/oracle branch.
+- Older branch ahead/behind counts in the historical checkpoint below are stale after PR #47; re-run GitHub compare against current HEAD before any integration.
+
+### Recovery and engineering discipline
+- At session start inspect live default branch, current HEAD, recent commits, open PRs, all relevant branch refs, progress records and Actions.
+- Before editing any existing file, fetch its current blob SHA. Never overwrite another agent's concurrent changes.
+- Separate evidence levels: unit tests, Rust Core/Clippy, Agent Runtime, Navigation Client Adapter, Rust live protocol, Python reference probes and complete disposable-server workflow.
+- A successful packet send is not server acknowledgement. Keep server state authoritative and observation separate from action.
+- Never mark work complete based only on compilation or an intermediate CI step.
+- After each milestone update this checkpoint with exact commit SHA, test evidence, unresolved issues, parallel branch state and the next executable task.
+
+---
+
+## Historical checkpoint (pre-PR #47)
+
+The following snapshot was written before PR #47 and is retained for historical branch notes. Its baseline and open-PR statements are superseded by the latest verified checkpoint above.
+
+# MC-AI handover checkpoint
+
+Updated: 2026-12-11
 Current baseline: `a02c1dcd0aa5937a6dac2c08987e516eef88c5d8` (PR #45 squash merge).
 
 This is a recovery anchor, not a substitute for checking the live repository.
