@@ -20,6 +20,12 @@ SOURCES = {
 SCRIPT = Path(__file__).resolve().parent
 ROOT = SCRIPT.parents[1]
 DATA = ROOT / "mcagent/data/pc"
+OFFSET_SAMPLE_POSITIONS = (
+    (0, 0, 0),
+    (91, 17, -31),
+    (-22, 65, 100),
+    (7, 0, 12),
+)
 
 
 def fetch(path, sha1):
@@ -110,7 +116,7 @@ def read_assets(version, path, audit_lines):
     blocks = json.loads((DATA / "1.21.1/blocks.json").read_text())
     items = {item["name"]: item["id"] for item in json.loads((DATA / "1.21.1/items.json").read_text())}
     shapes = {(): 0, ((0, 0, 0, 1, 1, 1),): 1}
-    asset = {"shapes": None, "blocks": [], "offsets": [], "held": []}
+    asset = {"shapes": None, "blocks": [], "offsets": [], "offsetSamples": [], "held": []}
     property_order_differences = []
     extended = set()
     state_count = 0
@@ -122,7 +128,7 @@ def read_assets(version, path, audit_lines):
             state_shapes = []
             for state_id in range(block["minStateId"], block["maxStateId"] + 1):
                 row = next(rows, "").rstrip("\n")
-                bid, sid, key, props, raw, raw_offset, item, raw_held = row.split("\t")
+                bid, sid, key, props, raw, raw_offset, item, raw_held, raw_offset_samples = row.split("\t")
                 if state_id != state_count or (int(bid), int(sid), bare_name(key)) != (block_id, state_id, name):
                     raise ValueError(f"Registry mismatch for {version} {name}: expected {(block_id, state_id)}, got {row}")
                 observed.append(tuple(tuple(prop.split("=", 1)) for prop in props.rstrip(",").split(",") if prop))
@@ -132,6 +138,12 @@ def read_assets(version, path, audit_lines):
                     if horizontal < 0 or vertical < 0:
                         raise ValueError(f"Negative outline offset maximum for {name} state {state_id}")
                     asset["offsets"].append((state_id, horizontal, vertical))
+                    samples = [numbers(sample) for sample in raw_offset_samples.split(";") if sample]
+                    if len(samples) != len(OFFSET_SAMPLE_POSITIONS) or any(len(sample) != 3 for sample in samples):
+                        raise ValueError(f"Missing or invalid vanilla offset samples for {name} state {state_id}")
+                    asset["offsetSamples"].append((state_id, samples))
+                elif raw_offset_samples:
+                    raise ValueError(f"Unexpected offset samples without an outline offset for {name} state {state_id}")
                 state_shapes.append(shapes.setdefault(shape, len(shapes)))
                 candidates = [shape]
                 if item:
@@ -156,6 +168,11 @@ def read_assets(version, path, audit_lines):
         if rows.readline():
             raise ValueError(f"Unexpected extra vanilla states for {version}")
     asset["shapes"] = list(shapes)
+    asset["offsetSamplePositions"] = [list(position) for position in OFFSET_SAMPLE_POSITIONS]
+    offset_state_ids = [int(row[0]) for row in asset["offsets"]]
+    sample_state_ids = [int(row[0]) for row in asset["offsetSamples"]]
+    if sample_state_ids != offset_state_ids:
+        raise ValueError("Vanilla offset samples do not cover the exact offset-state set")
     expanded = [-1] * state_count
     for block, block_shapes in zip(blocks, asset["blocks"]):
         lo, hi = int(block["minStateId"]), int(block["maxStateId"])
