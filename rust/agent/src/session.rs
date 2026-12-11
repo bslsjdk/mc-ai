@@ -3269,7 +3269,12 @@ mod tests {
                 .len(),
             5
         );
-        assert!(function["description"].as_str().unwrap().contains("entity origin"));
+        assert!(
+            function["description"]
+                .as_str()
+                .unwrap()
+                .contains("entity origin")
+        );
     }
 
     #[test]
