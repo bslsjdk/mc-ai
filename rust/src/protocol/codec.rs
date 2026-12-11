@@ -345,6 +345,14 @@ fn decode_type(
         TypePlan::TopBitSetTerminatedArray { element } => {
             let mut entries = Vec::new();
             loop {
+                // Vanilla may encode an empty top-bit-terminated collection as
+                // no bytes at all (not every implementation writes the 0
+                // sentinel emitted by our canonical encoder). EOF is therefore
+                // valid only before the first entry; after an entry, a missing
+                // terminal flag remains a truncated/malformed collection.
+                if entries.is_empty() && reader.is_empty() {
+                    break;
+                }
                 let header = reader.u8()?;
                 if header == 0 || header == u8::MAX {
                     break;
@@ -1151,6 +1159,26 @@ mod tests {
 
         let decoded = decode_packet(state, packet, &encoded).unwrap();
         assert_eq!(decoded, input);
+    }
+
+    #[test]
+    fn entity_equipment_accepts_a_zero_byte_empty_equipment_list() {
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Clientbound)
+            .unwrap();
+        let packet = state
+            .packet_by_name("entity_equipment")
+            .expect("entity equipment packet exists");
+
+        // Entity ID 42 followed by an empty top-bit-terminated equipment list.
+        // Vanilla can omit the empty list tail entirely.
+        let decoded = decode_packet(state, packet, &[42]).unwrap();
+        assert_eq!(decoded, json!({ "entityId": 42, "equipments": [] }));
+
+        // Once a list entry starts, its item payload and terminal marker are
+        // still required; only the truly empty collection gets EOF treatment.
+        assert!(decode_packet(state, packet, &[42, 0x01]).is_err());
     }
 
     #[test]
