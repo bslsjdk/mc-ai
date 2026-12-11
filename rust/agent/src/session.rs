@@ -2097,11 +2097,7 @@ fn optional_observe_entities_radius(arguments: &Value) -> Result<f64, AgentError
 /// World-axis bearing matching vanilla: -Z is north, +Z south, -X west, +X east.
 fn world_bearing(dx: f64, dz: f64) -> &'static str {
     if dx.abs() >= dz.abs() {
-        if dx >= 0.0 {
-            "east"
-        } else {
-            "west"
-        }
+        if dx >= 0.0 { "east" } else { "west" }
     } else if dz >= 0.0 {
         "south"
     } else {
