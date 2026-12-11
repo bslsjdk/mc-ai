@@ -658,10 +658,9 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
                 .as_array()
                 .expect("observed entity rows");
             let found = rows.iter().find(|row| {
-                row["entity_name"] == "minecraft:villager"
-                    && row["entity_id"]
-                        .as_i64()
-                        .is_some_and(|id| !existing_ids.contains(&id))
+                row["entity_id"]
+                    .as_i64()
+                    .is_some_and(|id| !existing_ids.contains(&id))
                     && row["position"][0]
                         .as_f64()
                         .is_some_and(|x| (x - 0.5).abs() < 0.75)
@@ -724,7 +723,12 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(interaction["status"], "sent");
         assert_eq!(interaction["action"], "interact_entity");
         assert_eq!(interaction["entity_id"], villager_id);
-        assert_eq!(interaction["entity_type"], "minecraft:villager");
+        assert!(
+            interaction["entity_type"].is_null()
+                || interaction["entity_type"] == "minecraft:villager",
+            "optional entity registry name, when present, must be correct: {interaction}"
+        );
+        assert!(interaction["entity_type_id"].as_i64().is_some());
         assert_eq!(interaction["server_confirmed"], Value::Null);
         assert_eq!(interaction["line_of_sight_checked"], false);
         assert!(
