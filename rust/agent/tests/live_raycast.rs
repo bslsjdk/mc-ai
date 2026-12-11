@@ -1084,12 +1084,17 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
                     Some("minecraft:crafter_3x3"),
                     "AgentSession opened the expected Vanilla Crafter menu"
                 );
-                if let Some(properties) = session
-                    .runtime()
-                    .crafter_properties()
-                    .expect("Crafter property query should succeed")
-                {
-                    break properties;
+                // The open-screen packet can arrive before the initial
+                // Window Items packet. Wait for the complete 46-slot Crafter
+                // layout before asking ClientState to validate its properties.
+                if window.container.slots.len() == 46 {
+                    if let Some(properties) = session
+                        .runtime()
+                        .crafter_properties()
+                        .expect("Crafter property query should succeed after slot sync")
+                    {
+                        break properties;
+                    }
                 }
             }
             let update = next_update(&mut session, crafter_deadline).await;
