@@ -847,6 +847,7 @@ impl OutlineTable {
                     inside_block,
                 };
                 best = Some((t, hit));
+                    }
                 }
             }
         }
