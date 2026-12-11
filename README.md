@@ -39,12 +39,18 @@ cargo build --manifest-path rust/daemon/Cargo.toml
 rust/daemon/target/debug/mcagent-daemon <host> <port> <username> <uuid> <http_port>
 ```
 
-Endpoints: `GET /health`, `GET /tools` (21 tool definitions), `GET /observe`
+Endpoints: `GET /health`, `GET /tools` (22 tool definitions), `GET /observe`
 (authoritative player/inventory/navigation state), and `POST /call` with
 `{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`. Observation and
 action stay separate; the server is authoritative, so a sent packet is not
-reported as a server acknowledgement. `dev/probes/daemon_bridge.py` drives the
-whole bridge against a disposable 1.21.1 server in the live workflow.
+reported as a server acknowledgement. Observation tools include
+`survey_terrain`, `find_blocks` and `observe_entities` (nearby mobs with exact
+distance, world-axis bearing and server-registry type names — never guessed
+from numeric ids); e.g. `POST /call` with
+`{"name":"observe_entities","arguments":{"radius":32,"hostiles_only":false}}`
+lets the brain watch for approaching creepers while navigating.
+`dev/probes/daemon_bridge.py` drives the whole bridge against a disposable
+1.21.1 server in the live workflow.
 
 ## The navigation crate
 
