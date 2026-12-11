@@ -41,6 +41,7 @@ pub enum RayFace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnsupportedOutline {
     WorldDependent,
+    /// Retained for compatibility; 1.21.1 raycast corrections are modelled separately.
     InteractionShape,
     PositionalOffset,
     OutOfCell,
@@ -179,8 +180,9 @@ pub struct OutlineTable {
     shapes: Vec<Vec<OutlineBox>>,
     /// state id -> (required held item id, alternate shape id)
     held_shapes: HashMap<u16, (u16, u16)>,
+    /// Vanilla getRaycastShape overrides, used only to correct the hit face.
+    raycast_shapes: HashMap<u16, u16>,
     world_dependent: HashSet<u16>,
-    interaction_shape: HashSet<u16>,
     /// State-specific limits used by Vanilla's position-seeded outline offset.
     position_offsets: HashMap<u16, OffsetParameters>,
     out_of_cell: HashSet<u16>,
@@ -438,6 +440,43 @@ impl OutlineTable {
             }
         }
 
+        let raw_raycast_shapes = value
+            .get("raycastShapes")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| RaycastError::InvalidTable("missing raycastShapes array".to_owned()))?;
+        let mut raycast_shapes = HashMap::with_capacity(raw_raycast_shapes.len());
+        for entry in raw_raycast_shapes {
+            let fields = entry.as_array().ok_or_else(|| {
+                RaycastError::InvalidTable("raycast shape entry is not an array".to_owned())
+            })?;
+            if fields.len() != 2 {
+                return Err(RaycastError::InvalidTable(
+                    "raycast shape entry must have two fields".to_owned(),
+                ));
+            }
+            let state = fields[0].as_u64().ok_or_else(|| {
+                RaycastError::InvalidTable("raycast shape state id is invalid".to_owned())
+            })?;
+            let shape = fields[1].as_u64().ok_or_else(|| {
+                RaycastError::InvalidTable("raycast shape reference is invalid".to_owned())
+            })?;
+            let state = u16::try_from(state).map_err(|_| {
+                RaycastError::InvalidTable("raycast shape state exceeds u16".to_owned())
+            })?;
+            let shape = u16::try_from(shape).map_err(|_| {
+                RaycastError::InvalidTable("raycast shape id exceeds u16".to_owned())
+            })?;
+            if state > max_state
+                || usize::from(shape) >= shapes.len()
+                || shapes[usize::from(shape)].is_empty()
+                || raycast_shapes.insert(state, shape).is_some()
+            {
+                return Err(RaycastError::InvalidTable(format!(
+                    "raycast shape entry for state {state} is invalid or duplicated"
+                )));
+            }
+        }
+
         let raw_held_states = value
             .get("heldContextStates")
             .and_then(serde_json::Value::as_array)
@@ -464,7 +503,6 @@ impl OutlineTable {
         }
 
         let world_dependent = read_state_set("worldDependent")?;
-        let interaction_shape = read_state_set("interactionShape")?;
         let out_of_cell = read_state_set("outOfCell")?;
         let (out_of_cell_below, out_of_cell_above) = calculate_out_of_cell_margins(
             &out_of_cell,
@@ -479,8 +517,8 @@ impl OutlineTable {
             state_shapes,
             shapes,
             held_shapes,
+            raycast_shapes,
             world_dependent,
-            interaction_shape,
             position_offsets,
             out_of_cell,
             out_of_cell_below,
@@ -530,8 +568,6 @@ impl OutlineTable {
     ) -> Result<(), RaycastError> {
         let reason = if self.world_dependent.contains(&state) {
             Some(UnsupportedOutline::WorldDependent)
-        } else if self.interaction_shape.contains(&state) {
-            Some(UnsupportedOutline::InteractionShape)
         } else if !has_block_position && self.position_offsets.contains_key(&state) {
             Some(UnsupportedOutline::PositionalOffset)
         } else if self.out_of_cell.contains(&state) {
@@ -552,8 +588,6 @@ impl OutlineTable {
     ) -> Result<(), RaycastError> {
         let reason = if self.world_dependent.contains(&state) && !is_shulker_state_id(state_id) {
             Some(UnsupportedOutline::WorldDependent)
-        } else if self.interaction_shape.contains(&state) {
-            Some(UnsupportedOutline::InteractionShape)
         } else {
             None
         };
@@ -852,6 +886,10 @@ impl OutlineTable {
                         segment.main_hand_item_id,
                         segment.off_hand_item_id,
                     )?;
+                    let raycast_boxes = self
+                        .raycast_shapes
+                        .get(&state)
+                        .map(|shape| self.shapes[usize::from(*shape)].as_slice());
                     if is_shulker {
                         let progress = view
                             .shulker_animation_progress(origin[0], origin[1], origin[2])
@@ -874,6 +912,7 @@ impl OutlineTable {
                                 interval_start,
                                 interval_end,
                             },
+                            None,
                         );
                     } else {
                         for outline in boxes {
@@ -888,6 +927,7 @@ impl OutlineTable {
                                     interval_start,
                                     interval_end,
                                 },
+                                raycast_boxes,
                             );
                         }
                     }
@@ -931,6 +971,7 @@ fn consider_outline_hit(
     best: &mut Option<(f64, RaycastHit)>,
     outline: &OutlineBox,
     context: OutlineHitContext,
+    raycast_shape: Option<&[OutlineBox]>,
 ) {
     let segment = context.segment;
     let Some((t, face, inside_block)) = intersect_outline(
@@ -948,6 +989,26 @@ fn consider_outline_hit(
     {
         return;
     }
+    // Vanilla BlockView.raycastBlock keeps the OUTLINE hit position, but replaces
+    // its face when getRaycastShape intersects the same ray at a strictly nearer point.
+    let face = raycast_shape
+        .and_then(|boxes| {
+            boxes
+                .iter()
+                .filter_map(|raycast_box| {
+                    intersect_outline(
+                        segment.start,
+                        segment.delta,
+                        context.origin,
+                        *raycast_box,
+                        [0.0; 3],
+                    )
+                    .map(|(raycast_t, raycast_face, _)| (raycast_t, raycast_face))
+                })
+                .min_by(|left, right| left.0.total_cmp(&right.0))
+        })
+        .filter(|(raycast_t, _)| *raycast_t < t)
+        .map_or(face, |(_, raycast_face)| raycast_face);
     let hit = RaycastHit {
         block: (context.origin[0], context.origin[1], context.origin[2]),
         state_id: context.state_id,
@@ -1194,14 +1255,16 @@ const fn max_face(axis: usize) -> RayFace {
 mod tests {
     use crate::world::GridWorld;
 
-    use super::{OutlineTable, RayFace, RaycastError, RaycastOptions, UnsupportedOutline};
+    use super::{
+        OutlineBox, OutlineTable, RayFace, RaycastError, RaycastOptions, UnsupportedOutline,
+    };
 
     #[test]
     fn builtin_outline_asset_covers_every_pinned_state() {
         let table = OutlineTable::builtin().unwrap();
         assert_eq!(table.max_state(), 26_683);
         assert_eq!(table.state_count(), 26_684);
-        assert_eq!(table.shape_count(), 706);
+        assert_eq!(table.shape_count(), 712);
         assert_eq!(
             table.outline(1, None, None).unwrap().len(),
             1,
@@ -1354,7 +1417,7 @@ mod tests {
     }
 
     #[test]
-    fn world_dependent_and_interaction_shapes_fail_closed() {
+    fn world_dependent_outlines_fail_closed_and_static_ray_shapes_are_available() {
         let table = OutlineTable::builtin().unwrap();
         assert!(matches!(
             table.outline(12_562, None, None),
@@ -1363,13 +1426,57 @@ mod tests {
                 ..
             })
         ));
-        assert!(matches!(
-            table.outline(7_398, None, None),
-            Err(RaycastError::UnsupportedState {
-                reason: UnsupportedOutline::InteractionShape,
-                ..
-            })
-        ));
+
+        assert_eq!(table.raycast_shapes.len(), 59);
+        assert!(table.outline(7_398, None, None).is_ok());
+        let cauldron_id = table.raycast_shapes[&7_398];
+        assert_eq!(
+            table.shapes[usize::from(cauldron_id)].as_slice(),
+            &[OutlineBox {
+                min: [0.125, 0.25, 0.125],
+                max: [0.875, 1.0, 0.875],
+            }]
+        );
+        let hopper_north = table.shapes[usize::from(table.raycast_shapes[&9_226])].as_slice();
+        assert!(hopper_north.contains(&OutlineBox {
+            min: [0.375, 0.5, 0.0],
+            max: [0.625, 0.625, 0.25],
+        }));
+        assert_eq!(
+            table.shapes[usize::from(table.raycast_shapes[&19_372])],
+            table.shapes[1],
+            "the composter's raycast correction shape is a full cube"
+        );
+    }
+
+    #[test]
+    fn raycast_shape_corrects_only_the_face_and_preserves_outline_hit_point() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(0, 0, 0, 7_398); // empty cauldron
+
+        let hit = table
+            .raycast(
+                &world,
+                [-0.5, 1.125, -0.5],
+                [1.5, 0.75, 1.5],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(hit.block, (0, 0, 0));
+        assert_eq!(hit.state_id, 7_398);
+        assert_eq!(hit.face, RayFace::Up);
+        let expected = [0.875, 0.8671875, 0.875];
+        for axis in 0..3 {
+            assert!(
+                (hit.point[axis] - expected[axis]).abs() < 1.0e-9,
+                "axis {axis}: expected {}, got {}",
+                expected[axis],
+                hit.point[axis]
+            );
+        }
     }
 
     #[test]

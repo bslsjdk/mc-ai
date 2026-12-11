@@ -51,6 +51,14 @@ Vanilla wraps relevant world interactions in a monotonically increasing pending-
 
 Block use, item use, entity attack, entity interaction, and interaction-at-location are distinct operations and distinct packet forms. Hand, hit vector, facing, sneaking state, held item, cooldown, game mode, and world-border checks can affect the action.
 
+#### Vanilla block-outline raycast and hit-face correction
+
+`BlockView.raycast(RaycastContext)` first intersects the `OUTLINE` shape. When that succeeds, `BlockView.raycastBlock` separately intersects `BlockState.getRaycastShape(world, pos)`. If the second intersection is strictly closer to the ray start, Vanilla keeps the original OUTLINE hit position and changes only the hit face to the second shape's face. The secondary shape is therefore a face-correction input, not a replacement for the outline and not the same API as `getInteractionShape`.
+
+For Minecraft 1.21.1, the pinned raycast-shape overrides cover cauldrons, composters, hoppers and scaffolding. The generated outline asset stores those 59 state-specific correction shapes separately from the OUTLINE geometry. Rust applies the same strict distance comparison and preserves the OUTLINE point. Collision geometry remains a third, independent shape family.
+
+Primary source inspection: [BlockView.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/world/BlockView.java), [RaycastContext.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/world/RaycastContext.java), [AbstractBlock.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/AbstractBlock.java), [AbstractCauldronBlock.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/AbstractCauldronBlock.java), [ComposterBlock.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/ComposterBlock.java), [HopperBlock.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/HopperBlock.java), and [ScaffoldingBlock.java](https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/ScaffoldingBlock.java). These are decompiled community references for the pinned 1.21.1 target.
+
 ### Containers and inventory
 
 A container is not just a map of slot IDs. Vanilla maintains a screen sync ID, revision, cursor stack, selected slot, and local predicted slot contents. For a click it snapshots the old slots, applies the click to its local screen handler, computes the changed-slot map, then sends the sync ID, revision, clicked slot, button, action type, changed stacks, and cursor stack. Server responses reconcile the prediction.

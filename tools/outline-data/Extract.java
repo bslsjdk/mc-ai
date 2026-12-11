@@ -155,7 +155,8 @@ public class Extract {
         Method blockKey = method(REGISTRY, "getKey", "java.lang.Object");
         Method stateBlock = method(STATE_BASE, "getBlock");
         Method outline = method(STATE_BASE, "getShape", BLOCK_GETTER, POS, CONTEXT);
-        Method interaction = method(STATE_BASE, "getInteractionShape", BLOCK_GETTER, POS);
+        // Mojang's 1.21.1 obfuscated name for BlockStateBase.getRaycastShape(BlockGetter, BlockPos).
+        Method raycastShape = type(STATE_BASE).getDeclaredMethod("m", type(BLOCK_GETTER), type(POS));
         Method hasOffset = method(STATE_BASE, "hasOffsetFunction");
         Method offset = method(STATE_BASE, "getOffset", BLOCK_GETTER, POS);
         Method toAabbs = method(SHAPE, "toAabbs");
@@ -221,10 +222,20 @@ public class Extract {
                     }
                     for (var prop : values.entrySet()) writer.write(prop.getKey() + "=" + prop.getValue() + ",");
                     writer.write('\t');
-                    if (!boxes(toAabbs, interaction.invoke(state, getter, origin)).isEmpty()) {
-                        record(diagnostics, "nonempty interaction shape", name);
-                    }
+                    List<double[]> raycastBoxes = boxes(toAabbs, raycastShape.invoke(state, getter, origin));
                     getterCalls.clear();
+                    if (!equalBoxes(raycastBoxes, boxes(toAabbs, raycastShape.invoke(state, tracedGetter, origin)))) {
+                        throw new IllegalStateException("Raycast shape depends on concrete world access");
+                    }
+                    if (!getterCalls.isEmpty()) {
+                        throw new IllegalStateException("Raycast shape reads world state: " + getterCalls);
+                    }
+                    for (Object pos : elsewhere) {
+                        if (!equalBoxes(raycastBoxes, boxes(toAabbs, raycastShape.invoke(state, getter, pos)))) {
+                            throw new IllegalStateException("Raycast shape depends on block position");
+                        }
+                    }
+                    if (!raycastBoxes.isEmpty()) record(diagnostics, "nonempty raycast shape", name);
                     contextCalls.clear();
                     queriedItems.clear();
                     if (!equalBoxes(shape, boxes(toAabbs, outline.invoke(state, tracedGetter, origin, tracedContext)))) {
@@ -286,6 +297,8 @@ public class Extract {
                         for (double coordinate : sample) writer.write(Double.toString(coordinate) + ",");
                         writer.write(';');
                     }
+                    writer.write('\t');
+                    writeBoxes(writer, raycastBoxes);
                     writer.newLine();
                 } catch (InvocationTargetException e) {
                     throw new IllegalStateException("Could not extract " + name + " state " + sid, e.getCause());

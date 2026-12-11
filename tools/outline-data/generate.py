@@ -116,9 +116,10 @@ def read_assets(version, path, audit_lines):
     blocks = json.loads((DATA / "1.21.1/blocks.json").read_text())
     items = {item["name"]: item["id"] for item in json.loads((DATA / "1.21.1/items.json").read_text())}
     shapes = {(): 0, ((0, 0, 0, 1, 1, 1),): 1}
-    asset = {"shapes": None, "blocks": [], "offsets": [], "offsetSamples": [], "held": []}
+    asset = {"shapes": None, "blocks": [], "offsets": [], "offsetSamples": [], "held": [], "raycastShapes": []}
     property_order_differences = []
     extended = set()
+    raw_raycast_shapes = []
     state_count = 0
     with path.open() as rows:
         for block_id, block in enumerate(blocks):
@@ -128,11 +129,23 @@ def read_assets(version, path, audit_lines):
             state_shapes = []
             for state_id in range(block["minStateId"], block["maxStateId"] + 1):
                 row = next(rows, "").rstrip("\n")
-                bid, sid, key, props, raw, raw_offset, item, raw_held, raw_offset_samples = row.split("\t")
+                bid, sid, key, props, raw, raw_offset, item, raw_held, raw_offset_samples, raw_raycast = row.split("\t")
                 if state_id != state_count or (int(bid), int(sid), bare_name(key)) != (block_id, state_id, name):
                     raise ValueError(f"Registry mismatch for {version} {name}: expected {(block_id, state_id)}, got {row}")
                 observed.append(tuple(tuple(prop.split("=", 1)) for prop in props.rstrip(",").split(",") if prop))
                 shape = boxes(raw)
+                raycast_shape = boxes(raw_raycast)
+                if raycast_shape:
+                    if any(
+                        coordinate < 0.0 or coordinate > 1.0
+                        for box in raycast_shape
+                        for coordinate in box
+                    ):
+                        raise ValueError(
+                            f"Raycast correction shape leaves its owning cell at {name} state {state_id}; "
+                            "extend the bounded DDA model before adding it"
+                        )
+                    raw_raycast_shapes.append((state_id, raycast_shape))
                 horizontal, vertical = numbers(raw_offset) if raw_offset else (0, 0)
                 if raw_offset:
                     if horizontal < 0 or vertical < 0:
@@ -167,6 +180,13 @@ def read_assets(version, path, audit_lines):
             asset["blocks"].append(state_shapes[:1] if len(set(state_shapes)) == 1 else state_shapes)
         if rows.readline():
             raise ValueError(f"Unexpected extra vanilla states for {version}")
+    raycast_state_ids = [state_id for state_id, _ in raw_raycast_shapes]
+    if len(raycast_state_ids) != 59 or raycast_state_ids != sorted(set(raycast_state_ids)):
+        raise ValueError(
+            f"Expected 59 unique Vanilla raycast-correction states, got {len(raycast_state_ids)}"
+        )
+    for state_id, raycast_shape in raw_raycast_shapes:
+        asset["raycastShapes"].append((state_id, shapes.setdefault(raycast_shape, len(shapes))))
     asset["shapes"] = list(shapes)
     asset["offsetSamplePositions"] = [list(position) for position in OFFSET_SAMPLE_POSITIONS]
     offset_state_ids = [int(row[0]) for row in asset["offsets"]]
@@ -202,7 +222,6 @@ def read_assets(version, path, audit_lines):
             for state_id in range(int(block["minStateId"]), int(block["maxStateId"]) + 1)
         ]
 
-    interaction_names = names_from_audit("nonempty interaction shape")
     world_names = names_from_audit("outline reads world:")
     out_of_cell_names = set(extended)
     asset["stateShapes"] = expanded
@@ -211,9 +230,20 @@ def read_assets(version, path, audit_lines):
     asset["minecraftVersion"] = version
     asset["outOfCellOutlines"] = sorted(extended)
     asset["propertyOrderDifferences"] = sorted(property_order_differences)
+    raycast_names = names_from_audit("nonempty raycast shape")
+    expected_raycast_names = {
+        "cauldron",
+        "water_cauldron",
+        "lava_cauldron",
+        "powder_snow_cauldron",
+        "composter",
+        "hopper",
+        "scaffolding",
+    }
+    if raycast_names != expected_raycast_names:
+        raise ValueError(f"Unexpected Vanilla raycast-shape block set: {sorted(raycast_names)}")
     unsupported = {
         "worldDependent": states_for_names(world_names),
-        "interactionShape": states_for_names(interaction_names),
         "positionalOffset": sorted({int(row[0]) for row in asset["offsets"]}),
         "outOfCell": states_for_names(out_of_cell_names),
     }
@@ -227,7 +257,8 @@ def read_assets(version, path, audit_lines):
     asset["heldContextStates"] = held_states
     del asset["blocks"]
     print(f"{version}: {state_count} states, {len(blocks)} blocks, {len(shapes)} shapes, "
-          f"{len(asset['offsets'])} positional offsets, {len(asset['held'])} held alternatives")
+          f"{len(asset['offsets'])} positional offsets, {len(asset['held'])} held alternatives, "
+          f"{len(asset['raycastShapes'])} raycast correction states")
     print(f"  Out-of-cell outlines: {', '.join(sorted(extended))}")
     if property_order_differences:
         print(f"  Shard property order differs from vanilla numeric IDs: {', '.join(property_order_differences)}")
