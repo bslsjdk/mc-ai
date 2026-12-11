@@ -1104,7 +1104,13 @@ mod shulker_block_action_tests {
                 &json!({ "location": { "x": 0, "y": -64, "z": 0 }, "type": 5 }),
             )
             .unwrap();
-        assert!(client.world().unwrap().shulker_animation(position).is_none());
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_none()
+        );
         assert_eq!(client.shulker_outline_progress(position), None);
     }
 }
