@@ -224,6 +224,17 @@ async fn wait_for_login_and_inventory(session: &mut AgentSession) {
     }
 }
 
+/// One cell in the collision-query neighborhood around a navigation segment.
+#[derive(Debug)]
+struct CorridorCell {
+    x: i32,
+    z: i32,
+    floor: Option<i32>,
+    feet: Option<i32>,
+    head: Option<i32>,
+    above: Option<i32>,
+}
+
 /// Return the loaded collision-query neighborhood for one route segment.
 ///
 /// Physics expands the player's AABB by one cell while collecting potential
@@ -233,7 +244,7 @@ fn corridor_segment_snapshot(
     session: &AgentSession,
     from_z: i32,
     to_z: i32,
-) -> Vec<(i32, i32, Option<i32>, Option<i32>, Option<i32>, Option<i32>)> {
+) -> Vec<CorridorCell> {
     let world = session.runtime().state().world();
     let min_z = from_z.saturating_sub(1);
     let max_z = to_z.saturating_add(1);
@@ -246,7 +257,14 @@ fn corridor_segment_snapshot(
                         .ok()
                         .flatten()
                 };
-                (x, z, state(63), state(64), state(65), state(66))
+                CorridorCell {
+                    x,
+                    z,
+                    floor: state(63),
+                    feet: state(64),
+                    head: state(65),
+                    above: state(66),
+                }
             })
         })
         .collect()
@@ -255,9 +273,10 @@ fn corridor_segment_snapshot(
 fn corridor_segment_is_loaded(session: &AgentSession, from_z: i32, to_z: i32) -> bool {
     corridor_segment_snapshot(session, from_z, to_z)
         .into_iter()
-        .all(|(_, _, floor, feet, head, above)| {
-            floor == Some(1) && feet == Some(0) && head == Some(0) && above == Some(0)
-        })
+        .all(|cell| cell.floor == Some(1)
+            && cell.feet == Some(0)
+            && cell.head == Some(0)
+            && cell.above == Some(0))
 }
 
 async fn wait_for_loaded_segment(session: &mut AgentSession, from_z: i32, to_z: i32) {
