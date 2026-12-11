@@ -1054,6 +1054,127 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "Vanilla did not equip the helmet on the armor stand head slot: {armor_stand_helmet:?}"
         );
 
+        // Exercise the AgentSession Crafter tools against the same disposable
+        // Vanilla 1.21.1 server. Replace the Shulker at the raycast target with
+        // a Crafter and open it using an ordinary block interaction.
+        let crafter_place = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setblock 0 65 4 minecraft:crafter",
+        )
+        .await;
+        assert!(
+            !crafter_place.to_ascii_lowercase().contains("error"),
+            "RCON failed to place the Crafter: {crafter_place:?}"
+        );
+
+        let crafter_state_deadline = Instant::now() + Duration::from_secs(15);
+        while target_state(&session).is_none_or(|state| state == 0 || state == NORTH_SHULKER_STATE) {
+            let update = next_update(&mut session, crafter_state_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+
+        session
+            .interact_block(
+                BlockPos::new(0, 65, 4),
+                Face::North,
+                [0.5, 0.5, 0.0],
+                false,
+                Hand::Main,
+            )
+            .await
+            .expect("AgentSession should open the live Vanilla Crafter");
+
+        let crafter_deadline = Instant::now() + Duration::from_secs(15);
+        let crafter_properties = loop {
+            if let Some(window_id) = session.runtime().state().inventory().opened_window_id() {
+                let window = session
+                    .runtime()
+                    .state()
+                    .inventory()
+                    .window(window_id)
+                    .expect("opened Crafter window exists");
+                assert_eq!(
+                    window.inventory_type_key.as_deref(),
+                    Some("minecraft:crafter_3x3"),
+                    "AgentSession opened the expected Vanilla Crafter menu"
+                );
+                if let Some(properties) = session
+                    .runtime()
+                    .crafter_properties()
+                    .expect("Crafter property query should succeed")
+                {
+                    break properties;
+                }
+            }
+            let update = next_update(&mut session, crafter_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        };
+        assert_eq!(crafter_properties.enabled_slots, [true; 9]);
+        assert!(!crafter_properties.triggered);
+
+        let crafter_status = session
+            .call_tool("crafter_status", &json!({}))
+            .await
+            .expect("AgentSession should expose synchronized Crafter properties");
+        assert_eq!(crafter_status["status"], "synchronized");
+        assert_eq!(crafter_status["known_slots"], 9);
+        assert_eq!(crafter_status["enabled_slots"], json!([true; 9]));
+        assert_eq!(crafter_status["triggered"], false);
+        assert_eq!(crafter_status["properties_complete"], true);
+
+        let disable_slot = session
+            .call_tool(
+                "set_crafter_slot_enabled",
+                &json!({ "slot": 0, "enabled": false }),
+            )
+            .await
+            .expect("AgentSession should disable an empty Crafter input slot");
+        assert_eq!(disable_slot["status"], "sent");
+        assert_eq!(disable_slot["slot"], 0);
+        assert_eq!(disable_slot["before_enabled"], true);
+        assert_eq!(disable_slot["requested_enabled"], false);
+        assert_eq!(disable_slot["server_confirmed"], Value::Null);
+
+        let disabled_deadline = Instant::now() + Duration::from_secs(10);
+        while session.runtime().crafter_slot_enabled(0).unwrap() != Some(false) {
+            let update = next_update(&mut session, disabled_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+        assert_eq!(
+            session
+                .runtime()
+                .crafter_properties()
+                .unwrap()
+                .unwrap()
+                .enabled_slots[0],
+            false,
+            "server property update must confirm the disabled slot"
+        );
+
+        let enable_slot = session
+            .call_tool(
+                "set_crafter_slot_enabled",
+                &json!({ "slot": 0, "enabled": true }),
+            )
+            .await
+            .expect("AgentSession should re-enable an empty Crafter input slot");
+        assert_eq!(enable_slot["status"], "sent");
+        let enabled_deadline = Instant::now() + Duration::from_secs(10);
+        while session.runtime().crafter_slot_enabled(0).unwrap() != Some(true) {
+            let update = next_update(&mut session, enabled_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+
     })
     .await
     .expect("live Agent raycast probe exceeded its time budget");
