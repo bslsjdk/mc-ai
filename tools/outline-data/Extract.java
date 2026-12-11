@@ -155,7 +155,10 @@ public class Extract {
         Method blockKey = method(REGISTRY, "getKey", "java.lang.Object");
         Method stateBlock = method(STATE_BASE, "getBlock");
         Method outline = method(STATE_BASE, "getShape", BLOCK_GETTER, POS, CONTEXT);
-        Method raycastShape = method(STATE_BASE, "getRaycastShape", BLOCK_GETTER, POS);
+        Method raycastShape = type(BEHAVIOUR).getDeclaredMethod(
+                mappedName(BEHAVIOUR, "getRaycastShape(" + STATE + "," + BLOCK_GETTER + "," + POS + ")"),
+                type(STATE), type(BLOCK_GETTER), type(POS));
+        raycastShape.setAccessible(true);
         Method hasOffset = method(STATE_BASE, "hasOffsetFunction");
         Method offset = method(STATE_BASE, "getOffset", BLOCK_GETTER, POS);
         Method toAabbs = method(SHAPE, "toAabbs");
@@ -221,16 +224,16 @@ public class Extract {
                     }
                     for (var prop : values.entrySet()) writer.write(prop.getKey() + "=" + prop.getValue() + ",");
                     writer.write('\t');
-                    List<double[]> raycastBoxes = boxes(toAabbs, raycastShape.invoke(state, getter, origin));
+                    List<double[]> raycastBoxes = boxes(toAabbs, raycastShape.invoke(block, state, getter, origin));
                     getterCalls.clear();
-                    if (!equalBoxes(raycastBoxes, boxes(toAabbs, raycastShape.invoke(state, tracedGetter, origin)))) {
+                    if (!equalBoxes(raycastBoxes, boxes(toAabbs, raycastShape.invoke(block, state, tracedGetter, origin)))) {
                         throw new IllegalStateException("Raycast shape depends on concrete world access");
                     }
                     if (!getterCalls.isEmpty()) {
                         throw new IllegalStateException("Raycast shape reads world state: " + getterCalls);
                     }
                     for (Object pos : elsewhere) {
-                        if (!equalBoxes(raycastBoxes, boxes(toAabbs, raycastShape.invoke(state, getter, pos)))) {
+                        if (!equalBoxes(raycastBoxes, boxes(toAabbs, raycastShape.invoke(block, state, getter, pos)))) {
                             throw new IllegalStateException("Raycast shape depends on block position");
                         }
                     }
