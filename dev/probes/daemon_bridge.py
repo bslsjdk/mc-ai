@@ -88,7 +88,18 @@ def main():
         assert health.get("status") == "ok", f"bad health: {health}"
 
         tools = http("/tools")
-        names = {t["name"] for t in tools["tools"]}
+        descriptors = tools.get("tools")
+        assert isinstance(descriptors, list), f"bad /tools response: {tools}"
+        names = set()
+        for descriptor in descriptors:
+            if not isinstance(descriptor, dict):
+                continue
+            function = descriptor.get("function")
+            # AgentSession exposes OpenAI function descriptors:
+            # {"type":"function","function":{"name":"...", ...}}.
+            name = function.get("name") if isinstance(function, dict) else descriptor.get("name")
+            if isinstance(name, str):
+                names.add(name)
         for required in ("observe", "navigate_to", "cancel_navigation", "survey_terrain"):
             assert required in names, f"tool {required} missing from /tools: {sorted(names)}"
 
