@@ -244,6 +244,17 @@ impl WorldState {
         {
             return false;
         }
+        if snapshot.type_id != crate::world::shulker::VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
+            && self
+                .block_state(position)
+                .ok()
+                .flatten()
+                .is_some_and(is_shulker_block_state)
+        {
+            // An explicit non-Shulker BE snapshot cannot retain a Shulker's
+            // previous animation identity at this position.
+            self.shulker_animations.remove(&position);
+        }
         self.block_entities.insert(position, snapshot);
         true
     }
