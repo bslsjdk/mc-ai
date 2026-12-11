@@ -107,10 +107,10 @@ fn flatten_text(value: &Value) -> String {
                 }
                 out.push(']');
             }
-            if let Some(extra) = object.get("extra").and_then(Value::as_array) {
-                for item in extra {
-                    out.push_str(&flatten_text(item));
-                }
+            // `extra` may be a plain JSON array OR an NBT-wrapped list
+            // object, so recurse instead of assuming an array.
+            if let Some(extra) = object.get("extra") {
+                out.push_str(&flatten_text(extra));
             }
             out
         }
