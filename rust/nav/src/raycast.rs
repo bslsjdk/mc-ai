@@ -745,108 +745,108 @@ impl OutlineTable {
             for dy in AXIS_OFFSETS {
                 for dz in AXIS_OFFSETS {
                     let candidate_offset = [dx, dy, dz];
-            let mut origin = [0_i32; 3];
-            let mut coordinate_valid = true;
-            for axis in 0..3 {
-                let Some(value) = cell[axis].checked_add(candidate_offset[axis]) else {
-                    coordinate_valid = false;
-                    break;
-                };
-                origin[axis] = value;
-            }
-            if !coordinate_valid {
-                continue;
-            }
-
-            // The candidate's ordinary unit cell is expanded only toward the
-            // current DDA cell. This is a conservative broad phase; the exact
-            // per-state AABBs and position offset remain the narrow phase.
-            let mut search_bounds = OutlineBox {
-                min: [0.0; 3],
-                max: [1.0; 3],
-            };
-            let mut candidate_relevant = true;
-            for axis in 0..3 {
-                match candidate_offset[axis] {
-                    -1 => {
-                        let margin = self.out_of_cell_above[axis];
-                        if margin <= OUT_OF_CELL_EPSILON {
-                            candidate_relevant = false;
+                    let mut origin = [0_i32; 3];
+                    let mut coordinate_valid = true;
+                    for axis in 0..3 {
+                        let Some(value) = cell[axis].checked_add(candidate_offset[axis]) else {
+                            coordinate_valid = false;
                             break;
-                        }
-                        search_bounds.max[axis] += margin;
+                        };
+                        origin[axis] = value;
                     }
-                    1 => {
-                        let margin = self.out_of_cell_below[axis];
-                        if margin <= OUT_OF_CELL_EPSILON {
-                            candidate_relevant = false;
-                            break;
-                        }
-                        search_bounds.min[axis] -= margin;
+                    if !coordinate_valid {
+                        continue;
                     }
-                    _ => {}
-                }
-            }
-            if !candidate_relevant {
-                continue;
-            }
-            let search_end = best.map_or(interval_end, |(best_t, _)| best_t);
-            if !ray_interval_intersects_box(
-                segment.start,
-                segment.delta,
-                origin,
-                search_bounds,
-                interval_start,
-                search_end,
-            ) {
-                continue;
-            }
 
-            let state_id = view
-                .block_state(origin[0], origin[1], origin[2])
-                .ok_or(RaycastError::UnloadedBlock {
-                    x: origin[0],
-                    y: origin[1],
-                    z: origin[2],
-                })?;
-            let state = self.validate_state_id(state_id)?;
-            if candidate_offset != [0, 0, 0] && !self.out_of_cell.contains(&state) {
-                continue;
-            }
+                    // The candidate's ordinary unit cell is expanded only toward the
+                    // current DDA cell. This is a conservative broad phase; the exact
+                    // per-state AABBs and position offset remain the narrow phase.
+                    let mut search_bounds = OutlineBox {
+                        min: [0.0; 3],
+                        max: [1.0; 3],
+                    };
+                    let mut candidate_relevant = true;
+                    for axis in 0..3 {
+                        match candidate_offset[axis] {
+                            -1 => {
+                                let margin = self.out_of_cell_above[axis];
+                                if margin <= OUT_OF_CELL_EPSILON {
+                                    candidate_relevant = false;
+                                    break;
+                                }
+                                search_bounds.max[axis] += margin;
+                            }
+                            1 => {
+                                let margin = self.out_of_cell_below[axis];
+                                if margin <= OUT_OF_CELL_EPSILON {
+                                    candidate_relevant = false;
+                                    break;
+                                }
+                                search_bounds.min[axis] -= margin;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !candidate_relevant {
+                        continue;
+                    }
+                    let search_end = best.map_or(interval_end, |(best_t, _)| best_t);
+                    if !ray_interval_intersects_box(
+                        segment.start,
+                        segment.delta,
+                        origin,
+                        search_bounds,
+                        interval_start,
+                        search_end,
+                    ) {
+                        continue;
+                    }
 
-            let (boxes, offset) = self.outline_at(
-                state_id,
-                origin,
-                segment.main_hand_item_id,
-                segment.off_hand_item_id,
-            )?;
-            for outline in boxes {
-                let Some((t, face, inside_block)) =
-                    intersect_outline(segment.start, segment.delta, origin, *outline, offset)
-                else {
-                    continue;
-                };
-                if t + INTERSECTION_EPSILON < interval_start
-                    || t - INTERSECTION_EPSILON > interval_end
-                {
-                    continue;
-                }
-                if best.is_some_and(|(best_t, _)| t >= best_t - INTERSECTION_EPSILON) {
-                    continue;
-                }
-                let hit = RaycastHit {
-                    block: (origin[0], origin[1], origin[2]),
-                    state_id,
-                    point: [
-                        segment.start[0] + segment.delta[0] * t,
-                        segment.start[1] + segment.delta[1] * t,
-                        segment.start[2] + segment.delta[2] * t,
-                    ],
-                    face,
-                    distance: segment.distance * t.clamp(0.0, 1.0),
-                    inside_block,
-                };
-                best = Some((t, hit));
+                    let state_id = view
+                        .block_state(origin[0], origin[1], origin[2])
+                        .ok_or(RaycastError::UnloadedBlock {
+                            x: origin[0],
+                            y: origin[1],
+                            z: origin[2],
+                        })?;
+                    let state = self.validate_state_id(state_id)?;
+                    if candidate_offset != [0, 0, 0] && !self.out_of_cell.contains(&state) {
+                        continue;
+                    }
+
+                    let (boxes, offset) = self.outline_at(
+                        state_id,
+                        origin,
+                        segment.main_hand_item_id,
+                        segment.off_hand_item_id,
+                    )?;
+                    for outline in boxes {
+                        let Some((t, face, inside_block)) =
+                            intersect_outline(segment.start, segment.delta, origin, *outline, offset)
+                        else {
+                            continue;
+                        };
+                        if t + INTERSECTION_EPSILON < interval_start
+                            || t - INTERSECTION_EPSILON > interval_end
+                        {
+                            continue;
+                        }
+                        if best.is_some_and(|(best_t, _)| t >= best_t - INTERSECTION_EPSILON) {
+                            continue;
+                        }
+                        let hit = RaycastHit {
+                            block: (origin[0], origin[1], origin[2]),
+                            state_id,
+                            point: [
+                                segment.start[0] + segment.delta[0] * t,
+                                segment.start[1] + segment.delta[1] * t,
+                                segment.start[2] + segment.delta[2] * t,
+                            ],
+                            face,
+                            distance: segment.distance * t.clamp(0.0, 1.0),
+                            inside_block,
+                        };
+                        best = Some((t, hit));
                     }
                 }
             }
