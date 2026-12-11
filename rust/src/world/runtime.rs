@@ -1142,9 +1142,7 @@ mod shulker_block_action_tests {
                 .is_some()
         );
         assert_eq!(client.block_entity(position).unwrap().type_id, 23);
-        assert!(
-            (client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6
-        );
+        assert!((client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6);
 
         // The next six-state group is a different color block ID. Vanilla
         // removes the old BE and constructs a new, closed Shulker BE.
