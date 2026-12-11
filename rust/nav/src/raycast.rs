@@ -749,8 +749,7 @@ impl OutlineTable {
 /// offsetter. The first multiply is intentionally 32-bit (Java int semantics);
 /// all later arithmetic wraps at 64 bits (Java long semantics).
 fn vanilla_block_position_hash(x: i32, z: i32) -> i64 {
-    let mut seed =
-        i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781);
+    let mut seed = i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781);
     seed = seed
         .wrapping_mul(seed)
         .wrapping_mul(42_317_861)
