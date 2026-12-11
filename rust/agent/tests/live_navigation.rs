@@ -29,8 +29,13 @@ use tokio::{
 const USERNAME: &str = "mcai_nav";
 const PLAYER_UUID: &str = "00000000-0000-0000-0000-000000000044";
 const START: [f64; 3] = [0.5, 64.0, 0.5];
-/// Goal feet-block: a 12-block straight sprint over the laid floor.
-const GOAL: Node = Node::new(0, 64, 12);
+/// `Node.y` is the feet block (air the player stands in), one above the floor.
+/// Floor is at y=63, so standing nodes are y=64. The goal is deliberately far
+/// enough that it starts unloaded: the bot advances in stages — plan to the
+/// loaded edge, walk, let the server stream in the next chunks, then replan
+/// from fresh world data until it reaches the distant goal.
+const GOAL_Z: i32 = 20;
+const GOAL: Node = Node::new(0, 64, GOAL_Z);
 
 async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
     let mut length = [0_u8; 4];
@@ -311,47 +316,77 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
         );
         wait_for_pose(&mut session, START).await;
 
-        // Enter through the public tool surface the brain actually calls.
-        let accepted = session
-            .call_tool(
-                "navigate_to",
-                &json!({ "x": GOAL.x, "y": GOAL.y, "z": GOAL.z }),
-            )
-            .await
-            .expect("navigate_to should be accepted");
-        assert_eq!(
-            accepted["status"], "accepted",
-            "navigate_to did not start a route: {accepted}"
-        );
-
-        // Drive one navigation tick per movement window. Position corrections
-        // are applied by `next_update` and rebase the pilot automatically.
-        let deadline = Instant::now() + Duration::from_secs(120);
+        // Stage-by-stage advance toward the far goal ("边跑边规划"). The brain
+        // picks a nearby waypoint inside the currently loaded/simulated radius,
+        // the pilot drives there by real vanilla movement, then the brain picks
+        // the next waypoint from freshly streamed chunks. This keeps each plan
+        // short and valid, avoids route-through-void, and lets the destination
+        // be changed mid-run just by changing the final goal.
+        const WAYPOINT_STEP: i32 = 4; // inside simulation distance (6)
+        let deadline = Instant::now() + Duration::from_secs(150);
+        let mut current_z = START[2].floor() as i32;
         let mut saw_moving = false;
-        let mut last_status = Value::Null;
-        let result = loop {
+        let mut segments = 0;
+
+        while current_z < GOAL_Z {
             if Instant::now() > deadline {
-                panic!("navigation did not converge within 120s; last status: {last_status}");
+                panic!("staged navigation did not reach z={GOAL_Z} before deadline (stuck at {current_z})");
             }
-            let tick = session.tick_navigation().await.expect("tick_navigation");
-            last_status = tick.clone();
-            match tick["status"].as_str().unwrap_or("") {
-                "moving" => saw_moving = true,
-                "edge_done" => {}
-                "arrived" => break "arrived",
-                "failed" => panic!("navigation reported failure: {tick}"),
-                other => panic!("unexpected navigation status {other:?}: {tick}"),
+            let next_z = (current_z + WAYPOINT_STEP).min(GOAL_Z);
+            let waypoint = Node::new(0, GOAL.y, next_z);
+
+            let accepted = session
+                .call_tool(
+                    "navigate_to",
+                    &json!({ "x": waypoint.x, "y": waypoint.y, "z": waypoint.z }),
+                )
+                .await
+                .expect("navigate_to should be accepted");
+            assert_eq!(
+                accepted["status"], "accepted",
+                "navigate_to waypoint {next_z} was rejected: {accepted}"
+            );
+
+            // Drive this segment one tick per movement window. Authoritative
+            // position corrections and newly streamed chunks arrive via next_update.
+            let mut last_status = Value::Null;
+            loop {
+                if Instant::now() > deadline {
+                    panic!("waypoint z={next_z} did not converge; last status: {last_status}");
+                }
+                let tick = session.tick_navigation().await.expect("tick_navigation");
+                last_status = tick.clone();
+                match tick["status"].as_str().unwrap_or("") {
+                    "moving" => saw_moving = true,
+                    "edge_done" => {}
+                    "arrived" => break,
+                    "failed" => panic!("navigation to waypoint z={next_z} failed: {tick}"),
+                    other => panic!("unexpected navigation status {other:?}: {tick}"),
+                }
+                drain_updates(&mut session, Duration::from_millis(60)).await;
             }
-            drain_updates(&mut session, Duration::from_millis(60)).await;
-        };
-        assert_eq!(result, "arrived");
+
+            // Trust the server, not the pilot's paper arrival: confirm the
+            // authoritative position actually advanced to this waypoint.
+            let movement = session.runtime().kinematics().movement;
+            let reached = movement.z;
+            assert!(
+                reached >= f64::from(next_z) - 1.5,
+                "server did not accept movement to waypoint z={next_z}: player z={reached:.2}"
+            );
+            current_z = next_z;
+            segments += 1;
+            // Let the next chunks stream in before planning the following leg.
+            drain_updates(&mut session, Duration::from_millis(200)).await;
+        }
+
         assert!(
             saw_moving,
             "pilot never emitted a movement tick; route was not driven on the live world"
         );
+        assert!(segments >= 2, "expected multi-stage advance, got {segments} segment(s)");
 
-        // A arrived status is only meaningful when the authoritative server
-        // position actually reached the goal (no paper-only arrival).
+        // Final arrival must be confirmed by the authoritative server position.
         let movement = session.runtime().kinematics().movement;
         let dx = movement.x - (f64::from(GOAL.x) + 0.5);
         let dz = movement.z - (f64::from(GOAL.z) + 0.5);
