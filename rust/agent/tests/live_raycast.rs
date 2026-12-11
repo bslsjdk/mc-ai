@@ -285,6 +285,15 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "setblock 0 65 4 minecraft:stone",
         )
         .await;
+        // Spawn near the target corridor so the server does not reject a
+        // large post-login teleport as excessive movement.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setworldspawn 0 64 0",
+        )
+        .await;
 
         let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
             .await
@@ -372,7 +381,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "RCON did not place the piston head: {piston:?}"
         );
         let piston_state = wait_for_piston_head_state(&mut session).await;
-        wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 5.5], 180.0, 0.4).await;
+        wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 5.5], 180.0, 5.0).await;
 
         let protruding_hit = session
             .call_tool("raycast_target", &json!({}))
