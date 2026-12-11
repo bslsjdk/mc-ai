@@ -100,6 +100,8 @@ pub enum AgentError {
     EntityInteractionOutOfReach { distance: f64, reach: f64 },
     #[error("entity interaction requires survival, creative or adventure mode")]
     UnsupportedEntityInteractionGameMode,
+    #[error("entity interaction hit offset must contain only finite coordinates")]
+    InvalidEntityInteractionHit,
     #[error("offhand swap requires survival, creative or adventure mode")]
     UnsupportedOffhandSwapGameMode,
     #[error("the server has not synchronized the complete player inventory")]
@@ -806,17 +808,54 @@ impl AgentSession {
 
     /// Send a normal right-click entity interaction to a currently tracked target.
     ///
-    /// The host must supply an entity selected by its current camera-targeting
-    /// layer. This method revalidates that the target is still tracked, is not
-    /// the local player, and remains within the synchronized Vanilla entity
-    /// interaction range. The tracked entity origin is inside its bounding box,
-    /// so using distance to that point is a conservative (never over-reaching)
-    /// preflight; it may reject some valid edge-of-hitbox clicks. Server state
-    /// remains authoritative for whether the interaction is accepted.
+    /// The host supplies an entity selected by its current camera-targeting
+    /// layer. The shared preflight revalidates that the target is still tracked,
+    /// is not the local player, and remains within synchronized Vanilla reach.
     pub async fn interact_entity(
         &mut self,
         entity_id: i32,
         hand: Hand,
+    ) -> Result<Value, AgentError> {
+        self.interact_entity_with(
+            entity_id,
+            hand,
+            EntityInteraction::Interact { hand },
+            "interact_entity",
+            None,
+        )
+        .await
+    }
+
+    /// Send Vanilla's part-sensitive entity interaction form.
+    ///
+    /// relative_hit is the host raycast hit position minus the entity origin,
+    /// in world-axis coordinates (not an absolute world position). Vanilla uses
+    /// this form for entities whose interaction depends on the clicked body part,
+    /// such as equipping an armor stand. Non-finite offsets are rejected.
+    pub async fn interact_entity_at(
+        &mut self,
+        entity_id: i32,
+        hand: Hand,
+        relative_hit: [f32; 3],
+    ) -> Result<Value, AgentError> {
+        validate_entity_interaction_hit(relative_hit)?;
+        self.interact_entity_with(
+            entity_id,
+            hand,
+            EntityInteraction::InteractAt { hand, relative_hit },
+            "interact_entity_at",
+            Some(relative_hit),
+        )
+        .await
+    }
+
+    async fn interact_entity_with(
+        &mut self,
+        entity_id: i32,
+        hand: Hand,
+        interaction: EntityInteraction,
+        action_name: &'static str,
+        relative_hit: Option<[f32; 3]>,
     ) -> Result<Value, AgentError> {
         if self.navigation.is_some() || self.mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
@@ -877,8 +916,8 @@ impl AgentSession {
 
         // Vanilla PlayerEntity.canInteractWithEntityIn checks the shortest
         // distance from the eye to the target AABB. The tracked entity origin
-        // is contained by that AABB, so this point-distance preflight is
-        // conservative without inventing entity dimensions for every type.
+        // is inside that AABB, so distance to this point is conservative without
+        // inventing dimensions for every entity type.
         let pose_id = self
             .runtime
             .state()
@@ -898,20 +937,17 @@ impl AgentSession {
         }
 
         self.runtime
-            .interact_entity(
-                entity_id,
-                EntityInteraction::Interact { hand },
-                movement.sneaking,
-            )
+            .interact_entity(entity_id, interaction, movement.sneaking)
             .await?;
 
         Ok(json!({
             "status": "sent",
-            "action": "interact_entity",
+            "action": action_name,
             "entity_id": entity_id,
             "entity_type": entity_type,
             "entity_type_id": entity_type_id,
             "hand": hand_name(hand),
+            "relative_hit": relative_hit,
             "eye_position": eye,
             "entity_origin": target_position,
             "distance": distance,
@@ -1659,6 +1695,20 @@ impl AgentSession {
                 )?;
                 self.interact_entity(entity_id, hand).await
             }
+            "interact_entity_at" => {
+                let entity_id = required_i32(arguments, "entity_id")?;
+                let hand = parse_hand(
+                    arguments
+                        .get("hand")
+                        .ok_or(AgentError::InvalidStringArgument("hand"))?,
+                )?;
+                let relative_hit = [
+                    required_f32(arguments, "relative_hit_x")?,
+                    required_f32(arguments, "relative_hit_y")?,
+                    required_f32(arguments, "relative_hit_z")?,
+                ];
+                self.interact_entity_at(entity_id, hand, relative_hit).await
+            }
             "interact_block" => {
                 let clicked = BlockPos::new(
                     required_i32(arguments, "x")?,
@@ -2335,6 +2385,14 @@ fn player_entity_interaction_range(
 /// within its Vanilla bounding box, so distance to the origin cannot be less
 /// than distance to that box. This can reject edge-of-box hits, never expand
 /// vanilla reach.
+fn validate_entity_interaction_hit(relative_hit: [f32; 3]) -> Result<(), AgentError> {
+    if relative_hit.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(AgentError::InvalidEntityInteractionHit)
+    }
+}
+
 fn entity_interaction_origin_distance(eye: [f64; 3], target: [f64; 3]) -> Result<f64, AgentError> {
     if eye
         .iter()
@@ -2743,7 +2801,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "interact_entity",
-                "description": "Right-click a currently tracked entity with the chosen hand. The host must provide an entity selected by the current camera-targeting layer. The client rejects self, stale and out-of-range targets using the synchronized player entity_interaction_range attribute (Vanilla default 3.0); entity type names are optional metadata, not packet prerequisites. Uses the normal vanilla entity-interact packet; the server remains authoritative. This tool exposes the vanilla interact form only; interact-at targeting is not exposed.",
+                "description": "Right-click a currently tracked entity with the chosen hand using Vanilla's normal interact form. The host must provide an entity selected by the current camera-targeting layer. The client rejects self, stale and out-of-range targets using the synchronized player entity_interaction_range attribute (Vanilla default 3.0); entity type names are optional metadata, not packet prerequisites. The server remains authoritative. Use interact_entity_at when the target's clicked body part matters.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -2751,6 +2809,25 @@ pub fn tool_definitions() -> Vec<Value> {
                         "hand": { "type": "string", "enum": ["main", "off"] }
                     },
                     "required": ["entity_id", "hand"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "interact_entity_at",
+                "description": "Right-click a currently tracked entity at a specific body-part hit using Vanilla's interact-at form. The host must supply the hit offset from the entity origin, in world-axis coordinates (not an absolute world position), from its current entity raycast. This is required for part-sensitive entities such as armor stands. The client rejects self, stale and out-of-range targets using synchronized player state; the server remains authoritative. No line-of-sight test is performed by this tool.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "entity_id": { "type": "integer", "description": "Entity ID from the current synchronized entity snapshot and camera target." },
+                        "hand": { "type": "string", "enum": ["main", "off"] },
+                        "relative_hit_x": { "type": "number", "description": "Hit X offset from the entity origin, in world-axis coordinates." },
+                        "relative_hit_y": { "type": "number", "description": "Hit Y offset from the entity origin, in world-axis coordinates." },
+                        "relative_hit_z": { "type": "number", "description": "Hit Z offset from the entity origin, in world-axis coordinates." }
+                    },
+                    "required": ["entity_id", "hand", "relative_hit_x", "relative_hit_y", "relative_hit_z"],
                     "additionalProperties": false
                 }
             }
@@ -2944,9 +3021,9 @@ mod tests {
         parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
         player_eye_height, required_confirmation, required_f32, required_hotbar_slot, required_i16,
         required_i32, scan_named_blocks, terrain_column_json, tool_definitions,
-        validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
-        vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
-        world_bearing,
+        validate_entity_interaction_hit, validate_placement_hit, vanilla_block_state_range,
+        vanilla_look_angles, vanilla_outline_held_item_id, vanilla_rotation_vector,
+        vanilla_single_state_block_state, world_bearing,
     };
 
     #[test]
@@ -3049,7 +3126,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 24);
+        assert_eq!(definitions.len(), 25);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -3161,6 +3238,56 @@ mod tests {
                 .unwrap()
                 .contains_key("mode")
         );
+    }
+
+    #[test]
+    fn entity_interact_at_tool_schema_requires_relative_hit_and_is_closed() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "interact_entity_at")
+            .expect("entity interact-at tool exists");
+        let function = &tool["function"];
+        assert_eq!(function["parameters"]["additionalProperties"], false);
+        assert_eq!(
+            function["parameters"]["required"],
+            json!([
+                "entity_id",
+                "hand",
+                "relative_hit_x",
+                "relative_hit_y",
+                "relative_hit_z"
+            ])
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["hand"]["enum"],
+            json!(["main", "off"])
+        );
+        assert_eq!(
+            function["parameters"]["properties"]
+                .as_object()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert!(
+            function["description"]
+                .as_str()
+                .unwrap()
+                .contains("entity origin")
+        );
+    }
+
+    #[test]
+    fn entity_interact_at_rejects_non_finite_hit_offsets() {
+        assert!(validate_entity_interaction_hit([0.0, 1.8, -0.25]).is_ok());
+        assert!(matches!(
+            validate_entity_interaction_hit([f32::NAN, 0.0, 0.0]),
+            Err(AgentError::InvalidEntityInteractionHit)
+        ));
+        assert!(matches!(
+            validate_entity_interaction_hit([0.0, f32::INFINITY, 0.0]),
+            Err(AgentError::InvalidEntityInteractionHit)
+        ));
     }
 
     #[test]

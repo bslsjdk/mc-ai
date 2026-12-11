@@ -906,6 +906,113 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "authoritative server slot update must move Stone to the offhand"
         );
 
+        // Exercise Vanilla's part-sensitive INTERACT_AT form using an armor
+        // stand. The relative hit is the host raycast point minus the entity
+        // origin; the server's armor slot state, not the packet receipt, proves
+        // that the selected body part was handled.
+        // Entity types are a built-in protocol registry, not a registry_data
+        // table guaranteed to arrive during login. Identify this probe entity
+        // by the exact RCON-controlled spawn position instead of assuming a
+        // synchronized name-to-ID mapping exists.
+        let summon_stand = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "summon minecraft:armor_stand 2.0 64.0 0.5 {Tags:[\"mcai_interact_at\"]}",
+        )
+        .await;
+        assert!(
+            !summon_stand.to_ascii_lowercase().contains("error"),
+            "RCON failed to summon the interact-at probe armor stand: {summon_stand:?}"
+        );
+
+        let stand_deadline = Instant::now() + Duration::from_secs(15);
+        let armor_stand_id = loop {
+            let update = next_update(&mut session, stand_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+            if name == "spawn_entity"
+                && let Some(candidate) = data["entityId"]
+                    .as_i64()
+                    .and_then(|value| i32::try_from(value).ok())
+                && let Some(entity) = session
+                    .runtime()
+                    .state()
+                    .entities()
+                    .store()
+                    .get(candidate)
+            {
+                let position = entity.transform.position;
+                if (position[0] - 2.0).abs() < 1.0e-6
+                    && (position[1] - 64.0).abs() < 1.0e-6
+                    && (position[2] - 0.5).abs() < 1.0e-6
+                {
+                    break candidate;
+                }
+            }
+        };
+
+        let helmet_replace = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("item replace entity {USERNAME} weapon.mainhand with minecraft:leather_helmet"),
+        )
+        .await;
+        assert!(
+            !helmet_replace.to_ascii_lowercase().contains("error"),
+            "RCON failed to give the interact-at probe its helmet: {helmet_replace:?}"
+        );
+
+        let part_interaction = session
+            .call_tool(
+                "interact_entity_at",
+                &json!({
+                    "entity_id": armor_stand_id,
+                    "hand": "main",
+                    "relative_hit_x": 0.0,
+                    "relative_hit_y": 1.8,
+                    "relative_hit_z": 0.0
+                }),
+            )
+            .await
+            .expect("AgentSession should send Vanilla's part-sensitive entity interaction");
+        assert_eq!(part_interaction["status"], "sent");
+        assert_eq!(part_interaction["action"], "interact_entity_at");
+        assert_eq!(part_interaction["entity_id"], armor_stand_id);
+        let reported_hit = part_interaction["relative_hit"]
+            .as_array()
+            .expect("interact-at result reports its relative hit");
+        assert_eq!(reported_hit.len(), 3);
+        for (axis, expected) in [0.0_f64, 1.8, 0.0].into_iter().enumerate() {
+            let actual = reported_hit[axis]
+                .as_f64()
+                .expect("relative hit coordinate is numeric");
+            assert!(
+                (actual - expected).abs() <= 1.0e-6,
+                "relative hit axis {axis}: expected {expected}, got {actual}"
+            );
+        }
+        assert_eq!(part_interaction["server_confirmed"], Value::Null);
+        assert!(
+            part_interaction["distance"].as_f64().unwrap()
+                < part_interaction["reach"].as_f64().unwrap(),
+            "interact-at preflight must remain inside Vanilla reach: {part_interaction}"
+        );
+
+        let armor_stand_helmet = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "data get entity @e[type=minecraft:armor_stand,tag=mcai_interact_at,limit=1] ArmorItems[3]",
+        )
+        .await;
+        assert!(
+            armor_stand_helmet.contains("minecraft:leather_helmet"),
+            "Vanilla did not equip the helmet on the armor stand head slot: {armor_stand_helmet:?}"
+        );
+
     })
     .await
     .expect("live Agent raycast probe exceeded its time budget");
