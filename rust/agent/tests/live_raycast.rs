@@ -218,8 +218,8 @@ async fn wait_for_target_and_pose(
         let position_matches = (movement.x - position[0]).abs() < 0.05
             && (movement.y - position[1]).abs() < 0.05
             && (movement.z - position[2]).abs() < 0.05;
-        let rotation_matches =
-            (movement.yaw - yaw).abs() < 0.05 && (movement.pitch - pitch).abs() < 0.2;
+        let yaw_delta = (movement.yaw - yaw + 180.0).rem_euclid(360.0) - 180.0;
+        let rotation_matches = yaw_delta.abs() < 0.05 && (movement.pitch - pitch).abs() < 0.2;
         if position_matches && rotation_matches && target_state(session) == Some(expected_state) {
             return;
         }
@@ -368,7 +368,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         )
         .await;
         assert!(
-            piston.contains("block"),
+            piston.to_ascii_lowercase().contains("block"),
             "RCON did not place the piston head: {piston:?}"
         );
         let piston_state = wait_for_piston_head_state(&mut session).await;
