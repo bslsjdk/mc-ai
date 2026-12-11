@@ -1634,6 +1634,55 @@ mod tests {
     }
 
     #[test]
+    fn block_outline_raycast_ignores_fluid_only_states() {
+        let table = OutlineTable::builtin().unwrap();
+        let states = (80_i32..=95)
+            .chain(96..=111)
+            .chain(12_960..=12_961);
+
+        for state_id in states {
+            let mut world = GridWorld::new(-64, 384);
+            world.set(0, 0, 0, state_id);
+
+            let hit = table
+                .raycast(
+                    &world,
+                    [-0.5, 0.5, 0.5],
+                    [1.5, 0.5, 0.5],
+                    RaycastOptions::default(),
+                )
+                .unwrap();
+
+            assert!(
+                hit.is_none(),
+                "fluid-only block state {state_id} must not create a block-outline hit"
+            );
+        }
+    }
+
+    #[test]
+    fn waterlogged_slab_remains_targetable_by_its_block_outline() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.set(0, 0, 0, 11_165); // bottom oak slab, waterlogged=true
+
+        let hit = table
+            .raycast(
+                &world,
+                [0.5, 0.25, -0.5],
+                [0.5, 0.25, 0.5],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .expect("waterlogged slab must retain its block OUTLINE");
+
+        assert_eq!(hit.block, (0, 0, 0));
+        assert_eq!(hit.state_id, 11_165);
+        assert_eq!(hit.face, RayFace::North);
+        assert_eq!(hit.point, [0.5, 0.25, 0.0]);
+    }
+
+    #[test]
     fn every_positional_offset_matches_official_vanilla_samples() {
         let table = OutlineTable::builtin().unwrap();
         let asset: serde_json::Value = serde_json::from_str(super::BUILTIN_OUTLINES).unwrap();
