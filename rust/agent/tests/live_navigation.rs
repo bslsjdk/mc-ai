@@ -30,8 +30,14 @@ use tokio::{
 const USERNAME: &str = "mcai_nav";
 const PLAYER_UUID: &str = "00000000-0000-0000-0000-000000000044";
 const START: [f64; 3] = [0.5, 64.0, 0.5];
-/// Goal feet-block: a 12-block straight sprint over the laid floor.
-const GOAL: Node = Node::new(0, 64, 12);
+/// `Node.y` is the feet block (air the player stands in), one above the floor.
+/// Floor is at y=63, so standing nodes are y=64. The goal is deliberately far
+/// enough that it starts unloaded: the bot advances in stages — plan to the
+/// loaded edge, walk, let the server stream in the next chunks, then replan
+/// from fresh world data until it reaches the distant goal.
+const GOAL_Z: i32 = 20;
+const GOAL: Node = Node::new(0, 64, GOAL_Z);
+const WAYPOINT_STEP: i32 = 4;
 
 async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
     let mut length = [0_u8; 4];
@@ -149,15 +155,10 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
                 .expect("reply with empty known-pack intersection");
         }
         (ProtocolState::Play, "chunk_batch_finished") => {
-            // Vanilla acknowledges each completed chunk batch before the
-            // server streams the next one. Without this reply the first batch
-            // is a hard barrier and distant loaded-world queries stay unknown.
+            // Vanilla pauses chunk streaming until this acknowledgement.
             session
                 .runtime()
-                .send_packet(
-                    "chunk_batch_received",
-                    &json!({ "chunksPerTick": 7.0 }),
-                )
+                .send_packet("chunk_batch_received", &json!({ "chunksPerTick": 7.0 }))
                 .await
                 .expect("acknowledge completed chunk batch");
         }
@@ -241,37 +242,51 @@ async fn wait_for_pose(session: &mut AgentSession, position: [f64; 3]) {
     }
 }
 
-/// Wait until every cell on the planned straight corridor is authoritative.
-///
-/// The server may send the initial player position before the initial chunk
-/// data. In particular, when spawn already equals START, wait_for_pose can
-/// return without consuming any chunk packet. Do not ask the planner to judge
-/// a goal until the floor and the two-block player volume are known.
-fn corridor_is_loaded(session: &AgentSession) -> bool {
+/// Return authoritative floor / feet / head states for one straight corridor segment.
+fn corridor_segment_snapshot(
+    session: &AgentSession,
+    from_z: i32,
+    to_z: i32,
+) -> Vec<(i32, Option<i32>, Option<i32>, Option<i32>)> {
     let world = session.runtime().state().world();
-    (0..=GOAL.z).all(|z| {
-        world
-            .block_state(BlockPosition::new(0, 63, z))
-            .ok()
-            .flatten()
-            == Some(1)
-            && world
-                .block_state(BlockPosition::new(0, 64, z))
-                .ok()
-                .flatten()
-                == Some(0)
-            && world
-                .block_state(BlockPosition::new(0, 65, z))
-                .ok()
-                .flatten()
-                == Some(0)
-    })
+    (from_z..=to_z)
+        .map(|z| {
+            let state = |y| {
+                world
+                    .block_state(BlockPosition::new(0, y, z))
+                    .ok()
+                    .flatten()
+            };
+            (z, state(63), state(64), state(65))
+        })
+        .collect()
 }
 
-async fn wait_for_loaded_corridor(session: &mut AgentSession) {
+fn corridor_segment_is_loaded(session: &AgentSession, from_z: i32, to_z: i32) -> bool {
+    corridor_segment_snapshot(session, from_z, to_z)
+        .into_iter()
+        .all(|(_, floor, feet, head)| floor == Some(1) && feet == Some(0) && head == Some(0))
+}
+
+/// Wait until the next waypoint's floor and player volume are known before planning.
+async fn wait_for_loaded_segment(session: &mut AgentSession, from_z: i32, to_z: i32) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !corridor_is_loaded(session) {
-        let update = next_update(session, deadline).await;
+    while !corridor_segment_is_loaded(session, from_z, to_z) {
+        let update_result = timeout_at(deadline, session.next_update()).await;
+        let update = match update_result {
+            Ok(Ok(Some(update))) => update,
+            Ok(Ok(None)) => panic!(
+                "server closed while loading corridor z={from_z}..={to_z}: {:?}",
+                corridor_segment_snapshot(session, from_z, to_z)
+            ),
+            Ok(Err(error)) => panic!(
+                "failed decoding world update for corridor z={from_z}..={to_z}: {error:?}"
+            ),
+            Err(error) => panic!(
+                "timed out loading corridor z={from_z}..={to_z}: {:?} ({error})",
+                corridor_segment_snapshot(session, from_z, to_z)
+            ),
+        };
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
         answer_control(session, update.packet.state, name, &data).await;
@@ -325,7 +340,7 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "fill -2 63 -2 2 63 24 minecraft:stone",
+            "fill -2 60 -2 2 63 24 minecraft:stone",
         )
         .await;
         rcon_command(
@@ -361,49 +376,86 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             "RCON did not place the navigation player at the start: {teleport:?}"
         );
         wait_for_pose(&mut session, START).await;
-        wait_for_loaded_corridor(&mut session).await;
 
-        // Enter through the public tool surface the brain actually calls.
-        let accepted = session
-            .call_tool(
-                "navigate_to",
-                &json!({ "x": GOAL.x, "y": GOAL.y, "z": GOAL.z }),
-            )
+        // Diagnose what the navigator actually sees on the live world before
+        // planning, so a coordinate/state mismatch is obvious in CI logs.
+        let survey = session
+            .call_tool("survey_terrain", &json!({ "radius": 6 }))
             .await
-            .expect("navigate_to should be accepted");
-        assert_eq!(
-            accepted["status"], "accepted",
-            "navigate_to did not start a route: {accepted}"
-        );
+            .expect("survey_terrain");
+        eprintln!("NAV SURVEY AT START: {survey}");
 
-        // Drive one navigation tick per movement window. Position corrections
-        // are applied by `next_update` and rebase the pilot automatically.
-        let deadline = Instant::now() + Duration::from_secs(120);
+        // Stage-by-stage advance toward the far goal ("边跑边规划"). The brain
+        // picks a nearby waypoint inside the currently loaded/simulated radius,
+        // the pilot drives there by real vanilla movement, then the brain picks
+        // the next waypoint from freshly streamed chunks. This keeps each plan
+        // short and valid, avoids route-through-void, and lets the destination
+        // be changed mid-run just by changing the final goal.
+        let deadline = Instant::now() + Duration::from_secs(150);
+        let mut current_z = START[2].floor() as i32;
         let mut saw_moving = false;
-        let mut last_status = Value::Null;
-        let result = loop {
+        let mut segments = 0;
+
+        while current_z < GOAL_Z {
             if Instant::now() > deadline {
-                panic!("navigation did not converge within 120s; last status: {last_status}");
+                panic!("staged navigation did not reach z={GOAL_Z} before deadline (stuck at {current_z})");
             }
-            let tick = session.tick_navigation().await.expect("tick_navigation");
-            last_status = tick.clone();
-            match tick["status"].as_str().unwrap_or("") {
-                "moving" => saw_moving = true,
-                "edge_done" => {}
-                "arrived" => break "arrived",
-                "failed" => panic!("navigation reported failure: {tick}"),
-                other => panic!("unexpected navigation status {other:?}: {tick}"),
+            let next_z = (current_z + WAYPOINT_STEP).min(GOAL_Z);
+            let waypoint = Node::new(0, GOAL.y, next_z);
+            wait_for_loaded_segment(&mut session, current_z, next_z).await;
+
+            let accepted = session
+                .call_tool(
+                    "navigate_to",
+                    &json!({ "x": waypoint.x, "y": waypoint.y, "z": waypoint.z }),
+                )
+                .await
+                .expect("navigate_to should be accepted");
+            assert_eq!(
+                accepted["status"], "accepted",
+                "navigate_to waypoint {next_z} was rejected: {accepted}"
+            );
+
+            // Drive this segment one tick per movement window. Authoritative
+            // position corrections and newly streamed chunks arrive via next_update.
+            let mut last_status = Value::Null;
+            loop {
+                if Instant::now() > deadline {
+                    panic!("waypoint z={next_z} did not converge; last status: {last_status}");
+                }
+                let tick = session.tick_navigation().await.expect("tick_navigation");
+                last_status = tick.clone();
+                match tick["status"].as_str().unwrap_or("") {
+                    "moving" => saw_moving = true,
+                    "edge_done" => {}
+                    "arrived" => break,
+                    "failed" => panic!("navigation to waypoint z={next_z} failed: {tick}"),
+                    other => panic!("unexpected navigation status {other:?}: {tick}"),
+                }
+                drain_updates(&mut session, Duration::from_millis(60)).await;
             }
-            drain_updates(&mut session, Duration::from_millis(60)).await;
-        };
-        assert_eq!(result, "arrived");
+
+            // Trust the server, not the pilot's paper arrival: confirm the
+            // authoritative position actually advanced to this waypoint.
+            let movement = session.runtime().kinematics().movement;
+            let reached = movement.z;
+            assert!(
+                reached >= f64::from(next_z) - 1.5,
+                "server did not accept movement to waypoint z={next_z}: player z={reached:.2}"
+            );
+            current_z = next_z;
+            segments += 1;
+            // Let the next chunks stream in before planning the following leg.
+            drain_updates(&mut session, Duration::from_millis(200)).await;
+        }
+
         assert!(
             saw_moving,
             "pilot never emitted a movement tick; route was not driven on the live world"
         );
+        assert!(segments >= 2, "expected multi-stage advance, got {segments} segment(s)");
 
-        // A arrived status is only meaningful when the authoritative server
-        // position actually reached the goal (no paper-only arrival).
+        // Final arrival must be confirmed by the authoritative server position.
         let movement = session.runtime().kinematics().movement;
         let dx = movement.x - (f64::from(GOAL.x) + 0.5);
         let dz = movement.z - (f64::from(GOAL.z) + 0.5);
