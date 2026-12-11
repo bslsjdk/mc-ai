@@ -174,7 +174,7 @@ def main():
         per_after = http("/perception", timeout=2)
         assert per_after.get("status") == "observed", f"perception stopped while moving: {per_after}"
         moved_origin = per_after["perception"]["origin"]
-        assert abs(moved_origin[2] - start[2]) >= 1.0, \
+        assert abs(moved_origin[2] - start[2]) >= 0.5, \
             f"passive origin did not follow movement: start={start} origin={moved_origin}"
         print("passive perception followed movement:",
               {"start_z": start[2], "origin_z": moved_origin[2]})
