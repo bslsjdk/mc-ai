@@ -1,0 +1,58 @@
+name: Build Android (aarch64) daemon binary
+
+on:
+  push:
+    branches:
+      - "mc-ai"
+    paths:
+      - "rust/**"
+      - ".github/workflows/build-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: cross-compile static aarch64 musl binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # `cross` builds inside a Docker image that already ships the musl
+      # aarch64 toolchain. A static musl binary needs no NDK / bionic and runs
+      # directly on an aarch64 Android kernel (Android is Linux + bionic, but
+      # a fully static musl ELF carries its own libc).
+      - name: Install cross
+        run: cargo install cross --locked
+
+      - name: Build static aarch64-unknown-linux-musl daemon
+        run: |
+          cross build --release \
+            --manifest-path rust/daemon/Cargo.toml \
+            --target aarch64-unknown-linux-musl
+
+      - name: Verify artifact is static aarch64
+        run: |
+          BIN=rust/daemon/target/aarch64-unknown-linux-musl/release/mcagent-daemon
+          file "$BIN"
+          # Fail loudly if cross silently produced something unusable.
+          file "$BIN" | grep -q 'aarch64' || { echo "not aarch64"; exit 1; }
+          ldd "$BIN" 2>&1 | grep -q 'not a dynamic executable' || {
+            echo "binary is dynamically linked; Android would need bionic/NDK";
+            ldd "$BIN" 2>&1 || true; exit 1;
+          }
+
+      - name: Upload daemon binary (download to phone)
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcagent-daemon-aarch64-musl
+          path: rust/daemon/target/aarch64-unknown-linux-musl/release/mcagent-daemon
+          if-no-files-found: error
+          retention-days: 90
