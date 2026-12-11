@@ -884,7 +884,9 @@ mod shulker_block_action_tests {
 
     use super::{ClientWorld, WorldUpdate};
     use crate::protocol::Writer;
-    use crate::world::shulker::ShulkerAnimationStage;
+    use crate::world::shulker::{
+        ShulkerAnimationStage, VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
+    };
     use crate::world::state::BlockPosition;
 
     fn nbt_int(value: i32) -> serde_json::Value {
@@ -916,15 +918,6 @@ mod shulker_block_action_tests {
                         "logical_height": nbt_int(16)
                     }
                 }]
-            }))
-            .unwrap();
-        client
-            .apply_registry_packet(&json!({
-                "id": "minecraft:block_entity_type",
-                "entries": [
-                    { "key": "minecraft:shulker_box" },
-                    { "key": "minecraft:chest" }
-                ]
             }))
             .unwrap();
         client
@@ -994,7 +987,12 @@ mod shulker_block_action_tests {
     fn shulker_block_action_updates_animation_and_ticks_independently() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
-        place_shulker(&mut client, position, 12562, 0);
+        place_shulker(
+            &mut client,
+            position,
+            12562,
+            VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
+        );
 
         assert_eq!(
             block_action(&mut client, position, 613, 1, 1),
