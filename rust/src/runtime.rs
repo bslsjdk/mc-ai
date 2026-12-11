@@ -1023,6 +1023,16 @@ impl ClientRuntime {
         Ok(())
     }
 
+    /// Swap the selected main-hand stack with the offhand using Vanilla's
+    /// SWAP_ITEM_WITH_OFFHAND player action. The server's subsequent slot
+    /// updates remain authoritative; this method only confirms the packet write.
+    pub async fn swap_item_with_offhand(&mut self) -> Result<(), ClientRuntimeError> {
+        self.sync_selected_hotbar_slot().await?;
+        let payload = PlayerAction::SwapItemWithOffhand.payload();
+        self.connection.send_packet("block_dig", &payload).await?;
+        Ok(())
+    }
+
     /// Swap a visible container slot with a hotbar slot using one vanilla
     /// number-key inventory action. This is the semantic operation exposed to
     /// agents; it does not emulate mouse dragging or Quick Craft.
