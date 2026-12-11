@@ -790,13 +790,14 @@ impl OutlineTable {
             if !candidate_relevant {
                 continue;
             }
+            let search_end = best.map_or(interval_end, |(best_t, _)| best_t);
             if !ray_interval_intersects_box(
                 segment.start,
                 segment.delta,
                 origin,
                 search_bounds,
                 interval_start,
-                interval_end,
+                search_end,
             ) {
                 continue;
             }
