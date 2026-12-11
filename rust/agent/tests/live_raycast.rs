@@ -2,7 +2,12 @@ use std::{env, time::Duration};
 
 use mcagent_agent::AgentSession;
 use mcagent_core::{
-    player::state::GameMode, protocol::schema::ProtocolState, world::state::BlockPosition,
+    player::{
+        interaction::{BlockPos, Face, Hand},
+        state::GameMode,
+    },
+    protocol::schema::ProtocolState,
+    world::state::BlockPosition,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -245,6 +250,46 @@ async fn wait_for_piston_head_state(session: &mut AgentSession) -> i32 {
     }
 }
 
+async fn wait_for_shulker_context(session: &mut AgentSession, expected_state: i32) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if target_state(session) == Some(expected_state)
+            && session
+                .runtime()
+                .state()
+                .world()
+                .shulker_outline_progress(TARGET)
+                == Some(0.0)
+        {
+            return;
+        }
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+async fn wait_for_shulker_animation_event(session: &mut AgentSession) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let animation_known = session
+            .runtime()
+            .state()
+            .world()
+            .world()
+            .and_then(|world| world.shulker_animation(TARGET))
+            .is_some();
+        if animation_known {
+            return;
+        }
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
 #[tokio::test]
 async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
     let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
@@ -429,6 +474,112 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert!(
             (protruding_point[2].as_f64().unwrap() - 3.75).abs() < 0.02,
             "expected hit on the -Z protruding piston-head face: {protruding_point:?}"
+        );
+
+        // Replace the piston head with a north-facing Shulker Box and wait until
+        // both its block state and its authoritative block-entity snapshot arrive.
+        let shulker = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setblock 0 65 4 minecraft:shulker_box[facing=north]",
+        )
+        .await;
+        assert!(
+            !shulker.to_ascii_lowercase().contains("error"),
+            "RCON failed to place the Shulker Box: {shulker:?}"
+        );
+        const NORTH_SHULKER_STATE: i32 = 12_562;
+        wait_for_shulker_context(&mut session, NORTH_SHULKER_STATE).await;
+
+        let shulker_teleport = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("tp {USERNAME} 0.5 64 3.0 0 0"),
+        )
+        .await;
+        assert!(
+            shulker_teleport.contains("Teleported"),
+            "RCON did not move the raycast player beside the Shulker Box: {shulker_teleport:?}"
+        );
+        wait_for_target_and_pose(
+            &mut session,
+            NORTH_SHULKER_STATE,
+            [0.5, 64.0, 3.0],
+            0.0,
+            0.0,
+        )
+        .await;
+
+        // Closed Shulker uses the unit-cube fallback. Opening it should extend
+        // the north outline face exactly 0.5 blocks toward negative Z.
+        let closed_hit = session
+            .call_tool("raycast_target", &json!({}))
+            .await
+            .expect("closed Shulker raycast should hit its normal block face");
+        assert_eq!(closed_hit["status"], "hit", "closed Shulker missed: {closed_hit}");
+        assert_eq!(closed_hit["block"]["x"], 0);
+        assert_eq!(closed_hit["block"]["y"], 65);
+        assert_eq!(closed_hit["block"]["z"], 4);
+        assert_eq!(closed_hit["state_id"], NORTH_SHULKER_STATE);
+        assert_eq!(closed_hit["face"], "north");
+        let closed_point = closed_hit["point"]
+            .as_array()
+            .expect("closed Shulker hit point array");
+        assert!(
+            (closed_point[2].as_f64().unwrap() - 4.0).abs() < 0.02,
+            "closed Shulker face should remain at z=4: {closed_point:?}"
+        );
+
+        session
+            .interact_block(
+                BlockPos::new(0, 65, 4),
+                Face::North,
+                [0.5, 0.5, 0.0],
+                false,
+                Hand::Main,
+            )
+            .await
+            .expect("interact with the live Shulker Box");
+        wait_for_shulker_animation_event(&mut session).await;
+
+        // AgentSession::tick is the host-driven client game-tick entrypoint.
+        // Advance ten 20-TPS ticks to reproduce Vanilla's 0.1F animation steps.
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            session.tick().await.expect("advance Shulker client tick");
+        }
+        assert_eq!(
+            session
+                .runtime()
+                .state()
+                .world()
+                .shulker_outline_progress(TARGET),
+            Some(1.0),
+            "Shulker should be fully opened after ten client ticks"
+        );
+
+        let opened_hit = session
+            .call_tool("raycast_target", &json!({}))
+            .await
+            .expect("opened Shulker raycast should include its dynamic lid extension");
+        assert_eq!(opened_hit["status"], "hit", "opened Shulker missed: {opened_hit}");
+        assert_eq!(opened_hit["block"]["x"], 0);
+        assert_eq!(opened_hit["block"]["y"], 65);
+        assert_eq!(opened_hit["block"]["z"], 4);
+        assert_eq!(opened_hit["state_id"], NORTH_SHULKER_STATE);
+        assert_eq!(opened_hit["face"], "north");
+        let opened_point = opened_hit["point"]
+            .as_array()
+            .expect("opened Shulker hit point array");
+        assert!(
+            (opened_point[2].as_f64().unwrap() - 3.5).abs() < 0.02,
+            "opened Shulker north outline should extend to z=3.5: {opened_point:?}"
+        );
+        assert!(
+            (opened_hit["distance"].as_f64().unwrap() - 0.5).abs() < 0.03,
+            "opened Shulker extension should be hit at 0.5 blocks: {opened_hit}"
         );
     })
     .await
