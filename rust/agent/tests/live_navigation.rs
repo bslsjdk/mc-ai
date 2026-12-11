@@ -224,6 +224,9 @@ async fn wait_for_login_and_inventory(session: &mut AgentSession) {
     }
 }
 
+/// Physics reads one cell beyond the player AABB while collecting colliders.
+const CORRIDOR_COLLISION_MARGIN: i32 = 1;
+
 /// One cell in the collision-query neighborhood around a navigation segment.
 #[derive(Debug)]
 struct CorridorCell {
@@ -242,9 +245,9 @@ struct CorridorCell {
 /// require the full adjacent X/Z cells and the body/head clearance as well.
 fn corridor_segment_snapshot(session: &AgentSession, from_z: i32, to_z: i32) -> Vec<CorridorCell> {
     let world = session.runtime().state().world();
-    let min_z = from_z.saturating_sub(1);
-    let max_z = to_z.saturating_add(1);
-    (-1..=1)
+    let min_z = from_z.saturating_sub(CORRIDOR_COLLISION_MARGIN);
+    let max_z = to_z.saturating_add(CORRIDOR_COLLISION_MARGIN);
+    (-CORRIDOR_COLLISION_MARGIN..=CORRIDOR_COLLISION_MARGIN)
         .flat_map(|x| {
             (min_z..=max_z).map(move |z| {
                 let state = |y| {
@@ -267,10 +270,16 @@ fn corridor_segment_snapshot(session: &AgentSession, from_z: i32, to_z: i32) -> 
 }
 
 fn corridor_segment_is_loaded(session: &AgentSession, from_z: i32, to_z: i32) -> bool {
+    let min_z = from_z.saturating_sub(CORRIDOR_COLLISION_MARGIN);
+    let max_z = to_z.saturating_add(CORRIDOR_COLLISION_MARGIN);
     corridor_segment_snapshot(session, from_z, to_z)
         .into_iter()
         .all(|cell| {
-            cell.floor == Some(1)
+            let in_collision_neighborhood =
+                (-CORRIDOR_COLLISION_MARGIN..=CORRIDOR_COLLISION_MARGIN).contains(&cell.x)
+                    && (min_z..=max_z).contains(&cell.z);
+            in_collision_neighborhood
+                && cell.floor == Some(1)
                 && cell.feet == Some(0)
                 && cell.head == Some(0)
                 && cell.above == Some(0)
