@@ -562,10 +562,7 @@ mod tests {
         );
         let snapshot = client.block_entity(position).unwrap();
         assert_eq!(snapshot.type_id, 9);
-        assert_eq!(
-            snapshot.nbt_data.as_ref().unwrap()["id"],
-            "minecraft:barrel"
-        );
+        assert_eq!(snapshot.nbt_data.as_ref().unwrap()["id"], "minecraft:barrel");
 
         let replacement_chunk_data: Vec<_> = one_section_bytes()
             .into_iter()
@@ -618,10 +615,7 @@ mod tests {
         let mut client = ClientWorld::new();
         client.apply_registry_packet(&registry_packet()).unwrap();
         client
-            .apply_play_packet(
-                "login",
-                &json!({ "worldState": { "dimension": 1 } }),
-            )
+            .apply_play_packet("login", &json!({ "worldState": { "dimension": 1 } }))
             .unwrap();
 
         let position = BlockPosition::new(-1, 0, 17);
@@ -651,10 +645,7 @@ mod tests {
         let mut client = ClientWorld::new();
         client.apply_registry_packet(&registry_packet()).unwrap();
         client
-            .apply_play_packet(
-                "login",
-                &json!({ "worldState": { "dimension": 1 } }),
-            )
+            .apply_play_packet("login", &json!({ "worldState": { "dimension": 1 } }))
             .unwrap();
 
         let result = client.apply_play_packet(
