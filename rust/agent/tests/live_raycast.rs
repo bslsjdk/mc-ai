@@ -205,16 +205,37 @@ fn target_state(session: &AgentSession) -> Option<i32> {
         .flatten()
 }
 
-async fn wait_for_target_and_pose(session: &mut AgentSession, expected_state: i32) {
+async fn wait_for_target_and_pose(
+    session: &mut AgentSession,
+    expected_state: i32,
+    position: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let movement = session.runtime().kinematics().movement;
-        let position_matches = (movement.x - 0.5).abs() < 0.05
-            && (movement.y - 64.0).abs() < 0.05
-            && (movement.z - 0.5).abs() < 0.05;
-        let rotation_matches = movement.yaw.abs() < 0.05 && (movement.pitch - 1.72).abs() < 0.2;
+        let position_matches = (movement.x - position[0]).abs() < 0.05
+            && (movement.y - position[1]).abs() < 0.05
+            && (movement.z - position[2]).abs() < 0.05;
+        let rotation_matches =
+            (movement.yaw - yaw).abs() < 0.05 && (movement.pitch - pitch).abs() < 0.2;
         if position_matches && rotation_matches && target_state(session) == Some(expected_state) {
             return;
+        }
+
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+async fn wait_for_piston_head_state(session: &mut AgentSession) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(state) = target_state(session).filter(|state| (2_023..=2_046).contains(state)) {
+            return state;
         }
 
         let update = next_update(session, deadline).await;
@@ -288,7 +309,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             teleport.contains("Teleported"),
             "RCON did not teleport the raycast player: {teleport:?}"
         );
-        wait_for_target_and_pose(&mut session, 1).await;
+        wait_for_target_and_pose(&mut session, 1, [0.5, 64.0, 0.5], 0.0, 1.72).await;
 
         let hit = session
             .call_tool("raycast_target", &json!({}))
@@ -334,6 +355,51 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(
             miss["status"], "miss",
             "raycast did not clear stale target: {miss}"
+        );
+
+        // A south-facing piston head extends 0.25 blocks beyond its owning
+        // cell. Start the camera in the adjacent +Z cell and look back at it,
+        // so the live query can only succeed through neighbour-cell coverage.
+        let piston = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setblock 0 65 4 minecraft:piston_head[facing=south,short=false,type=normal]",
+        )
+        .await;
+        assert!(
+            piston.contains("block"),
+            "RCON did not place the piston head: {piston:?}"
+        );
+        let piston_state = wait_for_piston_head_state(&mut session).await;
+        wait_for_target_and_pose(
+            &mut session,
+            piston_state,
+            [0.5, 64.0, 5.5],
+            180.0,
+            0.4,
+        )
+        .await;
+
+        let protruding_hit = session
+            .call_tool("raycast_target", &json!({}))
+            .await
+            .expect("raycast_target should hit a piston head from the adjacent cell");
+        assert_eq!(
+            protruding_hit["status"], "hit",
+            "out-of-cell piston head was missed: {protruding_hit}"
+        );
+        assert_eq!(protruding_hit["block"]["x"], 0);
+        assert_eq!(protruding_hit["block"]["y"], 65);
+        assert_eq!(protruding_hit["block"]["z"], 4);
+        assert_eq!(protruding_hit["state_id"], piston_state);
+        assert_eq!(protruding_hit["face"], "south");
+        let protruding_point = protruding_hit["point"]
+            .as_array()
+            .expect("piston head hit point array");
+        assert!(
+            (protruding_point[2].as_f64().unwrap() - 5.25).abs() < 0.02,
+            "expected hit on the protruding piston-head face: {protruding_point:?}"
         );
     })
     .await
