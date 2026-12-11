@@ -49,6 +49,8 @@ Inventory:
 - quick_move_inventory_slot: use the active vanilla ScreenHandler shift-click route.
 - move_inventory_to_hotbar: move a stack only into an empty hotbar slot.
 - swap_inventory_with_hotbar: explicit number-key swap, including occupied slots.
+- crafter_status: inspect the active Crafter's nine enabled-slot flags and triggered state from synchronized server properties.
+- set_crafter_slot_enabled: enable or disable one empty Crafter input slot; server property updates remain authoritative.
 - drop_one_inventory_item: drop one item.
 - drop_inventory_stack: drop a full stack and requires confirm=true.
 - collect_matching_items: use vanilla PICKUP_ALL with a non-empty cursor and empty anchor.
