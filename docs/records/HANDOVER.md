@@ -290,3 +290,49 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 - Raycast correction coverage now covers exact 59-state mapping, all cauldron variants, horizontal hopper directions and enabled states, composter/scaffolding face-only correction, fluid-only misses, and a waterlogged block hit.
 - Next focus: audit the production AgentSession tool surface against Vanilla 1.21.1's ordinary player interaction actions. Build an explicit matrix of tool -> packet(s) -> local prediction -> authoritative server evidence -> missing edge cases. Start with entity attack / interact / interact-at and item-use semantics; inspect existing implementations and live probes before adding code. Do not duplicate already implemented packet paths.
 - Preserve server-authoritative state, keep observation separate from action, and merge the next completed capability only after exact-head Rust Core, Navigation Core, Agent Runtime, Navigation Client Adapter and full live server/reference-client checks pass.
+
+
+---
+
+## 2026-12-11 23:34 +05 session checkpoint
+
+### PR #53 merged — AgentSession normal entity interaction
+- PR #53 `feat(agent): expose validated vanilla entity interactions` was squash-merged.
+- Merge commit / main HEAD at checkpoint time: `90e15d0f25d473be36a7f7c8cf35d073842e744b`.
+- Exact PR head: `7158517683502603f32bbc81b465cdc9f45f8102`.
+- All four PR workflow groups passed on the exact HEAD:
+  - Rust Core: `48847759320`
+  - Agent Tool Runtime: `48847759341`
+  - Bot Daemon / HTTP control bridge: `48847759343`
+  - Full Live Minecraft Server probes: `48847759377`
+- Navigation Core/Client adapter code was unchanged; the full PR workflow set for this PR consists of these four groups.
+- Live Server workflow passed all steps: Rust protocol integration, AgentSession raycast + villager entity interaction, AgentSession navigation, daemon build, daemon HTTP bridge, and Reference Client probes.
+- Added `interact_entity` AgentSession tool:
+  - Accepts `entity_id` from a current synchronized entity snapshot and a main/off hand.
+  - Revalidates current entity presence, rejects self, rejects non-camera/mounted/unsupported spectator or unknown game modes, and enforces a conservative player entity-interaction range check using the synchronized `minecraft:player.entity_interaction_range` attribute (Vanilla default 3.0).
+  - Sends the vanilla `use_entity` interact mode, preserving synchronized sneaking state. It does not expose attack or interact-at in the Agent tool.
+  - Entity type numeric ID is preserved; a registry name is optional metadata, not a packet prerequisite. The protocol packet only needs the target ID and action fields.
+  - Range preflight uses distance to the entity origin, which lies within its bounding box. Since Vanilla checks the shortest eye-to-AABB distance, this preflight is conservative: it can reject some valid edge-of-box interactions but cannot grant excess reach. AgentSession does not claim line-of-sight validation; the host targeting layer must supply the selected entity.
+- Protocol bug found and fixed in `EntityInteraction::payload`:
+  - The compiled 1.21.1 `packet_use_entity` container requires every named field to be supplied to the encoder even when its discriminator branch is `void`.
+  - For ordinary interact (mouse=0), `x/y/z=null` placeholders are supplied; for attack (mouse=1), `x/y/z/hand=null`; these branches encode no extra bytes. Interact-at (mouse=2) keeps coordinates and hand.
+  - Added exact 1.21.1 protocol encode/decode round-trip tests for interact main-hand, interact off-hand, attack, and interact-at.
+- Live probe summons a deterministic farmer villager, identifies the new entity by synchronized entity ID and position (not by assuming a registry name is present), invokes `interact_entity`, and waits for the server's Merchant `open_window` packet. This passed.
+- Test history recorded:
+  - Earlier attempts exposed a stale entity-name assumption and then the encoder's missing `x` placeholder. Those were corrected; the exact final HEAD passed all tests.
+  - The legacy attack unit assertion was updated to expect `hand: null` for the schema's void branch.
+- Post-merge Push workflows at checkpoint time were still running/queued:
+  - Agent Runtime push run `48848662659`
+  - Bot Daemon push run `48848662673`
+  - Live Server push run `48848662539`
+  Do not claim post-merge Push checks passed until these exact merge-SHA runs complete.
+
+### Current state and next executable work
+- `mc-ai` remains the default development branch. PR #51, #52, and #53 are merged; latest open-PR search returned none.
+- Entity interaction now covers ordinary right-click interaction. Entity attack and interact-at remain deliberately unexposed as separate future capabilities.
+- Next audit: finish the Vanilla 1.21.1 ordinary hand/action matrix:
+  1. Inspect `use_item` and `stop_using_item` with main/off hand, item cooldown, held-use lifecycle, and server-authoritative inventory/effect evidence.
+  2. Inspect offhand swap, drop-one/drop-stack, and selected-slot update paths against protocol packet semantics and server inventory correction.
+  3. Keep item-on-block interaction separate from generic item use; bucket/fluid targeting remains a distinct future mode, because block raycast intentionally uses `FluidHandling.NONE`.
+  4. Add live probes for any missing user-visible behavior. Do not add multiple action families without independent exact packet encoding tests and server parity probes.
+- Preserve the established rule: do not mark a sent packet as server-confirmed; require subsequent authoritative state or response packets. Merge completed capabilities promptly after exact-head test suites pass.
