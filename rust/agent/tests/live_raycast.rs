@@ -921,7 +921,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "summon minecraft:armor_stand 2.0 64.0 0.5 {Tags:[\\"mcai_interact_at\\"]}",
+            "summon minecraft:armor_stand 2.0 64.0 0.5 {Tags:[\"mcai_interact_at\"]}",
         )
         .await;
         assert!(
