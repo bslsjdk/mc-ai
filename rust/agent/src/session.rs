@@ -716,11 +716,7 @@ impl AgentSession {
     /// (north = -Z, south = +Z, west = -X, east = +X, matching vanilla), so the
     /// calling brain gets an unambiguous 方位 without depending on view yaw.
     /// The local player is always excluded by its synchronized entity id.
-    pub fn observe_entities(
-        &self,
-        radius: f64,
-        hostiles_only: bool,
-    ) -> Result<Value, AgentError> {
+    pub fn observe_entities(&self, radius: f64, hostiles_only: bool) -> Result<Value, AgentError> {
         if !radius.is_finite() || radius < 0.0 || radius > 128.0 {
             return Err(AgentError::InvalidNumberArgument("radius"));
         }
@@ -2657,14 +2653,13 @@ mod tests {
 
     use super::{
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
-        is_hostile_entity_name, item_stack_json, mining_interaction_reach,
-        mining_target_distance, optional_observe_entities_radius, optional_survey_radius,
-        parse_block_search_query, parse_face, parse_hand, placement_hit_distance,
-        player_eye_height, required_confirmation, required_f32, required_hotbar_slot, required_i16,
-        required_i32, scan_named_blocks, terrain_column_json, tool_definitions,
-        validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
-        vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
-        world_bearing,
+        is_hostile_entity_name, item_stack_json, mining_interaction_reach, mining_target_distance,
+        optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
+        parse_face, parse_hand, placement_hit_distance, player_eye_height, required_confirmation,
+        required_f32, required_hotbar_slot, required_i16, required_i32, scan_named_blocks,
+        terrain_column_json, tool_definitions, validate_placement_hit, vanilla_block_state_range,
+        vanilla_look_angles, vanilla_outline_held_item_id, vanilla_rotation_vector,
+        vanilla_single_state_block_state, world_bearing,
     };
 
     #[test]
