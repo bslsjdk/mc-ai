@@ -294,6 +294,13 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "setworldspawn 0 64 0",
         )
         .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamerule spawnRadius 0",
+        )
+        .await;
 
         let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
             .await
