@@ -7,7 +7,10 @@ use mcagent_core::{
         state::GameMode,
     },
     protocol::schema::ProtocolState,
-    world::state::BlockPosition,
+    world::{
+        shulker::VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
+        state::BlockPosition,
+    },
 };
 use serde_json::{Value, json};
 use tokio::{
