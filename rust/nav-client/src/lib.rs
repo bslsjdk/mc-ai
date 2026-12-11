@@ -29,6 +29,12 @@ impl BlockSource for ClientWorldSource<'_> {
     fn state_at(&self, x: i32, y: i32, z: i32) -> Result<Option<i32>, Self::Error> {
         self.world.block_state(BlockPosition::new(x, y, z))
     }
+
+    #[inline]
+    fn shulker_animation_progress(&self, x: i32, y: i32, z: i32) -> Option<f32> {
+        self.world
+            .shulker_outline_progress(BlockPosition::new(x, y, z))
+    }
 }
 
 /// A fallible block source backed by a dimension's loaded WorldState.
