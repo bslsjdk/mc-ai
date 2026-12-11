@@ -758,9 +758,9 @@ impl OutlineTable {
                         continue;
                     }
 
-                    // The candidate's ordinary unit cell is expanded only toward the
-                    // current DDA cell. This is a conservative broad phase; the exact
-                    // per-state AABBs and position offset remain the narrow phase.
+                    // Restrict the broad phase to the candidate's protruding slab
+                    // inside the current DDA cell. Exact per-state AABBs and positional
+                    // offsets remain the narrow phase.
                     let mut search_bounds = OutlineBox {
                         min: [0.0; 3],
                         max: [1.0; 3],
