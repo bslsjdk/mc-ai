@@ -354,9 +354,6 @@ fn decode_type(
                     break;
                 }
                 let header = reader.u8()?;
-                if header == 0 || header == u8::MAX {
-                    break;
-                }
                 check_sequence_length(entries.len() + 1)?;
                 let slot = i32::from(header & 0x7f) - 1;
                 entries.push(decode_seeded_container(
@@ -368,7 +365,9 @@ fn decode_type(
                     "slot",
                     Value::from(slot),
                 )?);
-                if (header & 0x80) != 0 {
+                // The high bit is a continuation flag: set means another
+                // element follows; clear means this was the final element.
+                if (header & 0x80) == 0 {
                     break;
                 }
             }
@@ -809,7 +808,7 @@ fn encode_type(
                 .ok_or_else(|| invalid("top-bit terminated array", value))?;
             check_sequence_length(entries.len())?;
             if entries.is_empty() {
-                writer.u8(0);
+                // A zero-length top-bit-terminated array has no wire bytes.
                 return Ok(());
             }
             for (index, entry) in entries.iter().enumerate() {
@@ -821,7 +820,7 @@ fn encode_type(
                     .filter(|raw| *raw > 0 && *raw <= 0x7f)
                     .ok_or_else(|| invalid("top-bit array slot", entry))?;
                 let mut header = slot;
-                if index + 1 == entries.len() {
+                if index + 1 < entries.len() {
                     header |= 0x80;
                 }
                 writer.u8(header);
@@ -1321,7 +1320,7 @@ mod tests {
     }
 
     #[test]
-    fn top_bit_terminated_equipment_array_injects_slot_and_honours_last_bit() {
+    fn top_bit_terminated_equipment_array_uses_high_bit_as_continuation_flag() {
         use super::{decode_type, encode_type};
         use crate::protocol::schema::{FieldPlan, TypePlan};
 
@@ -1341,17 +1340,32 @@ mod tests {
                 },
             ])),
         };
-        let wire = [0x81, 42];
-        let expected = json!([{"slot": 0, "item": 42}]);
-        let mut reader = crate::protocol::Reader::new(&wire);
-        let mut scope = super::Scope::default();
-        let decoded = decode_type(&plan, &mut reader, &mut scope, state, 0).unwrap();
-        assert_eq!(decoded, expected);
-        assert!(reader.is_empty());
 
-        let mut writer = crate::protocol::Writer::new();
-        encode_type(&plan, &expected, &mut writer, &mut scope, state, 0).unwrap();
-        assert_eq!(writer.as_slice(), wire.as_slice());
+        // A single element has no continuation bit; two elements set it only
+        // on the first slot header. The empty array carries no wire bytes.
+        for (wire, expected) in [
+            (vec![0x01, 42], json!([{"slot": 0, "item": 42}])),
+            (
+                vec![0x81, 42, 0x02, 43],
+                json!([{"slot": 0, "item": 42}, {"slot": 1, "item": 43}]),
+            ),
+            (vec![], json!([])),
+        ] {
+            let mut reader = crate::protocol::Reader::new(&wire);
+            let mut scope = super::Scope::default();
+            let decoded = decode_type(&plan, &mut reader, &mut scope, state, 0).unwrap();
+            assert_eq!(decoded, expected);
+            assert!(reader.is_empty());
+
+            let mut writer = crate::protocol::Writer::new();
+            encode_type(&plan, &expected, &mut writer, &mut scope, state, 0).unwrap();
+            assert_eq!(writer.as_slice(), wire.as_slice());
+        }
+
+        // A continuation bit without a following element is still malformed.
+        let mut reader = crate::protocol::Reader::new(&[0x81, 42]);
+        let mut scope = super::Scope::default();
+        assert!(decode_type(&plan, &mut reader, &mut scope, state, 0).is_err());
     }
 
     #[test]
