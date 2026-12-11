@@ -255,3 +255,38 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 - Next focus should move from raycast regression coverage to the remaining unsupported player interaction semantics. Prioritize a source-backed audit of Vanilla 1.21.1 fluid raycasting (`FluidHandling.NONE` remains the current explicit limitation) and determine what synchronized fluid state is available from the protocol world model. Do not guess fluid surface heights or replace fluid shapes with block collision shapes.
 - Preserve fail-closed handling for unloaded cells and unknown states. Implement only when the required synchronized fluid state/shape is represented, then add unit and disposable-server/reference-client parity probes.
 - Follow the same merge rule: exact-head Rust Core, Navigation Core, Agent Runtime, Navigation Client Adapter and full Live Minecraft Server Probes must pass before promptly merging.
+
+
+---
+
+## 2026-12-11 23:01 +05 session checkpoint
+
+### PR #52 merged — block-only fluid raycast semantics
+- PR #52 `test(nav): lock block-only fluid raycast semantics` was squash-merged.
+- Merge commit / main HEAD at checkpoint time: `28bf458f00448dddafa2886eea05eeb02dd090fc`.
+- Exact PR head: `11681c2fa8f0615d00f1d09d5203c4e419af7a9e`.
+- All five exact-head checks passed:
+  - Navigation Core: run `48841625226`
+  - Navigation Client Adapter: run `48841625262`
+  - Agent Tool Runtime: run `48841625229`
+  - Rust Core: run `48841625177`
+  - Live Minecraft Server Probes: run `48841625253`, attempt 2.
+- Live attempt 2 completed Rust protocol integration, AgentSession outline raycast, AgentSession navigation, headless daemon build, daemon HTTP control bridge, and full reference-client probes.
+- Live attempt 1 had a transient `Codec(TrailingBytes(5))` while decoding a packet in the pre-query AgentSession raycast login path; the feature/test code was unchanged, and attempt 2 passed the complete live workflow. Record this retry; do not hide it or claim attempt 1 passed.
+- Tests-only changes in `rust/nav/src/raycast.rs`:
+  - Water states 80..95, lava states 96..111, and bubble-column states 12960..12961 must remain misses for the block-OUTLINE raycast.
+  - A waterlogged bottom oak slab (state 11165) remains targetable by its own OUTLINE, with exact north face and hit point.
+- No runtime fluid support was added.
+
+### Vanilla fluid-raycast semantics clarified
+- The current `raycast_target` is a block-OUTLINE query and reports `fluid_handling: none`. This is intentional, not a partially implemented fluid query.
+- In Vanilla 1.21.1, `RaycastContext.FluidHandling.NONE` rejects every fluid state. `SOURCE_ONLY`, `ANY`, and `WATER` are separate predicates. `BlockView.raycast(RaycastContext)` compares the block-shape hit and fluid-shape hit and chooses the nearer one.
+- A flowable fluid's shape is derived from its `FluidState` and `BlockView`; the surface height/shape can depend on whether same-type fluid exists in the block above. It is not safe to approximate this by block collision geometry or by a block-state-only fixed height.
+- Therefore keep the existing block-target semantics unchanged. If bucket/fluid-surface targeting becomes a required player action, implement a separate explicit fluid-target query and carry the required synchronized FluidState plus neighbor context through the world bridge. Until then, do not remove the intentional NONE behavior.
+- Pinned references: [Yarn 1.21.1 RaycastContext](https://maven.fabricmc.net/docs/yarn-1.21.1+build.1/net/minecraft/world/RaycastContext.html), [FluidHandling](https://maven.fabricmc.net/docs/yarn-1.21.1+build.1/net/minecraft/world/RaycastContext.FluidHandling.html), [BlockView](https://maven.fabricmc.net/docs/yarn-1.21.1+build.1/net/minecraft/world/BlockView.html), and [FlowableFluid](https://maven.fabricmc.net/docs/yarn-1.21.1+build.1/net/minecraft/fluid/FlowableFluid.html).
+
+### Current state and next executable work
+- `mc-ai` remains the default development branch. PRs #51 and #52 are merged; the latest open-PR search returned none.
+- Raycast correction coverage now covers exact 59-state mapping, all cauldron variants, horizontal hopper directions and enabled states, composter/scaffolding face-only correction, fluid-only misses, and a waterlogged block hit.
+- Next focus: audit the production AgentSession tool surface against Vanilla 1.21.1's ordinary player interaction actions. Build an explicit matrix of tool -> packet(s) -> local prediction -> authoritative server evidence -> missing edge cases. Start with entity attack / interact / interact-at and item-use semantics; inspect existing implementations and live probes before adding code. Do not duplicate already implemented packet paths.
+- Preserve server-authoritative state, keep observation separate from action, and merge the next completed capability only after exact-head Rust Core, Navigation Core, Agent Runtime, Navigation Client Adapter and full live server/reference-client checks pass.
