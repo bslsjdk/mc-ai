@@ -1132,7 +1132,7 @@ mod shulker_block_action_tests {
                 "tile_entity_data",
                 &json!({
                     "location": { "x": 0, "y": -64, "z": 0 },
-                    "action": 0,
+                    "action": VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
                     "nbtData": null
                 }),
             )
