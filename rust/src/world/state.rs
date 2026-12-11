@@ -300,7 +300,8 @@ impl WorldState {
         };
         let previous_shulker_block_id = previous_state.and_then(vanilla_block_id_from_state_id);
         let next_shulker_block_id = vanilla_block_id_from_state_id(state_id);
-        let touches_shulker = previous_shulker_block_id.is_some() || next_shulker_block_id.is_some();
+        let touches_shulker =
+            previous_shulker_block_id.is_some() || next_shulker_block_id.is_some();
         if applied && touches_shulker && previous_shulker_block_id != next_shulker_block_id {
             // The concrete block ID determines BE identity. Facing changes within
             // one color preserve the same block/BE; changing color, entering the
