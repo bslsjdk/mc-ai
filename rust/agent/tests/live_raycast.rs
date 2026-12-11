@@ -194,12 +194,11 @@ async fn wait_for_inventory_action(
 ) -> Value {
     loop {
         let status = session.inventory_status();
-        if let Some(event) = status["action_events"]
-            .as_array()
-            .and_then(|events| {
-                events.iter().find(|event| event["action_id"].as_u64() == Some(action_id))
-            })
-        {
+        if let Some(event) = status["action_events"].as_array().and_then(|events| {
+            events
+                .iter()
+                .find(|event| event["action_id"].as_u64() == Some(action_id))
+        }) {
             return event.clone();
         }
 
