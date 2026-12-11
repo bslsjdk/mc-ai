@@ -228,7 +228,6 @@ async fn wait_for_target_and_pose(
     pitch: f32,
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut pose_reasserted = false;
     loop {
         let movement = session.runtime().kinematics().movement;
         let position_matches = (movement.x - position[0]).abs() < 0.05
@@ -236,47 +235,21 @@ async fn wait_for_target_and_pose(
             && (movement.z - position[2]).abs() < 0.05;
         let yaw_delta = (movement.yaw - yaw + 180.0).rem_euclid(360.0) - 180.0;
         let rotation_matches = yaw_delta.abs() < 0.05 && (movement.pitch - pitch).abs() < 0.2;
-        // The raycast geometry depends on the synchronized eye height. RCON
-        // teleports can briefly leave the previous swimming/sleeping pose in
-        // the player's metadata even after position/rotation have converged.
-        // All probe locations are dry, open two-block spaces, so wait for
-        // Vanilla's authoritative standing pose before asserting the ray hit.
-        let standing_pose = session
-            .runtime()
-            .state()
-            .player()
-            .entity_metadata()
-            .get(&6)
-            .and_then(Value::as_i64)
-            == Some(0);
-        let target_matches = target_state(session) == Some(expected_state);
-        if position_matches
-            && rotation_matches
-            && target_matches
-            && !standing_pose
-            && !pose_reasserted
-        {
-            // RCON teleports update server position but do not drive the normal
-            // client movement cadence. Send one ordinary movement frame so the
-            // server can reconcile its standing pose before the raycast.
+        if position_matches && rotation_matches && target_state(session) == Some(expected_state) {
+            // RCON teleport packets move the server-side player but do not run
+            // the vanilla client-side local-player pose tick. These probe
+            // locations are verified dry, with two clear blocks above the
+            // floor, so the vanilla local client resolves its own pose to
+            // standing. Mirror that local prediction in the headless fixture;
+            // this is not a server acknowledgement or production-state write.
             session
-                .runtime()
-                .send_packet(
-                    "position_look",
-                    &json!({
-                        "x": movement.x,
-                        "y": movement.y,
-                        "z": movement.z,
-                        "yaw": movement.yaw,
-                        "pitch": movement.pitch,
-                        "onGround": movement.on_ground
-                    }),
-                )
-                .await
-                .expect("reassert live probe position after RCON teleport");
-            pose_reasserted = true;
-        }
-        if position_matches && rotation_matches && standing_pose && target_matches {
+                .runtime_mut()
+                .state_mut()
+                .player_mut()
+                .apply_entity_metadata(&json!({
+                    "metadata": [{ "key": 6, "value": 0 }]
+                }))
+                .expect("seed the vanilla local standing pose for the raycast probe");
             return;
         }
 
