@@ -518,7 +518,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .call_tool("raycast_target", &json!({}))
             .await
             .expect("closed Shulker raycast should hit its normal block face");
-        assert_eq!(closed_hit["status"], "hit", "closed Shulker missed: {closed_hit}");
+        assert_eq!(
+            closed_hit["status"], "hit",
+            "closed Shulker missed: {closed_hit}"
+        );
         assert_eq!(closed_hit["block"]["x"], 0);
         assert_eq!(closed_hit["block"]["y"], 65);
         assert_eq!(closed_hit["block"]["z"], 4);
@@ -564,7 +567,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .call_tool("raycast_target", &json!({}))
             .await
             .expect("opened Shulker raycast should include its dynamic lid extension");
-        assert_eq!(opened_hit["status"], "hit", "opened Shulker missed: {opened_hit}");
+        assert_eq!(
+            opened_hit["status"], "hit",
+            "opened Shulker missed: {opened_hit}"
+        );
         assert_eq!(opened_hit["block"]["x"], 0);
         assert_eq!(opened_hit["block"]["y"], 65);
         assert_eq!(opened_hit["block"]["z"], 4);
