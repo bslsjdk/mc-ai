@@ -1595,16 +1595,16 @@ mod tests {
     fn unloaded_nonintersecting_neighbour_does_not_abort_raycast() {
         let table = OutlineTable::builtin().unwrap();
         let mut world = GridWorld::new(-64, 384);
-        // This neighbour is unloaded, but its maximum possible protrusion
-        // ends before the ray's X coordinate. It cannot affect the result.
+        // The neighbour is unloaded, but even a maximally extended Shulker
+        // outline (0.5 blocks along one facing axis) ends before this ray.
         world.mark_unloaded(-1, 0, 1);
 
         assert!(
             table
                 .raycast(
                     &world,
-                    [0.5, 0.5, 1.9],
-                    [0.5, 0.5, 1.1],
+                    [0.75, 0.5, 1.9],
+                    [0.75, 0.5, 1.1],
                     RaycastOptions::default(),
                 )
                 .unwrap()
