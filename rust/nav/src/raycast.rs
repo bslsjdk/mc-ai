@@ -1255,7 +1255,7 @@ const fn max_face(axis: usize) -> RayFace {
 mod tests {
     use crate::world::GridWorld;
 
-    use super::{OutlineTable, RayFace, RaycastError, RaycastOptions, UnsupportedOutline};
+    use super::{OutlineBox, OutlineTable, RayFace, RaycastError, RaycastOptions, UnsupportedOutline};
 
     #[test]
     fn builtin_outline_asset_covers_every_pinned_state() {
