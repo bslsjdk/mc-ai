@@ -380,12 +380,22 @@ impl EntityInteraction {
             Self::Interact { hand } => json!({
                 "target": entity_id,
                 "mouse": 0,
+                // The compiled protocol container requires every field to be
+                // present even when its discriminator branch is void. These
+                // nulls encode no bytes for mouse=0.
+                "x": null,
+                "y": null,
+                "z": null,
                 "hand": hand.id(),
                 "sneaking": sneaking
             }),
             Self::Attack => json!({
                 "target": entity_id,
                 "mouse": 1,
+                "x": null,
+                "y": null,
+                "z": null,
+                "hand": null,
                 "sneaking": sneaking
             }),
             Self::InteractAt { hand, relative_hit } => json!({
@@ -737,6 +747,39 @@ mod tests {
         assert_eq!(payload["x"], 0.25);
         assert_eq!(payload["y"], 1.0);
         assert_eq!(payload["z"], -0.5);
+    }
+
+    #[test]
+    fn all_entity_interaction_forms_encode_and_decode_with_the_vanilla_1_21_1_schema() {
+        use crate::protocol::{
+            codec::{decode_packet, encode_packet},
+            schema::{Direction, ProtocolSchema, ProtocolState},
+        };
+
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .unwrap();
+        let packet = state.packet_by_name("use_entity").unwrap();
+
+        let actions = [
+            EntityInteraction::Interact { hand: Hand::Main },
+            EntityInteraction::Interact { hand: Hand::Off },
+            EntityInteraction::Attack,
+            EntityInteraction::InteractAt {
+                hand: Hand::Off,
+                relative_hit: [0.25, 1.0, -0.5],
+            },
+        ];
+
+        for action in actions {
+            let payload = action.payload(17, true);
+            let encoded = encode_packet(state, packet, &payload)
+                .unwrap_or_else(|error| panic!("failed to encode {action:?}: {error}"));
+            let decoded = decode_packet(state, packet, &encoded)
+                .unwrap_or_else(|error| panic!("failed to decode {action:?}: {error}"));
+            assert_eq!(decoded, payload, "round-trip mismatch for {action:?}");
+        }
     }
 
     #[test]
