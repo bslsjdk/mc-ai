@@ -1112,5 +1112,28 @@ mod shulker_block_action_tests {
                 .is_none()
         );
         assert_eq!(client.shulker_outline_progress(position), None);
+
+        // Replacing the block with a Shulker again must not resurrect its old
+        // block-entity snapshot; the new server snapshot is required first.
+        client
+            .apply_play_packet(
+                "block_change",
+                &json!({ "location": { "x": 0, "y": -64, "z": 0 }, "type": 12562 }),
+            )
+            .unwrap();
+        assert!(client.block_entity(position).is_none());
+        assert_eq!(client.shulker_outline_progress(position), None);
+
+        client
+            .apply_play_packet(
+                "tile_entity_data",
+                &json!({
+                    "location": { "x": 0, "y": -64, "z": 0 },
+                    "action": 0,
+                    "nbtData": null
+                }),
+            )
+            .unwrap();
+        assert_eq!(client.shulker_outline_progress(position), Some(0.0));
     }
 }
