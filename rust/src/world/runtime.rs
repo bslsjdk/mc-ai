@@ -181,11 +181,9 @@ impl ClientWorld {
                 let state_block_id = world
                     .block_state(position)?
                     .and_then(shulker_block_id_from_state);
-                let has_shulker_block_entity = world
-                    .block_entity(position)
-                    .is_some_and(|entity| {
-                        entity.type_id == VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
-                    });
+                let has_shulker_block_entity = world.block_entity(position).is_some_and(|entity| {
+                    entity.type_id == VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
+                });
                 let applied = state_block_id == Some(block_id)
                     && has_shulker_block_entity
                     && world.apply_shulker_block_action(position, event_type, event_data);
