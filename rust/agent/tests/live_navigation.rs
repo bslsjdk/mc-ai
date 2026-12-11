@@ -17,6 +17,7 @@ use mcagent_core::{
     player::state::GameMode,
     protocol::schema::ProtocolState,
     runtime::{ClientPacketUpdate, ClientRuntime},
+    world::state::BlockPosition,
 };
 use mcagent_nav::astar::Node;
 use serde_json::{Value, json};
@@ -227,6 +228,43 @@ async fn wait_for_pose(session: &mut AgentSession, position: [f64; 3]) {
     }
 }
 
+/// Wait until every cell on the planned straight corridor is authoritative.
+///
+/// The server may send the initial player position before the initial chunk
+/// data. In particular, when spawn already equals START, wait_for_pose can
+/// return without consuming any chunk packet. Do not ask the planner to judge
+/// a goal until the floor and the two-block player volume are known.
+fn corridor_is_loaded(session: &AgentSession) -> bool {
+    let world = session.runtime().state().world();
+    (0..=GOAL.z).all(|z| {
+        world
+            .block_state(BlockPosition::new(0, 63, z))
+            .ok()
+            .flatten()
+            == Some(1)
+            && world
+                .block_state(BlockPosition::new(0, 64, z))
+                .ok()
+                .flatten()
+                == Some(0)
+            && world
+                .block_state(BlockPosition::new(0, 65, z))
+                .ok()
+                .flatten()
+                == Some(0)
+    })
+}
+
+async fn wait_for_loaded_corridor(session: &mut AgentSession) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !corridor_is_loaded(session) {
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
 /// Consume everything the server sends within one movement window so that
 /// authoritative position corrections reach the pilot before the next tick.
 async fn drain_updates(session: &mut AgentSession, window: Duration) {
@@ -310,6 +348,7 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             "RCON did not place the navigation player at the start: {teleport:?}"
         );
         wait_for_pose(&mut session, START).await;
+        wait_for_loaded_corridor(&mut session).await;
 
         // Enter through the public tool surface the brain actually calls.
         let accepted = session
