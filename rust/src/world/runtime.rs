@@ -1041,13 +1041,15 @@ mod shulker_block_action_tests {
             block_action(&mut client, position, 612, 1, 1),
             WorldUpdate::Ignored
         );
+        // The Shulker block state creates its built-in block entity locally;
+        // a separate tile_entity_data packet is not required for an empty box.
         assert_eq!(
             block_action(&mut client, position, 613, 1, 1),
             WorldUpdate::BlockActionChanged {
                 position,
                 event_type: 1,
                 event_data: 1,
-                applied: false
+                applied: true
             }
         );
         assert!(
@@ -1055,10 +1057,12 @@ mod shulker_block_action_tests {
                 .world()
                 .unwrap()
                 .shulker_animation(position)
-                .is_none()
+                .is_some()
         );
 
-        // A chest block entity at a Shulker state is not valid Shulker outline context.
+        // An explicit chest snapshot at a Shulker state is inconsistent and
+        // invalidates the animation identity.
+
         client
             .apply_play_packet(
                 "tile_entity_data",
@@ -1078,19 +1082,30 @@ mod shulker_block_action_tests {
                 applied: false
             }
         );
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_none()
+        );
         assert_eq!(client.shulker_outline_progress(position), None);
     }
 
     #[test]
-    fn a_valid_closed_shulker_block_entity_reports_zero_progress_without_event() {
+    fn a_new_shulker_block_state_has_a_local_closed_outline_without_network_snapshot() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
-        place_shulker(
-            &mut client,
-            position,
-            12562,
-            VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
-        );
+        client
+            .apply_play_packet(
+                "block_change",
+                &json!({
+                    "location": { "x": 0, "y": -64, "z": 0 },
+                    "type": 12562
+                }),
+            )
+            .unwrap();
+        assert!(client.block_entity(position).is_none());
         assert_eq!(client.shulker_outline_progress(position), Some(0.0));
     }
 
