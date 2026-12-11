@@ -224,6 +224,9 @@ async fn wait_for_login_and_inventory(session: &mut AgentSession) {
     }
 }
 
+/// Physics reads one cell beyond the player AABB while collecting colliders.
+const CORRIDOR_COLLISION_MARGIN: i32 = 1;
+
 /// One cell in the collision-query neighborhood around a navigation segment.
 #[derive(Debug)]
 struct CorridorCell {
@@ -242,9 +245,9 @@ struct CorridorCell {
 /// require the full adjacent X/Z cells and the body/head clearance as well.
 fn corridor_segment_snapshot(session: &AgentSession, from_z: i32, to_z: i32) -> Vec<CorridorCell> {
     let world = session.runtime().state().world();
-    let min_z = from_z.saturating_sub(1);
-    let max_z = to_z.saturating_add(1);
-    (-1..=1)
+    let min_z = from_z.saturating_sub(CORRIDOR_COLLISION_MARGIN);
+    let max_z = to_z.saturating_add(CORRIDOR_COLLISION_MARGIN);
+    (-CORRIDOR_COLLISION_MARGIN..=CORRIDOR_COLLISION_MARGIN)
         .flat_map(|x| {
             (min_z..=max_z).map(move |z| {
                 let state = |y| {
