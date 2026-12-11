@@ -15,6 +15,16 @@ use crate::blocks::{BlockInfo, BlockTable};
 /// which is never treated as walkable.
 pub trait BlockView {
     fn block_state(&self, x: i32, y: i32, z: i32) -> Option<i32>;
+
+    /// Current Shulker block-entity animation progress at a loaded position.
+    ///
+    /// None means no authoritative Shulker block-entity context is available;
+    /// Vanilla then uses the full-cube outline fallback. Some(0.0) is a known
+    /// closed Shulker block entity, while Some(1.0) is fully opened.
+    #[inline]
+    fn shulker_animation_progress(&self, _x: i32, _y: i32, _z: i32) -> Option<f32> {
+        None
+    }
 }
 
 /// Convenience: semantics at a position, or `None` when unloaded.

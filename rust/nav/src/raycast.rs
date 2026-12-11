@@ -136,6 +136,16 @@ struct RaySegment {
     off_hand_item_id: Option<u16>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct OutlineHitContext {
+    segment: RaySegment,
+    origin: [i32; 3],
+    state_id: i32,
+    offset: [f64; 3],
+    interval_start: f64,
+    interval_end: f64,
+}
+
 impl RaycastOptions {
     pub fn with_main_hand_item(mut self, item_id: u16) -> Self {
         self.main_hand_item_id = Some(item_id);
@@ -540,7 +550,7 @@ impl OutlineTable {
         state_id: i32,
         state: u16,
     ) -> Result<(), RaycastError> {
-        let reason = if self.world_dependent.contains(&state) {
+        let reason = if self.world_dependent.contains(&state) && !is_shulker_state_id(state_id) {
             Some(UnsupportedOutline::WorldDependent)
         } else if self.interaction_shape.contains(&state) {
             Some(UnsupportedOutline::InteractionShape)
@@ -769,7 +779,13 @@ impl OutlineTable {
                     for axis in 0..3 {
                         match candidate_offset[axis] {
                             -1 => {
-                                let margin = self.out_of_cell_above[axis];
+                                let shulker_margin =
+                                    if candidate_offset.iter().filter(|v| **v != 0).count() == 1 {
+                                        SHULKER_MAX_EXTENSION
+                                    } else {
+                                        0.0
+                                    };
+                                let margin = self.out_of_cell_above[axis].max(shulker_margin);
                                 if margin <= OUT_OF_CELL_EPSILON {
                                     candidate_relevant = false;
                                     break;
@@ -780,7 +796,13 @@ impl OutlineTable {
                                 search_bounds.max[axis] = 1.0 + margin;
                             }
                             1 => {
-                                let margin = self.out_of_cell_below[axis];
+                                let shulker_margin =
+                                    if candidate_offset.iter().filter(|v| **v != 0).count() == 1 {
+                                        SHULKER_MAX_EXTENSION
+                                    } else {
+                                        0.0
+                                    };
+                                let margin = self.out_of_cell_below[axis].max(shulker_margin);
                                 if margin <= OUT_OF_CELL_EPSILON {
                                     candidate_relevant = false;
                                     break;
@@ -816,7 +838,11 @@ impl OutlineTable {
                         },
                     )?;
                     let state = self.validate_state_id(state_id)?;
-                    if candidate_offset != [0, 0, 0] && !self.out_of_cell.contains(&state) {
+                    let is_shulker = is_shulker_state_id(state_id);
+                    if candidate_offset != [0, 0, 0]
+                        && !self.out_of_cell.contains(&state)
+                        && !is_shulker
+                    {
                         continue;
                     }
 
@@ -826,37 +852,44 @@ impl OutlineTable {
                         segment.main_hand_item_id,
                         segment.off_hand_item_id,
                     )?;
-                    for outline in boxes {
-                        let Some((t, face, inside_block)) = intersect_outline(
-                            segment.start,
-                            segment.delta,
-                            origin,
-                            *outline,
-                            offset,
-                        ) else {
-                            continue;
-                        };
-                        if t + INTERSECTION_EPSILON < interval_start
-                            || t - INTERSECTION_EPSILON > interval_end
-                        {
-                            continue;
+                    if is_shulker {
+                        let progress = view
+                            .shulker_animation_progress(origin[0], origin[1], origin[2])
+                            .unwrap_or(0.0);
+                        if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
+                            return Err(RaycastError::UnsupportedState {
+                                state_id,
+                                reason: UnsupportedOutline::WorldDependent,
+                            });
                         }
-                        if best.is_some_and(|(best_t, _)| t >= best_t - INTERSECTION_EPSILON) {
-                            continue;
+                        let outline = shulker_outline_box(state_id, progress);
+                        consider_outline_hit(
+                            &mut best,
+                            &outline,
+                            OutlineHitContext {
+                                segment,
+                                origin,
+                                state_id,
+                                offset: [0.0; 3],
+                                interval_start,
+                                interval_end,
+                            },
+                        );
+                    } else {
+                        for outline in boxes {
+                            consider_outline_hit(
+                                &mut best,
+                                outline,
+                                OutlineHitContext {
+                                    segment,
+                                    origin,
+                                    state_id,
+                                    offset,
+                                    interval_start,
+                                    interval_end,
+                                },
+                            );
                         }
-                        let hit = RaycastHit {
-                            block: (origin[0], origin[1], origin[2]),
-                            state_id,
-                            point: [
-                                segment.start[0] + segment.delta[0] * t,
-                                segment.start[1] + segment.delta[1] * t,
-                                segment.start[2] + segment.delta[2] * t,
-                            ],
-                            face,
-                            distance: segment.distance * t.clamp(0.0, 1.0),
-                            inside_block,
-                        };
-                        best = Some((t, hit));
                     }
                 }
             }
@@ -864,6 +897,70 @@ impl OutlineTable {
 
         Ok(best.map(|(_, hit)| hit))
     }
+}
+
+const fn is_shulker_state_id(state_id: i32) -> bool {
+    state_id >= 12562 && state_id <= 12663
+}
+
+/// Convert a Shulker state into its dynamic outline AABB.
+///
+/// Pinned 1.21.1 state order is north, east, south, west, up, down.
+/// Vanilla uses 0.5F * currentAnimationProgress (delta=1.0F), not the
+/// render-interpolated progress, when constructing getOutlineShape().
+fn shulker_outline_box(state_id: i32, progress: f32) -> OutlineBox {
+    let facing = (state_id - 12562).rem_euclid(6);
+    let extension = f64::from(0.5_f32 * progress);
+    let mut outline = OutlineBox {
+        min: [0.0; 3],
+        max: [1.0; 3],
+    };
+    match facing {
+        0 => outline.min[2] -= extension, // north (-Z)
+        1 => outline.max[0] += extension, // east (+X)
+        2 => outline.max[2] += extension, // south (+Z)
+        3 => outline.min[0] -= extension, // west (-X)
+        4 => outline.max[1] += extension, // up (+Y)
+        5 => outline.min[1] -= extension, // down (-Y)
+        _ => unreachable!("facing is reduced modulo six"),
+    }
+    outline
+}
+
+fn consider_outline_hit(
+    best: &mut Option<(f64, RaycastHit)>,
+    outline: &OutlineBox,
+    context: OutlineHitContext,
+) {
+    let segment = context.segment;
+    let Some((t, face, inside_block)) = intersect_outline(
+        segment.start,
+        segment.delta,
+        context.origin,
+        *outline,
+        context.offset,
+    ) else {
+        return;
+    };
+    if t + INTERSECTION_EPSILON < context.interval_start
+        || t - INTERSECTION_EPSILON > context.interval_end
+        || best.is_some_and(|(best_t, _)| t >= best_t - INTERSECTION_EPSILON)
+    {
+        return;
+    }
+    let hit = RaycastHit {
+        block: (context.origin[0], context.origin[1], context.origin[2]),
+        state_id: context.state_id,
+        point: [
+            segment.start[0] + segment.delta[0] * t,
+            segment.start[1] + segment.delta[1] * t,
+            segment.start[2] + segment.delta[2] * t,
+        ],
+        face,
+        distance: segment.distance * t.clamp(0.0, 1.0),
+        inside_block,
+    };
+    *best = Some((t, hit));
 }
 
 /// Reproduces the position hash used by Vanilla 1.21.1's block model/outline
@@ -896,6 +993,7 @@ fn vanilla_outline_offset(position: [i32; 3], parameters: OffsetParameters) -> [
 }
 
 const OUT_OF_CELL_EPSILON: f64 = 1.0e-12;
+const SHULKER_MAX_EXTENSION: f64 = 0.5;
 
 /// Calculate a conservative per-axis extension bound for every state marked
 /// out-of-cell. Position-seeded XZ/XYZ offsets are included in the bound.
@@ -1497,16 +1595,16 @@ mod tests {
     fn unloaded_nonintersecting_neighbour_does_not_abort_raycast() {
         let table = OutlineTable::builtin().unwrap();
         let mut world = GridWorld::new(-64, 384);
-        // This neighbour is unloaded, but its maximum possible protrusion
-        // ends before the ray's X coordinate. It cannot affect the result.
+        // The neighbour is unloaded, but even a maximally extended Shulker
+        // outline (0.5 blocks along one facing axis) ends before this ray.
         world.mark_unloaded(-1, 0, 1);
 
         assert!(
             table
                 .raycast(
                     &world,
-                    [0.5, 0.5, 1.9],
-                    [0.5, 0.5, 1.1],
+                    [0.75, 0.5, 1.9],
+                    [0.75, 0.5, 1.1],
                     RaycastOptions::default(),
                 )
                 .unwrap()
@@ -1567,6 +1665,172 @@ mod tests {
         assert!(matches!(
             OutlineTable::from_json(broken),
             Err(RaycastError::InvalidTable(_))
+        ));
+    }
+}
+
+#[cfg(test)]
+mod shulker_outline_tests {
+    use super::{OutlineTable, RayFace, RaycastError, RaycastOptions, UnsupportedOutline};
+    use crate::world::{BlockView, GridWorld};
+
+    struct ShulkerWorld {
+        grid: GridWorld,
+        progress: Option<f32>,
+    }
+
+    impl ShulkerWorld {
+        fn new(state_id: i32, progress: Option<f32>) -> Self {
+            let mut grid = GridWorld::new(-64, 384);
+            grid.set(0, 0, 0, state_id);
+            Self { grid, progress }
+        }
+    }
+
+    impl BlockView for ShulkerWorld {
+        fn block_state(&self, x: i32, y: i32, z: i32) -> Option<i32> {
+            self.grid.block_state(x, y, z)
+        }
+
+        fn shulker_animation_progress(&self, x: i32, y: i32, z: i32) -> Option<f32> {
+            if (x, y, z) == (0, 0, 0) {
+                self.progress
+            } else {
+                None
+            }
+        }
+    }
+
+    #[test]
+    fn dynamic_outline_extends_exactly_half_a_block_in_all_six_facings() {
+        let table = OutlineTable::builtin().unwrap();
+        let cases = [
+            (
+                0,
+                [0.5, 0.5, -0.7],
+                [0.5, 0.5, -0.2],
+                [0.5, 0.5, -0.5],
+                RayFace::North,
+            ),
+            (
+                1,
+                [1.7, 0.5, 0.5],
+                [1.2, 0.5, 0.5],
+                [1.5, 0.5, 0.5],
+                RayFace::East,
+            ),
+            (
+                2,
+                [0.5, 0.5, 1.7],
+                [0.5, 0.5, 1.2],
+                [0.5, 0.5, 1.5],
+                RayFace::South,
+            ),
+            (
+                3,
+                [-0.7, 0.5, 0.5],
+                [-0.2, 0.5, 0.5],
+                [-0.5, 0.5, 0.5],
+                RayFace::West,
+            ),
+            (
+                4,
+                [0.5, 1.7, 0.5],
+                [0.5, 1.2, 0.5],
+                [0.5, 1.5, 0.5],
+                RayFace::Up,
+            ),
+            (
+                5,
+                [0.5, -0.7, 0.5],
+                [0.5, -0.2, 0.5],
+                [0.5, -0.5, 0.5],
+                RayFace::Down,
+            ),
+        ];
+
+        for (facing, start, end, expected_point, expected_face) in cases {
+            let world = ShulkerWorld::new(12562 + facing, Some(1.0));
+            let hit = table
+                .raycast(&world, start, end, RaycastOptions::default())
+                .unwrap()
+                .unwrap_or_else(|| panic!("facing {facing} must hit its extended outline"));
+            assert_eq!(hit.block, (0, 0, 0), "facing {facing}");
+            assert_eq!(hit.state_id, 12562 + facing, "facing {facing}");
+            assert_eq!(hit.face, expected_face, "facing {facing}");
+            for axis in 0..3 {
+                assert!(
+                    (hit.point[axis] - expected_point[axis]).abs() <= 1.0e-9,
+                    "facing {facing}, axis {axis}: {:?} != {:?}",
+                    hit.point,
+                    expected_point
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn closed_or_missing_shulker_context_uses_the_full_cube_fallback() {
+        let table = OutlineTable::builtin().unwrap();
+        let start = [1.7, 0.5, 0.5];
+        let end = [1.2, 0.5, 0.5];
+
+        for progress in [Some(0.0), None] {
+            let world = ShulkerWorld::new(12563, progress);
+            assert_eq!(
+                table
+                    .raycast(&world, start, end, RaycastOptions::default())
+                    .unwrap(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_ray_through_an_unloaded_possible_shulker_extension_fails_closed() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut grid = GridWorld::new(-64, 384);
+        grid.mark_unloaded(0, 0, 0);
+        let world = grid;
+        let result = table.raycast(
+            &world,
+            [1.7, 0.5, 0.5],
+            [1.2, 0.5, 0.5],
+            RaycastOptions::default(),
+        );
+        assert!(matches!(
+            result,
+            Err(RaycastError::UnloadedBlock { x: 0, y: 0, z: 0 })
+        ));
+    }
+
+    #[test]
+    fn invalid_shulker_animation_progress_is_not_silently_clamped() {
+        let table = OutlineTable::builtin().unwrap();
+        let world = ShulkerWorld::new(12563, Some(f32::NAN));
+        assert!(matches!(
+            table.raycast(
+                &world,
+                [1.7, 0.5, 0.5],
+                [1.2, 0.5, 0.5],
+                RaycastOptions::default()
+            ),
+            Err(RaycastError::UnsupportedState {
+                state_id: 12563,
+                reason: UnsupportedOutline::WorldDependent
+            })
+        ));
+    }
+
+    #[test]
+    fn public_static_outline_api_still_requires_world_context() {
+        let table = OutlineTable::builtin().unwrap();
+        assert!(matches!(
+            table.outline(12562, None, None),
+            Err(RaycastError::UnsupportedState {
+                state_id: 12562,
+                reason: UnsupportedOutline::WorldDependent
+            })
         ));
     }
 }

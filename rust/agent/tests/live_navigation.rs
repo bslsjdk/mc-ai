@@ -37,6 +37,7 @@ const START: [f64; 3] = [0.5, 64.0, 0.5];
 /// from fresh world data until it reaches the distant goal.
 const GOAL_Z: i32 = 20;
 const GOAL: Node = Node::new(0, 64, GOAL_Z);
+const WAYPOINT_STEP: i32 = 4;
 
 async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
     let mut length = [0_u8; 4];
@@ -153,6 +154,14 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
                 .await
                 .expect("reply with empty known-pack intersection");
         }
+        (ProtocolState::Play, "chunk_batch_finished") => {
+            // Vanilla pauses chunk streaming until this acknowledgement.
+            session
+                .runtime()
+                .send_packet("chunk_batch_received", &json!({ "chunksPerTick": 7.0 }))
+                .await
+                .expect("acknowledge completed chunk batch");
+        }
         (ProtocolState::Configuration | ProtocolState::Play, "keep_alive") => {
             session
                 .runtime()
@@ -215,43 +224,86 @@ async fn wait_for_login_and_inventory(session: &mut AgentSession) {
     }
 }
 
-async fn wait_for_pose(session: &mut AgentSession, position: [f64; 3]) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let movement = session.runtime().kinematics().movement;
-        if (movement.x - position[0]).abs() < 0.06
-            && (movement.y - position[1]).abs() < 0.06
-            && (movement.z - position[2]).abs() < 0.06
-        {
-            return;
-        }
+/// Physics reads one cell beyond the player AABB while collecting colliders.
+const CORRIDOR_COLLISION_MARGIN: i32 = 1;
 
-        let update = next_update(session, deadline).await;
-        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
-        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
-        answer_control(session, update.packet.state, name, &data).await;
-    }
+/// One cell in the collision-query neighborhood around a navigation segment.
+#[derive(Debug)]
+struct CorridorCell {
+    x: i32,
+    z: i32,
+    floor: Option<i32>,
+    feet: Option<i32>,
+    head: Option<i32>,
+    above: Option<i32>,
 }
 
-/// Chunk data arrives asynchronously after login. Position sync does not mean
-/// the ClientWorld has the blocks yet, so wait until the laid floor becomes
-/// readable; otherwise the planner correctly treats every cell as unloaded.
-async fn wait_for_world(session: &mut AgentSession, floor: [i32; 3]) {
-    let deadline = Instant::now() + Duration::from_secs(45);
-    let target = BlockPosition::new(floor[0], floor[1], floor[2]);
-    loop {
-        if session
-            .runtime()
-            .state()
-            .world()
-            .block_state(target)
-            .ok()
-            .flatten()
-            .is_some()
-        {
-            return;
-        }
-        let update = next_update(session, deadline).await;
+/// Return the loaded collision-query neighborhood for one route segment.
+///
+/// Physics expands the player's AABB by one cell while collecting potential
+/// colliders. Checking only x=0 makes a partial chunk look like a complete floor;
+/// require the full adjacent X/Z cells and the body/head clearance as well.
+fn corridor_segment_snapshot(session: &AgentSession, from_z: i32, to_z: i32) -> Vec<CorridorCell> {
+    let world = session.runtime().state().world();
+    let min_z = from_z.saturating_sub(CORRIDOR_COLLISION_MARGIN);
+    let max_z = to_z.saturating_add(CORRIDOR_COLLISION_MARGIN);
+    (-CORRIDOR_COLLISION_MARGIN..=CORRIDOR_COLLISION_MARGIN)
+        .flat_map(|x| {
+            (min_z..=max_z).map(move |z| {
+                let state = |y| {
+                    world
+                        .block_state(BlockPosition::new(x, y, z))
+                        .ok()
+                        .flatten()
+                };
+                CorridorCell {
+                    x,
+                    z,
+                    floor: state(63),
+                    feet: state(64),
+                    head: state(65),
+                    above: state(66),
+                }
+            })
+        })
+        .collect()
+}
+
+fn corridor_segment_is_loaded(session: &AgentSession, from_z: i32, to_z: i32) -> bool {
+    let min_z = from_z.saturating_sub(CORRIDOR_COLLISION_MARGIN);
+    let max_z = to_z.saturating_add(CORRIDOR_COLLISION_MARGIN);
+    corridor_segment_snapshot(session, from_z, to_z)
+        .into_iter()
+        .all(|cell| {
+            let in_collision_neighborhood =
+                (-CORRIDOR_COLLISION_MARGIN..=CORRIDOR_COLLISION_MARGIN).contains(&cell.x)
+                    && (min_z..=max_z).contains(&cell.z);
+            in_collision_neighborhood
+                && cell.floor == Some(1)
+                && cell.feet == Some(0)
+                && cell.head == Some(0)
+                && cell.above == Some(0)
+        })
+}
+
+async fn wait_for_loaded_segment(session: &mut AgentSession, from_z: i32, to_z: i32) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !corridor_segment_is_loaded(session, from_z, to_z) {
+        let update_result = timeout_at(deadline, session.next_update()).await;
+        let update = match update_result {
+            Ok(Ok(Some(update))) => update,
+            Ok(Ok(None)) => panic!(
+                "server closed while loading corridor z={from_z}..={to_z}: {:?}",
+                corridor_segment_snapshot(session, from_z, to_z)
+            ),
+            Ok(Err(error)) => {
+                panic!("failed decoding world update for corridor z={from_z}..={to_z}: {error:?}")
+            }
+            Err(error) => panic!(
+                "timed out loading corridor z={from_z}..={to_z}: {:?} ({error})",
+                corridor_segment_snapshot(session, from_z, to_z)
+            ),
+        };
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
         answer_control(session, update.packet.state, name, &data).await;
@@ -301,17 +353,23 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             "gamerule doDaylightCycle false",
         )
         .await;
-        let floor_fill = rcon_command(
+        rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
             "fill -2 60 -2 2 63 24 minecraft:stone",
         )
         .await;
-        assert!(
-            floor_fill.to_ascii_lowercase().contains("block") || floor_fill.contains("25"),
-            "RCON did not lay the navigation floor: {floor_fill:?}"
-        );
+        // The preceding live_raycast probe leaves a Shulker at (0,65,4).
+        // Both probes share this disposable server, so clear the full player
+        // volume before the navigation test checks its corridor for air.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "fill -2 64 -2 2 66 24 minecraft:air",
+        )
+        .await;
         rcon_command(
             &rcon_host,
             rcon_port,
@@ -333,22 +391,20 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
 
         wait_for_login_and_inventory(&mut session).await;
 
-        let teleport = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            &format!("tp {USERNAME} 0.5 64 0.5 0 0"),
-        )
-        .await;
+        // The configured vanilla spawn is exactly START. Avoid teleporting
+        // to the same coordinates: Vanilla may emit no position correction for
+        // a no-op teleport, which would leave a packet-driven wait with nothing
+        // to consume. Assert the authoritative spawn sample instead.
+        let spawn = session.runtime().kinematics().movement;
         assert!(
-            teleport.contains("Teleported"),
-            "RCON did not place the navigation player at the start: {teleport:?}"
+            (spawn.x - START[0]).abs() < 0.06
+                && (spawn.y - START[1]).abs() < 0.06
+                && (spawn.z - START[2]).abs() < 0.06,
+            "vanilla spawn did not match START: ({:.3}, {:.3}, {:.3})",
+            spawn.x,
+            spawn.y,
+            spawn.z
         );
-        wait_for_pose(&mut session, START).await;
-        // Chunks arrive asynchronously after login; position sync alone does
-        // not mean ClientWorld has block data. Wait for the FLAT-world bedrock
-        // under our feet to become readable before asking nav to plan.
-        wait_for_world(&mut session, [0, -64, 0]).await;
 
         // Stage-by-stage advance toward the far goal ("边跑边规划"). The brain
         // picks a nearby waypoint inside the currently loaded/simulated radius,
@@ -356,7 +412,6 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
         // the next waypoint from freshly streamed chunks. This keeps each plan
         // short and valid, avoids route-through-void, and lets the destination
         // be changed mid-run just by changing the final goal.
-        const WAYPOINT_STEP: i32 = 4; // inside simulation distance (6)
         let deadline = Instant::now() + Duration::from_secs(150);
         let mut current_z = START[2].floor() as i32;
         let mut saw_moving = false;
@@ -368,6 +423,17 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             }
             let next_z = (current_z + WAYPOINT_STEP).min(GOAL_Z);
             let waypoint = Node::new(0, GOAL.y, next_z);
+            wait_for_loaded_segment(&mut session, current_z, next_z).await;
+
+            if segments == 0 {
+                // Survey only after the chunk-batch barrier and corridor
+                // assertions, so diagnostics reflect the synchronized world.
+                let survey = session
+                    .call_tool("survey_terrain", &json!({ "radius": 6 }))
+                    .await
+                    .expect("survey_terrain after corridor load");
+                eprintln!("NAV SURVEY AFTER LOAD: {survey}");
+            }
 
             let accepted = session
                 .call_tool(

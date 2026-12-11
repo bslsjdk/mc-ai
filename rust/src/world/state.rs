@@ -7,7 +7,10 @@ use thiserror::Error;
 
 use crate::protocol::Reader;
 
-use super::chunk::{ChunkDecodeError, ChunkSection, decode_sections};
+use super::{
+    chunk::{ChunkDecodeError, ChunkSection, decode_sections},
+    shulker::{ShulkerAnimation, vanilla_block_id_from_state_id},
+};
 
 /// Absolute block coordinates in the current dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -163,6 +166,7 @@ pub struct WorldState {
     pub height: i32,
     chunks: HashMap<(i32, i32), ChunkColumn>,
     block_entities: HashMap<BlockPosition, BlockEntitySnapshot>,
+    shulker_animations: HashMap<BlockPosition, ShulkerAnimation>,
 }
 
 impl WorldState {
@@ -175,12 +179,15 @@ impl WorldState {
             height,
             chunks: HashMap::new(),
             block_entities: HashMap::new(),
+            shulker_animations: HashMap::new(),
         })
     }
 
     pub fn insert_chunk(&mut self, chunk: ChunkColumn) -> Option<ChunkColumn> {
         let (x, z) = (chunk.x, chunk.z);
         self.block_entities
+            .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
+        self.shulker_animations
             .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
         self.chunks.insert((x, z), chunk)
     }
@@ -201,6 +208,8 @@ impl WorldState {
         let existed = self.chunks.remove(&(x, z)).is_some();
         self.block_entities
             .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
+        self.shulker_animations
+            .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
         existed
     }
 
@@ -212,6 +221,8 @@ impl WorldState {
         entries: impl IntoIterator<Item = (BlockPosition, BlockEntitySnapshot)>,
     ) {
         self.block_entities
+            .retain(|position, _| position.chunk_x() != chunk_x || position.chunk_z() != chunk_z);
+        self.shulker_animations
             .retain(|position, _| position.chunk_x() != chunk_x || position.chunk_z() != chunk_z);
         self.block_entities.extend(entries);
     }
@@ -232,6 +243,17 @@ impl WorldState {
                 .contains_key(&(position.chunk_x(), position.chunk_z()))
         {
             return false;
+        }
+        if snapshot.type_id != crate::world::shulker::VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
+            && self
+                .block_state(position)
+                .ok()
+                .flatten()
+                .is_some_and(is_shulker_block_state)
+        {
+            // An explicit non-Shulker BE snapshot cannot retain a Shulker's
+            // previous animation identity at this position.
+            self.shulker_animations.remove(&position);
         }
         self.block_entities.insert(position, snapshot);
         true
@@ -265,14 +287,68 @@ impl WorldState {
         position: BlockPosition,
         state_id: i32,
     ) -> Result<bool, ChunkDecodeError> {
-        let Some(chunk) = self
-            .chunks
-            .get_mut(&(position.chunk_x(), position.chunk_z()))
-        else {
-            return Ok(false);
+        let (applied, previous_state) = {
+            let Some(chunk) = self
+                .chunks
+                .get_mut(&(position.chunk_x(), position.chunk_z()))
+            else {
+                return Ok(false);
+            };
+            let previous_state = chunk.block_state(position, self.min_y)?;
+            let applied = chunk.set_block_state(position, self.min_y, state_id)?;
+            (applied, previous_state)
         };
-        chunk.set_block_state(position, self.min_y, state_id)
+        let previous_shulker_block_id = previous_state.and_then(vanilla_block_id_from_state_id);
+        let next_shulker_block_id = vanilla_block_id_from_state_id(state_id);
+        let touches_shulker =
+            previous_shulker_block_id.is_some() || next_shulker_block_id.is_some();
+        if applied && touches_shulker && previous_shulker_block_id != next_shulker_block_id {
+            // Facing changes within one color keep the same concrete Block
+            // instance. A color change uses a different ShulkerBoxBlock, so
+            // Vanilla removes the old BlockEntity and creates a new closed one
+            // even though all 17 variants share BlockEntityType.SHULKER_BOX.
+            self.shulker_animations.remove(&position);
+            self.block_entities.remove(&position);
+        }
+        Ok(applied)
     }
+
+    /// Apply a Shulker synced block event to a loaded Shulker block position.
+    pub fn apply_shulker_block_action(
+        &mut self,
+        position: BlockPosition,
+        event_type: u8,
+        event_data: u8,
+    ) -> bool {
+        if event_type != 1
+            || !self
+                .block_state(position)
+                .ok()
+                .flatten()
+                .is_some_and(is_shulker_block_state)
+        {
+            return false;
+        }
+        self.shulker_animations
+            .entry(position)
+            .or_default()
+            .apply_synced_block_event(event_type, event_data)
+    }
+
+    /// Advance every tracked Shulker animation by one client block-entity tick.
+    pub fn tick_shulker_animations(&mut self) {
+        for animation in self.shulker_animations.values_mut() {
+            animation.tick();
+        }
+    }
+
+    pub fn shulker_animation(&self, position: BlockPosition) -> Option<ShulkerAnimation> {
+        self.shulker_animations.get(&position).copied()
+    }
+}
+
+const fn is_shulker_block_state(state_id: i32) -> bool {
+    vanilla_block_id_from_state_id(state_id).is_some()
 }
 
 #[cfg(test)]

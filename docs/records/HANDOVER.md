@@ -1,40 +1,47 @@
 # MC-AI handover checkpoint
 
 Updated: 2026-12-11
-Current baseline: `3e3b0aad6d9b9d0c1ac16c5c4f962697c46877a4` (PR #47 squash merge).
+Current baseline: `be9bb947d970a1fde91fef0f192e112e2a322852` (current `mc-ai` main HEAD).
 
-This is a recovery anchor, not a substitute for checking the live repository.
+This is a recovery anchor, not a substitute for checking the live repository. Always inspect the live main ref, PRs, branches and Actions at the start of a new session.
 
-## Latest verified checkpoint — 2026-12-11 17:50 +05:00
+## Latest verified checkpoint — 2026-12-11 19:20 +05:00
 
 ### Repository / merge state
-- Repository: `bslsjdk/mc-ai`; default branch remains `mc-ai`. Do not switch to old `main`.
-- Current HEAD: `3e3b0aad6d9b9d0c1ac16c5c4f962697c46877a4`.
-- PR #47 (`feat/world: track synchronized block entity snapshots`) was marked ready and squash-merged from exact head `a74ac4893d3c5cd87e9d862487e286583abb154c`, with expected-head protection.
-- PR #47 exact-head workflows all passed: Rust Core `48747988037`, Agent Tool Runtime `48747988128`, Navigation Client Adapter `48747988103`, Live Minecraft Server Probes `48747988031`. The full Live workflow reached completed/success, not merely its Rust substep.
-- PR #47 adds block-entity type IDs and optional NBT snapshots keyed by absolute block position; parses `map_chunk` and `tile_entity_data`; clears snapshots on chunk replacement/unload; ignores orphan updates for unloaded chunks; validates local coordinates, overflow and active dimension Y bounds. Null NBT remains `None`.
-- PR #47 does NOT implement Shulker animation or dynamic outline behavior.
-- After merge, open PR list was empty. The push-triggered Navigation Client Adapter run `48785768673` was in_progress and Agent Tool Runtime run `48785768581` was queued at the last check. Recheck these exact runs and all latest-head checks before claiming post-merge CI complete.
-- Last repository metadata reported pushed_at `2026-12-11T12:47:58Z`; current mainline commit before PR #47 was `674c315f7c429decc55f44c5a759366ca537972a`.
+- Repository: `bslsjdk/mc-ai`; default branch is `mc-ai`. Do not switch to old `main`.
+- Main HEAD: `be9bb947d970a1fde91fef0f192e112e2a322852`.
+- Active work: PR #49, `feat/nav-shulker-outline-context`; current PR head is merge commit `48580bc5cc612b17f6df459a5e48d9bb8cc5208b`, based on current main `be9bb947...`. PR remains draft until the exact merge-head live workflow passes.
+- The PR branch was synchronized with current main by a two-parent merge commit (first parent previous feature head `524b2e60463a9c30543f8ccae854384038d867d6`, second parent main `be9bb947...`). Main's parallel-agent changes were limited to `rust/nav/README.md` and `rust/nav/tests/smoothing.rs`; both were carried forward. No feature files were overwritten.
+- PR #49 adds dynamic Shulker OUTLINE context to the existing 1.21.1 raycast; it also carries the CI-verified Shulker animation foundation from PR #48. Recheck PR #48 before closing it as superseded; do not merge duplicate feature code.
+- Latest merge-head non-live workflows all passed: Rust Core `48800459441`, Agent Tool Runtime `48800459429`, Navigation Client Adapter `48800459439`, Navigation Core `48800459473`.
+- Live workflow on merge head `48580bc5...` is run `48800459536`; at last check the 1.21.1 disposable server was initializing. Previous head `524b2e60...` passed protocol integration and the new AgentSession Shulker probe, including open animation and dynamic outline hit, but that run was cancelled during reference-client comparison when the branch was synchronized. Do not call live CI complete until run `48800459536` finishes successfully.
+- PR #49 is intentionally draft. Do not merge until all exact-head checks and live reference-client probes pass.
+
+### Shulker behavior verified against Vanilla 1.21.1
+- `BlockEntityType.SHULKER_BOX` is built-in registry ID 23 (zero-based registration order).
+- `ShulkerBoxBlock.createBlockEntity()` creates a local Shulker BE from the block state. Vanilla `WorldChunk.setBlockState()` creates a provider BE when a block state with a BE is applied. Therefore a Shulker block state itself proves a local closed BE exists even when no network `tile_entity_data` snapshot arrives.
+- Empty Shulker boxes placed into an already-loaded chunk may not send a BE update packet: `ShulkerBoxBlockEntity` does not override the default `toUpdatePacket()`, which returns null. Do not wait for a tile-entity packet to recognize a newly placed empty Shulker.
+- Current model: a matching Shulker block state with no explicit BE snapshot has progress 0; a present snapshot must have type ID 23; an explicit mismatched snapshot invalidates animation identity. Transitions into/out of the Shulker block family clear old snapshot and animation data.
+- Block action must match both the current Shulker block ID derived from the state and a valid local BE context. Event type 1 data 1 opens; data 0 closes. Animation advances only on explicit client ticks, by Vanilla's 0.1F per tick.
+- Dynamic outline uses the six pinned 1.21.1 facing states and `0.5F * currentProgress`, not render-interpolated progress. DDA checks axial neighbour cells out to 0.5 blocks, and still fails closed if a potentially intersecting neighbour is unloaded.
+- Live AgentSession probe on head `524b2e60...` successfully verified a north-facing Shulker: closed hit face at z=4; after ten client ticks, opened outline hit at z=3.5 (0.5-block extension). The full workflow's reference-client comparison was not completed on that head.
 
 ### Current implementation boundaries
 - Rust is production implementation for Minecraft Java 1.21.1 / protocol 767.
 - `mcagent/` Python and `dev/probes/` remain reference/oracle and live-probe tools, not new production implementation.
-- The merged raycast supports exact Vanilla OUTLINE shapes, positional offsets, and bounded 3x3x3 neighbour-cell checks for out-of-cell protrusions.
-- Remaining raycast limitations are Shulker block-entity/animation context, separate interaction shapes for cauldrons/composter/hopper/scaffolding, fluids (FluidHandling.NONE), unloaded cells and unknown states. Keep fail-closed behavior until parity is proven.
-- The PR #47 snapshot transport is a prerequisite for Shulker context, but not sufficient: animation progress is not persisted in Shulker NBT.
+- Existing exact Vanilla OUTLINE table, positional offsets and bounded out-of-cell DDA remain intact.
+- Still unsupported / intentionally fail-closed: separate interaction shapes for cauldrons, composter, hopper and scaffolding; fluids (`FluidHandling.NONE`); unloaded cells; unknown states. Do not remove guards without source-backed parity tests.
 
-### Next executable task: Shulker dynamic OUTLINE context
-1. Start a separate feature branch from current `mc-ai` HEAD, e.g. `feat/nav-shulker-outline-context`; do not mix this with unrelated mining/Crafter work.
-2. Re-check Vanilla 1.21.1 source (prefer mcsrc.dev; if unavailable, use the already identified decompiled reference) for `ShulkerBoxBlock.getOutlineShape`, `ShulkerBoxBlockEntity`, `onSyncedBlockEvent`, and `ShulkerEntity.calculateBoundingBox`.
-3. Known behavior from the Qoder checkpoint: Shulker outline reads the block entity and uses facing plus `0.5 * animationProgress`; absent block entity falls back to full cube. Synced block event type 1 updates viewer count; data 1 starts opening, data 0 starts closing. Client BE tick changes progress by 0.1 per tick; interpolation uses previous/current progress. NBT does not contain animation progress.
-4. Therefore implement a read-only `block_action`/synced-block-event state record and an explicit-tick deterministic Shulker animation state machine. Do not treat each network packet as a game tick. Define behavior for missing/stale BE/event context and keep fail-closed or exact Vanilla fallback.
-5. Thread explicit outline context into `OutlineTable::raycast`; keep collision and outline shapes separate.
-6. Add deterministic unit tests for closed/opening/opened/closing, six facings, interpolation endpoints, event transitions, unload/replacement cleanup and unknown context.
-7. Add disposable 1.21.1 server probes for representative facing/animation states and compare exact hit block, face and hit point against the Vanilla reference client. Only then remove the Shulker fail-closed guard.
-8. Merge promptly after exact-head Rust/Core/Agent/Nav and required Live workflow checks all pass.
+### Next executable work
+1. Check exact-head run `48800459536`; inspect logs if the reference-client stage fails. Fix only the grounded mismatch, and rerun all checks on the new head.
+2. Inspect PR #48 (`feat/nav-shulker-animation-state`). If its Shulker foundation is fully represented in PR #49, close #48 as superseded with a reference to #49; do not merge duplicate code.
+3. Once every #49 exact-head workflow passes, mark it ready and merge promptly with expected-head protection. Then verify the new main HEAD and push-triggered CI.
+4. Continue the remaining raycast limitations by first resolving Vanilla 1.21.1 interaction-shape semantics for cauldrons/composter/hopper/scaffolding; keep interaction and outline shapes separate.
+5. Preserve fail-closed fluid/unloaded/unknown-state behavior until each context is represented and parity-proven.
+6. Reinspect parallel mining, Crafter, nav-executor and Qoder branches before integrating; never assume a branch is obsolete merely because it is behind. Record exact heads, file overlap, tests and unique work before any cherry-pick/merge.
 
-### Parallel-agent preservation
+### Parallel-agent preservation (previous detailed inventory; recheck live refs before integration)
+
 - At this checkpoint there are many historical feature/fix branches; the live branch inventory included `feat/agent-*`, `feat/mining-*`, `feat/nav-*`, `fix/nav-*`, `integrate/*`, `feature/crafter-3x3`, `rust/crafter-3x3`, `test/runtime-mining-context-live`, `nav/core`, `nav/physics-verified`, `qoder/records`, and `qoder/general-session-oqp6b7`.
 - Do not infer agent identity from GitHub author name. Track work by branch, unique commits, PR and Actions.
 - Preserve divergent mining work: `feat/mining-break-delta`, `fix/mining-static-registry-ids`, `test/runtime-mining-context-live`. Inspect and compare unique commits before cherry-picking.

@@ -36,8 +36,17 @@ pub trait BlockSource {
     /// chunk is the same as an unloaded one: it is not ground.
     type Error;
 
-    /// Block state id at a position, or `None` when that position is not loaded.
+    /// Block state id at a position, or None when that position is not loaded.
     fn state_at(&self, x: i32, y: i32, z: i32) -> Result<Option<i32>, Self::Error>;
+
+    /// Authoritative Shulker block-entity animation progress, if available.
+    ///
+    /// The default is the Vanilla full-cube fallback; client-backed sources
+    /// should return Some(progress) only when the matching Shulker BE is known.
+    #[inline]
+    fn shulker_animation_progress(&self, _x: i32, _y: i32, _z: i32) -> Option<f32> {
+        None
+    }
 }
 
 /// Wraps a [`BlockSource`] as a [`BlockView`].
@@ -61,6 +70,11 @@ impl<S: BlockSource + ?Sized> BlockView for SourceView<'_, S> {
     #[inline]
     fn block_state(&self, x: i32, y: i32, z: i32) -> Option<i32> {
         self.source.state_at(x, y, z).ok().flatten()
+    }
+
+    #[inline]
+    fn shulker_animation_progress(&self, x: i32, y: i32, z: i32) -> Option<f32> {
+        self.source.shulker_animation_progress(x, y, z)
     }
 }
 

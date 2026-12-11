@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "mc-ai"
+      - "rust/**"
     paths:
       - "rust/agent/**"
       - "rust/nav/**"
