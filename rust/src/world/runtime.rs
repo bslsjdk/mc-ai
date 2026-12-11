@@ -628,6 +628,39 @@ mod tests {
     }
 
     #[test]
+    fn tile_entity_update_for_unloaded_chunk_is_ignored_without_orphan_snapshot() {
+        let mut client = ClientWorld::new();
+        client.apply_registry_packet(&registry_packet()).unwrap();
+        client
+            .apply_play_packet(
+                "login",
+                &json!({ "worldState": { "dimension": 1 } }),
+            )
+            .unwrap();
+
+        let position = BlockPosition::new(-1, 0, 17);
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "tile_entity_data",
+                    &json!({
+                        "location": { "x": -1, "y": 0, "z": 17 },
+                        "action": 9,
+                        "nbtData": { "id": "minecraft:barrel" }
+                    }),
+                )
+                .unwrap(),
+            WorldUpdate::BlockEntityChanged {
+                position,
+                type_id: 9,
+                has_nbt: true,
+                applied: false
+            }
+        );
+        assert!(client.block_entity(position).is_none());
+    }
+
+    #[test]
     fn malformed_chunk_block_entity_coordinates_do_not_partially_load_chunk() {
         let mut client = ClientWorld::new();
         client.apply_registry_packet(&registry_packet()).unwrap();
