@@ -791,6 +791,26 @@ mod tests {
     }
 
     #[test]
+    fn offhand_swap_action_round_trips_through_the_vanilla_1_21_1_block_dig_schema() {
+        use crate::protocol::{
+            codec::{decode_packet, encode_packet},
+            schema::{Direction, ProtocolSchema, ProtocolState},
+        };
+
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .unwrap();
+        let packet = state.packet_by_name("block_dig").unwrap();
+        let payload = PlayerAction::SwapItemWithOffhand.payload();
+
+        assert_eq!(payload["status"], 6);
+        let encoded = encode_packet(state, packet, &payload).unwrap();
+        let decoded = decode_packet(state, packet, &encoded).unwrap();
+        assert_eq!(decoded, payload);
+    }
+
+    #[test]
     fn selected_slot_sends_only_on_change_and_normalizes_to_hotbar() {
         let mut selected = SelectedSlotTracker::default();
         assert_eq!(selected.update(3).unwrap()["slotId"], 3);
