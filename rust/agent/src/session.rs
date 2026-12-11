@@ -1716,7 +1716,11 @@ impl AgentSession {
             .await?;
         Ok(self.inventory_action_result(
             action_id,
-            if button == 0 { "pickup_left" } else { "pickup_right" },
+            if button == 0 {
+                "pickup_left"
+            } else {
+                "pickup_right"
+            },
         ))
     }
 
@@ -3315,10 +3319,7 @@ mod tests {
             function["parameters"]["required"],
             json!(["slot", "button"])
         );
-        assert_eq!(
-            function["parameters"]["properties"]["slot"]["minimum"],
-            0
-        );
+        assert_eq!(function["parameters"]["properties"]["slot"]["minimum"], 0);
         assert_eq!(
             function["parameters"]["properties"]["slot"]["maximum"],
             32767
@@ -3327,10 +3328,7 @@ mod tests {
             function["parameters"]["properties"]["button"]["enum"],
             json!([0, 1])
         );
-        assert_eq!(
-            function["parameters"]["additionalProperties"],
-            false
-        );
+        assert_eq!(function["parameters"]["additionalProperties"], false);
     }
 
     #[test]
