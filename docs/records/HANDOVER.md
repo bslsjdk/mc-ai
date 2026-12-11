@@ -158,3 +158,32 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 3. Compare each divergent branch against current HEAD and inspect its unique commits/files before cherry-picking.
 4. Merge each independently completed feature promptly after exact-head CI and required live tests pass.
 5. Record commit SHAs, test evidence, remaining limitations, parallel-agent work and the next concrete task here before interruption.
+
+
+## 2026-12-11 22:35 +05 session checkpoint
+
+### Current mainline and validation
+- Default development branch remains `mc-ai`; current HEAD at checkpoint start: `e2df1bc3b40289cf109611505012cc8292bf5dd1`.
+- Latest mainline Rust CI at `cb7f002c84ce73bd3cd247d7ae2fe1f62cd7681f`: Agent Tool Runtime passed; live Minecraft probes failed only in the daemon passive-perception movement assertion. The player had moved 0.8316 blocks while the probe expected at least 1.0. Commit `e2df1bc3b40289cf109611505012cc8292bf5dd1` lowered the assertion to 0.5; live run `48837572106` was still running at checkpoint time.
+- Core live protocol integration and AgentSession live outline-raycast probe had passed in run `48836596324`; navigation probe was also reached successfully before daemon bridge assertion failed.
+
+### Vanilla raycast-face correction PR
+- PR #50: `feat(nav): match Vanilla 1.21.1 raycast face correction`, head branch `feat/raycast-vanilla-face-correction`.
+- Feature branch head after test-import fix: `8f703a88b1aad27b035215c089fc776c0669e4bc`. Generator workflow passed at `504b990e0f9828247d04876d0e2187147ec140d7`, generating 59 state-specific raycast correction shapes and 712 unique shapes.
+- PR's first Navigation core run `48837843074` failed because the new regression test omitted `OutlineBox` from its test imports. Fixed in `8f703a88b1aad27b035215c089fc776c0669e4bc`; rerun `48837981841` and other exact-head checks were pending. Do not merge until Rust core, Navigation core, Agent runtime, Navigation client adapter, and live Minecraft checks pass on the exact PR head.
+- The implementation keeps OUTLINE geometry and getRaycastShape correction geometry separate. Vanilla semantics: preserve OUTLINE hit point; replace only face if the raycast-shape intersection is strictly nearer. The generator extracts the correction shapes from pinned Mojang 1.21.1 server classes.
+
+### Other-agent branches inspected; preserve their work
+- `feat/nav-shulker-outline-context`: 77 ahead / 19 behind at inspection; includes Shulker animation/context integration. Its Shulker animation source file is already present on main with identical blob SHA; do not merge wholesale. Latest recorded branch CI run `48815344212` Navigation core passed, `48815344168` Navigation client adapter passed, `48815344144` Agent runtime passed, `48815344193` Live Minecraft passed.
+- `feat/nav-live-world-executor`: 10 ahead / 212 behind; changes nav-client adapter, executor and tests. Preserve and reconcile against `fix/nav-pilot-test-harness` (7 ahead / 198 behind), which overlaps the same files.
+- `feat/mining-break-delta`: 3 unique commits ahead / 288 behind; current main mining source already contains the break-delta context/tests, so compare code semantics before cherry-picking. `fix/mining-static-registry-ids`: 3 ahead / 227 behind, same mining file; `test/runtime-mining-context-live`: 3 ahead / 228 behind, live test file. These are related historical mining work; inspect exact diffs and do not blindly merge.
+- Crafter work: `feature/crafter-3x3` 1 ahead / 335 behind and `rust/crafter-3x3` 6 ahead / 335 behind; the latter adds live slot-toggle/quick-move probes. Reconcile as one feature, not two independent merges.
+- `feat/nav-interaction-face-correction` has 0 unique commits relative to main at inspection. `feat/raycast-out-of-cell-outlines` is 19 ahead / 42 behind and overlaps raycast implementation; inspect before any reuse.
+- No open PRs were present before PR #50 was opened. PR #50 is the only known open PR from this session.
+
+### Next executable steps
+1. Check run `48837572106` and PR #50 checks on exact head `8f703a88b1aad27b035215c089fc776c0669e4bc`; inspect failures, fix and rerun. Merge PR #50 promptly only after all required checks pass.
+2. Reconcile the current mainline daemon passive-perception refresh test; do not weaken the invariant further. Prefer polling until the passive origin converges with authoritative player position within a bounded deadline.
+3. After raycast PR is merged, inspect out-of-cell outline branch and Shulker live context coverage. Preserve super-cover DDA ordering and fail-closed behavior for unknown/unloaded world data.
+4. Reconcile mining and Crafter branches against current mainline source; do not cherry-pick duplicate semantics.
+5. Update this checkpoint after every merge or meaningful validation result. Never claim untested work complete.
