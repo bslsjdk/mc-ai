@@ -910,13 +910,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         // stand. The relative hit is the host raycast point minus the entity
         // origin; the server's armor slot state, not the packet receipt, proves
         // that the selected body part was handled.
-        let armor_stand_type_id = session
-            .runtime()
-            .state()
-            .world()
-            .registries()
-            .registry_id("minecraft:entity_type", "minecraft:armor_stand")
-            .expect("server registry contains the Vanilla armor stand type");
+        // Entity types are a built-in protocol registry, not a registry_data
+        // table guaranteed to arrive during login. Identify this probe entity
+        // by the exact RCON-controlled spawn position instead of assuming a
+        // synchronized name-to-ID mapping exists.
         let summon_stand = rcon_command(
             &rcon_host,
             rcon_port,
@@ -939,15 +936,20 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
                 && let Some(candidate) = data["entityId"]
                     .as_i64()
                     .and_then(|value| i32::try_from(value).ok())
-                && session
+                && let Some(entity) = session
                     .runtime()
                     .state()
                     .entities()
                     .store()
                     .get(candidate)
-                    .is_some_and(|entity| entity.entity_type == armor_stand_type_id)
             {
-                break candidate;
+                let position = entity.transform.position;
+                if (position[0] - 2.0).abs() < 1.0e-6
+                    && (position[1] - 64.0).abs() < 1.0e-6
+                    && (position[2] - 0.5).abs() < 1.0e-6
+                {
+                    break candidate;
+                }
             }
         };
 
