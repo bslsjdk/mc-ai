@@ -1100,7 +1100,7 @@ mod shulker_block_action_tests {
     }
 
     #[test]
-    fn facing_changes_preserve_shulker_identity_but_color_changes_recreate_it() {
+    fn facing_and_color_changes_preserve_shared_shulker_block_entity_identity() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
         place_shulker(
@@ -1144,8 +1144,9 @@ mod shulker_block_action_tests {
         assert_eq!(client.block_entity(position).unwrap().type_id, 23);
         assert!((client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6);
 
-        // The next six-state group is a different color block ID. Vanilla
-        // removes the old BE and constructs a new, closed Shulker BE.
+        // The next six-state group is a different color block ID, but all
+        // color variants share BlockEntityType.SHULKER_BOX. Vanilla retains the
+        // existing BE instance, including its in-flight animation progress.
         client
             .apply_play_packet(
                 "block_change",
@@ -1160,10 +1161,10 @@ mod shulker_block_action_tests {
                 .world()
                 .unwrap()
                 .shulker_animation(position)
-                .is_none()
+                .is_some()
         );
-        assert!(client.block_entity(position).is_none());
-        assert_eq!(client.shulker_outline_progress(position), Some(0.0));
+        assert_eq!(client.block_entity(position).unwrap().type_id, 23);
+        assert!((client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6);
     }
 
     #[test]
