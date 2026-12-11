@@ -4,7 +4,9 @@ use std::sync::OnceLock;
 
 use mcagent_core::{
     player::{
-        interaction::{BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate},
+        interaction::{
+            BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
+        },
         inventory::{ItemStack, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
@@ -2271,11 +2273,12 @@ fn player_entity_interaction_range(
 /// within its Vanilla bounding box, so distance to the origin cannot be less
 /// than distance to that box. This can reject edge-of-box hits, never expand
 /// vanilla reach.
-fn entity_interaction_origin_distance(
-    eye: [f64; 3],
-    target: [f64; 3],
-) -> Result<f64, AgentError> {
-    if eye.iter().chain(target.iter()).any(|value| !value.is_finite()) {
+fn entity_interaction_origin_distance(eye: [f64; 3], target: [f64; 3]) -> Result<f64, AgentError> {
+    if eye
+        .iter()
+        .chain(target.iter())
+        .any(|value| !value.is_finite())
+    {
         return Err(AgentError::InvalidLookCoordinates);
     }
     let distance = (0..3)
@@ -2985,11 +2988,8 @@ mod tests {
 
     #[test]
     fn entity_interaction_distance_uses_full_three_dimensional_eye_to_origin_distance() {
-        let distance = entity_interaction_origin_distance(
-            [0.5, 65.62, 0.5],
-            [0.5, 64.0, 2.5],
-        )
-        .unwrap();
+        let distance =
+            entity_interaction_origin_distance([0.5, 65.62, 0.5], [0.5, 64.0, 2.5]).unwrap();
         assert!((distance - (1.62_f64 * 1.62 + 2.0 * 2.0).sqrt()).abs() < 1.0e-9);
     }
 
