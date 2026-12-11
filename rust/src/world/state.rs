@@ -222,9 +222,14 @@ impl WorldState {
         position: BlockPosition,
         snapshot: BlockEntitySnapshot,
     ) -> bool {
-        if !self
-            .chunks
-            .contains_key(&(position.chunk_x(), position.chunk_z()))
+        let Some(max_y) = self.min_y.checked_add(self.height) else {
+            return false;
+        };
+        if position.y < self.min_y
+            || position.y >= max_y
+            || !self
+                .chunks
+                .contains_key(&(position.chunk_x(), position.chunk_z()))
         {
             return false;
         }
