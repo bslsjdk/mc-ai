@@ -1709,7 +1709,6 @@ impl AgentSession {
                 return Err(AgentError::UnsupportedInventoryPickupGameMode);
             }
         };
-        let before = self.runtime.pending_inventory_action_ids();
         let (_, action_id) = self
             .runtime
             .click_inventory_tracked(slot, button, SlotClickAction::Pickup, creative, &[])
