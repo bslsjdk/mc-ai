@@ -224,40 +224,30 @@ async fn wait_for_login_and_inventory(session: &mut AgentSession) {
     }
 }
 
-async fn wait_for_pose(session: &mut AgentSession, position: [f64; 3]) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let movement = session.runtime().kinematics().movement;
-        if (movement.x - position[0]).abs() < 0.06
-            && (movement.y - position[1]).abs() < 0.06
-            && (movement.z - position[2]).abs() < 0.06
-        {
-            return;
-        }
-
-        let update = next_update(session, deadline).await;
-        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
-        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
-        answer_control(session, update.packet.state, name, &data).await;
-    }
-}
-
-/// Return authoritative floor / feet / head states for one straight corridor segment.
+/// Return the loaded collision-query neighborhood for one route segment.
+///
+/// Physics expands the player's AABB by one cell while collecting potential
+/// colliders. Checking only x=0 makes a partial chunk look like a complete floor;
+/// require the full adjacent X/Z cells and the body/head clearance as well.
 fn corridor_segment_snapshot(
     session: &AgentSession,
     from_z: i32,
     to_z: i32,
-) -> Vec<(i32, Option<i32>, Option<i32>, Option<i32>)> {
+) -> Vec<(i32, i32, Option<i32>, Option<i32>, Option<i32>, Option<i32>)> {
     let world = session.runtime().state().world();
-    (from_z..=to_z)
-        .map(|z| {
-            let state = |y| {
-                world
-                    .block_state(BlockPosition::new(0, y, z))
-                    .ok()
-                    .flatten()
-            };
-            (z, state(63), state(64), state(65))
+    let min_z = from_z.saturating_sub(1);
+    let max_z = to_z.saturating_add(1);
+    (-1..=1)
+        .flat_map(|x| {
+            (min_z..=max_z).map(move |z| {
+                let state = |y| {
+                    world
+                        .block_state(BlockPosition::new(x, y, z))
+                        .ok()
+                        .flatten()
+                };
+                (x, z, state(63), state(64), state(65), state(66))
+            })
         })
         .collect()
 }
@@ -265,10 +255,11 @@ fn corridor_segment_snapshot(
 fn corridor_segment_is_loaded(session: &AgentSession, from_z: i32, to_z: i32) -> bool {
     corridor_segment_snapshot(session, from_z, to_z)
         .into_iter()
-        .all(|(_, floor, feet, head)| floor == Some(1) && feet == Some(0) && head == Some(0))
+        .all(|(_, _, floor, feet, head, above)| {
+            floor == Some(1) && feet == Some(0) && head == Some(0) && above == Some(0)
+        })
 }
 
-/// Wait until the next waypoint's floor and player volume are known before planning.
 async fn wait_for_loaded_segment(session: &mut AgentSession, from_z: i32, to_z: i32) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !corridor_segment_is_loaded(session, from_z, to_z) {
@@ -364,18 +355,20 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
 
         wait_for_login_and_inventory(&mut session).await;
 
-        let teleport = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            &format!("tp {USERNAME} 0.5 64 0.5 0 0"),
-        )
-        .await;
+        // The configured vanilla spawn is exactly START. Avoid teleporting
+        // to the same coordinates: Vanilla may emit no position correction for
+        // a no-op teleport, which would leave a packet-driven wait with nothing
+        // to consume. Assert the authoritative spawn sample instead.
+        let spawn = session.runtime().kinematics().movement;
         assert!(
-            teleport.contains("Teleported"),
-            "RCON did not place the navigation player at the start: {teleport:?}"
+            (spawn.x - START[0]).abs() < 0.06
+                && (spawn.y - START[1]).abs() < 0.06
+                && (spawn.z - START[2]).abs() < 0.06,
+            "vanilla spawn did not match START: ({:.3}, {:.3}, {:.3})",
+            spawn.x,
+            spawn.y,
+            spawn.z
         );
-        wait_for_pose(&mut session, START).await;
 
         // Diagnose what the navigator actually sees on the live world before
         // planning, so a coordinate/state mismatch is obvious in CI logs.
