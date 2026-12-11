@@ -25,8 +25,7 @@ pub const VANILLA_1_21_1_SHULKER_FACING_COUNT: i32 = 6;
 /// ID. A color change maps to a different block ID and therefore recreates
 /// the block entity in Vanilla's WorldChunk.setBlockState implementation.
 pub const fn vanilla_block_id_from_state_id(state_id: i32) -> Option<i32> {
-    let state_count = VANILLA_1_21_1_SHULKER_VARIANT_COUNT
-        * VANILLA_1_21_1_SHULKER_FACING_COUNT;
+    let state_count = VANILLA_1_21_1_SHULKER_VARIANT_COUNT * VANILLA_1_21_1_SHULKER_FACING_COUNT;
     if state_id < VANILLA_1_21_1_FIRST_SHULKER_BLOCK_STATE_ID
         || state_id >= VANILLA_1_21_1_FIRST_SHULKER_BLOCK_STATE_ID + state_count
     {
