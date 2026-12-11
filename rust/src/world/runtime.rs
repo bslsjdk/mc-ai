@@ -177,8 +177,7 @@ impl ClientWorld {
                 let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
                     "Join Game before block_action",
                 ))?;
-                let applied =
-                    world.apply_shulker_block_action(position, event_type, event_data);
+                let applied = world.apply_shulker_block_action(position, event_type, event_data);
                 Ok(WorldUpdate::BlockActionChanged {
                     position,
                     event_type,
@@ -842,15 +841,14 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod shulker_block_action_tests {
     use serde_json::json;
 
     use super::{ClientWorld, WorldUpdate};
     use crate::protocol::Writer;
-    use crate::world::state::BlockPosition;
     use crate::world::shulker::ShulkerAnimationStage;
+    use crate::world::state::BlockPosition;
 
     fn nbt_int(value: i32) -> serde_json::Value {
         json!({ "$mcai_nbt": { "type": "int", "value": value } })
@@ -975,7 +973,13 @@ mod shulker_block_action_tests {
                 applied: false
             }
         );
-        assert!(client.world().unwrap().shulker_animation(position).is_none());
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_none()
+        );
     }
 
     #[test]
@@ -999,7 +1003,13 @@ mod shulker_block_action_tests {
                 }),
             )
             .unwrap();
-        assert!(client.world().unwrap().shulker_animation(position).is_some());
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_some()
+        );
 
         client
             .apply_play_packet(
