@@ -1144,7 +1144,8 @@ mod shulker_block_action_tests {
         assert_eq!(client.shulker_outline_progress(position), None);
 
         // Replacing the block with a Shulker again must not resurrect its old
-        // block-entity snapshot; the new server snapshot is required first.
+        // network snapshot. Vanilla nevertheless creates a new closed local BE
+        // from the block state, so the outline is known at zero extension.
         client
             .apply_play_packet(
                 "block_change",
@@ -1152,7 +1153,7 @@ mod shulker_block_action_tests {
             )
             .unwrap();
         assert!(client.block_entity(position).is_none());
-        assert_eq!(client.shulker_outline_progress(position), None);
+        assert_eq!(client.shulker_outline_progress(position), Some(0.0));
 
         client
             .apply_play_packet(
