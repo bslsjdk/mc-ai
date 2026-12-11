@@ -284,7 +284,6 @@ impl WorldState {
         };
         if applied && !is_shulker_block_state(state_id) {
             self.shulker_animations.remove(&position);
-            self.block_entities.remove(&position);
         }
         Ok(applied)
     }
@@ -326,7 +325,7 @@ impl WorldState {
 const fn is_shulker_block_state(state_id: i32) -> bool {
     // Pinned minecraft-data 1.21.1 block-state ranges: all 17 shulker variants
     // occupy the contiguous global state range 12562..=12663.
-    (12562..=12663).contains(&state_id)
+    state_id >= 12562 && state_id <= 12663
 }
 
 #[cfg(test)]
