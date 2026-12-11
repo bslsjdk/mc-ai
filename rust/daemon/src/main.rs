@@ -192,7 +192,10 @@ async fn refresh_perception(bot: &SharedBot) {
         if !guard.ready || !guard.session.runtime().has_authoritative_position() {
             return;
         }
-        guard.session.observe_entities(THREAT_RADIUS * 2.0, false)
+        match guard.session.observe_entities(THREAT_RADIUS * 2.0, false) {
+            Ok(value) => value,
+            Err(_) => return, // passive perception is best-effort; never crash the loop
+        }
     };
     let threats = threat_alert(&snapshot);
     let mut guard = bot.lock().await;
