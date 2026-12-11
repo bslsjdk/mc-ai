@@ -270,10 +270,16 @@ fn corridor_segment_snapshot(session: &AgentSession, from_z: i32, to_z: i32) -> 
 }
 
 fn corridor_segment_is_loaded(session: &AgentSession, from_z: i32, to_z: i32) -> bool {
+    let min_z = from_z.saturating_sub(CORRIDOR_COLLISION_MARGIN);
+    let max_z = to_z.saturating_add(CORRIDOR_COLLISION_MARGIN);
     corridor_segment_snapshot(session, from_z, to_z)
         .into_iter()
         .all(|cell| {
-            cell.floor == Some(1)
+            let in_collision_neighborhood =
+                (-CORRIDOR_COLLISION_MARGIN..=CORRIDOR_COLLISION_MARGIN).contains(&cell.x)
+                    && (min_z..=max_z).contains(&cell.z);
+            in_collision_neighborhood
+                && cell.floor == Some(1)
                 && cell.feet == Some(0)
                 && cell.head == Some(0)
                 && cell.above == Some(0)
