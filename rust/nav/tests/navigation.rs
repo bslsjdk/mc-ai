@@ -24,6 +24,21 @@ fn flat() -> GridWorld {
     world
 }
 
+/// A deliberately small floor for the "no path" tests. The point is that the
+/// barrier spans every standable cell, not that the planner gets to search a
+/// 129x129 grid before concluding that. Outside these bounds `block_state`
+/// returns air at y=-1, so there is no floor to stand on and the search stops —
+/// which keeps the NoPath verdict genuine instead of budget-induced.
+fn small_flat() -> GridWorld {
+    let mut world = GridWorld::new(-4, 8);
+    for x in -4..=16 {
+        for z in -8..=8 {
+            world.set(x, -1, z, STONE);
+        }
+    }
+    world
+}
+
 #[test]
 fn a_jump_edge_survives_the_blocked_move_early_stop() {
     // The one-block hole spans the whole loaded z range, so there is no way
@@ -173,9 +188,11 @@ fn a_wall_forces_the_route_around_it() {
 #[test]
 fn a_wall_spanning_the_whole_loaded_area_has_no_route() {
     let table = table();
-    let mut world = flat();
-    // Now make the wall unbeatable: full height, full width of the loaded area.
-    world.fill((5, 0, -64), (5, 5, 64), STONE);
+    // Every standable cell is cut in two by the wall: no route exists. A small
+    // world keeps the exhaustive no-path search cheap; the verdict is still
+    // genuine because there is no floor to stand on beyond the wall's ends.
+    let mut world = small_flat();
+    world.fill((5, 0, -8), (5, 5, 8), STONE);
     let mut navigator = Navigator::new(&world, &table);
     let error = navigator
         .find_path(Node::new(0, 0, 0), Node::new(10, 0, 0))
@@ -211,11 +228,11 @@ fn a_sealed_room_reports_no_path_instead_of_inventing_one() {
 #[test]
 fn unloaded_terrain_is_not_walkable() {
     let table = table();
-    let mut world = flat();
-    // Cut the floor out from under a full-width column and mark it unloaded. The
-    // column has to span the whole loaded area, otherwise the route simply walks
-    // around the end of it — which is correct behaviour, not a bug.
-    for z in -64..=64 {
+    // Unloaded column spans every standable cell, so no route can cross it.
+    // Small world keeps the exhaustive no-path search cheap; outside the floor
+    // there is nothing to stand on, so the verdict is not budget-induced.
+    let mut world = small_flat();
+    for z in -8..=8 {
         for y in -1..=1 {
             world.set(5, y, z, 0);
             world.mark_unloaded(5, y, z);
