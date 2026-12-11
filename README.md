@@ -22,9 +22,29 @@ player, it cannot do it.
 |---|---|
 | `rust/` | The client itself: protocol codec, connection, world model, inventory, containers, mining, movement |
 | `rust/nav/` | Navigation: vanilla collision shapes, player physics, A* over simulated moves, tick-by-tick executor |
+| `rust/daemon/` | Headless bot binary: runs `AgentSession` at player-tick cadence and exposes a small HTTP tool bridge for an external brain |
 | `mcagent/` | The Python reference implementation the Rust side is ported from and validated against |
 | `dev/` | Probes and scripts that drive a real server over RCON to check behaviour |
 | `docs/` | Notes on vanilla client behaviour, written from the decompiled source |
+
+## Driving the bot over HTTP
+
+`rust/daemon` is the missing executable: it connects to a real server as a
+normal player, drives `AgentSession::tick()` at ~20 tps, and lets an external
+brain observe state and call the semantic tools over a minimal HTTP bridge.
+The bot stays hands-only — it never decides where to go; the caller does.
+
+```sh
+cargo build --manifest-path rust/daemon/Cargo.toml
+rust/daemon/target/debug/mcagent-daemon <host> <port> <username> <uuid> <http_port>
+```
+
+Endpoints: `GET /health`, `GET /tools` (21 tool definitions), `GET /observe`
+(authoritative player/inventory/navigation state), and `POST /call` with
+`{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`. Observation and
+action stay separate; the server is authoritative, so a sent packet is not
+reported as a server acknowledgement. `dev/probes/daemon_bridge.py` drives the
+whole bridge against a disposable 1.21.1 server in the live workflow.
 
 ## The navigation crate
 
