@@ -100,6 +100,10 @@ pub enum AgentError {
     EntityInteractionOutOfReach { distance: f64, reach: f64 },
     #[error("entity interaction requires survival, creative or adventure mode")]
     UnsupportedEntityInteractionGameMode,
+    #[error("offhand swap requires survival, creative or adventure mode")]
+    UnsupportedOffhandSwapGameMode,
+    #[error("the server has not synchronized the complete player inventory")]
+    PlayerInventoryUnavailable,
     #[error("the synchronized entity interaction range is invalid")]
     InvalidEntityInteractionRange,
     #[error("the target block cell is not geometrically placeable: {0}")]
@@ -1385,6 +1389,60 @@ impl AgentSession {
         }))
     }
 
+    /// Swap the currently selected main-hand stack with the offhand.
+    ///
+    /// Requires a complete authoritative player-inventory snapshot so the
+    /// before-state is known. The action uses Vanilla's SWAP_ITEM_WITH_OFFHAND
+    /// packet; the following server slot updates, not this packet write, confirm
+    /// the result.
+    pub async fn swap_offhand(&mut self) -> Result<Value, AgentError> {
+        match self
+            .runtime
+            .state()
+            .player()
+            .game_mode()
+            .ok_or(AgentError::GameModeUnavailable)?
+        {
+            GameMode::Survival | GameMode::Creative | GameMode::Adventure => {}
+            GameMode::Spectator | GameMode::Unknown => {
+                return Err(AgentError::UnsupportedOffhandSwapGameMode);
+            }
+        }
+
+        let inventory = self.runtime.state().inventory();
+        if !inventory.player_inventory_synced() {
+            return Err(AgentError::PlayerInventoryUnavailable);
+        }
+        let selected_slot = self
+            .runtime
+            .state()
+            .player()
+            .selected_hotbar_slot()
+            .ok_or(AgentError::PlayerInventoryUnavailable)?;
+        let main_hand = inventory
+            .hotbar_slot(selected_slot)
+            .ok_or(AgentError::PlayerInventoryUnavailable)?;
+        let off_hand = inventory
+            .offhand()
+            .ok_or(AgentError::PlayerInventoryUnavailable)?;
+        let registries = self.runtime.state().world().registries();
+        let before_main_hand = item_stack_json(main_hand, registries);
+        let before_off_hand = item_stack_json(off_hand, registries);
+
+        self.runtime.swap_item_with_offhand().await?;
+
+        Ok(json!({
+            "status": "sent",
+            "action": "swap_offhand",
+            "selected_hotbar_slot": selected_slot,
+            "last_known_client_hands": {
+                "main_hand": before_main_hand,
+                "off_hand": before_off_hand
+            },
+            "server_confirmed": Value::Null
+        }))
+    }
+
     /// Advance every active client-side task by one tick.
     pub async fn tick(&mut self) -> Result<Value, AgentError> {
         // Shulker animation advances at client game-tick cadence, independently
@@ -1639,6 +1697,7 @@ impl AgentSession {
                 self.use_item(hand).await
             }
             "stop_using_item" => self.stop_using_item().await,
+            "swap_offhand" => self.swap_offhand().await,
             "place_block" => {
                 let clicked = BlockPos::new(
                     required_i32(arguments, "x")?,
@@ -2726,6 +2785,18 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "swap_offhand",
+                "description": "Swap the currently selected main-hand stack with the offhand using Vanilla's SWAP_ITEM_WITH_OFFHAND player action. Requires the complete synchronized player inventory. The result reports packet sent and the before-state; use inventory_status to observe authoritative server slot updates.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "place_block",
                 "description": "Place a simple single-state vanilla block from the selected main hand onto a camera-raycast block face. Supply the normalized hit point within the clicked block. Complex stateful blocks such as slabs, stairs, doors and logs are rejected until their vanilla placement-state resolver exists. The result reports packet sent, not server confirmation.",
                 "parameters": {
@@ -2978,7 +3049,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 23);
+        assert_eq!(definitions.len(), 24);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -2988,6 +3059,25 @@ mod tests {
                 false
             );
         }
+    }
+
+    #[test]
+    fn swap_offhand_tool_schema_is_empty_and_closed() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "swap_offhand")
+            .expect("offhand swap tool exists");
+        assert_eq!(tool["function"]["parameters"]["properties"], json!({}));
+        assert_eq!(
+            tool["function"]["parameters"]["additionalProperties"],
+            false
+        );
+        assert!(
+            tool["function"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("SWAP_ITEM_WITH_OFFHAND")
+        );
     }
 
     #[test]

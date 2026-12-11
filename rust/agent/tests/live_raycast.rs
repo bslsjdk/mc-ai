@@ -752,6 +752,160 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
                 merchant_opened = true;
             }
         }
+
+        // The merchant screen does not expose the offhand slot. Close it before
+        // swapping so the active Vanilla player ScreenHandler can synchronize
+        // both hand slots back to this client. The server does not echo the
+        // client's own close_window packet, so mirror the local close explicitly.
+        let merchant_window_id = session
+            .runtime()
+            .state()
+            .inventory()
+            .opened_window_id()
+            .expect("merchant interaction opened an active screen");
+        session
+            .runtime()
+            .send_packet("close_window", &json!({ "windowId": merchant_window_id }))
+            .await
+            .expect("send Vanilla merchant screen close");
+        session
+            .runtime_mut()
+            .state_mut()
+            .inventory_mut()
+            .apply_packet("close_window", &json!({ "windowId": merchant_window_id }))
+            .expect("close the local merchant screen state");
+
+        // Run the offhand swap after the final raycast assertion above: Stone
+        // and Emerald are intentionally not part of the raycast held-item
+        // context catalogue, while this test is solely about server slot state.
+        // Exercise Vanilla's F-key main-hand/offhand swap through the semantic
+        // AgentSession tool. RCON only establishes a deterministic before-state;
+        // success is determined from the subsequent server-authoritative slots.
+        let stone_id = mcagent_core::player::inventory::vanilla_item_id("stone")
+            .expect("pinned Vanilla 1.21.1 item catalog contains Stone");
+        let emerald_id = mcagent_core::player::inventory::vanilla_item_id("emerald")
+            .expect("pinned Vanilla 1.21.1 item catalog contains Emerald");
+        let selected_slot = session
+            .runtime()
+            .state()
+            .player()
+            .selected_hotbar_slot()
+            .expect("selected hotbar slot is synchronized");
+
+        let main_hand_replace = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("item replace entity {USERNAME} weapon.mainhand with minecraft:stone"),
+        )
+        .await;
+        assert!(
+            !main_hand_replace.to_ascii_lowercase().contains("error"),
+            "RCON failed to set the main hand: {main_hand_replace:?}"
+        );
+        let off_hand_replace = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("item replace entity {USERNAME} weapon.offhand with minecraft:emerald"),
+        )
+        .await;
+        assert!(
+            !off_hand_replace.to_ascii_lowercase().contains("error"),
+            "RCON failed to set the offhand: {off_hand_replace:?}"
+        );
+
+        // RCON updates the server's equipment directly; those commands do not
+        // guarantee a PlayerInventory Set Slot packet to this client. Confirm
+        // the server-side before-state from player NBT instead of waiting for
+        // a packet the command path is not required to emit.
+        let main_hand_before = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} SelectedItem"),
+        )
+        .await;
+        assert!(
+            main_hand_before.contains("minecraft:stone"),
+            "server main hand was not set to Stone: {main_hand_before:?}"
+        );
+        let off_hand_before = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} Inventory[{{Slot:-106b}}]"),
+        )
+        .await;
+        assert!(
+            off_hand_before.contains("minecraft:emerald"),
+            "server offhand was not set to Emerald: {off_hand_before:?}"
+        );
+
+        let swap_result = session
+            .call_tool("swap_offhand", &json!({}))
+            .await
+            .expect("AgentSession should send the vanilla offhand swap");
+        assert_eq!(swap_result["status"], "sent");
+        assert_eq!(swap_result["action"], "swap_offhand");
+        // The preflight result is a packet-write receipt; authoritative slot
+        // identity is checked below against the live server and client inventory.
+        assert!(swap_result["last_known_client_hands"].is_object());
+        assert_eq!(swap_result["server_confirmed"], Value::Null);
+
+        let main_hand_after = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} SelectedItem"),
+        )
+        .await;
+        assert!(
+            main_hand_after.contains("minecraft:emerald"),
+            "Vanilla did not move Emerald to the main hand: {main_hand_after:?}"
+        );
+        let off_hand_after = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} Inventory[{{Slot:-106b}}]"),
+        )
+        .await;
+        assert!(
+            off_hand_after.contains("minecraft:stone"),
+            "Vanilla did not move Stone to the offhand: {off_hand_after:?}"
+        );
+
+        let swap_deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let inventory = session.runtime().state().inventory();
+            let server_swapped = inventory
+                .hotbar_slot(selected_slot)
+                .is_some_and(|stack| stack.item_id == emerald_id && stack.count == 1)
+                && inventory
+                    .offhand()
+                    .is_some_and(|stack| stack.item_id == stone_id && stack.count == 1);
+            if server_swapped {
+                break;
+            }
+            let update = next_update(&mut session, swap_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+
+        let swapped_inventory = session.runtime().state().inventory();
+        assert_eq!(
+            swapped_inventory.hotbar_slot(selected_slot).unwrap().item_id,
+            emerald_id,
+            "authoritative server slot update must move Emerald to the selected main hand"
+        );
+        assert_eq!(
+            swapped_inventory.offhand().unwrap().item_id,
+            stone_id,
+            "authoritative server slot update must move Stone to the offhand"
+        );
+
     })
     .await
     .expect("live Agent raycast probe exceeded its time budget");

@@ -783,9 +783,31 @@ mod tests {
     }
 
     #[test]
-    fn player_drop_actions_use_dig_packet_status_namespace() {
+    fn player_drop_and_hand_swap_actions_use_dig_packet_status_namespace() {
         assert_eq!(PlayerAction::DropItem.payload()["status"], 4);
         assert_eq!(PlayerAction::DropAllItems.payload()["status"], 3);
+        assert_eq!(PlayerAction::ReleaseUseItem.payload()["status"], 5);
+        assert_eq!(PlayerAction::SwapItemWithOffhand.payload()["status"], 6);
+    }
+
+    #[test]
+    fn offhand_swap_action_round_trips_through_the_vanilla_1_21_1_block_dig_schema() {
+        use crate::protocol::{
+            codec::{decode_packet, encode_packet},
+            schema::{Direction, ProtocolSchema, ProtocolState},
+        };
+
+        let schema = ProtocolSchema::builtin_1_21_1().unwrap();
+        let state = schema
+            .state(ProtocolState::Play, Direction::Serverbound)
+            .unwrap();
+        let packet = state.packet_by_name("block_dig").unwrap();
+        let payload = PlayerAction::SwapItemWithOffhand.payload();
+
+        assert_eq!(payload["status"], 6);
+        let encoded = encode_packet(state, packet, &payload).unwrap();
+        let decoded = decode_packet(state, packet, &encoded).unwrap();
+        assert_eq!(decoded, payload);
     }
 
     #[test]
