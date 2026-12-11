@@ -279,7 +279,7 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "fill -2 63 -2 2 63 24 minecraft:stone",
+            "fill -2 60 -2 2 63 24 minecraft:stone",
         )
         .await;
         rcon_command(
@@ -315,6 +315,14 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             "RCON did not place the navigation player at the start: {teleport:?}"
         );
         wait_for_pose(&mut session, START).await;
+
+        // Diagnose what the navigator actually sees on the live world before
+        // planning, so a coordinate/state mismatch is obvious in CI logs.
+        let survey = session
+            .call_tool("survey_terrain", &json!({ "radius": 6 }))
+            .await
+            .expect("survey_terrain");
+        eprintln!("NAV SURVEY AT START: {survey}");
 
         // Stage-by-stage advance toward the far goal ("边跑边规划"). The brain
         // picks a nearby waypoint inside the currently loaded/simulated radius,
