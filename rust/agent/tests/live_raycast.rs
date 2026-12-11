@@ -187,6 +187,29 @@ async fn next_update(
         .expect("server keeps AgentSession connection open")
 }
 
+async fn wait_for_inventory_action(
+    session: &mut AgentSession,
+    action_id: u64,
+    deadline: Instant,
+) -> Value {
+    loop {
+        let status = session.inventory_status();
+        if let Some(event) = status["action_events"]
+            .as_array()
+            .and_then(|events| {
+                events.iter().find(|event| event["action_id"].as_u64() == Some(action_id))
+            })
+        {
+            return event.clone();
+        }
+
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
 async fn wait_for_login_and_inventory(session: &mut AgentSession) {
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut joined = false;
@@ -1162,6 +1185,180 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
             answer_control(&session, update.packet.state, name, &data).await;
         }
+
+        // Verify ordinary PICKUP clicks through the AgentSession API while
+        // the Crafter ScreenHandler is active. The test starts with four planks,
+        // right-clicks to split the stack, places one into the 3x3 grid, then
+        // left-clicks to retrieve and merge everything back. Each step waits
+        // for the server-authoritative reconciliation event.
+        let oak_planks_id = mcagent_core::player::inventory::vanilla_item_id("oak_planks")
+            .expect("pinned Vanilla 1.21.1 catalogue contains Oak Planks");
+        let give_planks = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("give {USERNAME} minecraft:oak_planks 4"),
+        )
+        .await;
+        assert!(
+            !give_planks.to_ascii_lowercase().contains("error"),
+            "RCON failed to give the inventory pickup probe its planks: {give_planks:?}"
+        );
+
+        let source_deadline = Instant::now() + Duration::from_secs(15);
+        let source_slot = loop {
+            let window_id = session
+                .runtime()
+                .state()
+                .inventory()
+                .opened_window_id()
+                .expect("Crafter ScreenHandler remains open");
+            let window = session
+                .runtime()
+                .state()
+                .inventory()
+                .window(window_id)
+                .expect("Crafter window remains synchronized");
+            if let Some((slot, _)) = window
+                .container
+                .slots
+                .iter()
+                .enumerate()
+                .skip(10)
+                .find(|(_, stack)| stack.item_id == oak_planks_id && stack.count == 4)
+            {
+                break i16::try_from(slot).expect("Crafter inventory slot fits i16");
+            }
+            let update = next_update(&mut session, source_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        };
+
+        let right_pickup = session
+            .call_tool(
+                "pickup_inventory_slot",
+                &json!({ "slot": source_slot, "button": 1 }),
+            )
+            .await
+            .expect("AgentSession should right-click pick up half of the stack");
+        assert_eq!(right_pickup["status"], "sent");
+        assert_eq!(right_pickup["operation"], "pickup_right");
+        let right_action_id = right_pickup["action_id"]
+            .as_u64()
+            .expect("right-click pickup creates a reconciliation action");
+        let right_event = wait_for_inventory_action(
+            &mut session,
+            right_action_id,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(right_event["resolution"], "confirmed");
+        let inventory = session.runtime().state().inventory();
+        let crafter_window = inventory
+            .window(inventory.opened_window_id().unwrap())
+            .unwrap();
+        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].count, 2);
+        assert_eq!(inventory.cursor().item_id, oak_planks_id);
+        assert_eq!(inventory.cursor().count, 2);
+
+        let place_one = session
+            .call_tool(
+                "pickup_inventory_slot",
+                &json!({ "slot": 1, "button": 1 }),
+            )
+            .await
+            .expect("AgentSession should right-click place one plank in the Crafter grid");
+        let place_action_id = place_one["action_id"]
+            .as_u64()
+            .expect("right-click placement creates a reconciliation action");
+        let place_event = wait_for_inventory_action(
+            &mut session,
+            place_action_id,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(place_event["resolution"], "confirmed");
+        let inventory = session.runtime().state().inventory();
+        let crafter_window = inventory
+            .window(inventory.opened_window_id().unwrap())
+            .unwrap();
+        assert_eq!(crafter_window.container.slots[1].item_id, oak_planks_id);
+        assert_eq!(crafter_window.container.slots[1].count, 1);
+        assert_eq!(inventory.cursor().count, 1);
+
+        let merge_rest = session
+            .call_tool(
+                "pickup_inventory_slot",
+                &json!({ "slot": source_slot, "button": 0 }),
+            )
+            .await
+            .expect("AgentSession should left-click merge the carried plank into its source stack");
+        let merge_action_id = merge_rest["action_id"]
+            .as_u64()
+            .expect("left-click merge creates a reconciliation action");
+        let merge_event = wait_for_inventory_action(
+            &mut session,
+            merge_action_id,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(merge_event["resolution"], "confirmed");
+        let inventory = session.runtime().state().inventory();
+        let crafter_window = inventory
+            .window(inventory.opened_window_id().unwrap())
+            .unwrap();
+        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].count, 3);
+        assert!(inventory.cursor().is_empty());
+
+        let retrieve_one = session
+            .call_tool(
+                "pickup_inventory_slot",
+                &json!({ "slot": 1, "button": 0 }),
+            )
+            .await
+            .expect("AgentSession should left-click retrieve the plank from the Crafter grid");
+        let retrieve_action_id = retrieve_one["action_id"]
+            .as_u64()
+            .expect("left-click retrieval creates a reconciliation action");
+        let retrieve_event = wait_for_inventory_action(
+            &mut session,
+            retrieve_action_id,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(retrieve_event["resolution"], "confirmed");
+        let inventory = session.runtime().state().inventory();
+        let crafter_window = inventory
+            .window(inventory.opened_window_id().unwrap())
+            .unwrap();
+        assert!(crafter_window.container.slots[1].is_empty());
+        assert_eq!(inventory.cursor().count, 1);
+
+        let restore_one = session
+            .call_tool(
+                "pickup_inventory_slot",
+                &json!({ "slot": source_slot, "button": 0 }),
+            )
+            .await
+            .expect("AgentSession should restore the carried plank to the source stack");
+        let restore_action_id = restore_one["action_id"]
+            .as_u64()
+            .expect("left-click restoration creates a reconciliation action");
+        let restore_event = wait_for_inventory_action(
+            &mut session,
+            restore_action_id,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(restore_event["resolution"], "confirmed");
+        let inventory = session.runtime().state().inventory();
+        let crafter_window = inventory
+            .window(inventory.opened_window_id().unwrap())
+            .unwrap();
+        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].item_id, oak_planks_id);
+        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].count, 4);
+        assert!(inventory.cursor().is_empty());
 
     })
     .await
