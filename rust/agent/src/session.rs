@@ -2678,7 +2678,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "interact_entity",
-                "description": "Right-click a currently tracked entity with the chosen hand. The host must provide an entity selected by the current camera-targeting layer. The client rejects self, stale, unknown-type and out-of-range targets using the synchronized player entity_interaction_range attribute (Vanilla default 3.0). Uses the normal vanilla entity-interact packet; the server remains authoritative. This tool does not attack entities or perform interact-at targeting.",
+                "description": "Right-click a currently tracked entity with the chosen hand. The host must provide an entity selected by the current camera-targeting layer. The client rejects self, stale, unknown-type and out-of-range targets using the synchronized player entity_interaction_range attribute (Vanilla default 3.0). Uses the normal vanilla entity-interact packet; the server remains authoritative. This tool exposes the vanilla interact form only; interact-at targeting is not exposed.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -3055,7 +3055,12 @@ mod tests {
             function["parameters"]["properties"]["hand"]["enum"],
             json!(["main", "off"])
         );
-        assert!(!function["description"].as_str().unwrap().contains("attack"));
+        assert!(
+            !function["parameters"]["properties"]
+                .as_object()
+                .unwrap()
+                .contains_key("mode")
+        );
     }
 
     #[test]
