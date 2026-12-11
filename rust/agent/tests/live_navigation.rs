@@ -231,20 +231,15 @@ async fn wait_for_pose(session: &mut AgentSession, position: [f64; 3]) {
 /// authoritative position corrections reach the pilot before the next tick.
 async fn drain_updates(session: &mut AgentSession, window: Duration) {
     let end = Instant::now() + window;
-    loop {
-        match timeout_at(end, session.next_update()).await {
-            Ok(Ok(Some(update))) => {
-                let name = update
-                    .packet
-                    .name
-                    .as_deref()
-                    .unwrap_or("<unknown>")
-                    .to_owned();
-                let data = update.packet.data.as_ref().cloned().unwrap_or_default();
-                answer_control(session, update.packet.state, &name, &data).await;
-            }
-            _ => break,
-        }
+    while let Ok(Ok(Some(update))) = timeout_at(end, session.next_update()).await {
+        let name = update
+            .packet
+            .name
+            .as_deref()
+            .unwrap_or("<unknown>")
+            .to_owned();
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, &name, &data).await;
     }
 }
 
