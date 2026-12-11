@@ -1,0 +1,139 @@
+"""Live probe for the headless bot daemon's HTTP control bridge.
+
+Starts `mcagent-daemon` against the disposable 1.21.1 server, then drives it
+purely through HTTP — the same way an external "brain" would. Verifies:
+
+  * GET  /health    -> daemon alive, protocol version, position_ready
+  * GET  /tools     -> the semantic tool surface is exposed
+  * GET  /observe   -> authoritative player state is readable
+  * POST /call      -> `navigate_to` actually drives vanilla movement
+
+The bot never uses /tp, /give or any game command: RCON is not touched here.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HOST = os.environ.get("MCAI_LIVE_SERVER_HOST", "127.0.0.1")
+GAME_PORT = int(os.environ.get("MCAI_LIVE_SERVER_PORT", "25570"))
+HTTP_PORT = int(os.environ.get("MCAI_DAEMON_HTTP_PORT", "25590"))
+DAEMON_BIN = os.environ.get(
+    "MCAI_DAEMON_BIN", "rust/daemon/target/debug/mcagent-daemon"
+)
+USERNAME = "mcai_daemon"
+UUID = "00000000-0000-0000-0000-000000000055"
+BASE = f"http://127.0.0.1:{HTTP_PORT}"
+
+
+def http(path, body=None, timeout=10):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(
+        BASE + path,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST" if data is not None else "GET",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return json.loads(response.read().decode())
+
+
+def wait_health(proc, deadline):
+    last = None
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise SystemExit(f"daemon exited early with code {proc.returncode}")
+        try:
+            return http("/health", timeout=2)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            last = exc
+            time.sleep(0.5)
+    raise SystemExit(f"daemon /health never became ready: {last}")
+
+
+def wait_position_ready(deadline):
+    last = None
+    while time.time() < deadline:
+        try:
+            observe = http("/observe", timeout=2)
+            if observe.get("position_ready"):
+                return observe
+            last = observe
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            last = exc
+        time.sleep(0.5)
+    raise SystemExit(f"daemon never got authoritative position: {last}")
+
+
+def main():
+    proc = subprocess.Popen(
+        [
+            DAEMON_BIN,
+            HOST,
+            str(GAME_PORT),
+            USERNAME,
+            UUID,
+            str(HTTP_PORT),
+        ],
+        stdout=sys.stdout,
+        stderr=sys.stderr,
+    )
+    try:
+        deadline = time.time() + 120
+        health = wait_health(proc, deadline)
+        assert health.get("status") == "ok", f"bad health: {health}"
+
+        tools = http("/tools")
+        names = {t["name"] for t in tools["tools"]}
+        for required in ("observe", "navigate_to", "cancel_navigation", "survey_terrain"):
+            assert required in names, f"tool {required} missing from /tools: {sorted(names)}"
+
+        observe = wait_position_ready(deadline)
+        player = observe["player"]
+        assert player.get("game_mode") == "Creative", f"unexpected game mode: {player}"
+        print("daemon HTTP bridge live:", health, "tools:", len(names))
+
+        # Drive one real navigation step through the HTTP bridge. The server
+        # spawn is a flat floor, so a short goal stays inside loaded chunks.
+        start = player["position"]
+        goal = {
+            "x": int(start[0]),
+            "y": int(start[1]),
+            "z": int(start[2]) + 3,
+        }
+        accepted = http("/call", {"name": "navigate_to", "arguments": goal})
+        assert accepted.get("status") == "accepted", f"navigate_to rejected: {accepted}"
+        print("navigate_to via HTTP accepted:", goal)
+
+        moved = False
+        nav_deadline = time.time() + 30
+        while time.time() < nav_deadline:
+            state = http("/observe", timeout=2)
+            pos = state["player"].get("position")
+            nav = state.get("navigation", {})
+            if pos and abs(pos[2] - goal["z"]) < 2.0:
+                moved = True
+                break
+            if nav.get("status") == "idle" and pos and abs(pos[2] - start[2]) >= 2.0:
+                moved = True
+                break
+            time.sleep(0.25)
+        assert moved, f"bot did not move toward the HTTP goal; last observe: {state}"
+
+        cancelled = http("/call", {"name": "cancel_navigation", "arguments": {}})
+        assert cancelled.get("status") in ("cancelled", "idle"), f"cancel failed: {cancelled}"
+        print("daemon bridge moved the bot and accepted cancel — OK")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+if __name__ == "__main__":
+    main()
