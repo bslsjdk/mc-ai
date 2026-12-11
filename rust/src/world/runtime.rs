@@ -186,9 +186,8 @@ impl ClientWorld {
                 // does not send tile_entity_data (its default toUpdatePacket is null).
                 // Therefore no snapshot is valid implicit local-BE context; an explicit
                 // snapshot, when present, must have the built-in Shulker type.
-                let has_valid_shulker_block_entity = world
-                    .block_entity(position)
-                    .is_none_or(|entity| {
+                let has_valid_shulker_block_entity =
+                    world.block_entity(position).is_none_or(|entity| {
                         entity.type_id == VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
                     });
                 let applied = state_block_id == Some(block_id)
@@ -271,9 +270,7 @@ impl ClientWorld {
         shulker_block_id_from_state(state_id)?;
         if world
             .block_entity(position)
-            .is_some_and(|entity| {
-                entity.type_id != VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
-            })
+            .is_some_and(|entity| entity.type_id != VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID)
         {
             return None;
         }
