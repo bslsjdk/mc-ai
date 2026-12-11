@@ -1124,9 +1124,12 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .expect("AgentSession should expose synchronized Crafter properties");
         assert_eq!(crafter_status["status"], "synchronized");
         assert_eq!(crafter_status["known_slots"], 9);
-        assert_eq!(crafter_status["enabled_slots"], json!([true; 9]));
-        assert_eq!(crafter_status["triggered"], false);
-        assert_eq!(crafter_status["properties_complete"], true);
+        assert_eq!(
+            crafter_status["enabled_slots"],
+            json!([true, true, true, true, true, true, true, true, true])
+        );
+        assert!(!crafter_status["triggered"].as_bool().unwrap());
+        assert!(crafter_status["properties_complete"].as_bool().unwrap());
 
         let disable_slot = session
             .call_tool(
@@ -1148,14 +1151,13 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
             answer_control(&session, update.packet.state, name, &data).await;
         }
-        assert_eq!(
-            session
+        assert!(
+            !session
                 .runtime()
                 .crafter_properties()
                 .unwrap()
                 .unwrap()
                 .enabled_slots[0],
-            false,
             "server property update must confirm the disabled slot"
         );
 
