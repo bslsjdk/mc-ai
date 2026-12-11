@@ -179,7 +179,10 @@ impl WorldState {
     }
 
     pub fn insert_chunk(&mut self, chunk: ChunkColumn) -> Option<ChunkColumn> {
-        self.chunks.insert((chunk.x, chunk.z), chunk)
+        let (x, z) = (chunk.x, chunk.z);
+        self.block_entities
+            .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
+        self.chunks.insert((x, z), chunk)
     }
 
     pub fn decode_and_insert_chunk(
@@ -218,8 +221,12 @@ impl WorldState {
         &mut self,
         position: BlockPosition,
         snapshot: BlockEntitySnapshot,
-    ) {
+    ) -> bool {
+        if !self.chunks.contains_key(&(position.chunk_x(), position.chunk_z())) {
+            return false;
+        }
         self.block_entities.insert(position, snapshot);
+        true
     }
 
     pub fn block_entity(&self, position: BlockPosition) -> Option<&BlockEntitySnapshot> {
