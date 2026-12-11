@@ -400,6 +400,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "RCON did not move the raycast player beside the piston head: {piston_teleport:?}"
         );
         wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 3.5], 0.0, 18.0).await;
+        assert_eq!(
+            piston_state, 2_033,
+            "expected south-facing, full-length, normal piston head state"
+        );
 
         let protruding_hit = session
             .call_tool("raycast_target", &json!({}))
@@ -417,6 +421,11 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         let protruding_point = protruding_hit["point"]
             .as_array()
             .expect("piston head hit point array");
+        assert!((protruding_point[0].as_f64().unwrap() - 0.5).abs() < 0.02);
+        assert!(
+            (65.375..=65.625).contains(&protruding_point[1].as_f64().unwrap()),
+            "hit must lie inside the piston-head rod height: {protruding_point:?}"
+        );
         assert!(
             (protruding_point[2].as_f64().unwrap() - 3.75).abs() < 0.02,
             "expected hit on the -Z protruding piston-head face: {protruding_point:?}"
