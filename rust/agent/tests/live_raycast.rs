@@ -793,24 +793,32 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "RCON failed to set the offhand: {off_hand_replace:?}"
         );
 
-        let hands_deadline = Instant::now() + Duration::from_secs(15);
-        loop {
-            let inventory = session.runtime().state().inventory();
-            let before_ready = inventory.player_inventory_synced()
-                && inventory
-                    .hotbar_slot(selected_slot)
-                    .is_some_and(|stack| stack.item_id == stone_id && stack.count == 1)
-                && inventory
-                    .offhand()
-                    .is_some_and(|stack| stack.item_id == emerald_id && stack.count == 1);
-            if before_ready {
-                break;
-            }
-            let update = next_update(&mut session, hands_deadline).await;
-            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
-            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
-            answer_control(&session, update.packet.state, name, &data).await;
-        }
+        // RCON updates the server's equipment directly; those commands do not
+        // guarantee a PlayerInventory Set Slot packet to this client. Confirm
+        // the server-side before-state from player NBT instead of waiting for
+        // a packet the command path is not required to emit.
+        let main_hand_before = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} SelectedItem"),
+        )
+        .await;
+        assert!(
+            main_hand_before.contains("minecraft:stone"),
+            "server main hand was not set to Stone: {main_hand_before:?}"
+        );
+        let off_hand_before = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} Inventory[{{Slot:-106b}}]"),
+        )
+        .await;
+        assert!(
+            off_hand_before.contains("minecraft:emerald"),
+            "server offhand was not set to Emerald: {off_hand_before:?}"
+        );
 
         let swap_result = session
             .call_tool("swap_offhand", &json!({}))
@@ -822,6 +830,29 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(swap_result["before"]["main_hand"]["item_id"], stone_id);
         assert_eq!(swap_result["before"]["off_hand"]["item_id"], emerald_id);
         assert_eq!(swap_result["server_confirmed"], Value::Null);
+
+        let main_hand_after = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} SelectedItem"),
+        )
+        .await;
+        assert!(
+            main_hand_after.contains("minecraft:emerald"),
+            "Vanilla did not move Emerald to the main hand: {main_hand_after:?}"
+        );
+        let off_hand_after = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("data get entity {USERNAME} Inventory[{{Slot:-106b}}]"),
+        )
+        .await;
+        assert!(
+            off_hand_after.contains("minecraft:stone"),
+            "Vanilla did not move Stone to the offhand: {off_hand_after:?}"
+        );
 
         let swap_deadline = Instant::now() + Duration::from_secs(15);
         loop {
