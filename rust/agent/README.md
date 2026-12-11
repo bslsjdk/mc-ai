@@ -78,9 +78,11 @@ OUTLINE table, using the synchronized pose eye height and both held-item IDs. It
 returns a block, hit point, face and distance, or a complete miss. The query is
 read-only and does not rotate the camera or send a click. It requires a complete
 player-inventory sync because held-item context affects some vanilla outlines.
-Fluid shapes are excluded. Unloaded cells and states requiring world-dependent,
-interaction-shape or out-of-cell outline context fail closed; they
-are not approximated by collision boxes.
+Fluid shapes are excluded. Out-of-cell outlines are tested against a bounded
+3x3x3 neighbourhood using generated per-axis extension bounds and exact AABB
+intersections, including positional offsets. An unloaded candidate cell that
+could affect the ray, or a state requiring world-dependent or interaction-shape
+context, still fails closed; collision boxes are never used as substitutes.
 
 The host supplies LLM function calls to AgentSession::call_tool and drives
 tick_navigation at the client movement cadence. It must continue calling

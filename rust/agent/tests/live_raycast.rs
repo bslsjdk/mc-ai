@@ -205,16 +205,37 @@ fn target_state(session: &AgentSession) -> Option<i32> {
         .flatten()
 }
 
-async fn wait_for_target_and_pose(session: &mut AgentSession, expected_state: i32) {
+async fn wait_for_target_and_pose(
+    session: &mut AgentSession,
+    expected_state: i32,
+    position: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let movement = session.runtime().kinematics().movement;
-        let position_matches = (movement.x - 0.5).abs() < 0.05
-            && (movement.y - 64.0).abs() < 0.05
-            && (movement.z - 0.5).abs() < 0.05;
-        let rotation_matches = movement.yaw.abs() < 0.05 && (movement.pitch - 1.72).abs() < 0.2;
+        let position_matches = (movement.x - position[0]).abs() < 0.05
+            && (movement.y - position[1]).abs() < 0.05
+            && (movement.z - position[2]).abs() < 0.05;
+        let yaw_delta = (movement.yaw - yaw + 180.0).rem_euclid(360.0) - 180.0;
+        let rotation_matches = yaw_delta.abs() < 0.05 && (movement.pitch - pitch).abs() < 0.2;
         if position_matches && rotation_matches && target_state(session) == Some(expected_state) {
             return;
+        }
+
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+async fn wait_for_piston_head_state(session: &mut AgentSession) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(state) = target_state(session).filter(|state| (2_023..=2_046).contains(state)) {
+            return state;
         }
 
         let update = next_update(session, deadline).await;
@@ -264,6 +285,22 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "setblock 0 65 4 minecraft:stone",
         )
         .await;
+        // Spawn near the target corridor so the server does not reject a
+        // large post-login teleport as excessive movement.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setworldspawn 0 64 0",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamerule spawnRadius 0",
+        )
+        .await;
 
         let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
             .await
@@ -288,7 +325,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             teleport.contains("Teleported"),
             "RCON did not teleport the raycast player: {teleport:?}"
         );
-        wait_for_target_and_pose(&mut session, 1).await;
+        wait_for_target_and_pose(&mut session, 1, [0.5, 64.0, 0.5], 0.0, 1.72).await;
 
         let hit = session
             .call_tool("raycast_target", &json!({}))
@@ -334,6 +371,64 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(
             miss["status"], "miss",
             "raycast did not clear stale target: {miss}"
+        );
+
+        // A south-facing piston head's rod extends 0.25 blocks through
+        // the -Z boundary. Start in that adjacent cell and look south, so
+        // the live query must find the protruding rod owned by z=4.
+        let piston = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setblock 0 65 4 minecraft:piston_head[facing=south,short=false,type=normal]",
+        )
+        .await;
+        assert!(
+            piston.to_ascii_lowercase().contains("block"),
+            "RCON did not place the piston head: {piston:?}"
+        );
+        let piston_state = wait_for_piston_head_state(&mut session).await;
+        let piston_teleport = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("tp {USERNAME} 0.5 64 3.5 0 18.0"),
+        )
+        .await;
+        assert!(
+            piston_teleport.contains("Teleported"),
+            "RCON did not move the raycast player beside the piston head: {piston_teleport:?}"
+        );
+        wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 3.5], 0.0, 18.0).await;
+        assert_eq!(
+            piston_state, 2_033,
+            "expected south-facing, full-length, normal piston head state"
+        );
+
+        let protruding_hit = session
+            .call_tool("raycast_target", &json!({}))
+            .await
+            .expect("raycast_target should hit a piston head from the adjacent cell");
+        assert_eq!(
+            protruding_hit["status"], "hit",
+            "out-of-cell piston head was missed: {protruding_hit}"
+        );
+        assert_eq!(protruding_hit["block"]["x"], 0);
+        assert_eq!(protruding_hit["block"]["y"], 65);
+        assert_eq!(protruding_hit["block"]["z"], 4);
+        assert_eq!(protruding_hit["state_id"], piston_state);
+        assert_eq!(protruding_hit["face"], "north");
+        let protruding_point = protruding_hit["point"]
+            .as_array()
+            .expect("piston head hit point array");
+        assert!((protruding_point[0].as_f64().unwrap() - 0.5).abs() < 0.02);
+        assert!(
+            (65.375..=65.625).contains(&protruding_point[1].as_f64().unwrap()),
+            "hit must lie inside the piston-head rod height: {protruding_point:?}"
+        );
+        assert!(
+            (protruding_point[2].as_f64().unwrap() - 3.75).abs() < 0.02,
+            "expected hit on the -Z protruding piston-head face: {protruding_point:?}"
         );
     })
     .await

@@ -5,10 +5,10 @@
 //! shapes contain coordinates such as thirds and position-dependent offsets.
 //! The generated outline asset therefore stores f64 coordinates.
 //!
-//! The first runtime implementation is strict. It returns an explicit error
-//! rather than guessing when an outline depends on a block entity, placement
-//! offset, interaction shape, out-of-cell geometry, or an unloaded block.
-//! Fluids are not considered (FluidHandling.NONE).
+//! The runtime is strict. It returns an explicit error rather than guessing
+//! when an outline depends on a block entity, interaction shape, or unloaded
+//! block. Position offsets and bounded out-of-cell geometry are modelled
+//! explicitly. Fluids are not considered (FluidHandling.NONE).
 
 use std::collections::{HashMap, HashSet};
 
@@ -174,6 +174,10 @@ pub struct OutlineTable {
     /// State-specific limits used by Vanilla's position-seeded outline offset.
     position_offsets: HashMap<u16, OffsetParameters>,
     out_of_cell: HashSet<u16>,
+    /// Maximum outline extension below the owning cell, including position offsets.
+    out_of_cell_below: [f64; 3],
+    /// Maximum outline extension above the owning cell, including position offsets.
+    out_of_cell_above: [f64; 3],
 }
 
 impl OutlineTable {
@@ -449,15 +453,28 @@ impl OutlineTable {
             ));
         }
 
+        let world_dependent = read_state_set("worldDependent")?;
+        let interaction_shape = read_state_set("interactionShape")?;
+        let out_of_cell = read_state_set("outOfCell")?;
+        let (out_of_cell_below, out_of_cell_above) = calculate_out_of_cell_margins(
+            &out_of_cell,
+            &state_shapes,
+            &shapes,
+            &held_shapes,
+            &position_offsets,
+        )?;
+
         Ok(Self {
             max_state,
             state_shapes,
             shapes,
             held_shapes,
-            world_dependent: read_state_set("worldDependent")?,
-            interaction_shape: read_state_set("interactionShape")?,
+            world_dependent,
+            interaction_shape,
             position_offsets,
-            out_of_cell: read_state_set("outOfCell")?,
+            out_of_cell,
+            out_of_cell_below,
+            out_of_cell_above,
         })
     }
 
@@ -518,6 +535,24 @@ impl OutlineTable {
         Ok(())
     }
 
+    fn validate_positioned_outline_context(
+        &self,
+        state_id: i32,
+        state: u16,
+    ) -> Result<(), RaycastError> {
+        let reason = if self.world_dependent.contains(&state) {
+            Some(UnsupportedOutline::WorldDependent)
+        } else if self.interaction_shape.contains(&state) {
+            Some(UnsupportedOutline::InteractionShape)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(RaycastError::UnsupportedState { state_id, reason });
+        }
+        Ok(())
+    }
+
     fn selected_shape(
         &self,
         state: u16,
@@ -547,7 +582,7 @@ impl OutlineTable {
         off_hand_item_id: Option<u16>,
     ) -> Result<(&[OutlineBox], [f64; 3]), RaycastError> {
         let state = self.validate_state_id(state_id)?;
-        self.validate_static_outline_context(state_id, state, true)?;
+        self.validate_positioned_outline_context(state_id, state)?;
         let shape = self.selected_shape(state, main_hand_item_id, off_hand_item_id);
         let offset = self
             .position_offsets
@@ -700,48 +735,134 @@ impl OutlineTable {
         interval_start: f64,
         interval_end: f64,
     ) -> Result<Option<RaycastHit>, RaycastError> {
-        let state_id =
-            view.block_state(cell[0], cell[1], cell[2])
-                .ok_or(RaycastError::UnloadedBlock {
-                    x: cell[0],
-                    y: cell[1],
-                    z: cell[2],
-                })?;
-        let (boxes, offset) = self.outline_at(
-            state_id,
-            cell,
-            segment.main_hand_item_id,
-            segment.off_hand_item_id,
-        )?;
-        let mut best: Option<(f64, RayFace, bool)> = None;
+        // Position offsets can make a shape protrude along multiple axes.
+        // The generated asset proves every extension is less than one block,
+        // so the owner is within the 3x3x3 neighbourhood of this DDA cell.
+        const AXIS_OFFSETS: [i32; 3] = [0, -1, 1];
 
-        for outline in boxes {
-            if let Some((t, face, inside)) =
-                intersect_outline(segment.start, segment.delta, cell, *outline, offset)
-            {
-                if t + INTERSECTION_EPSILON < interval_start
-                    || t - INTERSECTION_EPSILON > interval_end
-                {
-                    continue;
-                }
-                if best.is_none_or(|(best_t, _, _)| t < best_t) {
-                    best = Some((t, face, inside));
+        let mut best: Option<(f64, RaycastHit)> = None;
+        for dx in AXIS_OFFSETS {
+            for dy in AXIS_OFFSETS {
+                for dz in AXIS_OFFSETS {
+                    let candidate_offset = [dx, dy, dz];
+                    let mut origin = [0_i32; 3];
+                    let mut coordinate_valid = true;
+                    for axis in 0..3 {
+                        let Some(value) = cell[axis].checked_add(candidate_offset[axis]) else {
+                            coordinate_valid = false;
+                            break;
+                        };
+                        origin[axis] = value;
+                    }
+                    if !coordinate_valid {
+                        continue;
+                    }
+
+                    // Restrict the broad phase to the candidate's protruding slab
+                    // inside the current DDA cell. Exact per-state AABBs and positional
+                    // offsets remain the narrow phase.
+                    let mut search_bounds = OutlineBox {
+                        min: [0.0; 3],
+                        max: [1.0; 3],
+                    };
+                    let mut candidate_relevant = true;
+                    for axis in 0..3 {
+                        match candidate_offset[axis] {
+                            -1 => {
+                                let margin = self.out_of_cell_above[axis];
+                                if margin <= OUT_OF_CELL_EPSILON {
+                                    candidate_relevant = false;
+                                    break;
+                                }
+                                // The candidate is one cell below/behind. Only
+                                // its protruding slab can intersect this DDA cell.
+                                search_bounds.min[axis] = 1.0;
+                                search_bounds.max[axis] = 1.0 + margin;
+                            }
+                            1 => {
+                                let margin = self.out_of_cell_below[axis];
+                                if margin <= OUT_OF_CELL_EPSILON {
+                                    candidate_relevant = false;
+                                    break;
+                                }
+                                // The candidate is one cell above/ahead. Its
+                                // protruding slab lies immediately before zero.
+                                search_bounds.min[axis] = -margin;
+                                search_bounds.max[axis] = 0.0;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !candidate_relevant {
+                        continue;
+                    }
+                    let search_end = best.map_or(interval_end, |(best_t, _)| best_t);
+                    if !ray_interval_intersects_box(
+                        segment.start,
+                        segment.delta,
+                        origin,
+                        search_bounds,
+                        interval_start,
+                        search_end,
+                    ) {
+                        continue;
+                    }
+
+                    let state_id = view.block_state(origin[0], origin[1], origin[2]).ok_or(
+                        RaycastError::UnloadedBlock {
+                            x: origin[0],
+                            y: origin[1],
+                            z: origin[2],
+                        },
+                    )?;
+                    let state = self.validate_state_id(state_id)?;
+                    if candidate_offset != [0, 0, 0] && !self.out_of_cell.contains(&state) {
+                        continue;
+                    }
+
+                    let (boxes, offset) = self.outline_at(
+                        state_id,
+                        origin,
+                        segment.main_hand_item_id,
+                        segment.off_hand_item_id,
+                    )?;
+                    for outline in boxes {
+                        let Some((t, face, inside_block)) = intersect_outline(
+                            segment.start,
+                            segment.delta,
+                            origin,
+                            *outline,
+                            offset,
+                        ) else {
+                            continue;
+                        };
+                        if t + INTERSECTION_EPSILON < interval_start
+                            || t - INTERSECTION_EPSILON > interval_end
+                        {
+                            continue;
+                        }
+                        if best.is_some_and(|(best_t, _)| t >= best_t - INTERSECTION_EPSILON) {
+                            continue;
+                        }
+                        let hit = RaycastHit {
+                            block: (origin[0], origin[1], origin[2]),
+                            state_id,
+                            point: [
+                                segment.start[0] + segment.delta[0] * t,
+                                segment.start[1] + segment.delta[1] * t,
+                                segment.start[2] + segment.delta[2] * t,
+                            ],
+                            face,
+                            distance: segment.distance * t.clamp(0.0, 1.0),
+                            inside_block,
+                        };
+                        best = Some((t, hit));
+                    }
                 }
             }
         }
 
-        Ok(best.map(|(t, face, inside_block)| RaycastHit {
-            block: (cell[0], cell[1], cell[2]),
-            state_id,
-            point: [
-                segment.start[0] + segment.delta[0] * t,
-                segment.start[1] + segment.delta[1] * t,
-                segment.start[2] + segment.delta[2] * t,
-            ],
-            face,
-            distance: segment.distance * t.clamp(0.0, 1.0),
-            inside_block,
-        }))
+        Ok(best.map(|(_, hit)| hit))
     }
 }
 
@@ -772,6 +893,120 @@ fn vanilla_outline_offset(position: [i32; 3], parameters: OffsetParameters) -> [
     let vertical_fraction = ((hash >> 4) & 0x0f) as u32 as f32 / 15.0_f32;
     let y = (f64::from(vertical_fraction) - 1.0) * f64::from(parameters.vertical_multiplier);
     [x, y, z]
+}
+
+const OUT_OF_CELL_EPSILON: f64 = 1.0e-12;
+
+/// Calculate a conservative per-axis extension bound for every state marked
+/// out-of-cell. Position-seeded XZ/XYZ offsets are included in the bound.
+/// The DDA searches the 3x3x3 neighbourhood, so a state extending by a full
+/// block or more is rejected at table load.
+fn calculate_out_of_cell_margins(
+    out_of_cell: &HashSet<u16>,
+    state_shapes: &[u16],
+    shapes: &[Vec<OutlineBox>],
+    held_shapes: &HashMap<u16, (u16, u16)>,
+    position_offsets: &HashMap<u16, OffsetParameters>,
+) -> Result<([f64; 3], [f64; 3]), RaycastError> {
+    let mut global_below = [0.0_f64; 3];
+    let mut global_above = [0.0_f64; 3];
+
+    for state in out_of_cell {
+        let default_shape = *state_shapes.get(usize::from(*state)).ok_or_else(|| {
+            RaycastError::InvalidTable(format!("out-of-cell state {state} has no shape"))
+        })?;
+        let mut shape_ids = vec![default_shape];
+        if let Some((_, held_shape)) = held_shapes.get(state) {
+            shape_ids.push(*held_shape);
+        }
+
+        let parameters = position_offsets
+            .get(state)
+            .copied()
+            .unwrap_or(OffsetParameters {
+                max_horizontal: 0.0,
+                vertical_multiplier: 0.0,
+            });
+        let mut state_below = [0.0_f64; 3];
+        let mut state_above = [0.0_f64; 3];
+        for shape_id in shape_ids {
+            let shape = shapes.get(usize::from(shape_id)).ok_or_else(|| {
+                RaycastError::InvalidTable(format!(
+                    "out-of-cell state {state} references missing shape {shape_id}"
+                ))
+            })?;
+            for outline in shape {
+                for axis in 0..3 {
+                    let min_offset = if axis == 1 {
+                        -f64::from(parameters.vertical_multiplier)
+                    } else {
+                        -f64::from(parameters.max_horizontal)
+                    };
+                    let max_offset = if axis == 1 {
+                        0.0
+                    } else {
+                        f64::from(parameters.max_horizontal)
+                    };
+                    state_below[axis] =
+                        state_below[axis].max((-(outline.min[axis] + min_offset)).max(0.0));
+                    state_above[axis] =
+                        state_above[axis].max((outline.max[axis] + max_offset - 1.0).max(0.0));
+                }
+            }
+        }
+
+        if state_below
+            .iter()
+            .chain(state_above.iter())
+            .any(|margin| *margin >= 1.0)
+        {
+            return Err(RaycastError::InvalidTable(format!(
+                "out-of-cell state {state} exceeds the bounded neighbour model"
+            )));
+        }
+
+        for axis in 0..3 {
+            global_below[axis] = global_below[axis].max(state_below[axis]);
+            global_above[axis] = global_above[axis].max(state_above[axis]);
+        }
+    }
+
+    Ok((global_below, global_above))
+}
+
+/// Whether the finite ray intersects an AABB during the supplied DDA interval.
+/// Unlike intersect_outline, this broad-phase helper only tests interval overlap
+/// and therefore also handles a ray that begins inside the expanded box.
+fn ray_interval_intersects_box(
+    start: [f64; 3],
+    delta: [f64; 3],
+    cell: [i32; 3],
+    bounds: OutlineBox,
+    interval_start: f64,
+    interval_end: f64,
+) -> bool {
+    let mut near = interval_start;
+    let mut far = interval_end;
+    for axis in 0..3 {
+        let min = f64::from(cell[axis]) + bounds.min[axis];
+        let max = f64::from(cell[axis]) + bounds.max[axis];
+        if delta[axis].abs() <= f64::EPSILON {
+            if start[axis] < min - INTERSECTION_EPSILON || start[axis] > max + INTERSECTION_EPSILON
+            {
+                return false;
+            }
+            continue;
+        }
+
+        let first = (min - start[axis]) / delta[axis];
+        let second = (max - start[axis]) / delta[axis];
+        near = near.max(first.min(second));
+        far = far.min(first.max(second));
+        if near > far + INTERSECTION_EPSILON {
+            return false;
+        }
+    }
+    near <= far + INTERSECTION_EPSILON
 }
 
 fn intersect_outline(
@@ -1129,7 +1364,7 @@ mod tests {
     }
 
     #[test]
-    fn offset_and_out_of_cell_shapes_fail_closed() {
+    fn positionless_outline_api_fails_closed_for_offset_and_out_of_cell_shapes() {
         let table = OutlineTable::builtin().unwrap();
         assert!(matches!(
             table.outline(39, None, None),
@@ -1145,6 +1380,145 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn raycast_hits_out_of_cell_outlines_from_all_six_face_neighbours() {
+        let table = OutlineTable::builtin().unwrap();
+        let cases = [
+            (
+                2_025,
+                [0.5, 0.5, 1.9],
+                [0.5, 0.5, 1.1],
+                RayFace::South,
+                [0.5, 0.5, 1.25],
+            ),
+            (
+                2_033,
+                [0.5, 0.5, -0.9],
+                [0.5, 0.5, -0.1],
+                RayFace::North,
+                [0.5, 0.5, -0.25],
+            ),
+            (
+                2_029,
+                [-0.9, 0.5, 0.5],
+                [-0.1, 0.5, 0.5],
+                RayFace::West,
+                [-0.25, 0.5, 0.5],
+            ),
+            (
+                2_037,
+                [1.9, 0.5, 0.5],
+                [1.1, 0.5, 0.5],
+                RayFace::East,
+                [1.25, 0.5, 0.5],
+            ),
+            (
+                2_041,
+                [0.5, -0.9, 0.5],
+                [0.5, -0.1, 0.5],
+                RayFace::Down,
+                [0.5, -0.25, 0.5],
+            ),
+            (
+                2_045,
+                [0.5, 1.9, 0.5],
+                [0.5, 1.1, 0.5],
+                RayFace::Up,
+                [0.5, 1.25, 0.5],
+            ),
+        ];
+
+        for (state_id, start, end, expected_face, expected_point) in cases {
+            let mut world = GridWorld::new(-64, 384);
+            world.set(0, 0, 0, state_id);
+            let hit = table
+                .raycast(&world, start, end, RaycastOptions::default())
+                .unwrap_or_else(|error| panic!("state {state_id} raycast failed: {error}"))
+                .unwrap_or_else(|| panic!("state {state_id} out-of-cell outline was missed"));
+
+            assert_eq!(hit.block, (0, 0, 0), "state {state_id}");
+            assert_eq!(hit.state_id, state_id, "state {state_id}");
+            assert_eq!(hit.face, expected_face, "state {state_id}");
+            for axis in 0..3 {
+                assert!(
+                    (hit.point[axis] - expected_point[axis]).abs() < 1.0e-9,
+                    "state {state_id}, axis {axis}: {:?}",
+                    hit.point
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn raycast_checks_diagonal_neighbour_for_position_offset_protrusion() {
+        let table = OutlineTable::builtin().unwrap();
+        // The pinned Vanilla position hash at (-100, 14) produces +0.25 X
+        // and +0.25 Z offsets for bamboo, moving its outline into the
+        // diagonally adjacent cell.
+        let mut world = GridWorld::new(-64, 384);
+        world.set(-100, 0, 14, 12_949);
+
+        let hit = table
+            .raycast(
+                &world,
+                [-98.9, 0.5, 15.1],
+                [-99.0, 0.5, 15.0],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .expect("diagonal bamboo outline must be detected");
+
+        assert_eq!(hit.block, (-100, 0, 14));
+        assert_eq!(hit.state_id, 12_949);
+        assert!((hit.point[0] - -98.9375).abs() < 1.0e-9);
+        assert!((hit.point[2] - 15.0625).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn raycast_fails_closed_when_an_intersecting_neighbour_cell_is_unloaded() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        world.mark_unloaded(0, 0, 0);
+
+        assert!(matches!(
+            table.raycast(
+                &world,
+                [0.5, 0.5, 1.9],
+                [0.5, 0.5, 1.1],
+                RaycastOptions::default(),
+            ),
+            Err(RaycastError::UnloadedBlock { x: 0, y: 0, z: 0 })
+        ));
+    }
+
+    #[test]
+    fn unloaded_nonintersecting_neighbour_does_not_abort_raycast() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        // This neighbour is unloaded, but its maximum possible protrusion
+        // ends before the ray's X coordinate. It cannot affect the result.
+        world.mark_unloaded(-1, 0, 1);
+
+        assert!(
+            table
+                .raycast(
+                    &world,
+                    [0.5, 0.5, 1.9],
+                    [0.5, 0.5, 1.1],
+                    RaycastOptions::default(),
+                )
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn out_of_cell_neighbour_search_is_bounded_to_one_cell_per_axis() {
+        let table = OutlineTable::builtin().unwrap();
+        assert_eq!(table.out_of_cell_below, [0.25, 0.25, 0.25]);
+        assert_eq!(table.out_of_cell_above, [0.25, 0.25, 0.25]);
     }
 
     #[test]
