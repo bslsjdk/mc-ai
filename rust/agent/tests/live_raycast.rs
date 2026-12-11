@@ -1,0 +1,341 @@
+use std::{env, time::Duration};
+
+use mcagent_agent::AgentSession;
+use mcagent_core::{
+    player::state::GameMode, protocol::schema::ProtocolState, world::state::BlockPosition,
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::{Instant, timeout_at},
+};
+
+const USERNAME: &str = "mcai_raycast";
+const PLAYER_UUID: &str = "00000000-0000-0000-0000-000000000043";
+const TARGET: BlockPosition = BlockPosition::new(0, 65, 4);
+
+async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
+    let mut length = [0_u8; 4];
+    stream
+        .read_exact(&mut length)
+        .await
+        .expect("read RCON length");
+    let length = i32::from_le_bytes(length);
+    assert!(
+        (10..=65_536).contains(&length),
+        "invalid RCON packet length {length}"
+    );
+
+    let mut packet = vec![0_u8; length as usize];
+    stream
+        .read_exact(&mut packet)
+        .await
+        .expect("read RCON payload");
+    let request_id = i32::from_le_bytes(packet[0..4].try_into().unwrap());
+    let packet_type = i32::from_le_bytes(packet[4..8].try_into().unwrap());
+    let payload = String::from_utf8_lossy(&packet[8..packet.len() - 2]).into_owned();
+    (request_id, packet_type, payload)
+}
+
+async fn rcon_send(stream: &mut TcpStream, request_id: i32, packet_type: i32, payload: &str) {
+    let mut packet = Vec::with_capacity(payload.len() + 14);
+    packet.extend_from_slice(&((8 + payload.len() + 2) as i32).to_le_bytes());
+    packet.extend_from_slice(&request_id.to_le_bytes());
+    packet.extend_from_slice(&packet_type.to_le_bytes());
+    packet.extend_from_slice(payload.as_bytes());
+    packet.extend_from_slice(&[0, 0]);
+    stream.write_all(&packet).await.expect("write RCON packet");
+}
+
+async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
+    let mut stream = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        TcpStream::connect((host, port)),
+    )
+    .await
+    .expect("RCON connection timed out")
+    .expect("connect RCON");
+
+    rcon_send(&mut stream, 1, 3, password).await;
+    let auth = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON authentication timed out");
+    assert_eq!(auth.0, 1);
+    assert_eq!(auth.1, 2);
+    assert_ne!(auth.0, -1, "RCON authentication rejected");
+
+    rcon_send(&mut stream, 2, 2, command).await;
+    let response = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON command timed out");
+    assert_eq!(response.0, 2);
+    assert_eq!(response.1, 0);
+    response.2
+}
+
+async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str, data: &Value) {
+    match (state, name) {
+        (ProtocolState::Login, "success") => {
+            session
+                .runtime()
+                .send_packet(
+                    "settings",
+                    &json!({
+                        "locale": "en_us",
+                        "viewDistance": 8,
+                        "chatFlags": 0,
+                        "chatColors": true,
+                        "skinParts": 127,
+                        "mainHand": 1,
+                        "enableTextFiltering": false,
+                        "enableServerListing": true
+                    }),
+                )
+                .await
+                .expect("send client settings");
+        }
+        (ProtocolState::Login, "login_plugin_request") => {
+            let message_id = data["messageId"].as_i64().expect("plugin message ID");
+            session
+                .runtime()
+                .send_packet(
+                    "login_plugin_response",
+                    &json!({ "messageId": message_id, "data": null }),
+                )
+                .await
+                .expect("decline unsupported login plugin request");
+        }
+        (
+            ProtocolState::Login | ProtocolState::Configuration | ProtocolState::Play,
+            "cookie_request",
+        ) => {
+            let key = data["cookie"].as_str().expect("cookie key");
+            session
+                .runtime()
+                .send_packet("cookie_response", &json!({ "key": key, "value": null }))
+                .await
+                .expect("reply to cookie request");
+        }
+        (ProtocolState::Configuration, "select_known_packs") => {
+            session
+                .runtime()
+                .send_packet("select_known_packs", &json!({ "packs": [] }))
+                .await
+                .expect("reply with empty known-pack intersection");
+        }
+        (ProtocolState::Configuration | ProtocolState::Play, "keep_alive") => {
+            session
+                .runtime()
+                .send_packet("keep_alive", &json!({ "keepAliveId": data["keepAliveId"] }))
+                .await
+                .expect("reply to keep-alive");
+        }
+        (ProtocolState::Configuration | ProtocolState::Play, "ping") => {
+            session
+                .runtime()
+                .send_packet("pong", &json!({ "id": data["id"] }))
+                .await
+                .expect("reply to ping");
+        }
+        (ProtocolState::Configuration, "add_resource_pack") => {
+            session
+                .runtime()
+                .send_packet(
+                    "resource_pack_receive",
+                    &json!({ "uuid": data["uuid"], "result": 1 }),
+                )
+                .await
+                .expect("decline optional server resource pack");
+        }
+        (_, "disconnect" | "kick_disconnect") => {
+            panic!("server disconnected raycast probe: {data}");
+        }
+        _ => {}
+    }
+}
+
+async fn next_update(
+    session: &mut AgentSession,
+    deadline: Instant,
+) -> mcagent_core::runtime::ClientPacketUpdate {
+    timeout_at(deadline, session.next_update())
+        .await
+        .expect("timed out waiting for live server packet")
+        .expect("decode and apply live server packet")
+        .expect("server keeps AgentSession connection open")
+}
+
+async fn wait_for_login_and_inventory(session: &mut AgentSession) {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut joined = false;
+    loop {
+        let runtime = session.runtime();
+        if joined
+            && runtime.has_authoritative_position()
+            && runtime.state().inventory().player_inventory_synced()
+            && runtime.state().player().game_mode() == Some(GameMode::Creative)
+        {
+            return;
+        }
+
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        if update.packet.state == ProtocolState::Play && name == "login" {
+            joined = true;
+        }
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+fn target_state(session: &AgentSession) -> Option<i32> {
+    session
+        .runtime()
+        .state()
+        .world()
+        .block_state(TARGET)
+        .ok()
+        .flatten()
+}
+
+async fn wait_for_target_and_pose(session: &mut AgentSession, expected_state: i32) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let movement = session.runtime().kinematics().movement;
+        let position_matches = (movement.x - 0.5).abs() < 0.05
+            && (movement.y - 64.0).abs() < 0.05
+            && (movement.z - 0.5).abs() < 0.05;
+        let rotation_matches = movement.yaw.abs() < 0.05 && (movement.pitch - 1.72).abs() < 0.2;
+        if position_matches && rotation_matches && target_state(session) == Some(expected_state) {
+            return;
+        }
+
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+#[tokio::test]
+async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
+    let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
+        eprintln!("skipping live Agent raycast test: MCAI_LIVE_SERVER_HOST is not set");
+        return;
+    };
+    let port = env::var("MCAI_LIVE_SERVER_PORT")
+        .unwrap_or_else(|_| "25570".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_LIVE_SERVER_PORT must be a u16");
+    let rcon_host = env::var("MCAI_RCON_HOST").unwrap_or_else(|_| host.clone());
+    let rcon_port = env::var("MCAI_RCON_PORT")
+        .unwrap_or_else(|_| "25580".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_RCON_PORT must be a u16");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
+
+    timeout_at(Instant::now() + Duration::from_secs(150), async {
+        // Build a deterministic target corridor on the disposable server.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "gamerule doDaylightCycle false",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "fill -2 63 -2 2 63 8 minecraft:stone",
+        )
+        .await;
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setblock 0 65 4 minecraft:stone",
+        )
+        .await;
+
+        let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
+            .await
+            .expect("connect live ClientRuntime");
+        let mut session = AgentSession::new(runtime).expect("construct AgentSession");
+        session
+            .runtime_mut()
+            .begin_login(&host, port, USERNAME, PLAYER_UUID)
+            .await
+            .expect("begin vanilla login");
+
+        wait_for_login_and_inventory(&mut session).await;
+
+        let teleport = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("tp {USERNAME} 0.5 64 0.5 0 1.72"),
+        )
+        .await;
+        assert!(
+            teleport.contains("Teleported"),
+            "RCON did not teleport the raycast player: {teleport:?}"
+        );
+        wait_for_target_and_pose(&mut session, 1).await;
+
+        let hit = session
+            .call_tool("raycast_target", &json!({}))
+            .await
+            .expect("raycast_target should return a vanilla outline hit");
+        assert_eq!(hit["status"], "hit", "unexpected target result: {hit}");
+        assert_eq!(hit["block"]["x"], 0);
+        assert_eq!(hit["block"]["y"], 65);
+        assert_eq!(hit["block"]["z"], 4);
+        assert_eq!(hit["state_id"], 1, "target is vanilla stone");
+        assert_eq!(hit["face"], "north");
+        assert_eq!(hit["context"]["fluid_handling"], "none");
+        assert_eq!(hit["context"]["server_accepted"], Value::Null);
+        let point = hit["point"].as_array().expect("hit point array");
+        assert!((point[0].as_f64().unwrap() - 0.5).abs() < 0.02);
+        assert!((point[2].as_f64().unwrap() - 4.0).abs() < 0.02);
+        let distance = hit["distance"].as_f64().expect("hit distance");
+        assert!(
+            (3.4..3.7).contains(&distance),
+            "unexpected hit distance {distance}"
+        );
+
+        // Remove the block and wait until the client has applied the authoritative block update.
+        let _removed = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setblock 0 65 4 minecraft:air",
+        )
+        .await;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while target_state(&session) != Some(0) {
+            let update = next_update(&mut session, deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+
+        let miss = session
+            .call_tool("raycast_target", &json!({}))
+            .await
+            .expect("raycast_target should report a miss after the target is removed");
+        assert_eq!(
+            miss["status"], "miss",
+            "raycast did not clear stale target: {miss}"
+        );
+    })
+    .await
+    .expect("live Agent raycast probe exceeded its time budget");
+}
