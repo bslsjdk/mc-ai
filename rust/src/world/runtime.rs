@@ -666,6 +666,42 @@ mod tests {
             }
         );
         assert!(client.block_entity(position).is_none());
+
+        let chunk_data: Vec<_> = one_section_bytes()
+            .into_iter()
+            .map(serde_json::Value::from)
+            .collect();
+        client
+            .apply_play_packet(
+                "map_chunk",
+                &json!({
+                    "x": 0,
+                    "z": 0,
+                    "chunkData": chunk_data,
+                    "blockEntities": []
+                }),
+            )
+            .unwrap();
+        let outside_dimension = BlockPosition::new(0, 16, 0);
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "tile_entity_data",
+                    &json!({
+                        "location": { "x": 0, "y": 16, "z": 0 },
+                        "action": 9,
+                        "nbtData": { "id": "minecraft:barrel" }
+                    }),
+                )
+                .unwrap(),
+            WorldUpdate::BlockEntityChanged {
+                position: outside_dimension,
+                type_id: 9,
+                has_nbt: true,
+                applied: false
+            }
+        );
+        assert!(client.block_entity(outside_dimension).is_none());
     }
 
     #[test]
@@ -703,6 +739,33 @@ mod tests {
         ));
         assert!(client.world().unwrap().chunk(0, 0).is_none());
         assert_eq!(client.world().unwrap().block_entity_count(), 0);
+
+        let out_of_range_y = client.apply_play_packet(
+            "map_chunk",
+            &json!({
+                "x": 0,
+                "z": 0,
+                "chunkData": one_section_bytes()
+                    .into_iter()
+                    .map(serde_json::Value::from)
+                    .collect::<Vec<_>>(),
+                "blockEntities": [{
+                    "x": 0,
+                    "y": 16,
+                    "z": 0,
+                    "type": 1,
+                    "nbtData": null
+                }]
+            }),
+        );
+        assert!(matches!(
+            out_of_range_y,
+            Err(super::ClientWorldError::InvalidField {
+                field: "block entity y coordinate",
+                ..
+            })
+        ));
+        assert!(client.world().unwrap().chunk(0, 0).is_none());
     }
 
     #[test]
