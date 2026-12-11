@@ -427,13 +427,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         // Exercise Vanilla's F-key main-hand/offhand swap through the semantic
         // AgentSession tool. RCON only establishes a deterministic before-state;
         // success is determined from the subsequent server-authoritative slots.
-        let item_registry = session.runtime().state().world().registries();
-        let stone_id = item_registry
-            .registry_id("minecraft:item", "minecraft:stone")
-            .expect("server item registry contains Stone");
-        let emerald_id = item_registry
-            .registry_id("minecraft:item", "minecraft:emerald")
-            .expect("server item registry contains Emerald");
+        let stone_id = mcagent_core::player::inventory::vanilla_item_id("stone")
+            .expect("pinned Vanilla 1.21.1 item catalog contains Stone");
+        let emerald_id = mcagent_core::player::inventory::vanilla_item_id("emerald")
+            .expect("pinned Vanilla 1.21.1 item catalog contains Emerald");
         let selected_slot = session
             .runtime()
             .state()
