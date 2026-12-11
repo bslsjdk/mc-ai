@@ -1460,12 +1460,18 @@ mod tests {
 
         let mut actual = table.raycast_shapes.keys().copied().collect::<Vec<_>>();
         actual.sort_unstable();
-        assert_eq!(actual, expected, "the correction map must cover exactly the pinned Vanilla states");
+        assert_eq!(
+            actual, expected,
+            "the correction map must cover exactly the pinned Vanilla states"
+        );
 
         for state in actual {
             let shape_id = table.raycast_shapes[&state];
             let shape = &table.shapes[usize::from(shape_id)];
-            assert!(!shape.is_empty(), "state {state} has an empty correction shape");
+            assert!(
+                !shape.is_empty(),
+                "state {state} has an empty correction shape"
+            );
             assert!(
                 table.outline(i32::from(state), None, None).is_ok(),
                 "state {state} must remain available to the OUTLINE query"
