@@ -509,6 +509,162 @@ mod tests {
     }
 
     #[test]
+    fn chunk_and_tile_entity_packets_keep_authoritative_block_entity_snapshots() {
+        let mut client = ClientWorld::new();
+        client.apply_registry_packet(&registry_packet()).unwrap();
+        client
+            .apply_play_packet(
+                "login",
+                &json!({ "worldState": { "dimension": 1 } }),
+            )
+            .unwrap();
+
+        let chunk_data: Vec<_> = one_section_bytes()
+            .into_iter()
+            .map(serde_json::Value::from)
+            .collect();
+        let position = BlockPosition::new(-15, 3, 34);
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "map_chunk",
+                    &json!({
+                        "x": -1,
+                        "z": 2,
+                        "chunkData": chunk_data,
+                        "blockEntities": [{
+                            "x": 1,
+                            "y": 3,
+                            "z": 2,
+                            "type": 7,
+                            "nbtData": { "id": "minecraft:chest", "CustomName": "test" }
+                        }]
+                    }),
+                )
+                .unwrap(),
+            WorldUpdate::ChunkLoaded { x: -1, z: 2 }
+        );
+        let snapshot = client.block_entity(position).unwrap();
+        assert_eq!(snapshot.type_id, 7);
+        assert_eq!(
+            snapshot.nbt_data.as_ref().unwrap()["id"],
+            "minecraft:chest"
+        );
+
+        assert_eq!(
+            client
+                .apply_play_packet(
+                    "tile_entity_data",
+                    &json!({
+                        "location": { "x": -15, "y": 3, "z": 34 },
+                        "action": 9,
+                        "nbtData": { "id": "minecraft:barrel", "CustomName": "updated" }
+                    }),
+                )
+                .unwrap(),
+            WorldUpdate::BlockEntityChanged {
+                position,
+                type_id: 9,
+                has_nbt: true
+            }
+        );
+        let snapshot = client.block_entity(position).unwrap();
+        assert_eq!(snapshot.type_id, 9);
+        assert_eq!(
+            snapshot.nbt_data.as_ref().unwrap()["id"],
+            "minecraft:barrel"
+        );
+
+        let replacement_chunk_data: Vec<_> = one_section_bytes()
+            .into_iter()
+            .map(serde_json::Value::from)
+            .collect();
+        client
+            .apply_play_packet(
+                "map_chunk",
+                &json!({
+                    "x": -1,
+                    "z": 2,
+                    "chunkData": replacement_chunk_data,
+                    "blockEntities": []
+                }),
+            )
+            .unwrap();
+        assert!(client.block_entity(position).is_none());
+
+        client
+            .apply_play_packet(
+                "map_chunk",
+                &json!({
+                    "x": -1,
+                    "z": 2,
+                    "chunkData": one_section_bytes()
+                        .into_iter()
+                        .map(serde_json::Value::from)
+                        .collect::<Vec<_>>(),
+                    "blockEntities": [{
+                        "x": 1,
+                        "y": 3,
+                        "z": 2,
+                        "type": 9,
+                        "nbtData": null
+                    }]
+                }),
+            )
+            .unwrap();
+        assert_eq!(client.block_entity(position).unwrap().type_id, 9);
+        assert!(client.block_entity(position).unwrap().nbt_data.is_none());
+
+        client
+            .apply_play_packet(
+                "unload_chunk",
+                &json!({ "chunkX": -1, "chunkZ": 2 }),
+            )
+            .unwrap();
+        assert!(client.block_entity(position).is_none());
+    }
+
+    #[test]
+    fn malformed_chunk_block_entity_coordinates_do_not_partially_load_chunk() {
+        let mut client = ClientWorld::new();
+        client.apply_registry_packet(&registry_packet()).unwrap();
+        client
+            .apply_play_packet(
+                "login",
+                &json!({ "worldState": { "dimension": 1 } }),
+            )
+            .unwrap();
+
+        let result = client.apply_play_packet(
+            "map_chunk",
+            &json!({
+                "x": 0,
+                "z": 0,
+                "chunkData": one_section_bytes()
+                    .into_iter()
+                    .map(serde_json::Value::from)
+                    .collect::<Vec<_>>(),
+                "blockEntities": [{
+                    "x": 16,
+                    "y": 0,
+                    "z": 0,
+                    "type": 1,
+                    "nbtData": null
+                }]
+            }),
+        );
+        assert!(matches!(
+            result,
+            Err(super::ClientWorldError::InvalidField {
+                field: "block entity local coordinates",
+                ..
+            })
+        ));
+        assert!(client.world().unwrap().chunk(0, 0).is_none());
+        assert_eq!(client.world().unwrap().block_entity_count(), 0);
+    }
+
+    #[test]
     fn unrelated_packets_and_registries_are_ignored() {
         let mut client = ClientWorld::new();
         assert!(
