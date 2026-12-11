@@ -3120,10 +3120,7 @@ mod tests {
 
     #[test]
     fn crafter_tool_arguments_reject_missing_or_wrong_boolean_and_invalid_slots() {
-        assert_eq!(
-            required_bool_argument(&json!({"enabled": true}), "enabled").unwrap(),
-            true
-        );
+        assert!(required_bool_argument(&json!({"enabled": true}), "enabled").unwrap());
         assert!(matches!(
             required_bool_argument(&json!({"enabled": "true"}), "enabled"),
             Err(AgentError::InvalidBooleanArgument("enabled"))
@@ -3197,7 +3194,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 24);
+        assert_eq!(definitions.len(), 26);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
