@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feat/agent-outline-raycast
+      - feat/raycast-positional-offsets
     paths:
       - tools/outline-data/**
       - mcagent/data/pc/1.21.1/blocks.json
