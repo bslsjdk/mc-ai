@@ -79,8 +79,14 @@
 - `pilot`（9）：规划→走→中途建墙重规划、server 校正恢复、冻结玩家不假到达、放弃有原因、站目标即到达。
 - `collision_shapes`（11）、`water_diagnostics`（3）、`smoothing`（7）：形状表、游泳、物理验证过的路径平滑（含端到端回放与速度回归）。
 
+## 接入与真机验证（已完成）
+
+- `rust/nav-client` 把真实 `ClientWorld`/`WorldState` 适配成 nav 的 `BlockSource`，`snapshot_*_route` 提供有界世界快照；`AgentSession` 每 tick 用 `ClientWorldSource` 驱动 `Pilot::step` 与物理校验。
+- `live-server.yml` 的 `live_navigation` 测试在**真 1.21.1 dedicated server** 上跑通：从出生点分段推进（边跑边规划）到远处目标，每段只规划到当前已加载边缘、跑过去让服务器流入新 chunk、再用新鲜世界数据规划下一段。全程只发 vanilla 移动包，无 `/tp`、`/give` 等作弊指令；服务端权威位置确认到达。
+- 关键约束：MC 协议的 chunk 在登录后**异步推送**，位置/背包同步 ≠ 世界数据就绪；规划前必须等已知方块可读，否则未加载格按设计不可站立。
+
 ## 下一步
 
-1. **把 `Navigator` 接到真实 streaming 客户端的 `BlockView`**（agent 层已开始接）。
-2. **在真 dedicated server 上跑一次 live 验证**：确认模拟边与实际服务端行为一致，尤其是冲刺平滑边和跳跃落点。
-3. **持续跑图压力测试**：长时间导航下观察卡死率、重规划率，而不是只看单条路径的测试。
+1. **持续跑图压力测试**：长时间分段导航下统计卡死率、重规划率与出生点走远后的 chunk 流入延迟。
+2. **中途改目标 / 动态避坑**：在 live 会话里验证运行途中改写最终目标、以及依据 `survey`/`pits` 绕坑与避怪的编排。
+3. **冲刺平滑边与跳跃落点的 live 对拍**：在真服务器世界数据上确认平滑捷径与跳跃落点和服务端权威位置一致。

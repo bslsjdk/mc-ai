@@ -1,0 +1,343 @@
+//! Headless bot daemon.
+//!
+//! Runs one `AgentSession` against a real Minecraft Java 1.21.1 server and
+//! exposes a tiny HTTP bridge so an external "brain" (the assistant, a script,
+//! or another process) can observe state and call the agent's semantic tools.
+//!
+//! Design rules inherited from the project:
+//! - The server is authoritative. Consumption of packets and issuing of tools
+//!   stay separate; a sent packet is never reported as a server acknowledgement.
+//! - The bot is hands, the caller is the brain. Nothing here decides where to
+//!   walk or what to mine on its own; it only drives ticks and forwards tools.
+//! - No new dependencies: the HTTP surface is a minimal HTTP/1.1 responder built
+//!   on tokio, which the core crate already depends on.
+//!
+//! Usage:
+//!   mcagent-daemon <host> <port> <username> <uuid> <http_port>
+//!
+//! Endpoints:
+//!   GET  /health   -> {"status":"ok","protocol_version":...,"position_ready":...}
+//!   GET  /tools    -> {"tools":[ ... AgentSession tool definitions ... ]}
+//!   GET  /observe  -> AgentSession::observe()
+//!   POST /call     -> body {"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}
+//!                    -> AgentSession::call_tool(name, arguments)
+
+use std::{env, sync::Arc, time::Duration};
+
+use mcagent_agent::{AgentSession, tool_definitions};
+use mcagent_core::{
+    protocol::schema::ProtocolState,
+    runtime::ClientRuntime,
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::Mutex,
+    time::{Instant, timeout_at},
+};
+
+/// One bot session shared between the packet/tick loop and the HTTP handlers.
+struct Bot {
+    session: AgentSession,
+    /// Set true once login has reached a playable state (authoritative position).
+    ready: bool,
+    /// Last tick result, useful for the brain to confirm the loop is alive.
+    last_tick: Value,
+}
+
+type SharedBot = Arc<Mutex<Bot>>;
+
+/// Reply to the vanilla control packets the server expects during login/play.
+/// This mirrors the handling in the live probes; unknown packets are ignored.
+async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str, data: &Value) {
+    match (state, name) {
+        (ProtocolState::Login, "success") => {
+            let _ = session
+                .runtime()
+                .send_packet(
+                    "settings",
+                    &json!({
+                        "locale": "en_us",
+                        "viewDistance": 8,
+                        "chatFlags": 0,
+                        "chatColors": true,
+                        "skinParts": 127,
+                        "mainHand": 1,
+                        "enableTextFiltering": false,
+                        "enableServerListing": true
+                    }),
+                )
+                .await;
+        }
+        (ProtocolState::Login, "login_plugin_request") => {
+            if let Some(message_id) = data["messageId"].as_i64() {
+                let _ = session
+                    .runtime()
+                    .send_packet(
+                        "login_plugin_response",
+                        &json!({ "messageId": message_id, "data": null }),
+                    )
+                    .await;
+            }
+        }
+        (
+            ProtocolState::Login | ProtocolState::Configuration | ProtocolState::Play,
+            "cookie_request",
+        ) => {
+            if let Some(key) = data["cookie"].as_str() {
+                let _ = session
+                    .runtime()
+                    .send_packet("cookie_response", &json!({ "key": key, "value": null }))
+                    .await;
+            }
+        }
+        (ProtocolState::Configuration, "select_known_packs") => {
+            let _ = session
+                .runtime()
+                .send_packet("select_known_packs", &json!({ "packs": [] }))
+                .await;
+        }
+        (ProtocolState::Configuration | ProtocolState::Play, "keep_alive") => {
+            let _ = session
+                .runtime()
+                .send_packet("keep_alive", &json!({ "keepAliveId": data["keepAliveId"] }))
+                .await;
+        }
+        (ProtocolState::Configuration | ProtocolState::Play, "ping") => {
+            let _ = session
+                .runtime()
+                .send_packet("pong", &json!({ "id": data["id"] }))
+                .await;
+        }
+        (ProtocolState::Configuration, "add_resource_pack") => {
+            let _ = session
+                .runtime()
+                .send_packet(
+                    "resource_pack_receive",
+                    &json!({ "uuid": data["uuid"], "result": 1 }),
+                )
+                .await;
+        }
+        _ => {}
+    }
+}
+
+/// Drive one loop: consume whatever the server sends within a tick window,
+/// then advance the agent by one player tick. Keeping this as a single task
+/// means packets and ticks are ordered through one `AgentSession` owner.
+async fn drive(bot: &SharedBot) {
+    loop {
+        let end = Instant::now() + Duration::from_millis(50);
+        // Drain all packets that arrive during this tick window. Using
+        // `next_update` is essential: it applies state and rebase corrections.
+        loop {
+            let update = {
+                let mut guard = bot.lock().await;
+                match timeout_at(end, guard.session.next_update()).await {
+                    Ok(Ok(update)) => update,
+                    _ => break,
+                }
+            };
+            let Some(update) = update else { break };
+            let name = update
+                .packet
+                .name
+                .as_deref()
+                .unwrap_or("<unknown>")
+                .to_owned();
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            let state = update.packet.state;
+            let guard = bot.lock().await;
+            answer_control(&guard.session, state, &name, &data).await;
+        }
+
+        // Advance one agent tick (navigation + mining) at ~20 tps.
+        let tick = {
+            let mut guard = bot.lock().await;
+            if guard.session.runtime().has_authoritative_position() {
+                guard.ready = true;
+            }
+            guard.session.tick().await
+        };
+        match tick {
+            Ok(value) => {
+                let mut guard = bot.lock().await;
+                guard.last_tick = value;
+            }
+            Err(error) => {
+                let mut guard = bot.lock().await;
+                guard.last_tick = json!({ "status": "error", "error": error.to_string() });
+            }
+        }
+    }
+}
+
+/// Read a full HTTP request (headers + optional body) from a client.
+async fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    let header_end;
+    loop {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+            header_end = pos + 4;
+            break;
+        }
+        if buf.len() > 1024 * 1024 {
+            return None;
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let mut lines = head.lines();
+    let request_line = lines.next()?.to_owned();
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next()?.to_owned();
+    let path = parts.next()?.to_owned();
+
+    let mut content_len = 0usize;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    while buf.len() < header_end + content_len {
+        let n = stream.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let body = String::from_utf8_lossy(&buf[header_end..header_end + content_len.min(buf.len() - header_end)]).into_owned();
+    Some((method, path, body))
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    (0..=haystack.len() - needle.len()).find(|&i| &haystack[i..i + needle.len()] == needle)
+}
+
+async fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.as_bytes().len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.flush().await;
+}
+
+/// Handle one HTTP request and return (status, body).
+async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (String, String) {
+    let path = path.split('?').next().unwrap_or(path);
+    match (method, path) {
+        ("GET", "/health") => {
+            let guard = bot.lock().await;
+            let response = json!({
+                "status": "ok",
+                "protocol_version": guard.session.runtime().protocol_version(),
+                "position_ready": guard.ready,
+                "last_tick": guard.last_tick,
+            });
+            ("200 OK".to_owned(), response.to_string())
+        }
+        ("GET", "/tools") => {
+            let response = json!({ "tools": tool_definitions() });
+            ("200 OK".to_owned(), response.to_string())
+        }
+        ("GET", "/observe") => {
+            let guard = bot.lock().await;
+            ("200 OK".to_owned(), guard.session.observe().to_string())
+        }
+        ("POST", "/call") => {
+            let request: Value = match serde_json::from_str(body) {
+                Ok(value) => value,
+                Err(error) => {
+                    return (
+                        "400 Bad Request".to_owned(),
+                        json!({ "error": format!("invalid JSON: {error}") }).to_string(),
+                    );
+                }
+            };
+            let name = request["name"].as_str().unwrap_or("");
+            if name.is_empty() {
+                return (
+                    "400 Bad Request".to_owned(),
+                    json!({ "error": "missing tool name" }).to_string(),
+                );
+            }
+            let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let mut guard = bot.lock().await;
+            match guard.session.call_tool(name, &arguments).await {
+                Ok(value) => ("200 OK".to_owned(), value.to_string()),
+                Err(error) => (
+                    "400 Bad Request".to_owned(),
+                    json!({ "error": error.to_string() }).to_string(),
+                ),
+            }
+        }
+        _ => (
+            "404 Not Found".to_owned(),
+            json!({ "error": "unknown endpoint" }).to_string(),
+        ),
+    }
+}
+
+async fn serve_http(bot: SharedBot, http_port: u16) {
+    let listener = TcpListener::bind(("0.0.0.0", http_port))
+        .await
+        .expect("bind HTTP bridge");
+    loop {
+        let (mut stream, _) = listener.accept().await.expect("accept HTTP connection");
+        let bot = bot.clone();
+        tokio::spawn(async move {
+            if let Some((method, path, body)) = read_request(&mut stream).await {
+                let (status, response) = handle(&bot, &method, &path, &body).await;
+                write_response(&mut stream, &status, &response).await;
+            }
+        });
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() != 6 {
+        eprintln!(
+            "usage: mcagent-daemon <server_host> <server_port> <username> <uuid> <http_port>"
+        );
+        std::process::exit(2);
+    }
+    let host = args[1].clone();
+    let port: u16 = args[2].parse().expect("server port must be u16");
+    let username = args[3].clone();
+    let uuid = args[4].clone();
+    let http_port: u16 = args[5].parse().expect("http port must be u16");
+
+    let runtime = ClientRuntime::connect(&host, port)
+        .await
+        .expect("connect to Minecraft server");
+    let session = AgentSession::new(runtime).expect("construct AgentSession");
+    let mut session = session;
+    session
+        .runtime_mut()
+        .begin_login(&host, port, &username, &uuid)
+        .await
+        .expect("begin vanilla login");
+
+    let bot = Arc::new(Mutex::new(Bot {
+        session,
+        ready: false,
+        last_tick: json!({ "status": "starting" }),
+    }));
+
+    let http_bot = bot.clone();
+    tokio::join!(drive(&bot), serve_http(http_bot, http_port));
+}
