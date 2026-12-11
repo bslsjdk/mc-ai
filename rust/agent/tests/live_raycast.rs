@@ -252,20 +252,41 @@ async fn wait_for_piston_head_state(session: &mut AgentSession) -> i32 {
 
 async fn wait_for_shulker_context(session: &mut AgentSession, expected_state: i32) {
     let deadline = Instant::now() + Duration::from_secs(20);
+    let mut recent_packets = Vec::new();
     loop {
-        if target_state(session) == Some(expected_state)
-            && session
-                .runtime()
-                .state()
-                .world()
-                .shulker_outline_progress(TARGET)
-                == Some(0.0)
-        {
+        let client_world = session.runtime().state().world();
+        let observed_state = target_state(session);
+        let observed_be_type = client_world.block_entity(TARGET).map(|entity| entity.type_id);
+        let expected_be_type = client_world
+            .registries()
+            .registry_id("minecraft:block_entity_type", "minecraft:shulker_box");
+        let observed_progress = client_world.shulker_outline_progress(TARGET);
+        if observed_state == Some(expected_state) && observed_progress == Some(0.0) {
             return;
         }
-        let update = next_update(session, deadline).await;
+
+        let update = match timeout_at(deadline, session.next_update()).await {
+            Ok(Ok(Some(update))) => update,
+            Ok(Ok(None)) => panic!(
+                "server disconnected while waiting for Shulker context: state={observed_state:?}, BE={observed_be_type:?}, registry={expected_be_type:?}, progress={observed_progress:?}, packets={recent_packets:?}"
+            ),
+            Ok(Err(error)) => panic!(
+                "failed while waiting for Shulker context: {error:?}; state={observed_state:?}, BE={observed_be_type:?}, registry={expected_be_type:?}, progress={observed_progress:?}, packets={recent_packets:?}"
+            ),
+            Err(_) => panic!(
+                "timed out waiting for Shulker context: expected_state={expected_state}, observed_state={observed_state:?}, BE_type_id={observed_be_type:?}, registry_type_id={expected_be_type:?}, progress={observed_progress:?}, recent_packets={recent_packets:?}"
+            ),
+        };
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        recent_packets.push(format!(
+            "{name}: action={:?}, block_id={:?}",
+            data.get("action"),
+            data.get("blockId")
+        ));
+        if recent_packets.len() > 12 {
+            recent_packets.remove(0);
+        }
         answer_control(session, update.packet.state, name, &data).await;
     }
 }
