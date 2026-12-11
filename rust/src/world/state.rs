@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::protocol::Reader;
 
-use super::chunk::{ChunkDecodeError, ChunkSection, decode_sections};
+use super::{chunk::{ChunkDecodeError, ChunkSection, decode_sections}, shulker::ShulkerAnimation};
 
 /// Absolute block coordinates in the current dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -163,6 +163,7 @@ pub struct WorldState {
     pub height: i32,
     chunks: HashMap<(i32, i32), ChunkColumn>,
     block_entities: HashMap<BlockPosition, BlockEntitySnapshot>,
+    shulker_animations: HashMap<BlockPosition, ShulkerAnimation>,
 }
 
 impl WorldState {
@@ -175,12 +176,15 @@ impl WorldState {
             height,
             chunks: HashMap::new(),
             block_entities: HashMap::new(),
+            shulker_animations: HashMap::new(),
         })
     }
 
     pub fn insert_chunk(&mut self, chunk: ChunkColumn) -> Option<ChunkColumn> {
         let (x, z) = (chunk.x, chunk.z);
         self.block_entities
+            .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
+        self.shulker_animations
             .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
         self.chunks.insert((x, z), chunk)
     }
@@ -201,6 +205,8 @@ impl WorldState {
         let existed = self.chunks.remove(&(x, z)).is_some();
         self.block_entities
             .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
+        self.shulker_animations
+            .retain(|position, _| position.chunk_x() != x || position.chunk_z() != z);
         existed
     }
 
@@ -212,6 +218,8 @@ impl WorldState {
         entries: impl IntoIterator<Item = (BlockPosition, BlockEntitySnapshot)>,
     ) {
         self.block_entities
+            .retain(|position, _| position.chunk_x() != chunk_x || position.chunk_z() != chunk_z);
+        self.shulker_animations
             .retain(|position, _| position.chunk_x() != chunk_x || position.chunk_z() != chunk_z);
         self.block_entities.extend(entries);
     }
@@ -265,14 +273,60 @@ impl WorldState {
         position: BlockPosition,
         state_id: i32,
     ) -> Result<bool, ChunkDecodeError> {
-        let Some(chunk) = self
-            .chunks
-            .get_mut(&(position.chunk_x(), position.chunk_z()))
-        else {
-            return Ok(false);
+        let applied = {
+            let Some(chunk) = self
+                .chunks
+                .get_mut(&(position.chunk_x(), position.chunk_z()))
+            else {
+                return Ok(false);
+            };
+            chunk.set_block_state(position, self.min_y, state_id)?
         };
-        chunk.set_block_state(position, self.min_y, state_id)
+        if applied && !is_shulker_block_state(state_id) {
+            self.shulker_animations.remove(&position);
+            self.block_entities.remove(&position);
+        }
+        Ok(applied)
     }
+
+    /// Apply a Shulker synced block event to a loaded Shulker block position.
+    pub fn apply_shulker_block_action(
+        &mut self,
+        position: BlockPosition,
+        event_type: u8,
+        event_data: u8,
+    ) -> bool {
+        if event_type != 1
+            || !self
+                .block_state(position)
+                .ok()
+                .flatten()
+                .is_some_and(is_shulker_block_state)
+        {
+            return false;
+        }
+        self.shulker_animations
+            .entry(position)
+            .or_default()
+            .apply_synced_block_event(event_type, event_data)
+    }
+
+    /// Advance every tracked Shulker animation by one client block-entity tick.
+    pub fn tick_shulker_animations(&mut self) {
+        for animation in self.shulker_animations.values_mut() {
+            animation.tick();
+        }
+    }
+
+    pub fn shulker_animation(&self, position: BlockPosition) -> Option<ShulkerAnimation> {
+        self.shulker_animations.get(&position).copied()
+    }
+}
+
+const fn is_shulker_block_state(state_id: i32) -> bool {
+    // Pinned minecraft-data 1.21.1 block-state ranges: all 17 shulker variants
+    // occupy the contiguous global state range 12562..=12663.
+    (12562..=12663).contains(&state_id)
 }
 
 #[cfg(test)]
