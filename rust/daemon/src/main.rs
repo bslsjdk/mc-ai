@@ -16,11 +16,18 @@
 //!   mcagent-daemon <host> <port> <username> <uuid> <http_port>
 //!
 //! Endpoints:
-//!   GET  /health   -> {"status":"ok","protocol_version":...,"position_ready":...}
-//!   GET  /tools    -> {"tools":[ ... AgentSession tool definitions ... ]}
-//!   GET  /observe  -> AgentSession::observe()
-//!   POST /call     -> body {"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}
-//!                    -> AgentSession::call_tool(name, arguments)
+//!   GET  /health      -> {"status":"ok","protocol_version":...,"position_ready":...,"threat_level":...}
+//!   GET  /tools       -> {"tools":[ ... AgentSession tool definitions ... ]}
+//!   GET  /observe     -> AgentSession::observe()
+//!   GET  /perception  -> passively refreshed entity snapshot + threat alert
+//!   GET  /threats     -> compact threat alert (nearest hostile, level, bearings)
+//!   POST /call        -> body {"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}
+//!                        -> AgentSession::call_tool(name, arguments)
+//!
+//! Passive perception: the drive loop refreshes the entity/threat snapshot
+//! every tick using the read-only `observe_entities` tool. It sends no packets
+//! and never interrupts navigation or mining, so the brain can poll the latest
+//! surroundings without driving a tool call each time.
 
 use std::{env, sync::Arc, time::Duration};
 
@@ -41,7 +48,17 @@ struct Bot {
     ready: bool,
     /// Last tick result, useful for the brain to confirm the loop is alive.
     last_tick: Value,
+    /// Passively refreshed entity snapshot (read-only observe_entities).
+    perception: Value,
+    /// Compact threat alert derived from the latest perception snapshot.
+    threats: Value,
 }
+
+/// How often (in ticks) to refresh the passive perception snapshot. At ~20 tps
+/// a value of 2 gives the brain a fresh view ~10 times per second.
+const PERCEPTION_REFRESH_TICKS: u64 = 2;
+/// Hostile mobs closer than this (blocks) count as an active threat.
+const THREAT_RADIUS: f64 = 16.0;
 
 type SharedBot = Arc<Mutex<Bot>>;
 
@@ -120,6 +137,69 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
     }
 }
 
+/// Derive a compact threat alert from a passive perception snapshot.
+/// Only hostiles inside `THREAT_RADIUS` count, sorted nearest-first by the
+/// observe_entities tool. The alert is advisory: the brain decides what to do.
+fn threat_alert(perception: &Value) -> Value {
+    let status = perception["status"].as_str().unwrap_or("unavailable");
+    if status != "observed" {
+        return json!({ "status": status, "level": "unknown", "nearby": [] });
+    }
+
+    let nearby: Vec<Value> = perception["entities"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter(|row| {
+                    row["hostile"].as_bool() == Some(true)
+                        && row["distance"].as_f64().is_some_and(|d| d <= THREAT_RADIUS)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let level = match nearby.first().and_then(|row| row["distance"].as_f64()) {
+        Some(d) if d <= 4.0 => "critical",
+        Some(d) if d <= 10.0 => "high",
+        Some(_) => "warning",
+        None => "clear",
+    };
+    let nearest = nearby.first().map(|row| {
+        json!({
+            "entity_id": row["entity_id"],
+            "entity_name": row["entity_name"],
+            "distance": row["distance"],
+            "bearing": row["bearing"]
+        })
+    });
+
+    json!({
+        "status": "observed",
+        "level": level,
+        "threat_count": nearby.len(),
+        "nearest": nearest.unwrap_or(Value::Null),
+        "nearby": nearby
+    })
+}
+
+/// Refresh the passive perception snapshot from the read-only observe_entities
+/// tool. This never sends packets or touches navigation/mining, so it is safe to
+/// run inline with the drive loop between ticks.
+async fn refresh_perception(bot: &SharedBot) {
+    let snapshot = {
+        let guard = bot.lock().await;
+        if !guard.ready || !guard.session.runtime().has_authoritative_position() {
+            return;
+        }
+        guard.session.observe_entities(THREAT_RADIUS * 2.0, false)
+    };
+    let threats = threat_alert(&snapshot);
+    let mut guard = bot.lock().await;
+    guard.perception = snapshot;
+    guard.threats = threats;
+}
+
 /// Drive one loop: consume whatever the server sends within a tick window,
 /// then advance the agent by one player tick. Keeping this as a single task
 /// means packets and ticks are ordered through one `AgentSession` owner.
@@ -157,6 +237,7 @@ async fn drive(bot: &SharedBot) {
     }
 
     // Play phase: one packet window then one agent tick, at ~20 tps.
+    let mut ticks: u64 = 0;
     loop {
         let end = Instant::now() + Duration::from_millis(50);
         // Drain all packets that arrive during this tick window. Using
@@ -199,6 +280,13 @@ async fn drive(bot: &SharedBot) {
                 let mut guard = bot.lock().await;
                 guard.last_tick = json!({ "status": "error", "error": error.to_string() });
             }
+        }
+
+        // Passive perception: refresh the surroundings snapshot in the
+        // background. Read-only, so it never interrupts the tick we just ran.
+        ticks = ticks.wrapping_add(1);
+        if ticks % PERCEPTION_REFRESH_TICKS == 0 {
+            refresh_perception(bot).await;
         }
     }
 }
@@ -278,6 +366,7 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
                 "protocol_version": guard.session.runtime().protocol_version(),
                 "position_ready": guard.ready,
                 "last_tick": guard.last_tick,
+                "threat_level": guard.threats["level"],
             });
             ("200 OK".to_owned(), response.to_string())
         }
@@ -288,6 +377,22 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
         ("GET", "/observe") => {
             let guard = bot.lock().await;
             ("200 OK".to_owned(), guard.session.observe().to_string())
+        }
+        ("GET", "/perception") => {
+            let guard = bot.lock().await;
+            (
+                "200 OK".to_owned(),
+                json!({
+                    "status": guard.perception["status"],
+                    "perception": guard.perception,
+                    "threats": guard.threats,
+                })
+                .to_string(),
+            )
+        }
+        ("GET", "/threats") => {
+            let guard = bot.lock().await;
+            ("200 OK".to_owned(), guard.threats.to_string())
         }
         ("POST", "/call") => {
             let request: Value = match serde_json::from_str(body) {
@@ -372,6 +477,8 @@ async fn main() {
         session,
         ready: false,
         last_tick: json!({ "status": "starting" }),
+        perception: json!({ "status": "unavailable" }),
+        threats: json!({ "status": "unavailable", "level": "unknown", "nearby": [] }),
     }));
 
     let http_bot = bot.clone();

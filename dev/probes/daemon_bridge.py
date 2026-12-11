@@ -115,6 +115,32 @@ def main():
               {"tracked": entities.get("tracked_entities"),
                "visible": entities.get("visible_count")})
 
+        # Passive perception: the daemon refreshes the snapshot in its own
+        # tick loop, so the brain can just poll /perception and /threats
+        # without driving a tool call each time. Wait for it to go observed.
+        perception = {"status": "unavailable"}
+        per_deadline = time.time() + 10
+        while time.time() < per_deadline:
+            perception = http("/perception", timeout=2)
+            if perception.get("status") == "observed":
+                break
+            time.sleep(0.2)
+        assert perception.get("status") == "observed", f"passive perception never refreshed: {perception}"
+        per = perception["perception"]
+        assert isinstance(per.get("entities"), list) and len(per["origin"]) == 3, \
+            f"bad passive snapshot: {per}"
+        threats = perception["threats"]
+        assert threats.get("status") == "observed", f"bad threat alert: {threats}"
+        assert threats.get("level") in ("clear", "warning", "high", "critical"), \
+            f"unexpected threat level: {threats}"
+        assert isinstance(threats.get("nearby"), list), f"missing nearby list: {threats}"
+        health2 = http("/health", timeout=2)
+        assert "threat_level" in health2, f"health missing threat_level: {health2}"
+        print("passive perception via HTTP OK:",
+              {"visible": per.get("visible_count"),
+               "threat_level": threats.get("level"),
+               "health_threat": health2.get("threat_level")})
+
         # Drive one real navigation step through the HTTP bridge. The server
         # spawn is a flat floor, so a short goal stays inside loaded chunks.
         start = player["position"]
@@ -141,6 +167,17 @@ def main():
                 break
             time.sleep(0.25)
         assert moved, f"bot did not move toward the HTTP goal; last observe: {state}"
+
+        # After navigating, the passive snapshot's origin must have followed
+        # the player without any explicit observe call. This proves perception
+        # keeps refreshing while moving.
+        per_after = http("/perception", timeout=2)
+        assert per_after.get("status") == "observed", f"perception stopped while moving: {per_after}"
+        moved_origin = per_after["perception"]["origin"]
+        assert abs(moved_origin[2] - start[2]) >= 1.0, \
+            f"passive origin did not follow movement: start={start} origin={moved_origin}"
+        print("passive perception followed movement:",
+              {"start_z": start[2], "origin_z": moved_origin[2]})
 
         cancelled = http("/call", {"name": "cancel_navigation", "arguments": {}})
         assert cancelled.get("status") in ("cancelled", "idle"), f"cancel failed: {cancelled}"
