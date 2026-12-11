@@ -25,10 +25,7 @@
 use std::{env, sync::Arc, time::Duration};
 
 use mcagent_agent::{AgentSession, tool_definitions};
-use mcagent_core::{
-    protocol::schema::ProtocolState,
-    runtime::ClientRuntime,
-};
+use mcagent_core::{protocol::schema::ProtocolState, runtime::ClientRuntime};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -214,7 +211,10 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    let body = String::from_utf8_lossy(&buf[header_end..header_end + content_len.min(buf.len() - header_end)]).into_owned();
+    let body = String::from_utf8_lossy(
+        &buf[header_end..header_end + content_len.min(buf.len() - header_end)],
+    )
+    .into_owned();
     Some((method, path, body))
 }
 
@@ -273,7 +273,10 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
                     json!({ "error": "missing tool name" }).to_string(),
                 );
             }
-            let arguments = request.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let arguments = request
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let mut guard = bot.lock().await;
             match guard.session.call_tool(name, &arguments).await {
                 Ok(value) => ("200 OK".to_owned(), value.to_string()),
