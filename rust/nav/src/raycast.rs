@@ -1494,6 +1494,27 @@ mod tests {
     }
 
     #[test]
+    fn unloaded_nonintersecting_neighbour_does_not_abort_raycast() {
+        let table = OutlineTable::builtin().unwrap();
+        let mut world = GridWorld::new(-64, 384);
+        // This neighbour is unloaded, but its maximum possible protrusion
+        // ends before the ray's X coordinate. It cannot affect the result.
+        world.mark_unloaded(-1, 0, 1);
+
+        assert!(
+            table
+                .raycast(
+                    &world,
+                    [0.5, 0.5, 1.9],
+                    [0.5, 0.5, 1.1],
+                    RaycastOptions::default(),
+                )
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn out_of_cell_neighbour_search_is_bounded_to_one_cell_per_axis() {
         let table = OutlineTable::builtin().unwrap();
         assert_eq!(table.out_of_cell_below, [0.25, 0.25, 0.25]);
