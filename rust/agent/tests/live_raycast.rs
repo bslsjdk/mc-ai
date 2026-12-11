@@ -235,7 +235,24 @@ async fn wait_for_target_and_pose(
             && (movement.z - position[2]).abs() < 0.05;
         let yaw_delta = (movement.yaw - yaw + 180.0).rem_euclid(360.0) - 180.0;
         let rotation_matches = yaw_delta.abs() < 0.05 && (movement.pitch - pitch).abs() < 0.2;
-        if position_matches && rotation_matches && target_state(session) == Some(expected_state) {
+        // The raycast geometry depends on the synchronized eye height. RCON
+        // teleports can briefly leave the previous swimming/sleeping pose in
+        // the player's metadata even after position/rotation have converged.
+        // All probe locations are dry, open two-block spaces, so wait for
+        // Vanilla's authoritative standing pose before asserting the ray hit.
+        let standing_pose = session
+            .runtime()
+            .state()
+            .player()
+            .entity_metadata()
+            .get(&6)
+            .and_then(Value::as_i64)
+            == Some(0);
+        if position_matches
+            && rotation_matches
+            && standing_pose
+            && target_state(session) == Some(expected_state)
+        {
             return;
         }
 
