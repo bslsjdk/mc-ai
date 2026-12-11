@@ -942,7 +942,7 @@ fn calculate_out_of_cell_margins(
 
         if state_below.iter().chain(state_above.iter()).any(|margin| *margin >= 1.0) {
             return Err(RaycastError::InvalidTable(format!(
-                "out-of-cell state {state} exceeds the bounded face-neighbour model"
+                "out-of-cell state {state} exceeds the bounded neighbour model"
             )));
         }
 
@@ -1431,6 +1431,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn raycast_checks_diagonal_neighbour_for_position_offset_protrusion() {
+        let table = OutlineTable::builtin().unwrap();
+        // The pinned Vanilla position hash at (-100, 14) produces +0.25 X
+        // and +0.25 Z offsets for bamboo, moving its outline into the
+        // diagonally adjacent cell.
+        let mut world = GridWorld::new(-64, 384);
+        world.set(-100, 0, 14, 12_949);
+
+        let hit = table
+            .raycast(
+                &world,
+                [-98.9, 0.5, 15.1],
+                [-99.0, 0.5, 15.0],
+                RaycastOptions::default(),
+            )
+            .unwrap()
+            .expect("diagonal bamboo outline must be detected");
+
+        assert_eq!(hit.block, (-100, 0, 14));
+        assert_eq!(hit.state_id, 12_949);
+        assert!((hit.point[0] - -98.9375).abs() < 1.0e-9);
+        assert!((hit.point[2] - 15.0625).abs() < 1.0e-9);
     }
 
     #[test]
