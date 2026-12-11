@@ -126,15 +126,16 @@ impl ClientWorld {
                         .ok_or(ClientWorldError::MissingField("location"))?,
                 )?;
                 let type_id = field_i32(data, "action")?;
-                let nbt_data = data.get("nbtData").filter(|value| !value.is_null()).cloned();
+                let nbt_data = data
+                    .get("nbtData")
+                    .filter(|value| !value.is_null())
+                    .cloned();
                 let has_nbt = nbt_data.is_some();
                 let world = self.world.as_mut().ok_or(ClientWorldError::MissingField(
                     "Join Game before tile_entity_data",
                 ))?;
-                let applied = world.set_block_entity(
-                    position,
-                    BlockEntitySnapshot { type_id, nbt_data },
-                );
+                let applied =
+                    world.set_block_entity(position, BlockEntitySnapshot { type_id, nbt_data });
                 Ok(WorldUpdate::BlockEntityChanged {
                     position,
                     type_id,
@@ -197,10 +198,7 @@ impl ClientWorld {
         }
     }
 
-    pub fn block_entity(
-        &self,
-        position: BlockPosition,
-    ) -> Option<&BlockEntitySnapshot> {
+    pub fn block_entity(&self, position: BlockPosition) -> Option<&BlockEntitySnapshot> {
         self.world.as_ref()?.block_entity(position)
     }
 
@@ -314,10 +312,7 @@ fn parse_chunk_block_entities(
             .get("nbtData")
             .filter(|value| !value.is_null())
             .cloned();
-        parsed.push((
-            position,
-            BlockEntitySnapshot { type_id, nbt_data },
-        ));
+        parsed.push((position, BlockEntitySnapshot { type_id, nbt_data }));
     }
 
     Ok(parsed)
@@ -515,10 +510,7 @@ mod tests {
         let mut client = ClientWorld::new();
         client.apply_registry_packet(&registry_packet()).unwrap();
         client
-            .apply_play_packet(
-                "login",
-                &json!({ "worldState": { "dimension": 1 } }),
-            )
+            .apply_play_packet("login", &json!({ "worldState": { "dimension": 1 } }))
             .unwrap();
 
         let chunk_data: Vec<_> = one_section_bytes()
@@ -548,10 +540,7 @@ mod tests {
         );
         let snapshot = client.block_entity(position).unwrap();
         assert_eq!(snapshot.type_id, 7);
-        assert_eq!(
-            snapshot.nbt_data.as_ref().unwrap()["id"],
-            "minecraft:chest"
-        );
+        assert_eq!(snapshot.nbt_data.as_ref().unwrap()["id"], "minecraft:chest");
 
         assert_eq!(
             client
@@ -619,10 +608,7 @@ mod tests {
         assert!(client.block_entity(position).unwrap().nbt_data.is_none());
 
         client
-            .apply_play_packet(
-                "unload_chunk",
-                &json!({ "chunkX": -1, "chunkZ": 2 }),
-            )
+            .apply_play_packet("unload_chunk", &json!({ "chunkX": -1, "chunkZ": 2 }))
             .unwrap();
         assert!(client.block_entity(position).is_none());
     }
