@@ -10,6 +10,28 @@
 /// the server-synchronized dynamic registry set.
 pub const VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID: i32 = 23;
 
+/// First block-state ID in the pinned 1.21.1 Shulker block-state range.
+pub const VANILLA_1_21_1_FIRST_SHULKER_BLOCK_STATE_ID: i32 = 12_562;
+/// First block ID in the pinned 1.21.1 Shulker block registry range.
+pub const VANILLA_1_21_1_FIRST_SHULKER_BLOCK_ID: i32 = 613;
+/// One uncolored plus sixteen dyed Shulker block variants.
+pub const VANILLA_1_21_1_SHULKER_VARIANT_COUNT: i32 = 17;
+/// Each Shulker block variant has six facing states.
+pub const VANILLA_1_21_1_SHULKER_FACING_COUNT: i32 = 6;
+
+/// Resolve a pinned 1.21.1 Shulker block-state ID to its concrete block ID.
+///
+/// States belonging to different facings of one color map to the same block
+/// ID. A color change maps to a different block ID and therefore recreates
+/// the block entity in Vanilla's WorldChunk.setBlockState implementation.
+pub const fn vanilla_block_id_from_state_id(state_id: i32) -> Option<i32> {
+    let offset = state_id - VANILLA_1_21_1_FIRST_SHULKER_BLOCK_STATE_ID;
+    if offset < 0 || offset >= VANILLA_1_21_1_SHULKER_VARIANT_COUNT * VANILLA_1_21_1_SHULKER_FACING_COUNT {
+        return None;
+    }
+    Some(VANILLA_1_21_1_FIRST_SHULKER_BLOCK_ID + offset / VANILLA_1_21_1_SHULKER_FACING_COUNT)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShulkerAnimationStage {
     Closed,
@@ -108,6 +130,36 @@ mod tests {
         assert!(
             (actual - expected).abs() <= 1.0e-6,
             "{actual} != {expected}"
+        );
+    }
+
+    #[test]
+    fn all_pinned_shulker_states_map_to_their_concrete_color_block_ids() {
+        for variant in 0..super::VANILLA_1_21_1_SHULKER_VARIANT_COUNT {
+            for facing in 0..super::VANILLA_1_21_1_SHULKER_FACING_COUNT {
+                let state_id = super::VANILLA_1_21_1_FIRST_SHULKER_BLOCK_STATE_ID
+                    + variant * super::VANILLA_1_21_1_SHULKER_FACING_COUNT
+                    + facing;
+                assert_eq!(
+                    super::vanilla_block_id_from_state_id(state_id),
+                    Some(super::VANILLA_1_21_1_FIRST_SHULKER_BLOCK_ID + variant),
+                    "variant={variant}, facing={facing}, state_id={state_id}"
+                );
+            }
+        }
+        assert_eq!(
+            super::vanilla_block_id_from_state_id(
+                super::VANILLA_1_21_1_FIRST_SHULKER_BLOCK_STATE_ID - 1
+            ),
+            None
+        );
+        assert_eq!(
+            super::vanilla_block_id_from_state_id(
+                super::VANILLA_1_21_1_FIRST_SHULKER_BLOCK_STATE_ID
+                    + super::VANILLA_1_21_1_SHULKER_VARIANT_COUNT
+                        * super::VANILLA_1_21_1_SHULKER_FACING_COUNT
+            ),
+            None
         );
     }
 
