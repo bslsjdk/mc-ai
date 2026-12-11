@@ -1086,7 +1086,12 @@ mod shulker_block_action_tests {
     fn block_replacement_clears_shulker_animation_state() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
-        place_shulker(&mut client, position, 12562, 0);
+        place_shulker(
+            &mut client,
+            position,
+            12562,
+            VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
+        );
         block_action(&mut client, position, 613, 1, 1);
         assert!(
             client
