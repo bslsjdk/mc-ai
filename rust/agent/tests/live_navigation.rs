@@ -75,17 +75,23 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     .expect("connect RCON");
 
     rcon_send(&mut stream, 1, 3, password).await;
-    let auth = timeout_at(Instant::now() + Duration::from_secs(5), rcon_read(&mut stream))
-        .await
-        .expect("RCON authentication timed out");
+    let auth = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON authentication timed out");
     assert_eq!(auth.0, 1);
     assert_eq!(auth.1, 2);
     assert_ne!(auth.0, -1, "RCON authentication rejected");
 
     rcon_send(&mut stream, 2, 2, command).await;
-    let response = timeout_at(Instant::now() + Duration::from_secs(5), rcon_read(&mut stream))
-        .await
-        .expect("RCON command timed out");
+    let response = timeout_at(
+        Instant::now() + Duration::from_secs(5),
+        rcon_read(&mut stream),
+    )
+    .await
+    .expect("RCON command timed out");
     assert_eq!(response.0, 2);
     assert_eq!(response.1, 0);
     response.2
@@ -172,10 +178,7 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
     }
 }
 
-async fn next_update(
-    session: &mut AgentSession,
-    deadline: Instant,
-) -> ClientPacketUpdate {
+async fn next_update(session: &mut AgentSession, deadline: Instant) -> ClientPacketUpdate {
     timeout_at(deadline, session.next_update())
         .await
         .expect("timed out waiting for live server packet")
