@@ -46,6 +46,8 @@ pub enum AgentError {
     InvalidStringArgument(&'static str),
     #[error("tool argument '{0}' is missing or is not a finite number")]
     InvalidNumberArgument(&'static str),
+    #[error("tool argument '{0}' is missing or is not a boolean")]
+    InvalidBooleanArgument(&'static str),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(i32),
     #[error("unknown agent tool: {0}")]
@@ -1443,6 +1445,55 @@ impl AgentSession {
         }))
     }
 
+    /// Observe the active Crafter's server-synchronized grid configuration.
+    ///
+    /// The Crafter exposes nine slot-enabled properties and one triggered
+    /// property. Until all ten properties arrive, the result explicitly reports
+    /// incomplete state rather than assuming missing properties are defaults.
+    pub fn crafter_status(&self) -> Result<Value, AgentError> {
+        let properties = self.runtime.crafter_properties()?;
+        Ok(json!({
+            "status": if properties.is_some() { "synchronized" } else { "awaiting_properties" },
+            "enabled_slots": properties.as_ref().map(|value| value.enabled_slots),
+            "triggered": properties.as_ref().map(|value| value.triggered),
+            "properties_complete": properties.is_some()
+        }))
+    }
+
+    /// Enable or disable one empty Crafter input slot.
+    ///
+    /// The core runtime validates the active menu, synchronized slot property,
+    /// slot bounds and empty-slot invariant. The server's following property
+    /// packet remains the authoritative confirmation.
+    pub async fn set_crafter_slot_enabled(
+        &mut self,
+        slot: u8,
+        enabled: bool,
+    ) -> Result<Value, AgentError> {
+        let before = self
+            .runtime
+            .state()
+            .crafter_slot_enabled(slot)
+            .map_err(ClientRuntimeError::from)?;
+        let before = before.ok_or(ClientRuntimeError::CrafterSlotStateUnavailable(slot))?;
+        if before == enabled {
+            return Ok(json!({
+                "status": "unchanged",
+                "slot": slot,
+                "enabled": before,
+                "server_confirmed": true
+            }));
+        }
+        self.runtime.set_crafter_slot_enabled(slot, enabled).await?;
+        Ok(json!({
+            "status": "sent",
+            "slot": slot,
+            "before_enabled": before,
+            "requested_enabled": enabled,
+            "server_confirmed": Value::Null
+        }))
+    }
+
     /// Advance every active client-side task by one tick.
     pub async fn tick(&mut self) -> Result<Value, AgentError> {
         // Shulker animation advances at client game-tick cadence, independently
@@ -1698,6 +1749,12 @@ impl AgentSession {
             }
             "stop_using_item" => self.stop_using_item().await,
             "swap_offhand" => self.swap_offhand().await,
+            "crafter_status" => self.crafter_status(),
+            "set_crafter_slot_enabled" => {
+                let slot = required_crafter_slot(arguments)?;
+                let enabled = required_bool_argument(arguments, "enabled")?;
+                self.set_crafter_slot_enabled(slot, enabled).await
+            }
             "place_block" => {
                 let clicked = BlockPos::new(
                     required_i32(arguments, "x")?,
@@ -2512,6 +2569,22 @@ fn required_hotbar_slot(arguments: &Value) -> Result<u8, AgentError> {
     Ok(slot)
 }
 
+fn required_bool_argument(arguments: &Value, name: &'static str) -> Result<bool, AgentError> {
+    arguments
+        .get(name)
+        .and_then(Value::as_bool)
+        .ok_or(AgentError::InvalidBooleanArgument(name))
+}
+
+fn required_crafter_slot(arguments: &Value) -> Result<u8, AgentError> {
+    let raw = required_i32(arguments, "slot")?;
+    let slot = u8::try_from(raw).map_err(|_| AgentError::Runtime(ClientRuntimeError::InvalidCrafterSlot(raw as u8)))?;
+    if slot > 8 {
+        return Err(AgentError::InvalidIntegerArgument("slot"));
+    }
+    Ok(slot)
+}
+
 fn required_confirmation(arguments: &Value) -> bool {
     arguments.get("confirm").and_then(Value::as_bool) == Some(true)
 }
@@ -2758,6 +2831,34 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "crafter_status",
+                "description": "Read the active Vanilla 1.21.1 Crafter's server-synchronized 3x3 input enable states and triggered property. Reports awaiting_properties until all ten properties have arrived; missing values are never guessed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "set_crafter_slot_enabled",
+                "description": "Enable or disable one empty input slot in the active Vanilla 1.21.1 Crafter menu. Requires the slot's server-synchronized property and an empty slot; the subsequent server property update, not the packet write, confirms a changed state.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "slot": { "type": "integer", "minimum": 0, "maximum": 8 },
+                        "enabled": { "type": "boolean" }
+                    },
+                    "required": ["slot", "enabled"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "use_item",
                 "description": "Use the selected item once in the main or off hand at the player's current rotation. Long-duration uses can later be released with stop_using_item.",
                 "parameters": {
@@ -2943,7 +3044,8 @@ mod tests {
         optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
         parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
         player_eye_height, required_confirmation, required_f32, required_hotbar_slot, required_i16,
-        required_i32, scan_named_blocks, terrain_column_json, tool_definitions,
+        required_bool_argument, required_crafter_slot, required_i32, scan_named_blocks,
+        terrain_column_json, tool_definitions,
         validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
         vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
         world_bearing,
@@ -2984,6 +3086,49 @@ mod tests {
         assert!(optional_observe_entities_radius(&json!({ "radius": -1 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": 129 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": "x" })).is_err());
+    }
+
+    #[test]
+    fn crafter_tool_schemas_are_closed_and_bounded() {
+        let definitions = tool_definitions();
+        let status = definitions
+            .iter()
+            .find(|tool| tool["function"]["name"] == "crafter_status")
+            .expect("Crafter status tool exists");
+        assert_eq!(status["function"]["parameters"]["properties"], json!({}));
+        assert_eq!(status["function"]["parameters"]["additionalProperties"], false);
+
+        let toggle = definitions
+            .iter()
+            .find(|tool| tool["function"]["name"] == "set_crafter_slot_enabled")
+            .expect("Crafter slot toggle tool exists");
+        assert_eq!(
+            toggle["function"]["parameters"]["required"],
+            json!(["slot", "enabled"])
+        );
+        assert_eq!(toggle["function"]["parameters"]["properties"]["slot"]["minimum"], 0);
+        assert_eq!(toggle["function"]["parameters"]["properties"]["slot"]["maximum"], 8);
+        assert_eq!(
+            toggle["function"]["parameters"]["properties"]["enabled"]["type"],
+            "boolean"
+        );
+        assert_eq!(toggle["function"]["parameters"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn crafter_tool_arguments_reject_missing_or_wrong_boolean_and_invalid_slots() {
+        assert_eq!(
+            required_bool_argument(&json!({"enabled": true}), "enabled").unwrap(),
+            true
+        );
+        assert!(matches!(
+            required_bool_argument(&json!({"enabled": "true"}), "enabled"),
+            Err(AgentError::InvalidBooleanArgument("enabled"))
+        ));
+        assert!(required_crafter_slot(&json!({"slot": 0})).is_ok());
+        assert!(required_crafter_slot(&json!({"slot": 8})).is_ok());
+        assert!(required_crafter_slot(&json!({"slot": -1})).is_err());
+        assert!(required_crafter_slot(&json!({"slot": 9})).is_err());
     }
 
     #[test]
