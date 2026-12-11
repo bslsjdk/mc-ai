@@ -79,7 +79,7 @@ returns a block, hit point, face and distance, or a complete miss. The query is
 read-only and does not rotate the camera or send a click. It requires a complete
 player-inventory sync because held-item context affects some vanilla outlines.
 Fluid shapes are excluded. Unloaded cells and states requiring world-dependent,
-interaction, positional-offset or out-of-cell outline context fail closed; they
+interaction-shape or out-of-cell outline context fail closed; they
 are not approximated by collision boxes.
 
 The host supplies LLM function calls to AgentSession::call_tool and drives
