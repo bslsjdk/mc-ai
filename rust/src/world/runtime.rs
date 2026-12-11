@@ -4,9 +4,7 @@ use thiserror::Error;
 use super::{
     chunk::ChunkDecodeError,
     registry::{DimensionInfo, RegistryError, RegistryStore},
-    shulker::{
-        VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID, vanilla_block_id_from_state_id,
-    },
+    shulker::{VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID, vanilla_block_id_from_state_id},
     state::{BlockEntitySnapshot, BlockPosition, WorldError, WorldState},
 };
 
@@ -1123,9 +1121,7 @@ mod shulker_block_action_tests {
                 .is_some()
         );
         assert_eq!(client.block_entity(position).unwrap().type_id, 23);
-        assert!(
-            (client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6
-        );
+        assert!((client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6);
 
         // Facing is a property of the same concrete block, so Vanilla retains
         // the existing block entity and its in-flight animation.
