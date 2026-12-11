@@ -136,6 +136,16 @@ struct RaySegment {
     off_hand_item_id: Option<u16>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct OutlineHitContext {
+    segment: RaySegment,
+    origin: [i32; 3],
+    state_id: i32,
+    offset: [f64; 3],
+    interval_start: f64,
+    interval_end: f64,
+}
+
 impl RaycastOptions {
     pub fn with_main_hand_item(mut self, item_id: u16) -> Self {
         self.main_hand_item_id = Some(item_id);
@@ -855,25 +865,29 @@ impl OutlineTable {
                         let outline = shulker_outline_box(state_id, progress);
                         consider_outline_hit(
                             &mut best,
-                            segment,
-                            origin,
-                            state_id,
                             &outline,
-                            [0.0; 3],
-                            interval_start,
-                            interval_end,
+                            OutlineHitContext {
+                                segment,
+                                origin,
+                                state_id,
+                                offset: [0.0; 3],
+                                interval_start,
+                                interval_end,
+                            },
                         );
                     } else {
                         for outline in boxes {
                             consider_outline_hit(
                                 &mut best,
-                                segment,
-                                origin,
-                                state_id,
                                 outline,
-                                offset,
-                                interval_start,
-                                interval_end,
+                                OutlineHitContext {
+                                    segment,
+                                    origin,
+                                    state_id,
+                                    offset,
+                                    interval_start,
+                                    interval_end,
+                                },
                             );
                         }
                     }
@@ -915,28 +929,32 @@ fn shulker_outline_box(state_id: i32, progress: f32) -> OutlineBox {
 
 fn consider_outline_hit(
     best: &mut Option<(f64, RaycastHit)>,
-    segment: RaySegment,
-    origin: [i32; 3],
-    state_id: i32,
     outline: &OutlineBox,
-    offset: [f64; 3],
-    interval_start: f64,
-    interval_end: f64,
+    context: OutlineHitContext,
 ) {
-    let Some((t, face, inside_block)) =
-        intersect_outline(segment.start, segment.delta, origin, *outline, offset)
-    else {
+    let segment = context.segment;
+    let Some((t, face, inside_block)) = intersect_outline(
+        segment.start,
+        segment.delta,
+        context.origin,
+        *outline,
+        context.offset,
+    ) else {
         return;
     };
-    if t + INTERSECTION_EPSILON < interval_start
-        || t - INTERSECTION_EPSILON > interval_end
+    if t + INTERSECTION_EPSILON < context.interval_start
+        || t - INTERSECTION_EPSILON > context.interval_end
         || best.is_some_and(|(best_t, _)| t >= best_t - INTERSECTION_EPSILON)
     {
         return;
     }
     let hit = RaycastHit {
-        block: (origin[0], origin[1], origin[2]),
-        state_id,
+        block: (
+            context.origin[0],
+            context.origin[1],
+            context.origin[2],
+        ),
+        state_id: context.state_id,
         point: [
             segment.start[0] + segment.delta[0] * t,
             segment.start[1] + segment.delta[1] * t,
