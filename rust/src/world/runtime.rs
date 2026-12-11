@@ -124,8 +124,7 @@ impl ClientWorld {
                             .ok_or(ClientWorldError::CoordinateOverflow)?,
                     )
                 };
-                let block_entities =
-                    parse_chunk_block_entities(data, x, z, min_y, max_y)?;
+                let block_entities = parse_chunk_block_entities(data, x, z, min_y, max_y)?;
                 let world = self
                     .world
                     .as_mut()
