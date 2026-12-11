@@ -298,15 +298,14 @@ impl WorldState {
             let applied = chunk.set_block_state(position, self.min_y, state_id)?;
             (applied, previous_state)
         };
-        let was_shulker = previous_state
-            .and_then(vanilla_block_id_from_state_id)
-            .is_some();
-        let is_shulker = vanilla_block_id_from_state_id(state_id).is_some();
-        if applied && was_shulker != is_shulker {
-            // All 17 Shulker block variants share BlockEntityType.SHULKER_BOX.
-            // Vanilla's existing Shulker BE supports every color variant, so
-            // facing and color changes retain its snapshot and animation. Only
-            // entering or leaving the Shulker block family changes BE identity.
+        let previous_shulker_block_id = previous_state.and_then(vanilla_block_id_from_state_id);
+        let next_shulker_block_id = vanilla_block_id_from_state_id(state_id);
+        let touches_shulker = previous_shulker_block_id.is_some() || next_shulker_block_id.is_some();
+        if applied && touches_shulker && previous_shulker_block_id != next_shulker_block_id {
+            // Facing changes within one color keep the same concrete Block
+            // instance. A color change uses a different ShulkerBoxBlock, so
+            // Vanilla removes the old BlockEntity and creates a new closed one
+            // even though all 17 variants share BlockEntityType.SHULKER_BOX.
             self.shulker_animations.remove(&position);
             self.block_entities.remove(&position);
         }
