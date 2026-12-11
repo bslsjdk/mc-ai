@@ -981,7 +981,19 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(part_interaction["status"], "sent");
         assert_eq!(part_interaction["action"], "interact_entity_at");
         assert_eq!(part_interaction["entity_id"], armor_stand_id);
-        assert_eq!(part_interaction["relative_hit"], json!([0.0, 1.8, 0.0]));
+        let reported_hit = part_interaction["relative_hit"]
+            .as_array()
+            .expect("interact-at result reports its relative hit");
+        assert_eq!(reported_hit.len(), 3);
+        for (axis, expected) in [0.0_f64, 1.8, 0.0].into_iter().enumerate() {
+            let actual = reported_hit[axis]
+                .as_f64()
+                .expect("relative hit coordinate is numeric");
+            assert!(
+                (actual - expected).abs() <= 1.0e-6,
+                "relative hit axis {axis}: expected {expected}, got {actual}"
+            );
+        }
         assert_eq!(part_interaction["server_confirmed"], Value::Null);
         assert!(
             part_interaction["distance"].as_f64().unwrap()
