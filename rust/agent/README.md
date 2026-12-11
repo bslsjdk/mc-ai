@@ -20,6 +20,8 @@ Player, navigation, mining, search, and placement:
 - start_mining_block: start vanilla block breaking for a loaded target within reach.
 - cancel_mining_block: send vanilla ABORT_DESTROY_BLOCK for the active target.
 - interact_block: right-click a loaded block (buttons, levers, doors, containers and stations) with either hand after face-hit/reach validation.
+- interact_entity: right-click a tracked entity using Vanilla's normal interaction form.
+- interact_entity_at: right-click a tracked entity at a specific part using the host raycast hit offset from the entity origin; required for part-sensitive entities such as armor stands.
 - use_item: use the selected main-hand or offhand item at the current player rotation.
 - stop_using_item: release a held-use action such as bow draw, eating or shield use.
 - place_block: place a supported simple-state vanilla block on a camera-targeted clicked face after collision/reach preflight.
