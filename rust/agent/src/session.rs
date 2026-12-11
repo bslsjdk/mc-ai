@@ -50,8 +50,8 @@ pub enum AgentError {
     InvalidBooleanArgument(&'static str),
     #[error("Crafter input slot must be in 0..=8, got {0}")]
     InvalidCrafterSlot(i32),
-    #[error("the active Crafter has not synchronized all ten properties yet")]
-    CrafterPropertiesUnavailable,
+    #[error("Crafter input slot {0} has not synchronized its enabled property yet")]
+    CrafterSlotStateUnavailable(u8),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(i32),
     #[error("unknown agent tool: {0}")]
@@ -1456,9 +1456,18 @@ impl AgentSession {
     /// incomplete state rather than assuming missing properties are defaults.
     pub fn crafter_status(&self) -> Result<Value, AgentError> {
         let properties = self.runtime.crafter_properties()?;
+        let enabled_slots = (0_u8..9)
+            .map(|slot| self.runtime.crafter_slot_enabled(slot))
+            .collect::<Result<Vec<_>, _>>()?;
+        let known_slots = enabled_slots.iter().filter(|state| state.is_some()).count();
         Ok(json!({
-            "status": if properties.is_some() { "synchronized" } else { "awaiting_properties" },
-            "enabled_slots": properties.as_ref().map(|value| value.enabled_slots),
+            "status": if properties.is_some() { "synchronized" } else if known_slots > 0 {
+                "partially_synchronized"
+            } else {
+                "awaiting_properties"
+            },
+            "enabled_slots": enabled_slots,
+            "known_slots": known_slots,
             "triggered": properties.as_ref().map(|value| value.triggered),
             "properties_complete": properties.is_some()
         }))
@@ -1477,11 +1486,10 @@ impl AgentSession {
         if slot >= 9 {
             return Err(AgentError::InvalidCrafterSlot(i32::from(slot)));
         }
-        let properties = self
+        let before = self
             .runtime
-            .crafter_properties()?
-            .ok_or(AgentError::CrafterPropertiesUnavailable)?;
-        let before = properties.enabled_slots[usize::from(slot)];
+            .crafter_slot_enabled(slot)?
+            .ok_or(AgentError::CrafterSlotStateUnavailable(slot))?;
         if before == enabled {
             return Ok(json!({
                 "status": "unchanged",
