@@ -276,17 +276,25 @@ impl WorldState {
         position: BlockPosition,
         state_id: i32,
     ) -> Result<bool, ChunkDecodeError> {
-        let applied = {
+        let (applied, previous_state) = {
             let Some(chunk) = self
                 .chunks
                 .get_mut(&(position.chunk_x(), position.chunk_z()))
             else {
                 return Ok(false);
             };
-            chunk.set_block_state(position, self.min_y, state_id)?
+            let previous_state = chunk.block_state(position, self.min_y)?;
+            let applied = chunk.set_block_state(position, self.min_y, state_id)?;
+            (applied, previous_state)
         };
-        if applied && !is_shulker_block_state(state_id) {
+        let was_shulker = previous_state.is_some_and(is_shulker_block_state);
+        let is_shulker = is_shulker_block_state(state_id);
+        if applied && (was_shulker || is_shulker) && !(was_shulker && is_shulker) {
+            // A transition into or out of the Shulker block family replaces its
+            // block-entity identity. Never allow an old snapshot to become valid
+            // again if a Shulker is later placed at the same coordinates.
             self.shulker_animations.remove(&position);
+            self.block_entities.remove(&position);
         }
         Ok(applied)
     }
