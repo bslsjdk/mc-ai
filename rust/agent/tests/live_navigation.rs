@@ -148,6 +148,19 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
                 .await
                 .expect("reply with empty known-pack intersection");
         }
+        (ProtocolState::Play, "chunk_batch_finished") => {
+            // Vanilla acknowledges each completed chunk batch before the
+            // server streams the next one. Without this reply the first batch
+            // is a hard barrier and distant loaded-world queries stay unknown.
+            session
+                .runtime()
+                .send_packet(
+                    "chunk_batch_received",
+                    &json!({ "chunksPerTick": 7.0 }),
+                )
+                .await
+                .expect("acknowledge completed chunk batch");
+        }
         (ProtocolState::Configuration | ProtocolState::Play, "keep_alive") => {
             session
                 .runtime()
