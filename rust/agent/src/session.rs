@@ -3131,12 +3131,12 @@ mod tests {
         is_hostile_entity_name, item_stack_json, mining_interaction_reach, mining_target_distance,
         optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
         parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
-        player_eye_height, required_bool_argument, required_crafter_slot, required_confirmation,
+        player_eye_height, required_bool_argument, required_confirmation, required_crafter_slot,
         required_f32, required_hotbar_slot, required_i16, required_i32, scan_named_blocks,
-        terrain_column_json, tool_definitions,
-        validate_entity_interaction_hit, validate_placement_hit, vanilla_block_state_range,
-        vanilla_look_angles, vanilla_outline_held_item_id, vanilla_rotation_vector,
-        vanilla_single_state_block_state, world_bearing,
+        terrain_column_json, tool_definitions, validate_entity_interaction_hit,
+        validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
+        vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
+        world_bearing,
     };
 
     #[test]
