@@ -3059,7 +3059,12 @@ mod tests {
             function["parameters"]["properties"]["hand"]["enum"],
             json!(["main", "off"])
         );
-        assert!(function["description"].as_str().unwrap().contains("entity type names are optional"));
+        assert!(
+            function["description"]
+                .as_str()
+                .unwrap()
+                .contains("entity type names are optional")
+        );
         assert!(
             !function["parameters"]["properties"]
                 .as_object()
