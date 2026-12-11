@@ -218,3 +218,40 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 2. Inspect the remaining live-test delta on `test/runtime-mining-context-live` and confirm whether all of its 69 lines are already covered by current main; port only a genuinely missing assertion.
 3. Audit Crafting/Crafter result-slot prediction against Vanilla 1.21.1, including partial QUICK_MOVE, recipe remainders, cursor state, and action timeout reconciliation. Current safe rejection paths must remain fail-closed until server-authoritative parity is demonstrated.
 4. Keep server state authoritative, observation separate from action, and merge each completed feature promptly after exact-head Rust + live-server + reference-client checks.
+
+
+---
+
+## 2026-12-11 22:53 +05 session checkpoint
+
+### PR #51 merged — expanded Vanilla raycast correction regressions
+- PR #51 `test(nav): expand Vanilla raycast correction regressions` was squash-merged.
+- Merge commit / current main HEAD at checkpoint time: `9c757c0e68ddde3f37cdcb3f67fc68d059fb425b`.
+- Exact PR head: `1807d593431c65f59ccd4320c40b5767baf9fc8a`.
+- All five exact-head checks passed:
+  - Navigation Core: run `48840383070`
+  - Navigation Client Adapter: run `48840383174`
+  - Agent Tool Runtime: run `48840382884`
+  - Rust Core: run `48840383585`
+  - Live Minecraft Server Probes: run `48840382837`
+- The live run completed Rust protocol integration, AgentSession live outline raycast, navigation probe, headless daemon build, daemon HTTP control bridge and live reference-client probes.
+- Tests-only change in `rust/nav/src/raycast.rs`:
+  - Exact set equality for the 59 correction state IDs across cauldron 8, hopper 10, scaffolding 32, composter 9; correction AABBs must be nonempty and remain within owner cell; corresponding OUTLINE remains queryable.
+  - Cauldron ray/face/point parity across all eight states.
+  - Horizontal hopper face correction for north/south/west/east spouts with enabled and disabled variants; assert exact preserved OUTLINE hit point.
+  - Composter and scaffolding cases where full-cube `getRaycastShape` is intersected before the later OUTLINE surface; assert only face changes.
+- Test rays and expected intersections were independently checked against the pinned generated asset's AABBs before relying on CI.
+- Merge commit push-triggered workflow lookup returned no run at checkpoint time. Do not claim push CI passed without a matching run.
+
+### Additional parallel branch audit
+- `test/runtime-mining-context-live`: its unique live test delta (wait for authoritative torch block update, validate state/hardness, require complete inventory sync, call `mining_break_context`, verify zero-hardness positive-infinity delta, and use `start_mining_block_vanilla`) is already present in current `rust/tests/live_server.rs`; no port needed.
+- `feat/world-block-entity-state`: traced its 14 commits back to merge-base `674c315f7c429decc55f44c5a759366ca537972a`; these are historical block-entity snapshot ingestion/lifecycle and dimension-bound validation changes already included through PR #47. The branch is not a new merge candidate.
+- `fix/nav-climbable-live-quiescence`: unique branch commits restore `Column.climbable`, add the physical sprint-doorway replay test, and harden `settle_live_screen_updates` with a screen-specific quiet window, 3-second hard deadline and packet cap. Current main already contains the climbable field, the replay test, the bounded settling helper and the resistance protection for live inventory probes.
+- `fix/nav-pilot-authoritative-state`: `rust/nav/src/exec.rs` and `rust/nav/tests/pilot.rs` blobs are identical to main; main's `rust/nav/src/pilot.rs` contains a newer constructor absent from the branch. No cherry-pick.
+- Existing mining, Crafter, Shulker, out-of-cell raycast and tool-runtime feature branches remain preserved; do not merge duplicate historical work. Recompare before any future integration.
+
+### Current state and next executable work
+- `mc-ai` remains the default development branch. PR #51 is merged; no known open PR at this checkpoint.
+- Next focus should move from raycast regression coverage to the remaining unsupported player interaction semantics. Prioritize a source-backed audit of Vanilla 1.21.1 fluid raycasting (`FluidHandling.NONE` remains the current explicit limitation) and determine what synchronized fluid state is available from the protocol world model. Do not guess fluid surface heights or replace fluid shapes with block collision shapes.
+- Preserve fail-closed handling for unloaded cells and unknown states. Implement only when the required synchronized fluid state/shape is represented, then add unit and disposable-server/reference-client parity probes.
+- Follow the same merge rule: exact-head Rust Core, Navigation Core, Agent Runtime, Navigation Client Adapter and full Live Minecraft Server Probes must pass before promptly merging.
