@@ -48,6 +48,7 @@ whether the block actually breaks.
 Inventory:
 - inventory_status: inspect player slots, hotbar, offhand, active container, cursor,
   pending action IDs, and drain action reconciliation events.
+- pickup_inventory_slot: use ordinary Vanilla left/right-click pickup on a visible ScreenHandler slot; outside-window clicks are rejected.
 - quick_move_inventory_slot: use the active vanilla ScreenHandler shift-click route.
 - move_inventory_to_hotbar: move a stack only into an empty hotbar slot.
 - swap_inventory_with_hotbar: explicit number-key swap, including occupied slots.
