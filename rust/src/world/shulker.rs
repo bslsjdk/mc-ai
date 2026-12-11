@@ -100,7 +100,10 @@ mod tests {
     use super::{ShulkerAnimation, ShulkerAnimationStage};
 
     fn close(actual: f32, expected: f32) {
-        assert!((actual - expected).abs() <= 1.0e-6, "{actual} != {expected}");
+        assert!(
+            (actual - expected).abs() <= 1.0e-6,
+            "{actual} != {expected}"
+        );
     }
 
     #[test]
