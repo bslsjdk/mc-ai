@@ -202,7 +202,31 @@ async fn wait_for_inventory_action(
             return event.clone();
         }
 
-        let update = next_update(session, deadline).await;
+        let update = tokio::time::timeout_at(deadline, session.next_update())
+            .await
+            .unwrap_or_else(|_| {
+                let inventory = session.runtime().state().inventory();
+                let opened = inventory.opened_window_id();
+                let snapshot = opened
+                    .and_then(|window_id| inventory.window(window_id))
+                    .map(|window| {
+                        let source = window
+                            .container
+                            .slots
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, stack)| !stack.is_empty())
+                            .map(|(slot, stack)| (slot, stack.item_id, stack.count))
+                            .collect::<Vec<_>>();
+                        (window.inventory_type, window.container.slots.len(), source)
+                    });
+                panic!(
+                    "timed out waiting for inventory action {action_id}; opened_window={opened:?}, cursor={:?}, window={snapshot:?}",
+                    inventory.cursor()
+                );
+            })
+            .expect("decode and apply live server packet")
+            .expect("server keeps AgentSession connection open");
         let name = update.packet.name.as_deref().unwrap_or("<unknown>");
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
         answer_control(session, update.packet.state, name, &data).await;
