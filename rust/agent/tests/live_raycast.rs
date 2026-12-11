@@ -373,9 +373,9 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "raycast did not clear stale target: {miss}"
         );
 
-        // A south-facing piston head extends 0.25 blocks beyond its owning
-        // cell. Start the camera in the adjacent +Z cell and look back at it,
-        // so the live query can only succeed through neighbour-cell coverage.
+        // A south-facing piston head's rod extends 0.25 blocks through
+        // the -Z boundary. Start in that adjacent cell and look south, so
+        // the live query must find the protruding rod owned by z=4.
         let piston = rcon_command(
             &rcon_host,
             rcon_port,
@@ -392,14 +392,14 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            &format!("tp {USERNAME} 0.5 64 5.5 180 5.0"),
+            &format!("tp {USERNAME} 0.5 64 3.5 0 18.0"),
         )
         .await;
         assert!(
             piston_teleport.contains("Teleported"),
             "RCON did not move the raycast player beside the piston head: {piston_teleport:?}"
         );
-        wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 5.5], 180.0, 5.0).await;
+        wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 3.5], 0.0, 18.0).await;
 
         let protruding_hit = session
             .call_tool("raycast_target", &json!({}))
@@ -413,13 +413,13 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(protruding_hit["block"]["y"], 65);
         assert_eq!(protruding_hit["block"]["z"], 4);
         assert_eq!(protruding_hit["state_id"], piston_state);
-        assert_eq!(protruding_hit["face"], "south");
+        assert_eq!(protruding_hit["face"], "north");
         let protruding_point = protruding_hit["point"]
             .as_array()
             .expect("piston head hit point array");
         assert!(
-            (protruding_point[2].as_f64().unwrap() - 5.25).abs() < 0.02,
-            "expected hit on the protruding piston-head face: {protruding_point:?}"
+            (protruding_point[2].as_f64().unwrap() - 3.75).abs() < 0.02,
+            "expected hit on the -Z protruding piston-head face: {protruding_point:?}"
         );
     })
     .await
