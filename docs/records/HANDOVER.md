@@ -1,3 +1,117 @@
+# 最新检查点 — 2026-12-11 13:50 +05:00（PR #46 已合并；PR #47 方块实体同步验收中）
+
+## 当前真实主线
+
+- 仓库：`bslsjdk/mc-ai`。
+- 当前开发主线：`mc-ai`，HEAD `674c315f7c429decc55f44c5a759366ca537972a`。
+- 旧 `main` 仍是 `9b7e93535d658cc6484503e9fa1ddfff88d3ffee`；不要切回旧分支，不要重置或强推。
+- Python 参考实现仍在 `qoder/general-session-oqp6b7`，作为行为 Oracle；长期交接仍在 `qoder/records`。
+
+## 本轮已完成 — PR #43/#44/#45/#46
+
+以下 PR 均已合并到 `mc-ai`：
+
+- PR #43 `feat(nav): add vanilla 1.21.1 block-outline raycasting`，合并于 2026-12-10。
+- PR #44 `test(agent): verify raycast_target against live Minecraft 1.21.1`，合并于 2026-12-11 03:41 UTC。
+- PR #45 `feat(nav): reproduce vanilla positional outline offsets`，合并于 2026-12-11 07:22 UTC。
+- PR #46 `feat(nav): raycast bounded out-of-cell outlines`，合并提交 `674c315f7c429decc55f44c5a759366ca537972a`。
+
+PR #46 的最终 head 是 `d9059e1e692b4caf4ca11a4a2e91133842cc566d`，五项 workflow 全部 success：Rust Core、Navigation Core、Agent Tool Runtime、Navigation Client Adapter、Live Minecraft Server。真实服务器探针验证南向活塞头的 -Z 越界杆，从相邻方块单元瞄准，检查 block/state/face/hit point。测试位置经过生成形状表复核：state 2033 的杆延伸到所属方块 z=-0.25，故从相邻 -Z 单元观察，命中面为 north，世界 z=3.75。曾经的 +Z 测试方向是错误的，已修正后才合并。
+
+PR #46 的射线实现：
+- 生成表在加载时推导每轴最大正/负越界边界。
+- DDA cell 的候选 owner 限定在 3x3x3 邻域。
+- broad phase 使用候选方块在当前 DDA cell 内的实际 protrusion slab，而不是整块扩张盒；再由精确 AABB 和位置偏移计算 narrow phase。
+- 找到最近命中后缩短后续候选的射线区间。
+- 未加载且确实可能影响射线的候选仍 fail-closed；与越界 slab 不相交的未加载邻居不应制造误报。
+- 位置依赖的 bamboo 对角越界有固定坐标回归测试。
+- `raycast_target` 只读，不发送移动或交互包；position-less `outline()` 对越界状态继续 fail-closed。
+
+## 当前开发 — PR #47：Block Entity snapshots
+
+- PR：`https://github.com/bslsjdk/mc-ai/pull/47`。
+- 分支：`feat/world-block-entity-state`。
+- 当前 head：`a74ac4893d3c5cd87e9d862487e286583abb154c`。
+- base：`mc-ai` HEAD `674c315f7c429decc55f44c5a759366ca537972a`。
+- PR 仍为 Draft、Open、mergeable；尚未合并。
+
+实现内容：
+- `WorldState` 保存按绝对 `BlockPosition` 索引的 `BlockEntitySnapshot`，包含原始 block-entity type ID 与可选 NBT `Value`。
+- `map_chunk.blockEntities` 以 chunk-local X/Z、absolute Y 解码，转换为绝对世界坐标。
+- `tile_entity_data` 增量更新相同快照。
+- 完整 chunk 替换时清理该 chunk 的旧 block entities；chunk unload 时清理；不允许在未加载 chunk 中产生 orphan snapshot。
+- 校验 chunk-local X/Z 范围、坐标乘加溢出、维度 Y 范围；异常 chunk block-entity 元数据在 chunk 插入前拒绝，避免部分修改。
+- NBT 为 null 时明确保留为 `None`，不伪造空 compound。
+- 新增负 chunk 坐标、增量更新、chunk replacement、unload、unloaded update、null NBT、非法 local 坐标和越界 Y 测试。
+
+### PR #47 最新 head 的 CI 证据
+
+- Rust Core run `48747988037`：success。
+- Agent Tool Runtime run `48747988128`：success。
+- Navigation Client Adapter run `48747988103`：success。
+- Live Minecraft Server run `48747988031`：仍 in_progress；Rust live protocol integration 已 success，AgentSession live outline raycast probe 已 success，Python reference-client probes 正在运行。**不得把 Live workflow 标记为整体 success，直到 probes、cleanup 和 job 全部终态。**
+- 早期 head 的 rustfmt 失败已逐条修正；最新 head `a74ac48` 的 Rust Core Format/Test/Lint 已通过。不要把旧 SHA 的格式失败误记为最新 head 失败。
+
+下一步：
+1. 轮询 Live run `48747988031`，确认 Python reference-client probes、cleanup、job 终态。
+2. 如果最终 success，重新读取 PR #47 head、base、mergeable 和 checks；head 必须仍是 `a74ac4893d3c5cd87e9d862487e286583abb154c`。
+3. 将 PR #47 标记 ready，再以 expected-head SHA 合并；若 Live 失败，先读 job logs，修真实根因。
+4. PR #47 仅完成 block entity 数据传输与存储，不代表 Shulker 动态轮廓已完成。
+
+## 下一项研究 — Shulker Box 动态 OUTLINE
+
+mcsrc.dev 的 1.21.1 Shulker 类页面在当前检索环境无法读取，已按既定回退规则使用 1.21.1 Yarn decompiled reference：
+- `https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/ShulkerBoxBlock.java`
+- `https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/block/entity/ShulkerBoxBlockEntity.java`
+- `https://github.com/Soumeh/1.21.1-Deobfuscated/blob/main/minecraft/src/net/minecraft/entity/mob/ShulkerEntity.java`
+
+已核实的行为：
+- `ShulkerBoxBlock.getOutlineShape` 从位置读取 `ShulkerBoxBlockEntity`；有 BE 时使用 `getBoundingBox(state)`，没有 BE 时回退 full cube。
+- `ShulkerBoxBlockEntity.getBoundingBox` 使用 `ShulkerEntity.calculateBoundingBox(1.0F, facing, 0.5F * animationProgress)`；最大向 facing 方向扩展 0.5 block。
+- `onSyncedBlockEvent(type,data)` 仅在 type=1 时更新 viewerCount；data=1 开始 OPENING，data=0 开始 CLOSING。
+- 每个 client block-entity tick，OPENING progress 增加 0.1，达到 1 后 OPENED；CLOSING 减少 0.1，达到 0 后 CLOSED。getAnimationProgress(delta) 在 prev/current progress 之间插值。
+- Shulker BE 的 NBT read/write 处理 inventory/loot table，没有把 animation progress 写入 NBT。因此 tile_entity_data 快照本身不足以恢复打开动画；还需要处理 `block_action` / synced block event，并有明确的 client tick/插值模型。
+- `block_action` 协议字段为 location、byte1、byte2、blockId；对 Shulker 的 type=1、data=viewerCount 的映射来自上述 1.21.1 参考实现。实现时仍要用 pinned protocol schema 和真实服务器探针复核。
+- 不得把 collision shape 当 outline shape；Shulker 的动态 outline 必须从 BE animation progress 和 facing 得出。
+
+下一阶段推荐顺序：
+1. PR #47 合并后，单独开 `feat/nav-shulker-outline-context`。
+2. 先实现并测试 block_action 的只读 world-state 记录及 Shulker 动画状态机；用显式 tick 输入做确定性测试，避免用每个网络 packet 假装一个 game tick。
+3. 把动画状态接入 `OutlineTable::raycast` 的显式上下文；无 BE/无事件/状态不确定时 fail-closed 或按 Vanilla 的 full-cube fallback 明确处理。
+4. 用 1.21.1 disposable server 测试 closed、opening、opened、closing 四种状态、六个 facing、越界命中位置与插值边界。
+5. 只有 server probe 与 reference-client 结果一致后，才声称 Shulker 动态 outline 完成。
+
+## 并行 Agent / branch 状态（以本轮 GitHub compare 为准）
+
+所有比较基于当前 `mc-ai` HEAD `674c315`：
+
+- `feat/agent-mining-tools`：ahead 0 / behind 114，已在主线；不 cherry-pick。
+- `feat/agent-block-placement`：ahead 0 / behind 104，已在主线；不 cherry-pick。
+- `feat/agent-interaction-tools`：ahead 0 / behind 100，已在主线；不 cherry-pick。
+- `feat/agent-inventory-tools`：ahead 0 / behind 120，已在主线；不 cherry-pick。
+- `feat/agent-look-at-block-current`：ahead 0 / behind 52，已在主线；不 cherry-pick。
+- `feat/agent-terrain-survey-current`：ahead 0 / behind 88，已在主线；不 cherry-pick。
+- `feat/agent-outline-raycast`：ahead 0 / behind 15，PR #43 已合并；不重复合并。
+- `feat/raycast-positional-offsets`：ahead 9 / behind 4，PR #45 已合并；保留历史分支，不把分叉提交重新合并。
+- `integrate/mining-break-delta-current`：ahead 0 / behind 235，已在主线；不 cherry-pick。
+- `fix/nav-overhanging-colliders-current`：ahead 0 / behind 226，已在主线；不 cherry-pick。
+- `feature/crafter-3x3`：ahead 1 / behind 294；PR #4 已关闭且未合并。保留其唯一独有提交，不能直接合并旧分支；先与主线做三方核对。
+- `fix/crafter-partial-property-validation`：ahead 0 / behind 263；PR #5 已合并，不重复移植。
+- `qoder/general-session-oqp6b7`：ahead 0 / behind 862；Python Oracle 历史分支，无独有提交。
+- `qoder/records`：ahead 105 / behind 862，仅保存记录文件；不得合并到功能主线。
+- 旧 `main` SHA `9b7e935`，不要切换开发目标。
+- 只按分支、提交、PR、Actions 记录协作状态；不要仅凭 GitHub 作者账号猜测背后是哪一个 Agent。
+
+## 本轮纪律
+
+- PR #46 已完成合并，PR #47 仍未合并。
+- Rust Core、Agent Runtime、Navigation Client Adapter、Live Server 是不同证据等级，分别记录。
+- Live Rust probe success 不等于整个 Live workflow success；必须等待 Python reference probes 和 cleanup。
+- 每个独立功能及时合并；不得覆盖其他 Agent 的独有分支。
+- 本节为当前最新检查点；下面旧检查点保留为历史记录，不再代表当前 HEAD。
+
+---
+
 # 最新检查点 — 2026-12-10（Terrain survey 已合并；Block search PR 验收中）
 
 ## 当前真实主线
