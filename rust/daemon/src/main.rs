@@ -17,6 +17,7 @@
 //!
 //! Endpoints:
 //!   GET  /health      -> {"status":"ok","protocol_version":...,"position_ready":...,"threat_level":...}
+//!   GET  /messages    -> bounded server chat/title/disconnect log for the brain
 //!   GET  /tools       -> {"tools":[ ... AgentSession tool definitions ... ]}
 //!   GET  /observe     -> AgentSession::observe()
 //!   GET  /perception  -> passively refreshed entity snapshot + threat alert
@@ -52,6 +53,9 @@ struct Bot {
     perception: Value,
     /// Compact threat alert derived from the latest perception snapshot.
     threats: Value,
+    /// Server text messages/titles/commands seen so far (bounded ring buffer).
+    /// The brain reads these to see login instructions and other prompts.
+    messages: Vec<Value>,
 }
 
 /// How often (in ticks) to refresh the passive perception snapshot. At ~20 tps
@@ -59,8 +63,100 @@ struct Bot {
 const PERCEPTION_REFRESH_TICKS: u64 = 2;
 /// Hostile mobs closer than this (blocks) count as an active threat.
 const THREAT_RADIUS: f64 = 16.0;
+/// Keep the most recent server text messages; enough for login prompts.
+const MAX_SERVER_MESSAGES: usize = 200;
 
 type SharedBot = Arc<Mutex<Bot>>;
+
+/// Flatten a Minecraft text component (decoded anonymousNBT as JSON) to plain
+/// text. Handles strings, numeric scalars, lists, `text`, `translate` + `with`,
+/// `extra` and the `$mcai_nbt` typed-scalar wrapper used by the Rust codec.
+fn flatten_text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Array(items) => items.iter().map(flatten_text).collect(),
+        Value::Object(object) => {
+            if let Some(tagged) = object.get("$mcai_nbt").and_then(Value::as_object) {
+                if let Some(inner) = tagged.get("value") {
+                    return flatten_text(inner);
+                }
+            }
+            let mut out = String::new();
+            if let Some(text) = object.get("text") {
+                out.push_str(&flatten_text(text));
+            }
+            if let Some(translate) = object.get("translate").and_then(Value::as_str) {
+                out.push('[');
+                out.push_str(translate);
+                if let Some(with) = object.get("with").and_then(Value::as_array) {
+                    for arg in with {
+                        out.push(' ');
+                        out.push_str(&flatten_text(arg));
+                    }
+                }
+                out.push(']');
+            }
+            if let Some(extra) = object.get("extra").and_then(Value::as_array) {
+                for item in extra {
+                    out.push_str(&flatten_text(item));
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Record a server text packet into the bounded ring buffer. Keep the raw
+/// decoded packet too so the brain can inspect fields we do not flatten.
+fn record_message(bot: &mut Bot, kind: &str, text: String, data: &Value) {
+    let entry = json!({ "kind": kind, "text": text, "raw": data });
+    if bot.messages.len() >= MAX_SERVER_MESSAGES {
+        bot.messages.remove(0);
+    }
+    bot.messages.push(entry);
+}
+
+/// Capture chat/title/disconnect packets the server sends the player. This is
+/// observation only: it exposes what the brain can read, and never reacts.
+fn capture_message_packet(bot: &mut Bot, state: ProtocolState, name: &str, data: &Value) {
+    match (state, name) {
+        (ProtocolState::Play | ProtocolState::Configuration, "system_chat") => {
+            let text = flatten_text(&data["content"]);
+            let kind = if data["isActionBar"].as_bool() == Some(true) {
+                "action_bar"
+            } else {
+                "chat"
+            };
+            record_message(bot, kind, text, data);
+        }
+        (ProtocolState::Play | ProtocolState::Configuration, "player_chat")
+        | (ProtocolState::Play | ProtocolState::Configuration, "profileless_chat") => {
+            let text = flatten_text(
+                data.get("unsignedChatContent")
+                    .or_else(|| data.get("plainMessage"))
+                    .or_else(|| data.get("content"))
+                    .unwrap_or(&Value::Null),
+            );
+            record_message(bot, "player_chat", text, data);
+        }
+        (ProtocolState::Play | ProtocolState::Configuration, "set_title_text") => {
+            record_message(bot, "title", flatten_text(&data["text"]), data);
+        }
+        (ProtocolState::Play | ProtocolState::Configuration, "set_title_subtitle") => {
+            record_message(bot, "subtitle", flatten_text(&data["text"]), data);
+        }
+        (ProtocolState::Play | ProtocolState::Configuration, "set_actionbar_text") => {
+            record_message(bot, "action_bar", flatten_text(&data["text"]), data);
+        }
+        (_, "disconnect") => {
+            record_message(bot, "disconnect", flatten_text(&data["reason"]), data);
+        }
+        _ => {}
+    }
+}
 
 /// Reply to the vanilla control packets the server expects during login/play.
 /// This mirrors the handling in the live probes; unknown packets are ignored.
@@ -229,7 +325,8 @@ async fn drive(bot: &SharedBot) {
             .to_owned();
         let data = update.packet.data.as_ref().cloned().unwrap_or_default();
         let state = update.packet.state;
-        let guard = bot.lock().await;
+        let mut guard = bot.lock().await;
+        capture_message_packet(&mut guard, state, &name, &data);
         answer_control(&guard.session, state, &name, &data).await;
         if guard.session.runtime().has_authoritative_position() {
             drop(guard);
@@ -262,7 +359,8 @@ async fn drive(bot: &SharedBot) {
                 .to_owned();
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
             let state = update.packet.state;
-            let guard = bot.lock().await;
+            let mut guard = bot.lock().await;
+            capture_message_packet(&mut guard, state, &name, &data);
             answer_control(&guard.session, state, &name, &data).await;
         }
 
@@ -362,6 +460,18 @@ async fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
 async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (String, String) {
     let path = path.split('?').next().unwrap_or(path);
     match (method, path) {
+        ("GET", "/messages") => {
+            let guard = bot.lock().await;
+            let since = guard.messages.len().saturating_sub(80);
+            (
+                "200 OK".to_owned(),
+                json!({
+                    "count": guard.messages.len(),
+                    "messages": &guard.messages[since..],
+                })
+                .to_string(),
+            )
+        }
         ("GET", "/health") => {
             let guard = bot.lock().await;
             let response = json!({
@@ -482,6 +592,7 @@ async fn main() {
         last_tick: json!({ "status": "starting" }),
         perception: json!({ "status": "unavailable" }),
         threats: json!({ "status": "unavailable", "level": "unknown", "nearby": [] }),
+        messages: Vec::new(),
     }));
 
     let http_bot = bot.clone();

@@ -1632,6 +1632,22 @@ impl AgentSession {
         tool_definitions()
     }
 
+    /// Send one vanilla chat message or slash command as the local player.
+    ///
+    /// Uses the vanilla 1.21.1 serverbound `chat_command` packet, equivalent
+    /// to the player typing into chat. Transport only: the calling brain
+    /// decides what text or command to send. Needed for login plugins
+    /// (e.g. AuthMe /reg and /l) and ordinary chat.
+    pub async fn send_chat(&self, message: &str) -> Result<Value, AgentError> {
+        if message.trim().is_empty() {
+            return Err(AgentError::InvalidStringArgument("message"));
+        }
+        self.runtime
+            .send_packet("chat_command", &json!({ "command": message }))
+            .await?;
+        Ok(json!({ "sent": message, "via": "chat_command" }))
+    }
+
     /// Dispatch one semantic tool call.
     pub async fn call_tool(&mut self, name: &str, arguments: &Value) -> Result<Value, AgentError> {
         match name {
@@ -1824,6 +1840,13 @@ impl AgentSession {
                     .await?;
                 let action_id = self.new_inventory_action_id(&before);
                 Ok(self.inventory_action_result(action_id, "collect_matching_items"))
+            }
+            "send_chat" => {
+                let message = arguments
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .ok_or(AgentError::InvalidStringArgument("message"))?;
+                self.send_chat(message).await
             }
             _ => Err(AgentError::UnknownTool(name.to_owned())),
         }
@@ -2619,6 +2642,24 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "send_chat",
+                "description": "Send one vanilla chat message or slash command to the server as the local player (equivalent to typing in chat). Use for login plugins that require /register or /login, and for ordinary chat or commands. Real 1.21.1 client packet; the brain decides what to send.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "message": {
+                            "type": "string",
+                            "description": "Chat text or slash command to send, e.g. '/reg password password'."
+                        }
+                    },
+                    "required": ["message"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "observe_entities",
                 "description": "Read nearby entities tracked from vanilla 1.21.1 Play packets. Read-only: sends no packets and makes no movement decision. Type names come from the server-synchronized entity_type registry, never guessed from numeric ids. Reports exact distance, world-axis bearing (north=-Z, south=+Z, west=-X, east=+X), height delta, position, velocity and a hostile hint. Set hostiles_only=true to return only known hostile mobs, sorted nearest-first. Use this to watch for approaching mobs such as creepers while navigating.",
                 "parameters": {
@@ -3126,7 +3167,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 25);
+        assert_eq!(definitions.len(), 26);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
