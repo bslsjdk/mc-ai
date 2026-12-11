@@ -225,6 +225,9 @@ fn unloaded_terrain_is_not_walkable() {
     let error = navigator
         .find_path(Node::new(0, 0, 0), Node::new(10, 0, 0))
         .expect_err("the only route runs through unloaded chunks");
+    if let PathError::NoPath { expanded, budget } = error {
+        println!("DIAG unloaded search expanded={expanded} budget={budget}");
+    }
     assert!(
         matches!(error, PathError::NoPath { .. }),
         "expected NoPath for unloaded terrain, got {error:?}"
