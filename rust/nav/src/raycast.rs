@@ -855,6 +855,7 @@ impl OutlineTable {
                             &mut best,
                             segment,
                             origin,
+                            state_id,
                             &outline,
                             [0.0; 3],
                             interval_start,
@@ -866,6 +867,7 @@ impl OutlineTable {
                                 &mut best,
                                 segment,
                                 origin,
+                                state_id,
                                 outline,
                                 offset,
                                 interval_start,
@@ -882,7 +884,7 @@ impl OutlineTable {
 }
 
 const fn is_shulker_state_id(state_id: i32) -> bool {
-    (12562..=12663).contains(&state_id)
+    state_id >= 12562 && state_id <= 12663
 }
 
 /// Convert a Shulker state into its dynamic outline AABB.
@@ -913,6 +915,7 @@ fn consider_outline_hit(
     best: &mut Option<(f64, RaycastHit)>,
     segment: RaySegment,
     origin: [i32; 3],
+    state_id: i32,
     outline: &OutlineBox,
     offset: [f64; 3],
     interval_start: f64,
@@ -935,7 +938,7 @@ fn consider_outline_hit(
     }
     let hit = RaycastHit {
         block: (origin[0], origin[1], origin[2]),
-        state_id: segment_state_id_placeholder(),
+        state_id,
         point: [
             segment.start[0] + segment.delta[0] * t,
             segment.start[1] + segment.delta[1] * t,
