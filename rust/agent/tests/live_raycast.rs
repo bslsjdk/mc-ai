@@ -753,6 +753,28 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             }
         }
 
+        // The merchant screen does not expose the offhand slot. Close it before
+        // swapping so the active Vanilla player ScreenHandler can synchronize
+        // both hand slots back to this client. The server does not echo the
+        // client's own close_window packet, so mirror the local close explicitly.
+        let merchant_window_id = session
+            .runtime()
+            .state()
+            .inventory()
+            .opened_window_id()
+            .expect("merchant interaction opened an active screen");
+        session
+            .runtime()
+            .send_packet("close_window", &json!({ "windowId": merchant_window_id }))
+            .await
+            .expect("send Vanilla merchant screen close");
+        session
+            .runtime_mut()
+            .state_mut()
+            .inventory_mut()
+            .apply_packet("close_window", &json!({ "windowId": merchant_window_id }))
+            .expect("close the local merchant screen state");
+
         // Run the offhand swap after the final raycast assertion above: Stone
         // and Emerald are intentionally not part of the raycast held-item
         // context catalogue, while this test is solely about server slot state.
