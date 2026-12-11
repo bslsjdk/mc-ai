@@ -196,6 +196,13 @@ impl EntityStore {
         self.entities.is_empty()
     }
 
+    /// Iterate every tracked entity. Read-only snapshot source for observers
+    /// such as the agent's `observe_entities` tool; callers decide which fields
+    /// to surface and how to project them relative to the local player.
+    pub fn iter(&self) -> impl Iterator<Item = &EntityState> {
+        self.entities.values()
+    }
+
     pub fn remove(&mut self, entity_id: i32) -> Option<EntityState> {
         let removed = self.entities.remove(&entity_id)?;
         if let Some(vehicle_id) = removed.vehicle

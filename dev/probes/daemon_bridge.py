@@ -89,13 +89,31 @@ def main():
 
         tools = http("/tools")
         names = {t["function"]["name"] for t in tools["tools"]}
-        for required in ("observe", "navigate_to", "cancel_navigation", "survey_terrain"):
+        for required in ("observe", "observe_entities", "navigate_to", "cancel_navigation", "survey_terrain"):
             assert required in names, f"tool {required} missing from /tools: {sorted(names)}"
 
         observe = wait_position_ready(deadline)
         player = observe["player"]
         assert player.get("game_mode") == "Creative", f"unexpected game mode: {player}"
         print("daemon HTTP bridge live:", health, "tools:", len(names))
+
+        # The brain must be able to *see* entities through the HTTP bridge.
+        # observe_entities is read-only; verify the live tool returns a well
+        # formed observation shape with authoritative origin before driving.
+        entities = http("/call", {
+            "name": "observe_entities",
+            "arguments": {"radius": 32, "hostiles_only": False},
+        })
+        assert entities.get("status") == "observed", f"observe_entities failed: {entities}"
+        assert isinstance(entities.get("origin"), list) and len(entities["origin"]) == 3, \
+            f"missing authoritative origin: {entities}"
+        assert isinstance(entities.get("entities"), list), f"missing entities list: {entities}"
+        for row in entities["entities"]:
+            assert set(("entity_id", "entity_type", "entity_name", "hostile", "distance", "bearing")) <= row.keys(), \
+                f"incomplete entity row: {row}"
+        print("observe_entities via HTTP OK:",
+              {"tracked": entities.get("tracked_entities"),
+               "visible": entities.get("visible_count")})
 
         # Drive one real navigation step through the HTTP bridge. The server
         # spawn is a flat floor, so a short goal stays inside loaded chunks.

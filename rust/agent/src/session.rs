@@ -707,6 +707,91 @@ impl AgentSession {
         })
     }
 
+    /// Observe nearby tracked entities from synchronized vanilla 1.21.1 Play
+    /// packets. Read-only: sends no packets and makes no movement decision.
+    ///
+    /// Entity type names come from the server-synchronized entity_type registry
+    /// (never guessed from numeric ids). Distances are horizontal block
+    /// distances from the local player; bearings are world-axis directions
+    /// (north = -Z, south = +Z, west = -X, east = +X, matching vanilla), so the
+    /// calling brain gets an unambiguous 方位 without depending on view yaw.
+    /// The local player is always excluded by its synchronized entity id.
+    pub fn observe_entities(
+        &self,
+        radius: f64,
+        hostiles_only: bool,
+    ) -> Result<Value, AgentError> {
+        if !radius.is_finite() || radius < 0.0 || radius > 128.0 {
+            return Err(AgentError::InvalidNumberArgument("radius"));
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        let origin = [movement.x, movement.y, movement.z];
+        let local_id = self.runtime.state().player().entity_id();
+        let registries = self.runtime.state().world().registries();
+        let store = self.runtime.state().entities().store();
+
+        let mut rows: Vec<Value> = Vec::new();
+        let mut total = 0_usize;
+        for entity in store.iter() {
+            if Some(entity.entity_id) == local_id {
+                continue;
+            }
+            total += 1;
+            let position = entity.transform.position;
+            let dx = position[0] - origin[0];
+            let dz = position[2] - origin[2];
+            let dy = position[1] - origin[1];
+            let distance = (dx * dx + dz * dz).sqrt();
+            if distance > radius {
+                continue;
+            }
+
+            let type_name = registries
+                .registry_entry("minecraft:entity_type", entity.entity_type)
+                .map(|entry| entry.key.as_str());
+            let hostile = type_name.is_some_and(is_hostile_entity_name);
+            if hostiles_only && !hostile {
+                continue;
+            }
+
+            rows.push(json!({
+                "entity_id": entity.entity_id,
+                "entity_type": entity.entity_type,
+                "entity_name": type_name,
+                "hostile": hostile,
+                "distance": distance,
+                "bearing": world_bearing(dx, dz),
+                "delta_y": dy,
+                "position": position,
+                "velocity": entity.transform.velocity,
+                "head_yaw": entity.transform.head_yaw,
+                "on_ground": entity.transform.on_ground
+            }));
+        }
+
+        rows.sort_by(|a, b| {
+            a["distance"]
+                .as_f64()
+                .unwrap_or(f64::MAX)
+                .partial_cmp(&b["distance"].as_f64().unwrap_or(f64::MAX))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        Ok(json!({
+            "status": "observed",
+            "radius": radius,
+            "hostiles_only": hostiles_only,
+            "origin": origin,
+            "tracked_entities": total,
+            "visible_count": rows.len(),
+            "entities": rows
+        }))
+    }
+
     /// Begin breaking the loaded block currently selected by the agent's
     /// visual/world targeting layer. The client checks game mode, loaded block
     /// state, eye-block fluid state, and vanilla interaction reach before
@@ -1331,6 +1416,14 @@ impl AgentSession {
     pub async fn call_tool(&mut self, name: &str, arguments: &Value) -> Result<Value, AgentError> {
         match name {
             "observe" => Ok(self.observe()),
+            "observe_entities" => {
+                let radius = optional_observe_entities_radius(arguments)?;
+                let hostiles_only = arguments
+                    .get("hostiles_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.observe_entities(radius, hostiles_only)
+            }
             "survey_terrain" => {
                 let radius = optional_survey_radius(arguments)?;
                 self.survey_terrain(radius)
@@ -1992,6 +2085,66 @@ fn mining_update_json(update: &MiningUpdate) -> Value {
     })
 }
 
+fn optional_observe_entities_radius(arguments: &Value) -> Result<f64, AgentError> {
+    let Some(value) = arguments.get("radius") else {
+        return Ok(32.0);
+    };
+    let radius = value
+        .as_f64()
+        .ok_or(AgentError::InvalidNumberArgument("radius"))?;
+    if !radius.is_finite() || !(0.0..=128.0).contains(&radius) {
+        return Err(AgentError::InvalidNumberArgument("radius"));
+    }
+    Ok(radius)
+}
+
+/// World-axis bearing matching vanilla: -Z is north, +Z south, -X west, +X east.
+fn world_bearing(dx: f64, dz: f64) -> &'static str {
+    if dx.abs() >= dz.abs() {
+        if dx >= 0.0 { "east" } else { "west" }
+    } else if dz >= 0.0 {
+        "south"
+    } else {
+        "north"
+    }
+}
+
+/// Known hostile mob type keys in the vanilla 1.21.1 entity_type registry.
+/// Used only as a convenience hint; the type name itself is read from the
+/// synchronized registry, never inferred from a numeric id.
+fn is_hostile_entity_name(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:creeper"
+            | "minecraft:zombie"
+            | "minecraft:zombie_villager"
+            | "minecraft:skeleton"
+            | "minecraft:wither_skeleton"
+            | "minecraft:stray"
+            | "minecraft:spider"
+            | "minecraft:cave_spider"
+            | "minecraft:enderman"
+            | "minecraft:zombified_piglin"
+            | "minecraft:piglin"
+            | "minecraft:piglin_brute"
+            | "minecraft:blaze"
+            | "minecraft:ghast"
+            | "minecraft:magma_cube"
+            | "minecraft:slime"
+            | "minecraft:husk"
+            | "minecraft:drowned"
+            | "minecraft:phantom"
+            | "minecraft:vex"
+            | "minecraft:evoker"
+            | "minecraft:vindicator"
+            | "minecraft:pillager"
+            | "minecraft:ravager"
+            | "minecraft:warden"
+            | "minecraft:ender_dragon"
+            | "minecraft:wither"
+    )
+}
+
 fn optional_survey_radius(arguments: &Value) -> Result<i32, AgentError> {
     let Some(value) = arguments.get("radius") else {
         return Ok(3);
@@ -2144,6 +2297,31 @@ pub fn tool_definitions() -> Vec<Value> {
                 "parameters": {
                     "type": "object",
                     "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "observe_entities",
+                "description": "Read nearby entities tracked from vanilla 1.21.1 Play packets. Read-only: sends no packets and makes no movement decision. Type names come from the server-synchronized entity_type registry, never guessed from numeric ids. Reports exact distance, world-axis bearing (north=-Z, south=+Z, west=-X, east=+X), height delta, position, velocity and a hostile hint. Set hostiles_only=true to return only known hostile mobs, sorted nearest-first. Use this to watch for approaching mobs such as creepers while navigating.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "radius": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 128,
+                            "default": 32,
+                            "description": "Maximum horizontal distance in blocks; defaults to 32."
+                        },
+                        "hostiles_only": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "When true, return only known hostile mobs."
+                        }
+                    },
                     "additionalProperties": false
                 }
             }
@@ -2475,13 +2653,52 @@ mod tests {
 
     use super::{
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
-        face_name, floor_to_i32, hand_name, item_stack_json, mining_interaction_reach,
-        mining_target_distance, optional_survey_radius, parse_block_search_query, parse_face,
-        parse_hand, placement_hit_distance, player_eye_height, required_confirmation, required_f32,
-        required_hotbar_slot, required_i16, required_i32, scan_named_blocks, terrain_column_json,
-        tool_definitions, validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
+        is_hostile_entity_name, item_stack_json, mining_interaction_reach,
+        mining_target_distance, optional_observe_entities_radius, optional_survey_radius,
+        parse_block_search_query, parse_face, parse_hand, placement_hit_distance,
+        player_eye_height, required_confirmation, required_f32, required_hotbar_slot, required_i16,
+        required_i32, scan_named_blocks, terrain_column_json, tool_definitions,
+        validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
         vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
+        world_bearing,
     };
+
+    #[test]
+    fn entity_bearing_matches_world_axes() {
+        assert_eq!(world_bearing(0.0, -3.0), "north");
+        assert_eq!(world_bearing(0.0, 3.0), "south");
+        assert_eq!(world_bearing(-3.0, 0.0), "west");
+        assert_eq!(world_bearing(3.0, 0.0), "east");
+        // Diagonals resolve on the dominant axis.
+        assert_eq!(world_bearing(5.0, -2.0), "east");
+        assert_eq!(world_bearing(-2.0, 8.0), "south");
+    }
+
+    #[test]
+    fn hostile_hint_uses_registry_keys_only() {
+        assert!(is_hostile_entity_name("minecraft:creeper"));
+        assert!(is_hostile_entity_name("minecraft:enderman"));
+        assert!(is_hostile_entity_name("minecraft:ender_dragon"));
+        assert!(!is_hostile_entity_name("minecraft:cow"));
+        assert!(!is_hostile_entity_name("minecraft:player"));
+        assert!(!is_hostile_entity_name("creeper"));
+    }
+
+    #[test]
+    fn observe_entities_radius_bounds_and_default() {
+        assert_eq!(optional_observe_entities_radius(&json!({})).unwrap(), 32.0);
+        assert_eq!(
+            optional_observe_entities_radius(&json!({ "radius": 12.5 })).unwrap(),
+            12.5
+        );
+        assert_eq!(
+            optional_observe_entities_radius(&json!({ "radius": 128 })).unwrap(),
+            128.0
+        );
+        assert!(optional_observe_entities_radius(&json!({ "radius": -1 })).is_err());
+        assert!(optional_observe_entities_radius(&json!({ "radius": 129 })).is_err());
+        assert!(optional_observe_entities_radius(&json!({ "radius": "x" })).is_err());
+    }
 
     #[test]
     fn survey_radius_defaults_and_enforces_the_bounded_integer_range() {
@@ -2546,7 +2763,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 21);
+        assert_eq!(definitions.len(), 22);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
