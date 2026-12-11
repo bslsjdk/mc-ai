@@ -181,11 +181,18 @@ impl ClientWorld {
                 let state_block_id = world
                     .block_state(position)?
                     .and_then(shulker_block_id_from_state);
-                let has_shulker_block_entity = world.block_entity(position).is_some_and(|entity| {
-                    entity.type_id == VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
-                });
+                // Vanilla creates BlockEntityProvider instances locally from the
+                // block state. An empty Shulker placed in an already-loaded chunk
+                // does not send tile_entity_data (its default toUpdatePacket is null).
+                // Therefore no snapshot is valid implicit local-BE context; an explicit
+                // snapshot, when present, must have the built-in Shulker type.
+                let has_valid_shulker_block_entity = world
+                    .block_entity(position)
+                    .is_none_or(|entity| {
+                        entity.type_id == VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
+                    });
                 let applied = state_block_id == Some(block_id)
-                    && has_shulker_block_entity
+                    && has_valid_shulker_block_entity
                     && world.apply_shulker_block_action(position, event_type, event_data);
                 Ok(WorldUpdate::BlockActionChanged {
                     position,
@@ -253,18 +260,23 @@ impl ClientWorld {
         self.world.as_ref()?.block_entity(position)
     }
 
-    /// Current Vanilla outline animation progress for a valid synchronized Shulker BE.
+    /// Current Vanilla outline animation progress for a Shulker block state.
     ///
-    /// None means that the authoritative Shulker block entity is absent or unknown;
-    /// Vanilla then uses the full-cube fallback, equivalent to zero extension.
+    /// Vanilla creates its BlockEntityProvider locally when the block state is
+    /// applied, so an absent network snapshot means a known, newly-closed Shulker.
+    /// An explicit snapshot with a different type is inconsistent and returns None.
     pub fn shulker_outline_progress(&self, position: BlockPosition) -> Option<f32> {
         let world = self.world.as_ref()?;
-        let block_entity = world.block_entity(position)?;
-        if block_entity.type_id != VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID {
-            return None;
-        }
         let state_id = world.block_state(position).ok().flatten()?;
         shulker_block_id_from_state(state_id)?;
+        if world
+            .block_entity(position)
+            .is_some_and(|entity| {
+                entity.type_id != VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID
+            })
+        {
+            return None;
+        }
         Some(
             world
                 .shulker_animation(position)
