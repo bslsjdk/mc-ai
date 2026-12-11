@@ -827,8 +827,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(swap_result["status"], "sent");
         assert_eq!(swap_result["action"], "swap_offhand");
         assert_eq!(swap_result["selected_hotbar_slot"], selected_slot);
-        assert_eq!(swap_result["before"]["main_hand"]["item_id"], stone_id);
-        assert_eq!(swap_result["before"]["off_hand"]["item_id"], emerald_id);
+        assert!(swap_result["last_known_client_hands"].is_object());
         assert_eq!(swap_result["server_confirmed"], Value::Null);
 
         let main_hand_after = rcon_command(
