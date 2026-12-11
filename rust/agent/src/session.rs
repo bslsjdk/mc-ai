@@ -1178,10 +1178,7 @@ impl AgentSession {
     pub async fn tick(&mut self) -> Result<Value, AgentError> {
         // Shulker animation advances at client game-tick cadence, independently
         // of network packet frequency and whether navigation/mining are active.
-        self.runtime
-            .state_mut()
-            .world_mut()
-            .tick_block_entities();
+        self.runtime.state_mut().world_mut().tick_block_entities();
         let navigation = self.tick_navigation().await?;
         let mining = self.tick_mining().await?;
         Ok(json!({
