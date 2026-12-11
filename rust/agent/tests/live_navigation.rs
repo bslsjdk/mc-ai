@@ -240,11 +240,7 @@ struct CorridorCell {
 /// Physics expands the player's AABB by one cell while collecting potential
 /// colliders. Checking only x=0 makes a partial chunk look like a complete floor;
 /// require the full adjacent X/Z cells and the body/head clearance as well.
-fn corridor_segment_snapshot(
-    session: &AgentSession,
-    from_z: i32,
-    to_z: i32,
-) -> Vec<CorridorCell> {
+fn corridor_segment_snapshot(session: &AgentSession, from_z: i32, to_z: i32) -> Vec<CorridorCell> {
     let world = session.runtime().state().world();
     let min_z = from_z.saturating_sub(1);
     let max_z = to_z.saturating_add(1);
@@ -273,10 +269,12 @@ fn corridor_segment_snapshot(
 fn corridor_segment_is_loaded(session: &AgentSession, from_z: i32, to_z: i32) -> bool {
     corridor_segment_snapshot(session, from_z, to_z)
         .into_iter()
-        .all(|cell| cell.floor == Some(1)
-            && cell.feet == Some(0)
-            && cell.head == Some(0)
-            && cell.above == Some(0))
+        .all(|cell| {
+            cell.floor == Some(1)
+                && cell.feet == Some(0)
+                && cell.head == Some(0)
+                && cell.above == Some(0)
+        })
 }
 
 async fn wait_for_loaded_segment(session: &mut AgentSession, from_z: i32, to_z: i32) {
