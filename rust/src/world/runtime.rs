@@ -4,7 +4,9 @@ use thiserror::Error;
 use super::{
     chunk::ChunkDecodeError,
     registry::{DimensionInfo, RegistryError, RegistryStore},
-    shulker::VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
+    shulker::{
+        VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID, vanilla_block_id_from_state_id,
+    },
     state::{BlockEntitySnapshot, BlockPosition, WorldError, WorldState},
 };
 
@@ -180,7 +182,7 @@ impl ClientWorld {
                 ))?;
                 let state_block_id = world
                     .block_state(position)?
-                    .and_then(shulker_block_id_from_state);
+                    .and_then(vanilla_block_id_from_state_id);
                 // Vanilla creates BlockEntityProvider instances locally from the
                 // block state. An empty Shulker placed in an already-loaded chunk
                 // does not send tile_entity_data (its default toUpdatePacket is null).
@@ -267,7 +269,7 @@ impl ClientWorld {
     pub fn shulker_outline_progress(&self, position: BlockPosition) -> Option<f32> {
         let world = self.world.as_ref()?;
         let state_id = world.block_state(position).ok().flatten()?;
-        shulker_block_id_from_state(state_id)?;
+        vanilla_block_id_from_state_id(state_id)?;
         if world
             .block_entity(position)
             .is_some_and(|entity| entity.type_id != VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID)
@@ -353,13 +355,6 @@ impl ClientWorld {
             applied,
         })
     }
-}
-
-fn shulker_block_id_from_state(state_id: i32) -> Option<i32> {
-    if !(12562..=12663).contains(&state_id) {
-        return None;
-    }
-    Some(613 + (state_id - 12562) / 6)
 }
 
 fn parse_chunk_block_entities(
@@ -1102,6 +1097,77 @@ mod shulker_block_action_tests {
                 }),
             )
             .unwrap();
+        assert!(client.block_entity(position).is_none());
+        assert_eq!(client.shulker_outline_progress(position), Some(0.0));
+    }
+
+    #[test]
+    fn facing_changes_preserve_shulker_identity_but_color_changes_recreate_it() {
+        let mut client = loaded_world();
+        let position = BlockPosition::new(0, -64, 0);
+        place_shulker(
+            &mut client,
+            position,
+            12_562,
+            VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
+        );
+        block_action(&mut client, position, 613, 1, 1);
+        for _ in 0..4 {
+            client.tick_block_entities();
+        }
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_some()
+        );
+        assert_eq!(client.block_entity(position).unwrap().type_id, 23);
+        assert!(
+            (client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6
+        );
+
+        // Facing is a property of the same concrete block, so Vanilla retains
+        // the existing block entity and its in-flight animation.
+        client
+            .apply_play_packet(
+                "block_change",
+                &json!({
+                    "location": { "x": 0, "y": -64, "z": 0 },
+                    "type": 12_563
+                }),
+            )
+            .unwrap();
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_some()
+        );
+        assert_eq!(client.block_entity(position).unwrap().type_id, 23);
+        assert!(
+            (client.shulker_outline_progress(position).unwrap() - 0.4).abs() < 1.0e-6
+        );
+
+        // The next six-state group is a different color block ID. Vanilla
+        // removes the old BE and constructs a new, closed Shulker BE.
+        client
+            .apply_play_packet(
+                "block_change",
+                &json!({
+                    "location": { "x": 0, "y": -64, "z": 0 },
+                    "type": 12_568
+                }),
+            )
+            .unwrap();
+        assert!(
+            client
+                .world()
+                .unwrap()
+                .shulker_animation(position)
+                .is_none()
+        );
         assert!(client.block_entity(position).is_none());
         assert_eq!(client.shulker_outline_progress(position), Some(0.0));
     }
