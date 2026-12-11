@@ -1073,7 +1073,12 @@ mod shulker_block_action_tests {
     fn a_valid_closed_shulker_block_entity_reports_zero_progress_without_event() {
         let mut client = loaded_world();
         let position = BlockPosition::new(0, -64, 0);
-        place_shulker(&mut client, position, 12562, 0);
+        place_shulker(
+            &mut client,
+            position,
+            12562,
+            VANILLA_1_21_1_SHULKER_BLOCK_ENTITY_TYPE_ID,
+        );
         assert_eq!(client.shulker_outline_progress(position), Some(0.0));
     }
 
