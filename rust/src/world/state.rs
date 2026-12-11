@@ -9,7 +9,7 @@ use crate::protocol::Reader;
 
 use super::{
     chunk::{ChunkDecodeError, ChunkSection, decode_sections},
-    shulker::ShulkerAnimation,
+    shulker::{ShulkerAnimation, vanilla_block_id_from_state_id},
 };
 
 /// Absolute block coordinates in the current dimension.
@@ -298,12 +298,13 @@ impl WorldState {
             let applied = chunk.set_block_state(position, self.min_y, state_id)?;
             (applied, previous_state)
         };
-        let was_shulker = previous_state.is_some_and(is_shulker_block_state);
-        let is_shulker = is_shulker_block_state(state_id);
-        if applied && (was_shulker || is_shulker) && !(was_shulker && is_shulker) {
-            // A transition into or out of the Shulker block family replaces its
-            // block-entity identity. Never allow an old snapshot to become valid
-            // again if a Shulker is later placed at the same coordinates.
+        let previous_shulker_block_id = previous_state.and_then(vanilla_block_id_from_state_id);
+        let next_shulker_block_id = vanilla_block_id_from_state_id(state_id);
+        let touches_shulker = previous_shulker_block_id.is_some() || next_shulker_block_id.is_some();
+        if applied && touches_shulker && previous_shulker_block_id != next_shulker_block_id {
+            // The concrete block ID determines BE identity. Facing changes within
+            // one color preserve the same block/BE; changing color, entering the
+            // Shulker family, or leaving it replaces that BE in Vanilla.
             self.shulker_animations.remove(&position);
             self.block_entities.remove(&position);
         }
@@ -345,9 +346,7 @@ impl WorldState {
 }
 
 const fn is_shulker_block_state(state_id: i32) -> bool {
-    // Pinned minecraft-data 1.21.1 block-state ranges: all 17 shulker variants
-    // occupy the contiguous global state range 12562..=12663.
-    state_id >= 12562 && state_id <= 12663
+    vanilla_block_id_from_state_id(state_id).is_some()
 }
 
 #[cfg(test)]
