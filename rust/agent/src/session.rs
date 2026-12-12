@@ -719,19 +719,15 @@ impl AgentSession {
                 "complete player inventory has not synchronized",
             ));
         }
-        let selected_slot = self
-            .runtime
-            .state()
-            .player()
-            .selected_hotbar_slot()
-            .ok_or(AgentError::RaycastInventoryUnavailable(
-                "selected hotbar slot is unavailable",
-            ))?;
-        let main_stack = inventory
-            .hotbar_slot(selected_slot)
-            .ok_or(AgentError::RaycastInventoryUnavailable(
-                "selected hotbar stack is unavailable",
-            ))?;
+        let selected_slot = self.runtime.state().player().selected_hotbar_slot().ok_or(
+            AgentError::RaycastInventoryUnavailable("selected hotbar slot is unavailable"),
+        )?;
+        let main_stack =
+            inventory
+                .hotbar_slot(selected_slot)
+                .ok_or(AgentError::RaycastInventoryUnavailable(
+                    "selected hotbar stack is unavailable",
+                ))?;
         let off_stack = inventory
             .offhand()
             .ok_or(AgentError::RaycastInventoryUnavailable(
