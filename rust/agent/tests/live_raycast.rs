@@ -187,50 +187,135 @@ async fn next_update(
         .expect("server keeps AgentSession connection open")
 }
 
-async fn wait_for_inventory_action(
+async fn drain_updates_for_quiet_window(session: &mut AgentSession, quiet_for: Duration) {
+    let mut deadline = Instant::now() + quiet_for;
+    loop {
+        match timeout_at(deadline, session.next_update()).await {
+            Err(_) => return,
+            Ok(Ok(Some(update))) => {
+                let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+                let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                answer_control(session, update.packet.state, name, &data).await;
+                deadline = Instant::now() + quiet_for;
+            }
+            Ok(Ok(None)) => panic!("server closed the AgentSession during inventory click settling"),
+            Ok(Err(error)) => panic!("failed to decode inventory click update: {error:?}"),
+        }
+    }
+}
+
+async fn wait_for_inventory_actions(
     session: &mut AgentSession,
-    action_id: u64,
+    action_ids: &[u64],
     deadline: Instant,
-) -> Value {
+) -> Vec<Value> {
+    let mut events = Vec::new();
     loop {
         let status = session.inventory_status();
-        if let Some(event) = status["action_events"].as_array().and_then(|events| {
-            events
-                .iter()
-                .find(|event| event["action_id"].as_u64() == Some(action_id))
-        }) {
-            return event.clone();
+        if let Some(observed) = status["action_events"].as_array() {
+            for event in observed {
+                let Some(action_id) = event["action_id"].as_u64() else {
+                    continue;
+                };
+                if action_ids.contains(&action_id)
+                    && !events.iter().any(|existing: &Value| existing["action_id"].as_u64() == Some(action_id))
+                {
+                    events.push(event.clone());
+                }
+            }
+        }
+        if events.len() == action_ids.len() {
+            return events;
         }
 
-        let update = tokio::time::timeout_at(deadline, session.next_update())
-            .await
-            .unwrap_or_else(|_| {
-                let inventory = session.runtime().state().inventory();
-                let opened = inventory.opened_window_id();
-                let snapshot = opened
-                    .and_then(|window_id| inventory.window(window_id))
-                    .map(|window| {
-                        let source = window
-                            .container
-                            .slots
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, stack)| !stack.is_empty())
-                            .map(|(slot, stack)| (slot, stack.item_id, stack.count))
-                            .collect::<Vec<_>>();
-                        (window.inventory_type, window.container.slots.len(), source)
-                    });
-                panic!(
-                    "timed out waiting for inventory action {action_id}; opened_window={opened:?}, cursor={:?}, window={snapshot:?}",
-                    inventory.cursor()
-                );
-            })
-            .expect("decode and apply live server packet")
-            .expect("server keeps AgentSession connection open");
-        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
-        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
-        answer_control(session, update.packet.state, name, &data).await;
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for inventory action events; expected={action_ids:?}, observed={events:?}, pending={:?}",
+            session.runtime().pending_inventory_action_ids()
+        );
+
+        // Poll in short slices so the normal network reader keeps handling
+        // keep-alives while take_inventory_action_events() advances deadlines.
+        // Tokio TcpStream::read is cancellation-safe, so an idle slice does
+        // not discard a partially received frame.
+        let poll_deadline = Instant::now() + Duration::from_millis(100);
+        match timeout_at(poll_deadline, session.next_update()).await {
+            Err(_) => {}
+            Ok(Ok(Some(update))) => {
+                let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+                let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                answer_control(session, update.packet.state, name, &data).await;
+            }
+            Ok(Ok(None)) => panic!("server closed the AgentSession while awaiting inventory reconciliation"),
+            Ok(Err(error)) => panic!("failed to decode inventory reconciliation update: {error:?}"),
+        }
     }
+}
+
+fn rcon_slot_for_open_window(window_slot: usize, window_slot_count: usize) -> Option<String> {
+    let player_tail_start = window_slot_count.checked_sub(36)?;
+    let offset = window_slot.checked_sub(player_tail_start)?;
+    match offset {
+        0..=26 => Some(format!("inventory.{}", 9 + offset)),
+        27..=35 => Some(format!("hotbar.{}", offset - 27)),
+        _ => None,
+    }
+}
+
+async fn rcon_item_slot_matches(
+    host: &str,
+    port: u16,
+    password: &str,
+    username: &str,
+    holder: &str,
+    slot: &str,
+    item_predicate: &str,
+) -> bool {
+    let store = format!(
+        "execute store success score {holder} mcai_pickup if items entity {username} {slot} {item_predicate}"
+    );
+    rcon_command(host, port, password, &store).await;
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard players get {holder} mcai_pickup"),
+    )
+    .await;
+    assert!(
+        output.contains(" has 0 ") || output.contains(" has 1 "),
+        "RCON item probe returned an unexpected value for {username} {slot} {item_predicate}: {output:?}"
+    );
+    output.contains(" has 1 ")
+}
+
+async fn rcon_block_item_slot_matches(
+    host: &str,
+    port: u16,
+    password: &str,
+    holder: &str,
+    position: BlockPos,
+    slot: &str,
+    item_predicate: &str,
+) -> bool {
+    let store = format!(
+        "execute store success score {holder} mcai_pickup if items block {} {} {} {slot} {item_predicate}",
+        position.x, position.y, position.z
+    );
+    rcon_command(host, port, password, &store).await;
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard players get {holder} mcai_pickup"),
+    )
+    .await;
+    assert!(
+        output.contains(" has 0 ") || output.contains(" has 1 "),
+        "RCON block-slot probe returned an unexpected value at {:?} {slot} {item_predicate}: {output:?}",
+        position
+    );
+    output.contains(" has 1 ")
 }
 
 async fn wait_for_login_and_inventory(session: &mut AgentSession) {
@@ -1209,11 +1294,18 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             answer_control(&session, update.packet.state, name, &data).await;
         }
 
-        // Verify ordinary PICKUP clicks through the AgentSession API while
-        // the Crafter ScreenHandler is active. The test starts with four planks,
-        // right-clicks to split the stack, places one into the 3x3 grid, then
-        // left-clicks to retrieve and merge everything back. Each step waits
-        // for the server-authoritative reconciliation event.
+        // Protocol 767 does not guarantee a Set Slot echo when Vanilla's
+        // server-side click result matches the client's prediction. Verify
+        // every operation independently through RCON (including player.cursor)
+        // rather than treating missing echoes as rejected clicks.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard objectives add mcai_pickup dummy",
+        )
+        .await;
+
         let oak_planks_id = mcagent_core::player::inventory::vanilla_item_id("oak_planks")
             .expect("pinned Vanilla 1.21.1 catalogue contains Oak Planks");
         let give_planks = rcon_command(
@@ -1229,7 +1321,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         );
 
         let source_deadline = Instant::now() + Duration::from_secs(15);
-        let source_slot = loop {
+        let (source_slot, source_rcon_slot, window_slot_count) = loop {
             let window_id = session
                 .runtime()
                 .state()
@@ -1250,14 +1342,20 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
                 .skip(10)
                 .find(|(_, stack)| stack.item_id == oak_planks_id && stack.count == 4)
             {
-                break i16::try_from(slot).expect("Crafter inventory slot fits i16");
+                let rcon_slot = rcon_slot_for_open_window(slot, window.container.slots.len())
+                    .expect("player inventory slot maps to a Vanilla RCON slot");
+                break (i16::try_from(slot).expect("Crafter inventory slot fits i16"), rcon_slot, window.container.slots.len());
             }
             let update = next_update(&mut session, source_deadline).await;
             let name = update.packet.name.as_deref().unwrap_or("<unknown>");
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
             answer_control(&session, update.packet.state, name, &data).await;
         };
+        assert_eq!(window_slot_count, 46, "Vanilla Crafter menu slot layout");
 
+        let mut pickup_action_ids = Vec::with_capacity(5);
+
+        // Right-click a four-item stack: Vanilla takes two and leaves two.
         let right_pickup = session
             .call_tool(
                 "pickup_inventory_slot",
@@ -1270,21 +1368,23 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         let right_action_id = right_pickup["action_id"]
             .as_u64()
             .expect("right-click pickup creates a reconciliation action");
-        let right_event = wait_for_inventory_action(
-            &mut session,
-            right_action_id,
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(right_event["resolution"], "confirmed");
-        let inventory = session.runtime().state().inventory();
-        let crafter_window = inventory
-            .window(inventory.opened_window_id().unwrap())
-            .unwrap();
-        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].count, 2);
-        assert_eq!(inventory.cursor().item_id, oak_planks_id);
-        assert_eq!(inventory.cursor().count, 2);
+        pickup_action_ids.push(right_action_id);
+        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
 
+        let source_two = rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_src",
+            &source_rcon_slot, "minecraft:oak_planks[count=2]",
+        ).await;
+        let cursor_two = rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_cur",
+            "player.cursor", "minecraft:oak_planks[count=2]",
+        ).await;
+        assert!(
+            source_two && cursor_two,
+            "Vanilla rejected right-click half pickup: source_count_2={source_two}, cursor_count_2={cursor_two}"
+        );
+
+        // Right-click one item into Crafter slot 1.
         let place_one = session
             .call_tool(
                 "pickup_inventory_slot",
@@ -1295,21 +1395,23 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         let place_action_id = place_one["action_id"]
             .as_u64()
             .expect("right-click placement creates a reconciliation action");
-        let place_event = wait_for_inventory_action(
-            &mut session,
-            place_action_id,
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(place_event["resolution"], "confirmed");
-        let inventory = session.runtime().state().inventory();
-        let crafter_window = inventory
-            .window(inventory.opened_window_id().unwrap())
-            .unwrap();
-        assert_eq!(crafter_window.container.slots[1].item_id, oak_planks_id);
-        assert_eq!(crafter_window.container.slots[1].count, 1);
-        assert_eq!(inventory.cursor().count, 1);
+        pickup_action_ids.push(place_action_id);
+        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
 
+        let grid_one = rcon_block_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, "pick_grid",
+            BlockPos::new(0, 65, 4), "container.1", "minecraft:oak_planks[count=1]",
+        ).await;
+        let cursor_one = rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_cur",
+            "player.cursor", "minecraft:oak_planks[count=1]",
+        ).await;
+        assert!(
+            grid_one && cursor_one,
+            "Vanilla rejected right-click place-one: crafter_slot_1={grid_one}, cursor_count_1={cursor_one}"
+        );
+
+        // Left-click the source stack to merge the remaining cursor item.
         let merge_rest = session
             .call_tool(
                 "pickup_inventory_slot",
@@ -1320,20 +1422,27 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         let merge_action_id = merge_rest["action_id"]
             .as_u64()
             .expect("left-click merge creates a reconciliation action");
-        let merge_event = wait_for_inventory_action(
-            &mut session,
-            merge_action_id,
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(merge_event["resolution"], "confirmed");
-        let inventory = session.runtime().state().inventory();
-        let crafter_window = inventory
-            .window(inventory.opened_window_id().unwrap())
-            .unwrap();
-        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].count, 3);
-        assert!(inventory.cursor().is_empty());
+        pickup_action_ids.push(merge_action_id);
+        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
 
+        let source_three = rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_src",
+            &source_rcon_slot, "minecraft:oak_planks[count=3]",
+        ).await;
+        let cursor_empty = !rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_cur",
+            "player.cursor", "minecraft:oak_planks",
+        ).await;
+        let grid_still_one = rcon_block_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, "pick_grid",
+            BlockPos::new(0, 65, 4), "container.1", "minecraft:oak_planks[count=1]",
+        ).await;
+        assert!(
+            source_three && cursor_empty && grid_still_one,
+            "Vanilla left-click merge mismatch: source_count_3={source_three}, cursor_empty={cursor_empty}, crafter_slot_1={grid_still_one}"
+        );
+
+        // Retrieve the Crafter input item, then restore it to the source stack.
         let retrieve_one = session
             .call_tool(
                 "pickup_inventory_slot",
@@ -1344,19 +1453,21 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         let retrieve_action_id = retrieve_one["action_id"]
             .as_u64()
             .expect("left-click retrieval creates a reconciliation action");
-        let retrieve_event = wait_for_inventory_action(
-            &mut session,
-            retrieve_action_id,
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(retrieve_event["resolution"], "confirmed");
-        let inventory = session.runtime().state().inventory();
-        let crafter_window = inventory
-            .window(inventory.opened_window_id().unwrap())
-            .unwrap();
-        assert!(crafter_window.container.slots[1].is_empty());
-        assert_eq!(inventory.cursor().count, 1);
+        pickup_action_ids.push(retrieve_action_id);
+        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
+
+        let grid_empty = !rcon_block_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, "pick_grid",
+            BlockPos::new(0, 65, 4), "container.1", "minecraft:oak_planks",
+        ).await;
+        let cursor_retrieved = rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_cur",
+            "player.cursor", "minecraft:oak_planks[count=1]",
+        ).await;
+        assert!(
+            grid_empty && cursor_retrieved,
+            "Vanilla left-click retrieval mismatch: crafter_slot_1_empty={grid_empty}, cursor_count_1={cursor_retrieved}"
+        );
 
         let restore_one = session
             .call_tool(
@@ -1368,20 +1479,40 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         let restore_action_id = restore_one["action_id"]
             .as_u64()
             .expect("left-click restoration creates a reconciliation action");
-        let restore_event = wait_for_inventory_action(
+        pickup_action_ids.push(restore_action_id);
+        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
+
+        let source_four = rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_src",
+            &source_rcon_slot, "minecraft:oak_planks[count=4]",
+        ).await;
+        let restored_cursor_empty = !rcon_item_slot_matches(
+            &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_cur",
+            "player.cursor", "minecraft:oak_planks",
+        ).await;
+        assert!(
+            source_four && restored_cursor_empty && grid_empty,
+            "Vanilla restoration mismatch: source_count_4={source_four}, cursor_empty={restored_cursor_empty}, crafter_slot_1_empty={grid_empty}"
+        );
+
+        // If a matching click produces no Set Slot echo, the runtime correctly
+        // expires the correlation as Unconfirmed; RCON above is the independent
+        // server-authoritative oracle. Accept only Confirmed or timed-out
+        // Unconfirmed, never Corrected or Invalidated.
+        let action_events = wait_for_inventory_actions(
             &mut session,
-            restore_action_id,
-            Instant::now() + Duration::from_secs(10),
-        )
-        .await;
-        assert_eq!(restore_event["resolution"], "confirmed");
-        let inventory = session.runtime().state().inventory();
-        let crafter_window = inventory
-            .window(inventory.opened_window_id().unwrap())
-            .unwrap();
-        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].item_id, oak_planks_id);
-        assert_eq!(crafter_window.container.slots[usize::try_from(source_slot).unwrap()].count, 4);
-        assert!(inventory.cursor().is_empty());
+            &pickup_action_ids,
+            Instant::now() + Duration::from_secs(15),
+        ).await;
+        assert_eq!(action_events.len(), pickup_action_ids.len());
+        for event in action_events {
+            assert!(
+                event["resolution"] == "confirmed"
+                    || (event["resolution"] == "unconfirmed"
+                        && event["reason"] == "timeout"),
+                "inventory click produced an unexpected reconciliation result: {event}"
+            );
+        }
 
     })
     .await
