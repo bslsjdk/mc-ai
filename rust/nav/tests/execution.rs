@@ -13,6 +13,7 @@ use mcagent_nav::astar::{Edge, NavOptions, Navigator, Node, Path};
 use mcagent_nav::blocks::BlockTable;
 use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
 use mcagent_nav::world::GridWorld;
+use std::collections::HashMap;
 
 const STONE: i32 = 1;
 const WATER: i32 = 80;
@@ -91,7 +92,10 @@ fn authoritative_arrival_requires_the_target_vertical_node() {
             ticks: 2,
             duration: 2,
             airborne: true,
+            exact: false,
+            air_turn: 0.0,
         }],
+        exact_inputs: HashMap::new(),
         ticks: 2,
         expanded: 2,
     };
