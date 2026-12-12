@@ -144,7 +144,10 @@ async fn wait_for_login(session: &mut AgentSession) {
     }
 }
 
+/// Requires a live 1.21.1 server. Ignored by default so plain `cargo test`
+/// stays hermetic; the live workflow runs it with `--ignored`.
 #[tokio::test]
+#[ignore = "requires a live Minecraft server"]
 async fn natural_terrain_navigation_moves_the_player() {
     let host = env::var("MCAI_LIVE_SERVER_HOST").expect("MCAI_LIVE_SERVER_HOST is required");
     let port = env::var("MCAI_LIVE_SERVER_PORT")
