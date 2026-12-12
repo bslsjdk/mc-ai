@@ -53,13 +53,7 @@ async fn rcon_send(stream: &mut TcpStream, request_id: i32, packet_type: i32, pa
     stream.write_all(&packet).await.expect("write RCON packet");
 }
 
-async fn rcon_position_axis(
-    host: &str,
-    port: u16,
-    password: &str,
-    axis: &str,
-    index: u8,
-) -> f64 {
+async fn rcon_position_axis(host: &str, port: u16, password: &str, axis: &str, index: u8) -> f64 {
     let holder = format!("mcai_approach_{axis}");
     rcon_command(
         host,
