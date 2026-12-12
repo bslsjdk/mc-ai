@@ -226,7 +226,7 @@ pub fn pits(columns: &[Column]) -> Vec<Column> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ColumnKind, pits, survey};
+    use super::{ColumnKind, Physics, pits, survey};
     use crate::blocks::BlockTable;
     use crate::world::GridWorld;
 
@@ -340,9 +340,19 @@ mod tests {
         let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
         let blocked = at(&columns, 1, 0);
         assert!(blocked.has_floor(), "the column still has a valid floor");
+        assert_eq!(
+            blocked.surface,
+            Some(2.0),
+            "the top of the overhang is itself a higher surface"
+        );
+
+        // Test the original ground-level node, not the higher platform created
+        // by the ceiling block. The Column standable flag describes its reported
+        // surface; Physics::standable tests a specific feet cell.
+        let physics = Physics::new(&world, &table);
         assert!(
-            !blocked.standable,
-            "a ceiling block makes the column invalid for a two-block-tall player"
+            !physics.standable(1, 0, 0),
+            "a ceiling block intersects the player's body at the ground-level node"
         );
     }
 
