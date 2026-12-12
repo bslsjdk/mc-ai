@@ -9,7 +9,7 @@
 //! Each test drives the executor to completion and asserts the *player* ends up
 //! where the route said, not that the route looks reasonable.
 
-use mcagent_nav::astar::{NavOptions, Navigator, Node};
+use mcagent_nav::astar::{Edge, NavOptions, Navigator, Node, Path};
 use mcagent_nav::blocks::BlockTable;
 use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
 use mcagent_nav::world::GridWorld;
@@ -70,6 +70,49 @@ fn drive(
             return Err(format!("did not finish within {limit} ticks"));
         }
     }
+}
+
+#[test]
+fn authoritative_arrival_requires_the_target_vertical_node() {
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let lower_goal = Node::new(1, -1, 0);
+    let path = Path {
+        nodes: vec![start, lower_goal],
+        edges: vec![Edge {
+            to: lower_goal,
+            yaw: -90.0,
+            jump: false,
+            sprint: false,
+            ticks: 2,
+            duration: 2,
+            airborne: true,
+        }],
+        ticks: 2,
+        expanded: 2,
+    };
+    let mut executor =
+        Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
+
+    // The player is horizontally within arrival radius of the lower cell but
+    // remains supported by the upper floor. This is the exact false-arrival
+    // shape observed on generated terrain.
+    executor.sync_authoritative_state([1.35, 0.0, 0.5], [0.0, 0.0, 0.0], true);
+    assert!(
+        matches!(executor.step(&world, &table), Step::Move(_)),
+        "being beside a lower target while still on the upper Y node is not arrival"
+    );
+    assert_eq!(executor.remaining_edges(), 1);
+
+    // Once the authoritative feet position actually enters the destination cell,
+    // the same horizontal proximity is sufficient to complete the route.
+    executor.sync_authoritative_state([1.35, -1.0, 0.5], [0.0, -1.0, 0.0], true);
+    assert!(
+        matches!(executor.step(&world, &table), Step::Arrived { at } if at == lower_goal),
+        "arrival is confirmed only after the feet cell reaches the planned Y node"
+    );
+    assert!(executor.is_finished());
 }
 
 #[test]
