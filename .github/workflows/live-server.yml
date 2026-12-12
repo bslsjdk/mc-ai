@@ -112,7 +112,120 @@ jobs:
         env:
           MCAI_SERVER_HOST: 127.0.0.1
           MCAI_GAME_PORT: "25570"
-          MCAI_RCON_PORT: "25580"
+name: Live Minecraft server probes
+
+on:
+  push:
+    branches:
+      - "mc-ai"
+      - "rust/**"
+    paths:
+      - "mcagent/**"
+      - "dev/probes/**"
+      - "tests/**"
+      - "rust/**"
+      - ".github/workflows/live-server.yml"
+  pull_request:
+    paths:
+      - "mcagent/**"
+      - "dev/probes/**"
+      - "tests/**"
+      - "rust/**"
+      - ".github/workflows/live-server.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  live-server:
+    name: 1.21.1 disposable server integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      minecraft:
+        image: itzg/minecraft-server:java21
+        ports:
+          - 25570:25565
+          - 25580:25575
+        env:
+          EULA: "TRUE"
+          VERSION: "1.21.1"
+          TYPE: "VANILLA"
+          ONLINE_MODE: "FALSE"
+          ENFORCE_SECURE_PROFILE: "FALSE"
+          ENABLE_RCON: "TRUE"
+          RCON_PASSWORD: "mcagent"
+          RCON_PORT: "25575"
+          LEVEL_TYPE: "FLAT"
+          MODE: "creative"
+          DIFFICULTY: "normal"
+          VIEW_DISTANCE: "8"
+          SIMULATION_DISTANCE: "6"
+          SPAWN_PROTECTION: "0"
+          NETWORK_COMPRESSION_THRESHOLD: "256"
+          ALLOW_FLIGHT: "TRUE"
+          MAX_PLAYERS: "16"
+          MOTD: "mc-ai disposable integration server"
+        options: >-
+          --health-start-period=120s
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
+
+      minecraft-natural:
+        image: itzg/minecraft-server:java21
+        ports:
+          - 25571:25565
+          - 25581:25575
+        env:
+          EULA: "TRUE"
+          VERSION: "1.21.1"
+          TYPE: "VANILLA"
+          ONLINE_MODE: "FALSE"
+          ENFORCE_SECURE_PROFILE: "FALSE"
+          ENABLE_RCON: "TRUE"
+          RCON_PASSWORD: "mcagent-natural"
+          RCON_PORT: "25575"
+          LEVEL_TYPE: "DEFAULT"
+          SEED: "-599799549"
+          MODE: "creative"
+          DIFFICULTY: "normal"
+          VIEW_DISTANCE: "8"
+          SIMULATION_DISTANCE: "6"
+          SPAWN_PROTECTION: "0"
+          NETWORK_COMPRESSION_THRESHOLD: "256"
+          ALLOW_FLIGHT: "TRUE"
+          MAX_PLAYERS: "16"
+          MOTD: "mc-ai natural terrain navigation server"
+        options: >-
+          --health-start-period=120s
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Wait for game port and RCON
+        env:
+          MCAI_SERVER_HOST: 127.0.0.1
+          MCAI_GAME_PORT: "25570"
         run: |
           python - <<'PY'
           import os
