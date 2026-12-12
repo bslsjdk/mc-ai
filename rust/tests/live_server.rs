@@ -1314,6 +1314,10 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
                 "item replace entity mcai_click hotbar.1 with minecraft:dirt 3",
                 "seed rapid-click Dirt",
             ),
+            (
+                "item replace entity mcai_click hotbar.2 with minecraft:air",
+                "clear rapid-click destination",
+            ),
         ] {
             let response =
                 rcon_command(&rcon_host, rcon_port, &rcon_password, command).await;
@@ -1334,6 +1338,10 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "server-seeded Dirt must be synchronized before rapid clicks"
         );
         assert!(client.state().inventory().cursor().is_empty());
+        assert!(
+            client.state().inventory().hotbar_slot(2).unwrap().is_empty(),
+            "reserved rapid-click destination must be empty"
+        );
 
         let rapid_first = client
             .click_inventory(36, 0, SlotClickAction::Pickup, false, &[])
@@ -1429,6 +1437,45 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             expected_cursor_count,
             "local cursor must converge to the server-authoritative result"
         );
+
+        // Return the authoritative cursor stack to the known-empty third
+        // hotbar slot, then restore the exact inventory baseline required by
+        // the right-click tests that follow this scenario.
+        client
+            .click_inventory(38, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("place the rapid-click cursor stack into the reserved empty slot");
+        settle_live_screen_updates(&mut client, "deposit rapid-click cursor").await;
+        assert!(client.state().inventory().cursor().is_empty());
+        for (command, label) in [
+            (
+                "item replace entity mcai_click hotbar.0 with minecraft:stone 5",
+                "restore right-click Stone source",
+            ),
+            (
+                "item replace entity mcai_click hotbar.1 with minecraft:air",
+                "clear rapid-click Dirt destination",
+            ),
+            (
+                "item replace entity mcai_click hotbar.2 with minecraft:air",
+                "clear rapid-click cursor destination",
+            ),
+        ] {
+            let response =
+                rcon_command(&rcon_host, rcon_port, &rcon_password, command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to {label}: {response}"
+            );
+        }
+        settle_live_screen_updates(&mut client, "restore right-click inventory baseline").await;
+        assert_eq!(
+            client.state().inventory().hotbar_slot(0).unwrap().count,
+            5
+        );
+        assert!(client.state().inventory().hotbar_slot(1).unwrap().is_empty());
+        assert!(client.state().inventory().hotbar_slot(2).unwrap().is_empty());
+        assert!(client.state().inventory().cursor().is_empty());
 
         // Exercise real right-click semantics with an odd-sized stack:
         // picking up 5 must leave 2 in the slot and put 3 on the cursor.
