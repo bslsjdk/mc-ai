@@ -314,6 +314,9 @@ impl AgentSession {
     /// later server corrections are consumed by next_update.
     pub async fn tick_navigation(&mut self) -> Result<Value, AgentError> {
         if self.navigation.is_none() {
+            if self.pending_mining.is_some() {
+                return self.finish_pending_mining().await;
+            }
             return Ok(json!({ "status": "idle" }));
         }
         if !self.runtime.has_authoritative_position() {
@@ -409,35 +412,12 @@ impl AgentSession {
             }
             PilotStep::Arrived(at) => {
                 self.navigation = None;
-                if let Some(pending) = self.pending_mining.take() {
-                    // Movement changes the camera ray. Re-aim at the actual block
-                    // and require a fresh Vanilla outline hit before sending the
-                    // mining packet; the old face supplied before approach may be
-                    // stale after the player has moved.
-                    let look = self.look_at_block(pending.position).await?;
-                    let hit = self.raycast_target()?;
-                    let matches_target = hit["status"] == "hit"
-                        && hit["block"]["x"].as_i64() == Some(i64::from(pending.position.x))
-                        && hit["block"]["y"].as_i64() == Some(i64::from(pending.position.y))
-                        && hit["block"]["z"].as_i64() == Some(i64::from(pending.position.z));
-                    if !matches_target {
-                        return Ok(json!({
-                            "status": "approach_failed",
-                            "reason": "target_not_in_line_of_sight",
-                            "at": node_json(at),
-                            "target": block_pos_json(pending.position),
-                            "look": look,
-                            "raycast": hit
-                        }));
+                if self.pending_mining.is_some() {
+                    let mut result = self.finish_pending_mining().await?;
+                    if result["status"] == "mining_started" {
+                        result["at"] = node_json(at);
                     }
-                    let face = parse_face(&hit["face"])?;
-                    let mining = self.start_mining_block(pending.position, face).await?;
-                    return Ok(json!({
-                        "status": "arrived",
-                        "at": node_json(at),
-                        "mining": mining,
-                        "look": look
-                    }));
+                    return Ok(result);
                 }
                 Ok(json!({ "status": "arrived", "at": node_json(at) }))
             }
