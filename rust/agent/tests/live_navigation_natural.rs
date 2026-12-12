@@ -169,16 +169,10 @@ async fn natural_terrain_navigation_moves_the_player() {
 
         // Survey what the client can actually see before planning. If the world
         // is not loaded this must be visible in the failure, not a silent hang.
-        let survey = session
-            .survey_terrain(4)
-            .expect("survey natural terrain");
+        let survey = session.survey_terrain(4).expect("survey natural terrain");
         let unknown = survey["columns"]
             .as_array()
-            .map(|cols| {
-                cols.iter()
-                    .filter(|c| c["kind"] == "unknown")
-                    .count()
-            })
+            .map(|cols| cols.iter().filter(|c| c["kind"] == "unknown").count())
             .unwrap_or(0);
         println!("survey radius=4 columns with unknown chunks: {unknown}");
 
@@ -192,10 +186,16 @@ async fn natural_terrain_navigation_moves_the_player() {
         println!("navigate to {goal:?}");
 
         let accepted = session
-            .call_tool("navigate_to", &json!({ "x": goal.0, "y": goal.1, "z": goal.2 }))
+            .call_tool(
+                "navigate_to",
+                &json!({ "x": goal.0, "y": goal.1, "z": goal.2 }),
+            )
             .await
             .expect("navigate_to call");
-        assert_eq!(accepted["status"], "accepted", "navigate_to rejected: {accepted}");
+        assert_eq!(
+            accepted["status"], "accepted",
+            "navigate_to rejected: {accepted}"
+        );
 
         let deadline = Instant::now() + Duration::from_secs(40);
         let mut last = Value::Null;
@@ -223,7 +223,10 @@ async fn natural_terrain_navigation_moves_the_player() {
         let dx = movement.x - start[0];
         let dz = movement.z - start[2];
         let moved = (dx * dx + dz * dz).sqrt();
-        println!("moved {moved:.2} blocks; authoritative position now ({:.2},{:.2})", movement.x, movement.z);
+        println!(
+            "moved {moved:.2} blocks; authoritative position now ({:.2},{:.2})",
+            movement.x, movement.z
+        );
 
         assert!(
             saw_moving,
