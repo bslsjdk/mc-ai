@@ -172,11 +172,7 @@ async fn natural_terrain_navigation_moves_the_player() {
         let survey = session.survey_terrain(4).expect("survey natural terrain");
         let unknown = survey["columns"]
             .as_array()
-            .map(|cols| {
-                cols.iter()
-                    .filter(|c| c["kind"] == "unknown")
-                    .count()
-            })
+            .map(|cols| cols.iter().filter(|c| c["kind"] == "unknown").count())
             .unwrap_or(0);
         println!("survey radius=4 columns with unknown chunks: {unknown}");
 
