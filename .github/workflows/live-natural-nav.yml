@@ -7,6 +7,7 @@ on:
     paths:
       - "rust/agent/tests/live_navigation_natural.rs"
       - "rust/agent/tests/live_navigation_route.rs"
+      - "dev/probes/daemon_natural_nav.py"
       - "rust/agent/src/**"
       - "rust/nav/src/**"
       - "rust/src/**"
