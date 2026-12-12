@@ -1234,6 +1234,113 @@ impl AgentSession {
         Ok((goal, path.ticks))
     }
 
+    /// Finish a queued mining action after reaching an interaction-range goal.
+    ///
+    /// The target remains queued while the client is still receiving its
+    /// inventory or chunk state. This allows the next navigation tick to retry
+    /// aiming and raycasting instead of losing a completed approach.
+    async fn finish_pending_mining(&mut self) -> Result<Value, AgentError> {
+        let Some(pending) = self.pending_mining else {
+            return Ok(json!({ "status": "idle" }));
+        };
+        if !self.runtime.has_authoritative_position() {
+            return Ok(json!({
+                "status": "waiting_for_player_state",
+                "target": block_pos_json(pending.position)
+            }));
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Ok(json!({
+                "status": "waiting_for_world",
+                "target": block_pos_json(pending.position)
+            }));
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        let mode = self.mining_mode()?;
+        let reach = mining_interaction_reach(mode);
+        let distance = mining_target_distance(
+            movement.x,
+            movement.y,
+            movement.z,
+            movement.sneaking,
+            pending.position,
+        )?;
+        if distance > reach - 0.15 {
+            // A server correction can move the player after the planned sample.
+            // Replan from the current authoritative position, preserving the
+            // target so the tick loop continues the action after this new route.
+            let (goal, estimated_ticks) = self.mining_approach_goal(pending.position, reach)?;
+            self.pending_mining = None;
+            self.start_navigation(goal)?;
+            self.pending_mining = Some(pending);
+            return Ok(json!({
+                "status": "approaching",
+                "target": block_pos_json(pending.position),
+                "approach_goal": node_json(goal),
+                "distance": distance,
+                "reach": reach,
+                "estimated_travel_ticks": estimated_ticks,
+                "replanned_after_server_correction": true
+            }));
+        }
+
+        let look = match self.look_at_block(pending.position).await {
+            Ok(look) => look,
+            Err(AgentError::LookTargetUnavailable) => {
+                return Ok(json!({
+                    "status": "waiting_for_target",
+                    "target": block_pos_json(pending.position)
+                }));
+            }
+            Err(AgentError::LookTargetIsAir) => {
+                self.pending_mining = None;
+                return Ok(json!({
+                    "status": "target_changed",
+                    "reason": "target_is_air",
+                    "target": block_pos_json(pending.position)
+                }));
+            }
+            Err(error) => return Err(error),
+        };
+
+        let hit = match self.raycast_target() {
+            Ok(hit) => hit,
+            Err(AgentError::RaycastInventoryUnavailable(_)) => {
+                return Ok(json!({
+                    "status": "waiting_for_inventory",
+                    "target": block_pos_json(pending.position),
+                    "look": look
+                }));
+            }
+            Err(error) => return Err(error),
+        };
+        let matches_target = hit["status"] == "hit"
+            && hit["block"]["x"].as_i64() == Some(i64::from(pending.position.x))
+            && hit["block"]["y"].as_i64() == Some(i64::from(pending.position.y))
+            && hit["block"]["z"].as_i64() == Some(i64::from(pending.position.z));
+        if !matches_target {
+            self.pending_mining = None;
+            return Ok(json!({
+                "status": "approach_failed",
+                "reason": "target_not_in_line_of_sight",
+                "target": block_pos_json(pending.position),
+                "look": look,
+                "raycast": hit
+            }));
+        }
+
+        let face = parse_face(&hit["face"])?;
+        self.pending_mining = None;
+        let mining = self.start_mining_block(pending.position, face).await?;
+        Ok(json!({
+            "status": "mining_started",
+            "target": block_pos_json(pending.position),
+            "mining": mining,
+            "look": look
+        }))
+    }
+
     /// Advance the active mining state machine by one client player tick.
     /// The host should call tick() at the client movement cadence, not ask the
     /// language model to issue a tool call twenty times per second.
