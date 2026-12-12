@@ -21,7 +21,7 @@ use tokio::{
 use mcagent_agent::AgentSession;
 use mcagent_core::{
     protocol::schema::ProtocolState,
-    runtime::{ClientPacketUpdate, ClientRuntime},
+    runtime::ClientRuntime,
 };
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
