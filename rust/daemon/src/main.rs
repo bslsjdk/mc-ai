@@ -77,12 +77,9 @@ type SharedBot = Arc<Mutex<Bot>>;
 /// movement task. This prevents a previous task's terminal status ("arrived",
 /// "failed") from being mistaken for the result of the next task.
 fn nav_diag_reset_for_tool_call(name: &str, value: &Value) -> Option<Value> {
-    let starts_navigation = matches!(
-        name,
-        "navigate_to" | "navigate_route" | "navigate_course"
-    ) && value["status"] == "accepted";
-    let starts_mining_approach =
-        name == "start_mining_block" && value["status"] == "approaching";
+    let starts_navigation = matches!(name, "navigate_to" | "navigate_route" | "navigate_course")
+        && value["status"] == "accepted";
+    let starts_mining_approach = name == "start_mining_block" && value["status"] == "approaching";
     if starts_navigation || starts_mining_approach {
         Some(json!({
             "status": "starting",
@@ -689,21 +686,17 @@ mod tests {
             assert_eq!(next["tool"], name);
         }
 
-        let mining = nav_diag_reset_for_tool_call(
-            "start_mining_block",
-            &json!({ "status": "approaching" }),
-        )
-        .expect("remote mining approach must reset the diagnostic");
+        let mining =
+            nav_diag_reset_for_tool_call("start_mining_block", &json!({ "status": "approaching" }))
+                .expect("remote mining approach must reset the diagnostic");
         assert_eq!(mining["status"], "starting");
     }
 
     #[test]
     fn cancel_clears_the_previous_navigation_result() {
-        let next = nav_diag_reset_for_tool_call(
-            "cancel_navigation",
-            &json!({ "status": "cancelled" }),
-        )
-        .expect("cancellation must replace a stale terminal result");
+        let next =
+            nav_diag_reset_for_tool_call("cancel_navigation", &json!({ "status": "cancelled" }))
+                .expect("cancellation must replace a stale terminal result");
         assert_eq!(next["status"], "cancelled");
     }
 
