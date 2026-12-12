@@ -85,6 +85,33 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     response.2
 }
 
+async fn wait_for_player_pose(
+    host: &str,
+    port: u16,
+    password: &str,
+    username: &str,
+    expected_pose: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        last = rcon_command(
+            host,
+            port,
+            password,
+            &format!("data get entity {username} Pose"),
+        )
+        .await;
+        if last.contains(expected_pose) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "Vanilla player pose did not become {expected_pose}; last RCON response: {last}"
+    );
+}
+
 async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str, data: &Value) {
     match (state, name) {
         (ProtocolState::Login, "success") => {
@@ -1555,4 +1582,93 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
     })
     .await
     .expect("live Agent raycast probe exceeded its time budget");
+}
+
+
+#[tokio::test]
+async fn agent_movement_state_controls_vanilla_sneaking_pose() {
+    let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
+        eprintln!("skipping live Agent movement-state test: MCAI_LIVE_SERVER_HOST is not set");
+        return;
+    };
+    let port = env::var("MCAI_LIVE_SERVER_PORT")
+        .unwrap_or_else(|_| "25570".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_LIVE_SERVER_PORT must be a u16");
+    let rcon_host = env::var("MCAI_RCON_HOST").unwrap_or_else(|_| host.clone());
+    let rcon_port = env::var("MCAI_RCON_PORT")
+        .unwrap_or_else(|_| "25580".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_RCON_PORT must be a u16");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
+    let username = "mcai_movement";
+    let player_uuid = "00000000-0000-0000-0000-000000000044";
+
+    timeout_at(Instant::now() + Duration::from_secs(150), async {
+        let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
+            .await
+            .expect("connect live movement-state ClientRuntime");
+        let mut session = AgentSession::new(runtime).expect("construct movement-state AgentSession");
+        session
+            .runtime_mut()
+            .begin_login(&host, port, username, player_uuid)
+            .await
+            .expect("begin movement-state Vanilla login");
+        wait_for_login_and_inventory(&mut session).await;
+
+        let initial = session.observe();
+        assert_eq!(initial["player"]["sprinting"], false);
+        assert_eq!(initial["player"]["sneaking"], false);
+
+        let crouch = session
+            .call_tool(
+                "set_player_movement_state",
+                &json!({ "sprinting": false, "sneaking": true }),
+            )
+            .await
+            .expect("AgentSession should request Vanilla start-sneaking");
+        assert_eq!(crouch["status"], "sent");
+        assert_eq!(crouch["commands"], json!(["start_sneaking"]));
+        assert_eq!(crouch["server_confirmed"], Value::Null);
+        assert_eq!(session.observe()["player"]["sneaking"], true);
+        wait_for_player_pose(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            username,
+            "CROUCHING",
+        )
+        .await;
+
+        let unchanged = session
+            .call_tool(
+                "set_player_movement_state",
+                &json!({ "sprinting": false, "sneaking": true }),
+            )
+            .await
+            .expect("repeating the same movement flags should be a no-op");
+        assert_eq!(unchanged["status"], "unchanged");
+        assert_eq!(unchanged["commands"], json!([]));
+
+        let stand = session
+            .call_tool(
+                "set_player_movement_state",
+                &json!({ "sprinting": false, "sneaking": false }),
+            )
+            .await
+            .expect("AgentSession should request Vanilla stop-sneaking");
+        assert_eq!(stand["status"], "sent");
+        assert_eq!(stand["commands"], json!(["stop_sneaking"]));
+        assert_eq!(session.observe()["player"]["sneaking"], false);
+        wait_for_player_pose(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            username,
+            "STANDING",
+        )
+        .await;
+    })
+    .await
+    .expect("live Agent movement-state probe exceeded its time budget");
 }
