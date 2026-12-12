@@ -6,13 +6,10 @@
 //! was observed to accept `navigate_to` and then never move, because planning
 //! from natural, partially-loaded terrain behaves differently.
 //!
-//! This probe deliberately:
-//!   * does NOT fill any blocks,
-//!   * does NOT teleport the player,
-//!   * navigates from wherever the server spawned the player,
-//! and asserts the authoritative server position actually changes. If natural
-//! terrain cannot be planned, the failure and its planner reason are printed
-//! instead of silently passing.
+//! This probe never fills blocks or teleports the player. It navigates from
+//! wherever the server spawned the player and asserts that the authoritative
+//! server position actually changes. If natural terrain cannot be planned, the
+//! failure and its planner reason are printed instead of silently passing.
 
 use std::{env, time::Duration};
 
@@ -113,11 +110,8 @@ async fn drain_updates(session: &mut AgentSession, window: Duration) {
     loop {
         let update = timeout_at(end, session.next_update()).await;
         match update {
-            Ok(Ok(Some(ClientPacketUpdate {
-                packet,
-                acknowledged_transition: _,
-                ..
-            }))) => {
+            Ok(Ok(Some(update))) => {
+                let packet = update.packet;
                 let name = packet.name.clone().unwrap_or_default();
                 let data = packet.data.clone().unwrap_or(Value::Null);
                 answer_control(session, packet.state, &name, &data).await;
