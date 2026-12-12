@@ -85,12 +85,7 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     response.2
 }
 
-async fn scoreboard_sneak_time(
-    host: &str,
-    port: u16,
-    password: &str,
-    username: &str,
-) -> i32 {
+async fn scoreboard_sneak_time(host: &str, port: u16, password: &str, username: &str) -> i32 {
     let output = rcon_command(
         host,
         port,
@@ -120,7 +115,9 @@ async fn wait_for_sneak_time_increase(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("Vanilla sneak_time did not increase after start_sneaking; previous={previous}, last={last}");
+    panic!(
+        "Vanilla sneak_time did not increase after start_sneaking; previous={previous}, last={last}"
+    );
 }
 
 async fn wait_for_sneak_time_stable(
@@ -1721,8 +1718,7 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
         )
         .await;
         assert_eq!(
-            stopped_sneak_time,
-            crouched_sneak_time,
+            stopped_sneak_time, crouched_sneak_time,
             "Vanilla sneak_time kept increasing after stop_sneaking"
         );
     })
