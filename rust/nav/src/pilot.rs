@@ -354,7 +354,6 @@ fn node_at(position: [f64; 3]) -> Node {
     )
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{DEFAULT_PILOT_NODE_BUDGET, PilotConfig};
