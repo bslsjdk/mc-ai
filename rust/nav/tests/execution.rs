@@ -92,8 +92,7 @@ fn authoritative_arrival_requires_the_target_vertical_node() {
         ticks: 2,
         expanded: 2,
     };
-    let mut executor =
-        Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
+    let mut executor = Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
 
     // The player is horizontally within arrival radius of the lower cell but
     // remains supported by the upper floor. This is the exact false-arrival
