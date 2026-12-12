@@ -39,7 +39,7 @@ cargo build --manifest-path rust/daemon/Cargo.toml
 rust/daemon/target/debug/mcagent-daemon <host> <port> <username> <uuid> <http_port>
 ```
 
-Endpoints: `GET /health`, `GET /tools` (22 tool definitions), `GET /observe`
+Endpoints: `GET /health`, `GET /tools` (31 tool definitions), `GET /observe`
 (authoritative player/inventory/navigation state), and `POST /call` with
 `{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`. Observation and
 action stay separate; the server is authoritative, so a sent packet is not
