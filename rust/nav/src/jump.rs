@@ -161,11 +161,7 @@ pub fn search_jump<V: BlockView + ?Sized>(
     for attempt in 0..config.attempts {
         // Attempt 0 uses the full sampled fan; later attempts narrow around the
         // best yaw found so far, which is how a coarse pass becomes pixel-tight.
-        let span = if attempt == 0 {
-            180.0
-        } else {
-            config.yaw_span
-        };
+        let span = if attempt == 0 { 180.0 } else { config.yaw_span };
         let samples = if attempt == 0 {
             config.yaw_samples
         } else {
@@ -581,9 +577,9 @@ impl JumpCache {
                 Ok(solution) => {
                     self.solutions.insert(key, Some(solution));
                 }
-                Err(JumpFailure::Budget
-                | JumpFailure::NeverLeftGround
-                | JumpFailure::StartBlocked) => {
+                Err(
+                    JumpFailure::Budget | JumpFailure::NeverLeftGround | JumpFailure::StartBlocked,
+                ) => {
                     // The config is part of SearchKey, so a larger budget has a
                     // different entry and can still retry this same jump.
                     self.solutions.insert(key, None);
@@ -642,9 +638,16 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(4, 0, 0);
-        let solution =
-            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default())
-                .expect("a one-block gap is jumpable");
+        let solution = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        )
+        .expect("a one-block gap is jumpable");
         replay(&world, &table, start, &solution);
         println!(
             "one-block gap: {} input ticks, landed at {:?}",
@@ -666,9 +669,16 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(6, 0, 0);
-        let solution =
-            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default())
-                .expect("a two-block gap is jumpable with a run-up");
+        let solution = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        )
+        .expect("a two-block gap is jumpable with a run-up");
         replay(&world, &table, start, &solution);
         println!(
             "two-block gap: {} input ticks, landed at {:?}",
@@ -690,10 +700,20 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(13, 0, 0);
-        let result =
-            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default());
+        let result = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        );
         assert!(
-            matches!(result, Err(JumpFailure::Budget) | Err(JumpFailure::NeverLeftGround)),
+            matches!(
+                result,
+                Err(JumpFailure::Budget) | Err(JumpFailure::NeverLeftGround)
+            ),
             "a ten-block gap must not produce a solution, got {result:?}"
         );
     }
@@ -732,14 +752,22 @@ mod tests {
             yaw_span: 0.0,
             attempts: 1,
         };
-        assert!(cache.get_or_search(&world, &table, start, target, tiny).is_none());
+        assert!(
+            cache
+                .get_or_search(&world, &table, start, target, tiny)
+                .is_none()
+        );
         assert_eq!(cache.len(), 1, "the tiny-budget result is cached by config");
 
         let solution = cache
             .get_or_search(&world, &table, start, target, JumpSearchConfig::default())
             .expect("the larger search must still be allowed to find the jump");
         replay(&world, &table, start, solution);
-        assert_eq!(cache.len(), 2, "different search budgets use distinct entries");
+        assert_eq!(
+            cache.len(),
+            2,
+            "different search budgets use distinct entries"
+        );
     }
 
     #[test]
