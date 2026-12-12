@@ -176,7 +176,7 @@ jobs:
           MCAI_RCON_HOST: 127.0.0.1
           MCAI_RCON_PORT: "25581"
           MCAI_RCON_PASSWORD: mcagent-natural
-        run: cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation_natural -- --nocapture
+        run: cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation_natural -- --nocapture --ignored
 
       - name: Build headless bot daemon
         run: cargo build --manifest-path rust/daemon/Cargo.toml
