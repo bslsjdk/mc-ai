@@ -585,6 +585,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             });
         }
 
+        // Every accepted goal lies inside this horizontal bounding box.
+        // Distance to the box is therefore a lower bound on distance to every
+        // goal, and can be evaluated in O(1) per expanded node instead of
+        // scanning the entire candidate set (which can contain >1,000 cells).
+        let min_x = goals.iter().map(|goal| goal.x).min().unwrap_or(start.x);
+        let max_x = goals.iter().map(|goal| goal.x).max().unwrap_or(start.x);
+        let min_z = goals.iter().map(|goal| goal.z).min().unwrap_or(start.z);
+        let max_z = goals.iter().map(|goal| goal.z).max().unwrap_or(start.z);
+
         let mut open: BinaryHeap<OpenEntry> = BinaryHeap::new();
         let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
         let mut came_from: HashMap<Node, (Node, Edge)> = HashMap::new();
@@ -592,7 +601,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
         cost_so_far.insert(start, 0);
         open.push(OpenEntry {
-            estimated_total: self.heuristic_to_any(start, goals),
+            estimated_total: self.heuristic_to_bounds(start, min_x, max_x, min_z, max_z),
             cost: 0,
             node: start,
         });
@@ -632,7 +641,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 came_from.insert(edge.to, (node, edge));
                 open.push(OpenEntry {
                     estimated_total: next_cost.saturating_add(
-                        self.heuristic_to_any(edge.to, goals),
+                        self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z),
                     ),
                     cost: next_cost,
                     node: edge.to,
@@ -646,13 +655,29 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         })
     }
 
-    fn heuristic_to_any(&self, from: Node, goals: &[Node]) -> u32 {
-        goals
-            .iter()
-            .copied()
-            .map(|goal| self.heuristic(from, goal))
-            .min()
-            .unwrap_or(0)
+    fn heuristic_to_bounds(
+        &self,
+        from: Node,
+        min_x: i32,
+        max_x: i32,
+        min_z: i32,
+        max_z: i32,
+    ) -> u32 {
+        let dx = if from.x < min_x {
+            f64::from(min_x - from.x)
+        } else if from.x > max_x {
+            f64::from(from.x - max_x)
+        } else {
+            0.0
+        };
+        let dz = if from.z < min_z {
+            f64::from(min_z - from.z)
+        } else if from.z > max_z {
+            f64::from(from.z - max_z)
+        } else {
+            0.0
+        };
+        ((dx.mul_add(dx, dz * dz).sqrt()) * 3.5) as u32
     }
 
     fn search(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
@@ -892,7 +917,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// sprint at 0.286 blocks/tick, i.e. 3.50 ticks per block, so this never
     /// overestimates.
     fn heuristic(&self, from: Node, to: Node) -> u32 {
-        (from.distance_to(to) * 3.5) as u32
+        // Horizontal sprint speed bounds travel at 0.286 blocks/tick. Vertical
+        // movement can be faster during a fall, so omitting dy keeps the lower
+        // bound admissible for routes that descend as well as climb.
+        let dx = f64::from(from.x - to.x);
+        let dz = f64::from(from.z - to.z);
+        ((dx.mul_add(dx, dz * dz).sqrt()) * 3.5) as u32
     }
 
     fn edges_from(&mut self, node: Node) -> Vec<Edge> {
