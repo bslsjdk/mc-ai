@@ -3,16 +3,13 @@
 //! The corridor probe in `live_navigation.rs` lays a stone floor with RCON and
 //! teleports the player to a flat start, so it never exercises the navigator on
 //! the terrain a real server generates. On a phone against a real world the bot
-//! was observed to accept `navigate_to` and then never move, because planning
-//! from natural, partially-loaded terrain behaves differently.
+//! accepted `navigate_to` and then never moved, because planning from natural,
+//! partially-loaded terrain behaves differently.
 //!
-//! This probe deliberately:
-//!   * does NOT fill any blocks,
-//!   * does NOT teleport the player,
-//!   * navigates from wherever the server spawned the player,
-//! and asserts the authoritative server position actually changes. If natural
-//! terrain cannot be planned, the failure and its planner reason are printed
-//! instead of silently passing.
+//! This probe never fills blocks and never teleports the player. It navigates
+//! from wherever the server spawned the player and asserts the authoritative
+//! server position actually changes. If natural terrain cannot be planned, the
+//! planner reason is printed instead of the test silently passing.
 
 use std::{env, time::Duration};
 
