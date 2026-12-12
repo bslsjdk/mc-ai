@@ -415,6 +415,28 @@ async fn natural_terrain_navigation_moves_across_real_generated_elevation() {
                 "natural survey: unknown_columns={last_unknown}, elevation_candidates={}",
                 candidates.len()
             );
+            if let Some(columns) = survey["columns"].as_array() {
+                for column in columns {
+                    let offset = &column["offset"];
+                    let dx = offset["x"].as_i64().unwrap_or(0);
+                    let dz = offset["z"].as_i64().unwrap_or(0);
+                    if dx.abs() <= 2 && dz.abs() <= 2 {
+                        println!(
+                            "  local dx={dx:+} dz={dz:+} kind={} surface={} standable={} pit={} step={} climbable={}",
+                            column["kind"],
+                            column["surface_y"],
+                            column["standable"],
+                            column["is_pit"],
+                            column["is_step_up"],
+                            column["climbable"],
+                        );
+                    }
+                }
+                println!(
+                    "  first elevation candidates: {:?}",
+                    candidates.iter().take(8).collect::<Vec<_>>()
+                );
+            }
             if !candidates.is_empty() {
                 break;
             }
