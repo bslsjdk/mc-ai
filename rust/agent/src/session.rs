@@ -2886,6 +2886,7 @@ fn terrain_column_json(column: Column) -> Value {
         "surface_y": column.surface,
         "drop": column.drop,
         "has_floor": column.has_floor(),
+        "standable": column.standable,
         "is_pit": column.is_pit(),
         "is_step_up": column.is_step_up()
     })
