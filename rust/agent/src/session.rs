@@ -2414,7 +2414,9 @@ fn vanilla_outline_held_item_id(
     }
     let entry = registries
         .registry_entry("minecraft:item", stack.item_id)
-        .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        .ok_or(AgentError::RaycastInventoryUnavailable(
+            "held item is absent from the synchronized item registry",
+        ))?;
     let Some(path) = entry.key.strip_prefix("minecraft:") else {
         return Ok(None);
     };
