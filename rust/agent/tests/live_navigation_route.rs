@@ -213,7 +213,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
             "need at least three standable cells near the spawn for a route,              got {} from {} columns: {:?}",
             waypoints.len(),
             columns.len(),
-            columns[..columns.len().min(6)]
+            columns.iter().take(6).collect::<Vec<_>>()
         );
         // Order by distance so the route is a real course outward from spawn.
         waypoints.sort_by_key(|(x, _, z)| {
