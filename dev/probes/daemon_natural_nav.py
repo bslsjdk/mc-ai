@@ -79,11 +79,25 @@ def main():
         unknown = sum(1 for c in survey["columns"] if c["kind"] == "unknown")
         print("survey radius=4 unknown columns:", unknown)
 
+        # Pick a goal that is actually a standing position on this terrain.
+        # Hard-coding start+3 can land inside a tree or over a cliff, and the
+        # planner correctly refuses a goal that is not standable. The brain
+        # must read the survey instead of guessing coordinates.
+        candidates = [
+            c for c in survey["columns"]
+            if c.get("has_floor")
+            and not c.get("is_pit")
+            and not c.get("is_step_up")
+            and abs(c["offset"]["x"]) + abs(c["offset"]["z"]) >= 2
+        ]
+        assert candidates, f"no standable goal in survey: {survey['columns'][:4]}"
+        target = candidates[0]
         goal = {
-            "x": int(start[0]) + 3,
-            "y": int(start[1]),
-            "z": int(start[2]),
+            "x": target["position"]["x"],
+            "y": int(target["surface_y"]),
+            "z": target["position"]["z"],
         }
+        print("standable goal from survey:", goal, "surface_y:", target["surface_y"])
         accepted = http("/call", {"name": "navigate_to", "arguments": goal})
         assert accepted.get("status") == "accepted", f"navigate_to rejected: {accepted}"
         print("navigate_to accepted:", goal)
