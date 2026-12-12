@@ -47,6 +47,7 @@ whether the block actually breaks.
 
 Inventory:
 - inventory_status: inspect player slots, hotbar, offhand, active container, cursor,
+- close_container: close the active container only when the cursor is empty; local window state is cleared after the close packet is written because Vanilla does not echo client-initiated closes.
   pending action IDs, and drain action reconciliation events.
 - pickup_inventory_slot: use ordinary Vanilla left/right-click pickup on a visible ScreenHandler slot; outside-window clicks are rejected.
 - quick_move_inventory_slot: use the active vanilla ScreenHandler shift-click route.

@@ -206,6 +206,8 @@ pub enum ClientRuntimeError {
         "inventory state has a partial correction; wait for a full authoritative window snapshot"
     )]
     InventoryResyncRequired,
+    #[error("cannot close the active container while the cursor carries an item; place it first")]
+    ContainerCursorNotEmpty,
     #[error("collecting matching items requires an empty slot in the active screen, got {0}")]
     InvalidPickupAllAnchor(i16),
     #[error("server position correction is missing or has invalid field {0}")]
@@ -259,6 +261,23 @@ fn decode_position_correction(data: &Value) -> Result<PositionCorrection, Client
             pitch: read_flag("pitch")?,
         },
     })
+}
+
+/// Return the active window eligible for a client-initiated close.
+///
+/// Vanilla does not echo a client's own close-window packet. Before sending,
+/// ensure the carried stack is empty: closing a ScreenHandler with an item on
+/// the cursor can cause Vanilla to drop that stack as part of onClosed().
+fn active_window_to_close(
+    inventory: &crate::player::inventory_runtime::InventoryRuntime,
+) -> Result<Option<u8>, ClientRuntimeError> {
+    let Some(window_id) = inventory.opened_window_id() else {
+        return Ok(None);
+    };
+    if !inventory.cursor().is_empty() {
+        return Err(ClientRuntimeError::ContainerCursorNotEmpty);
+    }
+    Ok(Some(window_id))
 }
 
 /// Validate a non-destructive move into an empty hotbar slot.
@@ -490,6 +509,25 @@ impl ClientRuntime {
     pub async fn send_packet(&self, name: &str, data: &Value) -> Result<(), ClientRuntimeError> {
         self.connection.send_packet(name, data).await?;
         Ok(())
+    }
+
+    /// Close the active non-player ScreenHandler as a normal Vanilla client.
+    ///
+    /// Protocol 767 does not send a close-window echo for client-initiated
+    /// closes, so a speculative inventory copy is prepared first, the packet
+    /// is written, and only then is the local inventory state committed.
+    /// A non-empty carried stack is rejected because vanilla closing can drop it.
+    pub async fn close_active_window(&mut self) -> Result<Option<u8>, ClientRuntimeError> {
+        let Some(window_id) = active_window_to_close(self.state.inventory())? else {
+            return Ok(None);
+        };
+        let packet = serde_json::json!({ "windowId": window_id });
+        let mut predicted_inventory = self.state.inventory().clone();
+        predicted_inventory.apply_packet("close_window", &packet)?;
+
+        self.connection.send_packet("close_window", &packet).await?;
+        *self.state.inventory_mut() = predicted_inventory;
+        Ok(Some(window_id))
     }
 
     /// Predict and send one inventory click.
@@ -1254,6 +1292,7 @@ impl ClientRuntime {
 
 #[cfg(test)]
 mod tests {
+    use super::active_window_to_close;
     use bytes::Bytes;
     use serde_json::{Value, json};
     use tokio::{
@@ -1332,6 +1371,58 @@ mod tests {
             assert_ne!(count, 0, "client closed before expected packet");
             decoder.push(&buffer[..count]).unwrap();
         }
+    }
+
+    #[test]
+    fn closing_container_is_a_noop_when_no_window_is_open() {
+        let inventory = InventoryRuntime::default();
+        assert_eq!(active_window_to_close(&inventory).unwrap(), None);
+    }
+
+    #[test]
+    fn closing_container_returns_the_active_window_when_cursor_is_empty() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Container" }
+                }),
+            )
+            .unwrap();
+        assert_eq!(active_window_to_close(&inventory).unwrap(), Some(4));
+    }
+
+    #[test]
+    fn closing_container_refuses_to_drop_a_carried_cursor_stack() {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 4,
+                    "inventoryType": 5,
+                    "windowTitle": { "text": "Container" }
+                }),
+            )
+            .unwrap();
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 0,
+                    "slot": -1,
+                    "item": { "itemCount": 1, "itemId": 1 }
+                }),
+            )
+            .unwrap();
+        assert!(matches!(
+            active_window_to_close(&inventory),
+            Err(ClientRuntimeError::ContainerCursorNotEmpty)
+        ));
     }
 
     #[test]

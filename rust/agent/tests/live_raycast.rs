@@ -548,6 +548,13 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
 
         wait_for_login_and_inventory(&mut session).await;
 
+        let no_window_close = session
+            .call_tool("close_container", &json!({}))
+            .await
+            .expect("closing with no active container should be a safe no-op");
+        assert_eq!(no_window_close["status"], "unchanged");
+        assert_eq!(no_window_close["reason"], "no_active_window");
+
         let teleport = rcon_command(
             &rcon_host,
             rcon_port,
@@ -921,17 +928,19 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .inventory()
             .opened_window_id()
             .expect("merchant interaction opened an active screen");
-        session
-            .runtime()
-            .send_packet("close_window", &json!({ "windowId": merchant_window_id }))
+        let close_result = session
+            .call_tool("close_container", &json!({}))
             .await
-            .expect("send Vanilla merchant screen close");
-        session
-            .runtime_mut()
-            .state_mut()
-            .inventory_mut()
-            .apply_packet("close_window", &json!({ "windowId": merchant_window_id }))
-            .expect("close the local merchant screen state");
+            .expect("AgentSession should close the active Vanilla merchant screen");
+        assert_eq!(close_result["status"], "sent");
+        assert_eq!(close_result["window_id"], merchant_window_id);
+        assert_eq!(close_result["local_state_cleared"], true);
+        assert_eq!(close_result["server_confirmed"], Value::Null);
+        assert_eq!(
+            session.runtime().state().inventory().opened_window_id(),
+            None,
+            "local active-window state clears after the packet write"
+        );
 
         // Run the offhand swap after the final raycast assertion above: Stone
         // and Emerald are intentionally not part of the raycast held-item

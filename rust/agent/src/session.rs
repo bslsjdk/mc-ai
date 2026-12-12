@@ -1677,6 +1677,29 @@ impl AgentSession {
         })
     }
 
+    /// Close the currently open Vanilla container.
+    ///
+    /// The runtime refuses when the carried cursor stack is non-empty, because
+    /// closing a ScreenHandler can drop that stack. Vanilla does not echo the
+    /// client's own close-window packet; the local window state is cleared only
+    /// after the packet write succeeds.
+    pub async fn close_container(&mut self) -> Result<Value, AgentError> {
+        match self.runtime.close_active_window().await? {
+            Some(window_id) => Ok(json!({
+                "status": "sent",
+                "window_id": window_id,
+                "local_state_cleared": true,
+                "server_confirmed": Value::Null
+            })),
+            None => Ok(json!({
+                "status": "unchanged",
+                "reason": "no_active_window",
+                "window_id": Value::Null,
+                "server_confirmed": Value::Null
+            })),
+        }
+    }
+
     /// Perform a normal Vanilla left- or right-button pickup in a visible
     /// ScreenHandler slot. Left-click moves the whole stack; right-click
     /// picks up/places one item according to Vanilla's cursor rules.
@@ -1911,6 +1934,7 @@ impl AgentSession {
                 self.place_block(clicked, face, cursor, inside_block).await
             }
             "inventory_status" => Ok(self.inventory_status()),
+            "close_container" => self.close_container().await,
             "pickup_inventory_slot" => {
                 let slot = required_inventory_pickup_slot(arguments)?;
                 let button = required_inventory_pickup_button(arguments)?;
@@ -3137,6 +3161,18 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "close_container",
+                "description": "Close the active non-player Vanilla container screen. The cursor must be empty; otherwise the action is refused to prevent Vanilla from dropping the carried item when the screen closes. If no container is open, this is a no-op. The server does not echo a client-initiated close packet, so the local window state is cleared after a successful packet write.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "pickup_inventory_slot",
                 "description": "Use Vanilla's normal left/right button pickup on one visible slot in the active ScreenHandler. Button 0 moves/picks up a whole stack; button 1 picks up or places one item. This supports ordinary crafting-grid and container slot operations. Negative/outside-window slots are rejected, so it cannot drop the cursor stack outside the menu. The result is only a packet-write receipt; use inventory_status for server-authoritative reconciliation.",
                 "parameters": {
@@ -3305,6 +3341,19 @@ mod tests {
         assert!(optional_observe_entities_radius(&json!({ "radius": -1 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": 129 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": "x" })).is_err());
+    }
+
+    #[test]
+    fn close_container_tool_schema_is_empty_and_closed() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "close_container")
+            .expect("close container tool exists");
+        assert_eq!(tool["function"]["parameters"]["properties"], json!({}));
+        assert_eq!(
+            tool["function"]["parameters"]["additionalProperties"],
+            false
+        );
     }
 
     #[test]
@@ -3477,7 +3526,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 29);
+        assert_eq!(definitions.len(), 30);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
