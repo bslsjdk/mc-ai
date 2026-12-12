@@ -139,45 +139,48 @@ def main():
         # tick loop arms each leg. This is the path a parkour run actually uses,
         # so it has to work over HTTP too, not only in-process.
         survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 6}})
-        route = []
+        # Chain the course from the survey instead of taking the closest cells.
+        # Picking by distance alone produced waypoints one or two blocks apart,
+        # which the pilot kept replanning until it gave up. Each leg must be a
+        # real step (2..4 blocks) and climb or drop at most one block, which is
+        # exactly what the executor can walk.
+        cells = []
         for column in survey["columns"]:
-            if not column.get("has_floor"):
+            if not column.get("has_floor") or column.get("is_pit"):
                 continue
-            if column.get("is_pit") or column.get("is_step_up"):
-                continue
-            # `kind` is the block at eye height, so a standable cell reads as
-            # "air" with has_floor=true. Filtering on kind=="solid" selects the
-            # cells a player cannot occupy.
             if column.get("surface_y") is None:
                 continue
-            if abs(column["surface_y"] - int(start[1])) > 0.5:
-                continue
-            offset = column["offset"]
-            if offset["x"] == 0 and offset["z"] == 0:
-                continue
-            route.append(
-                {
-                    "x": column["position"]["x"],
-                    "y": int(column["surface_y"]),
-                    "z": column["position"]["z"],
-                    "d": abs(offset["x"]) + abs(offset["z"]),
-                }
+            cells.append(
+                (
+                    column["position"]["x"],
+                    int(column["surface_y"]),
+                    column["position"]["z"],
+                )
             )
-        # Order by distance from spawn so the list is a course outward, and skip
-        # cells that are not at least two blocks from the previous waypoint: a
-        # route of near-identical points finishes in one leg and proves nothing.
-        route.sort(key=lambda w: w["d"])
-        distinct = []
-        for candidate in route:
-            if all(
-                abs(candidate["x"] - picked["x"]) + abs(candidate["z"] - picked["z"]) >= 2
-                for picked in distinct
-            ):
-                distinct.append(candidate)
-        route = distinct[:4]
+        current = (int(start[0] // 1), int(start[1] // 1), int(start[2] // 1))
+        route = []
+        while len(route) < 4:
+            best = None
+            for cell in cells:
+                if cell in route:
+                    continue
+                dx = cell[0] - current[0]
+                dz = cell[2] - current[2]
+                horizontal = (dx * dx + dz * dz) ** 0.5
+                if horizontal < 2.0 or horizontal > 4.0:
+                    continue
+                if abs(cell[1] - current[1]) > 1:
+                    continue
+                score = horizontal - abs(cell[1] - current[1]) * 2.0
+                if best is None or score > best[0]:
+                    best = (score, cell)
+            if best is None:
+                break
+            route.append(best[1])
+            current = best[1]
         assert len(route) >= 3, f"no multi-leg course on this terrain: {route}"
-        final_goal = route[-1]
-        payload = [{k: w[k] for k in ("x", "y", "z")} for w in route]
+        final_goal = {"x": route[-1][0], "y": route[-1][1], "z": route[-1][2]}
+        payload = [{"x": w[0], "y": w[1], "z": w[2]} for w in route]
         accepted = http("/call", {"name": "navigate_route", "arguments": {"waypoints": payload}})
         assert accepted.get("status") == "accepted", f"navigate_route rejected: {accepted}"
         assert accepted.get("waypoints") == len(payload), f"route lost waypoints: {accepted}"
