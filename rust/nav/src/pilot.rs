@@ -28,7 +28,7 @@ use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
 use crate::world::BlockView;
 
 /// Keep one live planning attempt bounded so it cannot starve the packet loop.
-const DEFAULT_PILOT_NODE_BUDGET: usize = 1_024;
+const DEFAULT_PILOT_NODE_BUDGET: usize = 256;
 
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
