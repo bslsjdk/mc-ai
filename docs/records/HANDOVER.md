@@ -22,13 +22,11 @@ All four required workflow groups passed on exact PR head `645ac8be07d2c43a1dd77
 
 The full live workflow passed Rust protocol integration, the AgentSession raycast/Crafter inventory probe, AgentSession navigation, daemon build, daemon HTTP bridge, and live reference-client probes. The reference-client suite reported `passed processes: 10/10`.
 
-Post-merge push workflows on merge SHA `a20393c65ace430344752928d2db909c8317c475` were in progress at this checkpoint:
-- Agent Tool Runtime: `48929079853`
-- Bot Daemon / HTTP Bridge: `48929079841`
-- Android aarch64 daemon build: `48929079833`
-- Live Minecraft Server Probes: `48929079858`
-
-Do not report those post-merge checks as complete until their final conclusions are re-read.
+Post-merge push workflows on merge SHA `a20393c65ace430344752928d2db909c8317c475` all completed successfully:
+- Agent Tool Runtime: `48929079853` — success.
+- Bot Daemon / HTTP Bridge: `48929079841` — success.
+- Android aarch64 daemon build: `48929079833` — success.
+- Live Minecraft Server Probes: `48929079858` — success; Rust protocol, AgentSession raycast, navigation, daemon HTTP bridge and all 10 reference-client processes passed.
 
 ## Verified inventory-probe findings
 
