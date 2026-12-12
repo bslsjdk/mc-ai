@@ -37,8 +37,8 @@ pub enum AgentError {
     OutlineTable(String),
     #[error("vanilla outline raycast failed: {0}")]
     BlockRaycast(String),
-    #[error("block raycast requires a complete synchronized player inventory")]
-    RaycastInventoryUnavailable,
+    #[error("block raycast cannot resolve the player's held-item context: {0}")]
+    RaycastInventoryUnavailable(&'static str),
     #[error("held item ID {0} exceeds the supported Vanilla outline registry range")]
     RaycastItemIdOutOfRange(i32),
     #[error("tool argument '{0}' is missing or is not a valid integer")]
@@ -715,20 +715,28 @@ impl AgentSession {
 
         let inventory = self.runtime.state().inventory();
         if !inventory.player_inventory_synced() {
-            return Err(AgentError::RaycastInventoryUnavailable);
+            return Err(AgentError::RaycastInventoryUnavailable(
+                "complete player inventory has not synchronized",
+            ));
         }
         let selected_slot = self
             .runtime
             .state()
             .player()
             .selected_hotbar_slot()
-            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+            .ok_or(AgentError::RaycastInventoryUnavailable(
+                "selected hotbar slot is unavailable",
+            ))?;
         let main_stack = inventory
             .hotbar_slot(selected_slot)
-            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+            .ok_or(AgentError::RaycastInventoryUnavailable(
+                "selected hotbar stack is unavailable",
+            ))?;
         let off_stack = inventory
             .offhand()
-            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+            .ok_or(AgentError::RaycastInventoryUnavailable(
+                "offhand stack is unavailable",
+            ))?;
         let registries = self.runtime.state().world().registries();
         let options = RaycastOptions {
             main_hand_item_id: vanilla_outline_held_item_id(main_stack, registries)?,
