@@ -3350,7 +3350,10 @@ mod tests {
             .find(|tool| tool["function"]["name"] == "close_container")
             .expect("close container tool exists");
         assert_eq!(tool["function"]["parameters"]["properties"], json!({}));
-        assert_eq!(tool["function"]["parameters"]["additionalProperties"], false);
+        assert_eq!(
+            tool["function"]["parameters"]["additionalProperties"],
+            false
+        );
     }
 
     #[test]
