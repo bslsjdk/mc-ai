@@ -18,8 +18,9 @@ use mcagent_core::{
     world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
 };
 use mcagent_nav::{
-    BlockTable, BlockView, Bounds, Column, ColumnKind, OutlineTable, Physics, Pilot, PilotConfig,
-    PilotStep, RayFace, RaycastOptions, astar::Node, bridge::SourceView, find_ranges_with_stats,
+    BlockTable, BlockView, Bounds, Column, ColumnKind, Navigator, OutlineTable, Physics, Pilot,
+    PilotConfig, PilotStep, RayFace, RaycastOptions, astar::Node, bridge::SourceView,
+    find_ranges_with_stats,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
@@ -86,6 +87,8 @@ pub enum AgentError {
     MiningTargetIsAir,
     #[error("the target block is unbreakable")]
     MiningTargetUnbreakable,
+    #[error("no safe reachable position was found for mining approach: {0}")]
+    MiningApproachUnavailable(String),
     #[error("the player's eye block is not loaded; mining speed cannot be determined safely")]
     MiningEyeBlockUnavailable,
     #[error("world query failed: {0}")]
@@ -199,6 +202,11 @@ struct MiningTask {
     progress: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PendingMiningTask {
+    position: BlockPos,
+}
+
 /// One ordered client session plus its current agent navigation task.
 ///
 /// next_update remains the only inbound reader. Tool calls never consume packets
@@ -210,6 +218,8 @@ pub struct AgentSession {
     navigation: Option<NavigationTask>,
     navigation_ticks: u64,
     mining: Option<MiningTask>,
+    /// Mining target queued while the pilot moves into Vanilla interaction reach.
+    pending_mining: Option<PendingMiningTask>,
 }
 
 impl AgentSession {
@@ -221,6 +231,7 @@ impl AgentSession {
             navigation: None,
             navigation_ticks: 0,
             mining: None,
+            pending_mining: None,
         })
     }
 
@@ -248,6 +259,7 @@ impl AgentSession {
             if matches!(packet.packet.name.as_deref(), Some("login" | "respawn")) {
                 self.navigation = None;
                 self.mining = None;
+                self.pending_mining = None;
             }
         }
         Ok(update)
@@ -256,7 +268,7 @@ impl AgentSession {
     /// Start a route to a feet-block coordinate. The planner reads live loaded
     /// chunks from ClientWorld and treats unknown/unloaded terrain as blocked.
     pub fn start_navigation(&mut self, goal: Node) -> Result<(), AgentError> {
-        if self.mining.is_some() {
+        if self.mining.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
         if !self.runtime.has_authoritative_position() {
@@ -290,7 +302,9 @@ impl AgentSession {
 
     /// Cancel the active route without sending an additional movement input.
     pub fn cancel_navigation(&mut self) -> bool {
-        self.navigation.take().is_some()
+        let had_navigation = self.navigation.take().is_some();
+        let had_pending_mining = self.pending_mining.take().is_some();
+        had_navigation || had_pending_mining
     }
 
     /// Advance one navigation tick and send at most one vanilla movement sample.
@@ -304,6 +318,7 @@ impl AgentSession {
         }
         if !self.runtime.has_authoritative_position() {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::PlayerPositionUnavailable);
         }
 
@@ -312,10 +327,12 @@ impl AgentSession {
         let position = [current.x, current.y, current.z];
         if !current.is_camera {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::NotCameraPlayer);
         }
         if current.has_vehicle {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::MountedUnsupported);
         }
         if self
@@ -326,6 +343,7 @@ impl AgentSession {
             .is_some_and(|abilities| abilities.flying)
         {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::FlyingUnsupported);
         }
 
@@ -353,6 +371,7 @@ impl AgentSession {
                     || !simulated.velocity.iter().all(|value| value.is_finite())
                 {
                     self.navigation = None;
+                    self.pending_mining = None;
                     return Err(AgentError::InvalidPhysicsState);
                 }
 
@@ -390,9 +409,43 @@ impl AgentSession {
             }
             PilotStep::Arrived(at) => {
                 self.navigation = None;
+                if let Some(pending) = self.pending_mining.take() {
+                    // Movement changes the camera ray. Re-aim at the actual block
+                    // and require a fresh Vanilla outline hit before sending the
+                    // mining packet; the old face supplied before approach may be
+                    // stale after the player has moved.
+                    let look = self.look_at_block(pending.position).await?;
+                    let hit = self.raycast_target()?;
+                    let matches_target = hit["status"] == "hit"
+                        && hit["block"]["x"].as_i64()
+                            == Some(i64::from(pending.position.x))
+                        && hit["block"]["y"].as_i64()
+                            == Some(i64::from(pending.position.y))
+                        && hit["block"]["z"].as_i64()
+                            == Some(i64::from(pending.position.z));
+                    if !matches_target {
+                        return Ok(json!({
+                            "status": "approach_failed",
+                            "reason": "target_not_in_line_of_sight",
+                            "at": node_json(at),
+                            "target": block_pos_json(pending.position),
+                            "look": look,
+                            "raycast": hit
+                        }));
+                    }
+                    let face = parse_face(&hit["face"])?;
+                    let mining = self.start_mining_block(pending.position, face).await?;
+                    return Ok(json!({
+                        "status": "arrived",
+                        "at": node_json(at),
+                        "mining": mining,
+                        "look": look
+                    }));
+                }
                 Ok(json!({ "status": "arrived", "at": node_json(at) }))
             }
             PilotStep::Failed => {
+                self.pending_mining = None;
                 let error = self
                     .navigation
                     .as_ref()
@@ -773,6 +826,13 @@ impl AgentSession {
                 })
             })
             .unwrap_or_else(|| json!({ "status": "idle" }));
+        let pending_mining = self
+            .pending_mining
+            .map(|task| json!({
+                "status": "approaching",
+                "position": block_pos_json(task.position)
+            }))
+            .unwrap_or(Value::Null);
 
         json!({
             "protocol_version": self.runtime.protocol_version(),
@@ -795,7 +855,8 @@ impl AgentSession {
             },
             "inventory": self.inventory_snapshot(),
             "navigation": navigation,
-            "mining": mining
+            "mining": mining,
+            "pending_mining": pending_mining
         })
     }
 
@@ -1032,16 +1093,15 @@ impl AgentSession {
         }))
     }
 
-    /// Begin breaking the loaded block currently selected by the agent's
-    /// visual/world targeting layer. The client checks game mode, loaded block
-    /// state, eye-block fluid state, and vanilla interaction reach before
-    /// delegating break-delta calculation and packet sequencing to ClientRuntime.
+    /// Begin breaking a loaded block selected by the agent's targeting layer.
+    /// If it is outside Vanilla interaction reach, first find the cheapest safe
+    /// position within reach and let the navigation tick loop approach it.
     pub async fn start_mining_block(
         &mut self,
         position: BlockPos,
         face: Face,
     ) -> Result<Value, AgentError> {
-        if self.navigation.is_some() {
+        if self.navigation.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
         if self.mining.is_some_and(|task| task.position == position) {
@@ -1066,17 +1126,8 @@ impl AgentSession {
             return Err(AgentError::MountedUnsupported);
         }
         let reach = mining_interaction_reach(mode);
-        let distance = mining_target_distance(
-            movement.x,
-            movement.y,
-            movement.z,
-            movement.sneaking,
-            position,
-        )?;
-        if distance > reach {
-            return Err(AgentError::MiningTargetOutOfReach { distance, reach });
-        }
 
+        // Validate the target before committing a potentially expensive approach.
         let world_position = WorldBlockPosition::new(position.x, position.y, position.z);
         let target_state = self
             .runtime
@@ -1093,6 +1144,29 @@ impl AgentSession {
         }
         if self.block_table.info(target_state).hardness().is_none() {
             return Err(AgentError::MiningTargetUnbreakable);
+        }
+
+        let distance = mining_target_distance(
+            movement.x,
+            movement.y,
+            movement.z,
+            movement.sneaking,
+            position,
+        )?;
+        if distance > reach {
+            let (goal, estimated_ticks) = self.mining_approach_goal(position, reach)?;
+            self.start_navigation(goal)?;
+            self.pending_mining = Some(PendingMiningTask { position });
+            return Ok(json!({
+                "status": "approaching",
+                "target": block_pos_json(position),
+                "approach_goal": node_json(goal),
+                "distance": distance,
+                "reach": reach,
+                "estimated_travel_ticks": estimated_ticks,
+                "estimated_travel_seconds_at_20_tps": f64::from(estimated_ticks) / 20.0,
+                "follow_up": "keep calling tick() and next_update(); the session will re-raycast and start mining on arrival"
+            }));
         }
 
         let submerged = self.player_eye_is_submerged()?;
@@ -1116,6 +1190,65 @@ impl AgentSession {
             "submerged": submerged,
             "update": mining_update_json(&update)
         }))
+    }
+
+    /// Find the minimum-cost route to any standable position safely inside
+    /// Vanilla mining reach. All candidate goals are searched in one A* pass.
+    fn mining_approach_goal(
+        &self,
+        target: BlockPos,
+        reach: f64,
+    ) -> Result<(Node, u32), AgentError> {
+        let movement = self.runtime.kinematics().movement;
+        let start = Node::new(
+            floor_to_i32(movement.x)?,
+            floor_to_i32(movement.y)?,
+            floor_to_i32(movement.z)?,
+        );
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let mut navigator = Navigator::new(&view, &self.block_table);
+
+        let radius = reach.ceil() as i32 + 1;
+        let min_x = target.x.saturating_sub(radius);
+        let max_x = target.x.saturating_add(radius);
+        let min_z = target.z.saturating_sub(radius);
+        let max_z = target.z.saturating_add(radius);
+        let min_y = target.y.saturating_sub(4);
+        let max_y = target.y.saturating_add(2);
+        let mut goals = Vec::new();
+
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                for z in min_z..=max_z {
+                    let candidate = Node::new(x, y, z);
+                    if !navigator.is_standable(candidate) {
+                        continue;
+                    }
+                    let Some(feet) = navigator.feet_position(candidate) else {
+                        continue;
+                    };
+                    let candidate_distance = mining_target_distance(
+                        feet[0],
+                        feet[1],
+                        feet[2],
+                        movement.sneaking,
+                        target,
+                    )?;
+                    if candidate_distance <= reach - 0.15 {
+                        goals.push(candidate);
+                    }
+                }
+            }
+        }
+
+        let path = navigator
+            .find_path_to_any(start, &goals)
+            .map_err(|error| AgentError::MiningApproachUnavailable(error.to_string()))?;
+        let goal = path.goal().ok_or_else(|| {
+            AgentError::MiningApproachUnavailable("planner returned an empty route".to_owned())
+        })?;
+        Ok((goal, path.ticks))
     }
 
     /// Advance the active mining state machine by one client player tick.
@@ -1231,6 +1364,13 @@ impl AgentSession {
 
     /// Cancel the active mining target using vanilla ABORT_DESTROY_BLOCK.
     pub async fn cancel_mining_block(&mut self) -> Result<Value, AgentError> {
+        if self.pending_mining.take().is_some() {
+            self.navigation = None;
+            return Ok(json!({
+                "status": "cancelled",
+                "reason": "mining_approach_cancelled"
+            }));
+        }
         if self.mining.is_none() {
             return Ok(json!({ "status": "idle" }));
         }
@@ -3047,7 +3187,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "start_mining_block",
-                "description": "Start vanilla block breaking for a loaded target within interaction reach. The target and face must come from the agent's current world/camera targeting; unsupported Adventure/Spectator modes are rejected.",
+                "description": "Break a loaded target block. If it is outside Vanilla interaction reach, the session finds the minimum-cost safe standable position within reach, walks there, re-aims and raycasts the target, then starts mining automatically. Keep calling tick() and next_update() while status is approaching. Unsupported Adventure/Spectator modes are rejected.",
                 "parameters": {
                     "type": "object",
                     "properties": {
