@@ -73,6 +73,28 @@ const MAX_SERVER_MESSAGES: usize = 200;
 
 type SharedBot = Arc<Mutex<Bot>>;
 
+/// Return a fresh navigation diagnostic when a tool starts or cancels a
+/// movement task. This prevents a previous task's terminal status ("arrived",
+/// "failed") from being mistaken for the result of the next task.
+fn nav_diag_reset_for_tool_call(name: &str, value: &Value) -> Option<Value> {
+    let starts_navigation = matches!(
+        name,
+        "navigate_to" | "navigate_route" | "navigate_course"
+    ) && value["status"] == "accepted";
+    let starts_mining_approach =
+        name == "start_mining_block" && value["status"] == "approaching";
+    if starts_navigation || starts_mining_approach {
+        Some(json!({
+            "status": "starting",
+            "tool": name
+        }))
+    } else if name == "cancel_navigation" && value["status"] == "cancelled" {
+        Some(json!({ "status": "cancelled" }))
+    } else {
+        None
+    }
+}
+
 /// Flatten a Minecraft text component (decoded anonymousNBT as JSON) to plain
 /// text. Handles strings, numeric scalars, lists, `text`, `translate` + `with`,
 /// `extra` and the `$mcai_nbt` typed-scalar wrapper used by the Rust codec.
@@ -564,19 +586,8 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
                     // the result of a newly accepted route. Reset the diagnostic
                     // at the action boundary; the next drive-loop tick replaces
                     // it with authoritative pilot progress.
-                    let starts_navigation = matches!(
-                        name,
-                        "navigate_to" | "navigate_route" | "navigate_course"
-                    ) && value["status"] == "accepted";
-                    let starts_mining_approach =
-                        name == "start_mining_block" && value["status"] == "approaching";
-                    if starts_navigation || starts_mining_approach {
-                        guard.nav_diag = json!({
-                            "status": "starting",
-                            "tool": name
-                        });
-                    } else if name == "cancel_navigation" && value["status"] == "cancelled" {
-                        guard.nav_diag = json!({ "status": "cancelled" });
+                    if let Some(next_diag) = nav_diag_reset_for_tool_call(name, &value) {
+                        guard.nav_diag = next_diag;
                     }
                     ("200 OK".to_owned(), value.to_string())
                 }
@@ -648,4 +659,63 @@ async fn main() {
 
     let http_bot = bot.clone();
     tokio::join!(drive(&bot), serve_http(http_bot, http_port));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nav_diag_reset_for_tool_call;
+    use serde_json::json;
+
+    #[test]
+    fn accepted_route_resets_previous_arrival_diagnostic() {
+        let previous = json!({ "status": "arrived", "goal": { "x": 1, "y": 64, "z": 1 } });
+        let next = nav_diag_reset_for_tool_call(
+            "navigate_route",
+            &json!({ "status": "accepted", "waypoints": 3 }),
+        )
+        .expect("accepted route must start a fresh diagnostic");
+
+        assert_eq!(previous["status"], "arrived");
+        assert_eq!(next["status"], "starting");
+        assert_eq!(next["tool"], "navigate_route");
+    }
+
+    #[test]
+    fn other_navigation_entries_also_start_fresh_diagnostics() {
+        for name in ["navigate_to", "navigate_course"] {
+            let next = nav_diag_reset_for_tool_call(name, &json!({ "status": "accepted" }))
+                .expect("accepted navigation must reset the diagnostic");
+            assert_eq!(next["status"], "starting");
+            assert_eq!(next["tool"], name);
+        }
+
+        let mining = nav_diag_reset_for_tool_call(
+            "start_mining_block",
+            &json!({ "status": "approaching" }),
+        )
+        .expect("remote mining approach must reset the diagnostic");
+        assert_eq!(mining["status"], "starting");
+    }
+
+    #[test]
+    fn cancel_clears_the_previous_navigation_result() {
+        let next = nav_diag_reset_for_tool_call(
+            "cancel_navigation",
+            &json!({ "status": "cancelled" }),
+        )
+        .expect("cancellation must replace a stale terminal result");
+        assert_eq!(next["status"], "cancelled");
+    }
+
+    #[test]
+    fn non_navigation_tools_do_not_change_navigation_diagnostics() {
+        assert!(nav_diag_reset_for_tool_call("observe", &json!({ "status": "ok" })).is_none());
+        assert!(
+            nav_diag_reset_for_tool_call("start_mining_block", &json!({ "status": "started" }))
+                .is_none()
+        );
+        assert!(
+            nav_diag_reset_for_tool_call("navigate_route", &json!({ "status": "error" })).is_none()
+        );
+    }
 }
