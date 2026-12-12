@@ -573,17 +573,9 @@ impl JumpCache {
     ) -> Option<&JumpSolution> {
         let key = SearchKey::new(start, target, config);
         if let Entry::Vacant(entry) = self.solutions.entry(key) {
-            let result = match search_jump(world, table, start, [0.0; 3], true, target, config) {
-                Ok(solution) => Some(solution),
-                Err(
-                    JumpFailure::Budget | JumpFailure::NeverLeftGround | JumpFailure::StartBlocked,
-                ) => {
-                    // The config is part of SearchKey, so a larger budget has a
-                    // different entry and can still retry this same jump.
-                    None
-                }
-            };
-            entry.insert(result);
+            // SearchKey contains the full budget/resolution, so caching a
+            // miss here cannot poison a retry with a larger search configuration.
+            entry.insert(search_jump(world, table, start, [0.0; 3], true, target, config).ok());
         }
         self.solutions.get(&key).and_then(Option::as_ref)
     }

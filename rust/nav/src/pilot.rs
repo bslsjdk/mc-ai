@@ -28,7 +28,7 @@ use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
 use crate::world::BlockView;
 
 /// Keep one live planning attempt bounded so it cannot starve the packet loop.
-const DEFAULT_PILOT_NODE_BUDGET: usize = 6_000;
+const DEFAULT_PILOT_NODE_BUDGET: usize = 1_024;
 
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
@@ -49,10 +49,9 @@ pub struct PilotConfig {
 
 impl Default for PilotConfig {
     fn default() -> Self {
-        // A Pilot is called from the live client tick loop. The general-purpose
-        // Navigator keeps a larger offline-search budget, but allowing 40,000
-        // simulated nodes here can block packet processing long enough for a
-        // server keep-alive timeout. Match the bounded live course-leg budget.
+        // A Pilot is called from the live client tick loop. Each expanded node
+        // can simulate many candidate edges, so a large node count can block
+        // packet/keep-alive handling. Keep the synchronous work tightly bounded.
         let mut nav = NavOptions::default();
         nav.node_budget = nav.node_budget.min(DEFAULT_PILOT_NODE_BUDGET);
         Self {

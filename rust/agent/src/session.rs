@@ -220,7 +220,7 @@ const MAX_COURSE_STALL_LEGS: u32 = 3;
 /// Bound synchronous A* work performed by a live AgentSession tool/tick call.
 /// Offline navigation can use the larger Navigator default; the live client
 /// must leave time for packet handling and keep-alive responses.
-const LIVE_NAV_NODE_BUDGET: usize = 6_000;
+const LIVE_NAV_NODE_BUDGET: usize = 1_024;
 
 fn live_nav_options() -> NavOptions {
     let base = NavOptions::default();
@@ -4091,7 +4091,7 @@ mod tests {
     #[test]
     fn live_navigation_and_mining_searches_share_a_bounded_node_budget() {
         let options = live_nav_options();
-        assert_eq!(options.node_budget, 6_000);
+        assert_eq!(options.node_budget, 1_024);
         assert!(options.node_budget < NavOptions::default().node_budget);
     }
 
