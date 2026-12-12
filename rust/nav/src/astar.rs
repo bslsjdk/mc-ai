@@ -23,7 +23,7 @@
 //!   edge goes, which is why a jump edge is allowed to span several blocks.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::blocks::BlockTable;
 use crate::physics::{Physics, TickInput};
@@ -521,6 +521,138 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
         let path = self.search(start, goal)?;
         Ok(self.smooth_path(path))
+    }
+
+    /// Plan to the cheapest reachable member of a set of valid standing goals.
+    ///
+    /// This is useful when an action has a *region* of acceptable player
+    /// positions rather than one exact destination (for example, standing
+    /// anywhere within block-interaction reach of a tree). The search runs once
+    /// and stops at the first goal removed from the A* frontier, so the returned
+    /// path minimizes the same measured tick cost used by ordinary navigation.
+    pub fn find_path_to_any(
+        &mut self,
+        start: Node,
+        goals: &[Node],
+    ) -> Result<Path, PathError> {
+        let Some(first_goal) = goals.first().copied() else {
+            return Err(PathError::NoPath {
+                expanded: 0,
+                budget: self.options.node_budget,
+            });
+        };
+
+        let mut start = start;
+        if !self.is_standable(start) {
+            let from = self.start_position(start);
+            let (settled, _) = {
+                let physics = &mut self.physics;
+                physics.settle(from, 40)
+            };
+            let node = Node::new(
+                settled[0].floor() as i32,
+                settled[1].floor() as i32,
+                settled[2].floor() as i32,
+            );
+            if self.is_standable(node) {
+                start = node;
+            } else {
+                return Err(PathError::StartNotStanding(start));
+            }
+        }
+
+        let valid_goals: Vec<Node> = goals
+            .iter()
+            .copied()
+            .filter(|goal| self.is_standable(*goal))
+            .collect();
+        if valid_goals.is_empty() {
+            return Err(PathError::GoalNotStanding(first_goal));
+        }
+
+        let path = self.search_any(start, &valid_goals)?;
+        Ok(self.smooth_path(path))
+    }
+
+    fn search_any(&mut self, start: Node, goals: &[Node]) -> Result<Path, PathError> {
+        let goal_set: HashSet<Node> = goals.iter().copied().collect();
+        if goal_set.contains(&start) {
+            return Ok(Path {
+                nodes: vec![start],
+                edges: Vec::new(),
+                ticks: 0,
+                expanded: 1,
+            });
+        }
+
+        let mut open: BinaryHeap<OpenEntry> = BinaryHeap::new();
+        let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
+        let mut came_from: HashMap<Node, (Node, Edge)> = HashMap::new();
+        let mut expanded = 0usize;
+
+        cost_so_far.insert(start, 0);
+        open.push(OpenEntry {
+            estimated_total: self.heuristic_to_any(start, goals),
+            cost: 0,
+            node: start,
+        });
+
+        while let Some(entry) = open.pop() {
+            let node = entry.node;
+            if entry.cost > *cost_so_far.get(&node).unwrap_or(&u32::MAX) {
+                continue;
+            }
+            if goal_set.contains(&node) {
+                return Ok(self.reconstruct(
+                    &came_from,
+                    start,
+                    node,
+                    entry.cost,
+                    expanded,
+                ));
+            }
+            expanded += 1;
+            if expanded > self.options.node_budget {
+                return Err(PathError::NoPath {
+                    expanded,
+                    budget: self.options.node_budget,
+                });
+            }
+
+            for edge in self.edges_from(node) {
+                let next_cost = entry.cost.saturating_add(edge.ticks);
+                let better = match cost_so_far.get(&edge.to) {
+                    Some(existing) => next_cost < *existing,
+                    None => true,
+                };
+                if !better {
+                    continue;
+                }
+                cost_so_far.insert(edge.to, next_cost);
+                came_from.insert(edge.to, (node, edge));
+                open.push(OpenEntry {
+                    estimated_total: next_cost.saturating_add(
+                        self.heuristic_to_any(edge.to, goals),
+                    ),
+                    cost: next_cost,
+                    node: edge.to,
+                });
+            }
+        }
+
+        Err(PathError::NoPath {
+            expanded,
+            budget: self.options.node_budget,
+        })
+    }
+
+    fn heuristic_to_any(&self, from: Node, goals: &[Node]) -> u32 {
+        goals
+            .iter()
+            .copied()
+            .map(|goal| self.heuristic(from, goal))
+            .min()
+            .unwrap_or(0)
     }
 
     fn search(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
