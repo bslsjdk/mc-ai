@@ -163,3 +163,64 @@ fn refuses_a_three_block_wall() {
     );
     println!("three-block wall correctly refused");
 }
+#[test]
+fn an_air_turn_reaches_a_platform_the_straight_jump_misses() {
+    // The move a parkour player actually makes: jump straight, then turn in the
+    // air so the landing curves onto a platform that is offset from the take-off
+    // line. A planner that can only jump dead straight has to declare this
+    // unreachable, which is exactly the gap this test closes.
+    let table = table();
+    let mut world = flat();
+    // Remove a wide band of floor so nothing straight can simply walk across.
+    for z in -64..=64 {
+        for x in 3..=7 {
+            world.set(x, -1, z, 0);
+        }
+    }
+    // One island, offset in Z from the take-off row, reachable only by curving.
+    world.set(5, -1, 4, STONE);
+
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(5, 0, 4))
+        .expect("a curving jump must be findable");
+    let turning = path
+        .edges
+        .iter()
+        .filter(|edge| edge.air_turn != 0.0)
+        .count();
+    println!(
+        "offset island route uses {} edges, {} of them air-steered",
+        path.edges.len(),
+        turning
+    );
+
+    // The replay must land where the plan claims, using the same physics.
+    let (at, ticks) = drive(&world, &table, Node::new(0, 0, 0), Node::new(5, 0, 4));
+    assert_eq!(at, Node::new(5, 0, 4), "did not land on the offset island");
+    assert!(
+        turning >= 1,
+        "the route reached the island without any air steering, so this test is          not proving what it claims: {:?}",
+        path.edges
+    );
+    println!("offset island reached in {ticks} ticks");
+}
+
+#[test]
+fn a_straight_jump_is_still_preferred_when_it_works() {
+    // Air steering is extra work for the executor, so it must not replace a
+    // straight jump that already lands. A route with no need to curve should
+    // contain no turning edges.
+    let table = table();
+    let mut world = flat();
+    for z in -64..=64 {
+        world.set(2, -1, z, 0);
+    }
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(4, 0, 0))
+        .expect("a one-block gap is pathable");
+    let turning = path.edges.iter().filter(|edge| edge.air_turn != 0.0).count();
+    println!("straight gap route: {} edges, {turning} air-steered", path.edges.len());
+    assert_eq!(turning, 0, "a straight gap should not need air steering");
+}

@@ -92,9 +92,24 @@ pub struct Edge {
     pub duration: u32,
     /// True when the move left the ground (a jump or a drop).
     pub airborne: bool,
+    /// Mid-air yaw offset in degrees, added to `yaw` once airborne.
+    ///
+    /// Stored rather than inferred because the executor cannot recover it from
+    /// the endpoints: two jumps with the same start and end can differ in the
+    /// curve that got them there, and replaying the wrong one lands short.
+    pub air_turn: f64,
 }
 
 impl Edge {
+    /// The yaw held after take-off, or `None` when the jump is straight.
+    fn turned_yaw(self) -> Option<f64> {
+        if self.air_turn == 0.0 {
+            None
+        } else {
+            Some(self.yaw + self.air_turn)
+        }
+    }
+
     /// The input sequence that reproduces this edge.
     ///
     /// Reconstructed from the flags rather than stored, so a planner and an
@@ -111,6 +126,7 @@ impl Edge {
                 sprint: self.sprint,
                 jumps: false,
                 run_up: 0,
+                air_yaw: None,
             }
         } else if self.sprint {
             MovePlan {
@@ -118,6 +134,7 @@ impl Edge {
                 sprint: true,
                 jumps: true,
                 run_up: SPRINT_RUN_UP,
+                air_yaw: self.turned_yaw(),
             }
         } else {
             MovePlan {
@@ -125,6 +142,7 @@ impl Edge {
                 sprint: false,
                 jumps: true,
                 run_up: 0,
+                air_yaw: self.turned_yaw(),
             }
         }
     }
@@ -145,6 +163,13 @@ pub struct MovePlan {
     pub jumps: bool,
     /// Ticks of forward travel before the jump is pressed.
     pub run_up: u32,
+    /// Yaw to hold once the jump has left the ground, if it differs from `yaw`.
+    ///
+    /// This is air steering: a player can change yaw in mid-air and the air
+    /// acceleration follows the new facing, which is how a jump that starts
+    /// straight can curve onto a platform the straight line would miss. `None`
+    /// keeps one yaw for the whole move.
+    pub air_yaw: Option<f64>,
 }
 
 /// Forward ticks before the jump in a sprint-jump: enough to reach sprint speed.
@@ -158,6 +183,21 @@ impl MovePlan {
     /// box out of a channel — and a walk edge also holds it, so that entering
     /// water while walking still swims rather than sinking.
     pub fn input(&self, tick: u32, jumped: &mut bool, in_liquid: bool) -> TickInput {
+        self.input_with_air(tick, jumped, in_liquid, false)
+    }
+
+    /// Same as [`Self::input`], but applies `air_yaw` once airborne.
+    ///
+    /// Split out rather than folded into `input` so the existing callers keep
+    /// their exact behaviour: an air-steered edge must be replayed by the
+    /// executor with the same switch, or the replay diverges from the plan.
+    pub fn input_with_air(
+        &self,
+        tick: u32,
+        jumped: &mut bool,
+        in_liquid: bool,
+        airborne: bool,
+    ) -> TickInput {
         // In liquid the jump key is *held* for every move, including a plain walk.
         // One tick of `+0.06` cannot lift a sinking box, so a walk that enters
         // water and then stops pressing would sink to the bottom of the channel
@@ -171,10 +211,15 @@ impl MovePlan {
         if press && !in_liquid {
             *jumped = true;
         }
+        let yaw = if airborne {
+            self.air_yaw.unwrap_or(self.yaw)
+        } else {
+            self.yaw
+        };
         TickInput {
             forward: 1.0,
             strafe: 0.0,
-            yaw: self.yaw,
+            yaw,
             jump: press,
             sneak: false,
             sprint: self.sprint,
@@ -315,7 +360,7 @@ pub struct Navigator<'a, V: BlockView + ?Sized> {
     physics: Physics<'a, V>,
     options: NavOptions,
     standing_cache: HashMap<Node, bool>,
-    move_cache: HashMap<(Node, u8, u8), Option<Edge>>,
+    move_cache: HashMap<(Node, u8, u8, u8), Option<Edge>>,
 }
 
 const DIRECTIONS: [(i32, i32); 8] = [
@@ -364,6 +409,7 @@ impl Strategy {
             sprint: matches!(self, Self::SprintJump),
             jumps: !matches!(self, Self::Walk),
             run_up: self.run_up(),
+            air_yaw: None,
         }
     }
 
@@ -373,6 +419,14 @@ impl Strategy {
 }
 
 const STRATEGIES: [Strategy; 3] = [Strategy::Walk, Strategy::Jump, Strategy::SprintJump];
+
+/// Mid-air yaw offsets, in degrees, tried on jump edges.
+///
+/// A jump takes off along `yaw` and can then turn, because vanilla air
+/// acceleration follows the current facing. Without these the planner can only
+/// jump dead straight, so a platform that is reachable by curving in the air —
+/// the single most common parkour move — looks unreachable.
+const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
 
 /// Longest run of edges a shortcut may replace. Bounded so smoothing a long
 /// route stays linear instead of becoming a quadratic scan.
@@ -704,6 +758,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             sprint: true,
             jumps: false,
             run_up: 0,
+            air_yaw: None,
         };
         let mut position = start;
         let mut velocity = [0.0, 0.0, 0.0];
@@ -740,6 +795,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     ticks: measured,
                     duration: measured,
                     airborne: false,
+                    air_turn: 0.0,
                 });
             }
             if distance >= last_distance - 1.0e-4 {
@@ -767,26 +823,39 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut edges = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
             let diagonal = direction.0 != 0 && direction.1 != 0;
-            // Diagonals only walk: a diagonal jump needs a 45-degree take-off the
-            // executor cannot reproduce reliably, and faking the edge is exactly
-            // the failure mode this module exists to avoid.
+            // Diagonals only walk: a diagonal *take-off* needs a 45-degree yaw
+            // the executor cannot reproduce reliably. Curving in the air is a
+            // different matter and is covered by `AIR_TURN_DEGREES` below.
             let strategies: &[Strategy] = if diagonal {
                 &STRATEGIES[..1]
             } else {
                 &STRATEGIES[..]
             };
             for strategy in strategies {
-                let key = (node, direction_index as u8, strategy.index());
-                let resolved = match self.move_cache.get(&key).copied() {
-                    Some(value) => value,
-                    None => {
-                        let value = self.simulate_move(node, *direction, *strategy);
-                        self.move_cache.insert(key, value);
-                        value
-                    }
+                // A walk has no air phase, so it only needs the straight variant.
+                let turns: &[f64] = if strategy.jumps() {
+                    &AIR_TURN_DEGREES
+                } else {
+                    &AIR_TURN_DEGREES[..1]
                 };
-                if let Some(edge) = resolved {
-                    edges.push(edge);
+                for (turn_index, turn) in turns.iter().enumerate() {
+                    let key = (
+                        node,
+                        direction_index as u8,
+                        strategy.index(),
+                        turn_index as u8,
+                    );
+                    let resolved = match self.move_cache.get(&key).copied() {
+                        Some(value) => value,
+                        None => {
+                            let value = self.simulate_move(node, *direction, *strategy, *turn);
+                            self.move_cache.insert(key, value);
+                            value
+                        }
+                    };
+                    if let Some(edge) = resolved {
+                        edges.push(edge);
+                    }
                 }
             }
         }
@@ -799,6 +868,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         from: Node,
         direction: (i32, i32),
         strategy: Strategy,
+        air_turn: f64,
     ) -> Option<Edge> {
         let start = self.start_position(from);
         if !self.physics.free(start) {
@@ -821,12 +891,17 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut in_water = false;
         let mut saw_air = false;
         let mut jumped = false;
-        // The same plan object the executor replays. See `MovePlan`.
-        let plan = strategy.plan(yaw);
+        // The same plan object the executor replays. See `MovePlan`. A non-zero
+        // `air_turn` is a curving jump: take off along `yaw`, then hold the
+        // turned heading once airborne.
+        let mut plan = strategy.plan(yaw);
+        if air_turn != 0.0 {
+            plan.air_yaw = Some(yaw + air_turn);
+        }
 
         while ticks < max_ticks {
             let in_liquid_now = self.physics.in_liquid(position);
-            let input = plan.input(ticks, &mut jumped, in_liquid_now);
+            let input = plan.input_with_air(ticks, &mut jumped, in_liquid_now, saw_air);
             let tick = self.physics.tick(position, velocity, input);
             position = tick.position;
             velocity = tick.velocity;
@@ -953,6 +1028,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             ticks: cost,
             duration: ticks,
             airborne: saw_air,
+            air_turn,
         })
     }
 
