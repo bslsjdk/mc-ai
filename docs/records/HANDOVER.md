@@ -525,3 +525,40 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
   3. Keep item-on-block interaction separate from generic item use; bucket/fluid targeting remains a distinct future mode, because block raycast intentionally uses `FluidHandling.NONE`.
   4. Add live probes for any missing user-visible behavior. Do not add multiple action families without independent exact packet encoding tests and server parity probes.
 - Preserve the established rule: do not mark a sent packet as server-confirmed; require subsequent authoritative state or response packets. Merge completed capabilities promptly after exact-head test suites pass.
+
+---
+
+## 2026-12-12 session checkpoint — PR #69 merged
+
+### PR #69 — expose Vanilla sprint/sneak state to AgentSession
+- PR #69 `feat(agent): expose vanilla player movement state` was squash-merged into `mc-ai`.
+- Merge commit / main HEAD at checkpoint: `af0c6970a077dcfc4135504ac4aa122ab20b3e96`.
+- Exact final PR head: `58bf900f1f9b2c0b84f59f400e571a03fed79544`.
+- All four exact-head PR workflow groups passed:
+  - Agent Tool Runtime: run `48935267728` — fmt, Clippy and tests passed.
+  - Bot Daemon / HTTP control bridge: run `48935267747` — fmt, Clippy and build passed.
+  - Rust Core: run `48935267750` — tests passed.
+  - Full Live Minecraft Server probes: run `48935267775` — all steps passed, including Rust live protocol integration, AgentSession live probes, navigation probe, daemon build, daemon HTTP bridge, and full reference-client suite.
+- The final live movement-state probe uses the Vanilla Java custom statistic `minecraft.custom:minecraft.sneak_time` as the server-side oracle. It verifies that the score increases after `start_sneaking`, and stops increasing after `stop_sneaking`; repeating the same requested flags returns `unchanged` with no duplicate action commands.
+- Test-debug history (important for future work):
+  - An initial probe incorrectly assumed `Pose` was exposed in player entity NBT; Vanilla returned `Found no elements matching Pose`. This was a test-oracle mistake, not proof that the action failed.
+  - The replacement scoreboard statistic does not create a player score entry until its value first increases. The probe now interprets the initial `none is set` response as zero, then requires an actual positive increase and a stable post-stop score.
+  - One Agent Runtime attempt also failed only on rustfmt output; the formatting was corrected before the final exact-head checks.
+- Implementation:
+  - Added `set_player_movement_state(sprinting, sneaking)`, reusing the existing `MovementTracker` edge-triggered `entity_action` commands.
+  - Same-state requests are idempotent and emit no duplicate commands.
+  - Changes are rejected until an authoritative position exists, for non-camera or mounted players, and while navigation/mining owns movement state.
+  - `observe.player` now exposes local `sprinting` and `sneaking` flags with `movement_state_source: client_movement_tracker`; this is local tracker state, not a server acknowledgement.
+  - Tool count is now 31. Root and Agent README documents were updated.
+- Post-merge push checks for merge SHA `af0c6970a077dcfc4135504ac4aa122ab20b3e96` at checkpoint time:
+  - Agent Tool Runtime: run `48935711338` — success.
+  - Bot Daemon / HTTP control bridge: run `48935711382` — success.
+  - Android aarch64 daemon binary: run `48935711380` — in progress; verify before claiming pass.
+  - Live Minecraft server probes: run `48935711340` — in progress; verify before claiming pass.
+- The final open-PR query was empty. Existing agent branches remain preserved, including `feat/nav-executor-live-world-updates` (`4ecaf77117bccfbca85a3cb7d1f8294c42bb5671`), `test/runtime-mining-context-live` (`4804df4f3ebfc8a80b1ce0b75e455800343c9392`), `qoder/records` (`5d559a841705d1ce002942416b2c5ecdddca18cd`), and `qoder/general-session-oqp6b7` (`b1ff2759e6646238394f7ecf2d6eacdc139e35af`). No branch cleanup or unrelated cherry-picks were made.
+
+### Current state and next executable work
+- `mc-ai` remains the source-of-truth development branch at `af0c6970a077dcfc4135504ac4aa122ab20b3e96`; PR #69 is merged and no other open PR was present at this checkpoint.
+- Continue the non-combat Vanilla player/inventory audit. Prioritize inventory state reconciliation and ordinary container/slot operations: trace tool → packet(s) → speculative local state → server slot/cursor updates → final reconciliation. Find a reproducible gap before adding a new tool or changing runtime behavior.
+- Do not revive stale feature branches wholesale. Recompare any candidate branch with current `mc-ai`, extract only proven unique changes, and keep other agents' branches intact.
+- Preserve the established merge rule: exact-head Rust Core, Agent Runtime, Bot Daemon, and full Live Minecraft Server checks must pass before promptly merging. Verify merge-SHA push checks separately and record their actual conclusions.
