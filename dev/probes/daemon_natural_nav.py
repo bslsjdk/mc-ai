@@ -134,6 +134,73 @@ def main():
         final = http("/observe", timeout=3)["player"]["position"]
         print("moved on natural terrain:", start, "->", final,
               "tick_count:", health.get("tick_count"))
+
+        # Auto-run route: one call hands over every waypoint and the daemon's own
+        # tick loop arms each leg. This is the path a parkour run actually uses,
+        # so it has to work over HTTP too, not only in-process.
+        survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 6}})
+        route = []
+        for column in survey["columns"]:
+            if not column.get("has_floor"):
+                continue
+            if column.get("is_pit") or column.get("is_step_up"):
+                continue
+            if column.get("kind") != "solid" or column["surface_y"] is None:
+                continue
+            if abs(column["surface_y"] - int(start[1])) > 0.5:
+                continue
+            offset = column["offset"]
+            if offset["x"] == 0 and offset["z"] == 0:
+                continue
+            route.append(
+                {
+                    "x": column["position"]["x"],
+                    "y": int(column["surface_y"]),
+                    "z": column["position"]["z"],
+                    "d": abs(offset["x"]) + abs(offset["z"]),
+                }
+            )
+        route.sort(key=lambda w: w["d"])
+        route = route[:4]
+        assert len(route) >= 3, f"no multi-leg course on this terrain: {route}"
+        final_goal = route[-1]
+        payload = [{k: w[k] for k in ("x", "y", "z")} for w in route]
+        accepted = http("/call", {"name": "navigate_route", "arguments": {"waypoints": payload}})
+        assert accepted.get("status") == "accepted", f"navigate_route rejected: {accepted}"
+        assert accepted.get("waypoints") == len(payload), f"route lost waypoints: {accepted}"
+        print("navigate_route accepted:", len(payload), "waypoints ->", final_goal)
+
+        armed = 0
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            health = http("/health", timeout=3)
+            diag = health.get("nav_diag") or {}
+            status = diag.get("status")
+            if status == "failed":
+                raise SystemExit(f"auto-run route failed: {diag}")
+            if status == "waypoint":
+                armed += 1
+                print("  auto-armed next leg:", diag.get("next"), "remaining:",
+                      diag.get("remaining"))
+            if status == "arrived":
+                break
+            time.sleep(0.2)
+        else:
+            raise SystemExit(f"auto-run route never finished: {health.get('nav_diag')}")
+
+        pos = http("/observe", timeout=3)["player"]["position"]
+        dx = pos[0] - final_goal["x"]
+        dz = pos[2] - final_goal["z"]
+        off = (dx * dx + dz * dz) ** 0.5
+        assert armed >= 1, (
+            "the daemon finished the route without arming a next leg: it stopped "
+            f"after the first waypoint; nav_diag: {health.get('nav_diag')}"
+        )
+        assert off < 2.0, (
+            f"daemon stopped {off:.2} blocks from the last waypoint {final_goal}; "
+            f"it ran part of the course and quit; nav_diag: {health.get('nav_diag')}"
+        )
+        print("auto-run route finished:", pos, f"({armed} legs auto-armed, {off:.2} off)")
         print("natural-terrain daemon navigation OK")
     finally:
         proc.terminate()

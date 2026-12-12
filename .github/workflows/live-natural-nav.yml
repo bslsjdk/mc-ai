@@ -6,6 +6,7 @@ on:
       - "mc-ai"
     paths:
       - "rust/agent/tests/live_navigation_natural.rs"
+      - "rust/agent/tests/live_navigation_route.rs"
       - "rust/agent/src/**"
       - "rust/nav/src/**"
       - "rust/src/**"
@@ -84,6 +85,16 @@ jobs:
           MCAI_LIVE_SERVER_HOST: 127.0.0.1
           MCAI_LIVE_SERVER_PORT: "25570"
         run: cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation_natural -- --nocapture --ignored
+
+      # The auto-run route is the feature that makes a course fast: one tool call
+      # hands over every waypoint and the tick loop arms each leg itself. It runs
+      # against the same live survival world, so a route that stops after the
+      # first leg fails here instead of looking fine in a unit test.
+      - name: Run auto-run route probe
+        env:
+          MCAI_LIVE_SERVER_HOST: 127.0.0.1
+          MCAI_LIVE_SERVER_PORT: "25570"
+        run: cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation_route -- --nocapture --ignored
 
       - name: Build headless bot daemon
         run: cargo build --manifest-path rust/daemon/Cargo.toml
