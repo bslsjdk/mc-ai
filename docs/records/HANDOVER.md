@@ -595,3 +595,32 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 - Continue the ordinary non-combat inventory/container audit. The prediction and reconciliation machinery is already substantial; do not add another tool based on a superficial gap. Trace a concrete sequence involving multiple pending actions, partial slot updates, cursor updates, full-sync correction and window replacement, then add a minimal reproducer if a real miscorrelation or stale local state is demonstrated.
 - Keep all concurrent agent branches intact. Compare them against the current main before extracting any unique work.
 - Preserve the merge gate: exact-head Rust Core, Agent Runtime, Bot Daemon, and full Live Minecraft Server checks must pass before promptly merging; verify merge-SHA push workflows separately.
+
+---
+
+## 2026-12-12 inventory audit checkpoint — PR #71 merged
+
+### PR #71 — back-to-back live inventory clicks
+- PR #71 "test(inventory): cover back-to-back live container clicks" was squash-merged.
+- Merge commit / main HEAD at checkpoint: 3f54dd1d1dc94bd3c82929320a478551d3908913.
+- Exact final PR head: 7799b3b6dd561b79a488af94da248001d6b27d83.
+- Exact-head checks passed:
+  - Rust Core run 48938992680 — format, tests and lint passed.
+  - Live Minecraft Server run 48938992672 — full 1.21.1 disposable server workflow passed.
+- The live test sends two left-click packets without consuming an intervening server update:
+  1. Pick up 5 Stone from hotbar slot 0.
+  2. Click occupied hotbar slot 1 containing 3 Dirt, causing a cursor/slot swap.
+  Both packets carried the same last-known revision 4. Vanilla accepted both requests.
+- Server-authoritative RCON result: hotbar slot 0 empty, hotbar slot 1 contains Stone, cursor contains Dirt. The local InventoryRuntime state converged to the same result.
+- Initial first attempt failed later in the existing large live inventory test because the new scenario left its Stone/Dirt stacks and non-empty cursor in place. The rapid-click operation itself had passed. The test now deposits the cursor stack in a reserved empty hotbar slot and uses RCON to restore the exact old baseline before continuing the existing right-click tests. The corrected exact-head Live workflow passed.
+- No production runtime changes were required: the test confirms two valid consecutive actions can be sent with the same revision and Vanilla accepts them; the existing local prediction and authoritative reconciliation remained consistent for the tested sequence.
+
+### Post-merge verification for PR #71 merge SHA
+- Android aarch64 static daemon build/artifact verification: run 48939487290 — success.
+- Full Live Minecraft Server probes: run 48939487329 — success, including Rust live protocol integration, AgentSession, navigation, daemon build, HTTP bridge, and reference-client suite.
+- Main branch was verified at exact merge SHA 3f54dd1d1dc94bd3c82929320a478551d3908913. Open PR search returned none at checkpoint.
+
+### Next executable inventory audit
+- Continue with reconciliation edge cases that are not covered by the new same-revision two-click sequence. In particular, build a small unit model and live repro for two consecutive predictions that touch the same slot and cursor, where the second action supersedes the first before any inbound update is consumed. Examine whether observe_server_slot_inner and observe_server_cursor can attribute later authoritative values to the wrong pending action, and whether full-content sync resolves the whole pending chain correctly.
+- Preserve production behavior unless a concrete reproducible miscorrelation or stale state is demonstrated. Existing event semantics may legitimately leave an earlier superseded action Unconfirmed when protocol 767 provides no isolated acknowledgement.
+- Keep concurrent agent branches intact and continue using exact-head CI, prompt squash merge, post-merge push verification, and checkpoint records.
