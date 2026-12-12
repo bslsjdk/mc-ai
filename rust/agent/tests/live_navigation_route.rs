@@ -196,11 +196,10 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
             let Some(surface) = column["surface_y"].as_f64() else {
                 continue;
             };
-            // Keep the course on the spawn level; this probe validates route
-            // chaining, not a height transition (the natural-nav probe covers that).
-            if (surface - start[1].floor()).abs() > 0.5
-                || (surface - surface.round()).abs() > 0.01
-            {
+            // Stay near the spawn level, but allow a step: the natural world is
+            // often a slope, and demanding an exactly flat pad finds nothing.
+            // A one-block rise is a walk the executor handles; a cliff is not.
+            if (surface - start[1]).abs() > 1.5 {
                 continue;
             }
             waypoints.push((
@@ -211,7 +210,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         }
         assert!(
             waypoints.len() >= 3,
-            "need at least three standable cells on the spawn level for a route,              got {} from {} columns: {:?}",
+            "need at least three standable cells near the spawn for a route,              got {} from {} columns: {:?}",
             waypoints.len(),
             columns.len(),
             &columns[..columns.len().min(6)]

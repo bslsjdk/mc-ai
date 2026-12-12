@@ -162,7 +162,9 @@ def main():
             if column.get("surface_kind") in ("unknown", "water", "lava", "hazard"):
                 continue
             surface = column.get("surface_y")
-            if surface is None or abs(surface - int(final[1])) > 0.5:
+            # Natural spawn slopes commonly need a one-block step. Keep
+            # the route leg walkable instead of requiring a flat pad.
+            if surface is None or abs(surface - int(final[1])) > 1.5:
                 continue
             # Keep route nodes integral: the route API addresses feet-block cells.
             if abs(surface - round(surface)) > 0.01:
