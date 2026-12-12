@@ -19,10 +19,7 @@ use tokio::{
 };
 
 use mcagent_agent::AgentSession;
-use mcagent_core::{
-    protocol::schema::ProtocolState,
-    runtime::ClientRuntime,
-};
+use mcagent_core::{protocol::schema::ProtocolState, runtime::ClientRuntime};
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
@@ -36,8 +33,8 @@ async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
         .read_exact(&mut length)
         .await
         .expect("read RCON packet length");
-    let length = usize::try_from(i32::from_le_bytes(length))
-        .expect("RCON packet length is non-negative");
+    let length =
+        usize::try_from(i32::from_le_bytes(length)).expect("RCON packet length is non-negative");
     assert!(
         (10..=4096).contains(&length),
         "RCON response length is bounded: {length}"
@@ -71,13 +68,10 @@ async fn rcon_send(stream: &mut TcpStream, request_id: i32, packet_type: i32, pa
 }
 
 async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
-    let mut stream = tokio::time::timeout(
-        Duration::from_secs(5),
-        TcpStream::connect((host, port)),
-    )
-    .await
-    .expect("RCON connect timed out")
-    .expect("connect RCON");
+    let mut stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect((host, port)))
+        .await
+        .expect("RCON connect timed out")
+        .expect("connect RCON");
 
     rcon_send(&mut stream, 1, 3, password).await;
     let auth = tokio::time::timeout(Duration::from_secs(5), rcon_read(&mut stream))
@@ -111,13 +105,7 @@ async fn ensure_position_objective(host: &str, port: u16, password: &str) {
     );
 }
 
-async fn rcon_position_axis(
-    host: &str,
-    port: u16,
-    password: &str,
-    axis: &str,
-    index: u8,
-) -> f64 {
+async fn rcon_position_axis(host: &str, port: u16, password: &str, axis: &str, index: u8) -> f64 {
     let holder = format!("mcai_natural_{axis}");
     let store = format!(
         "execute store result score {holder} {POSITION_OBJECTIVE} run data get entity {USERNAME} Pos[{index}] 1000"
@@ -339,8 +327,7 @@ async fn natural_terrain_navigation_moves_across_real_generated_elevation() {
         .expect("MCAI_RCON_PORT is required")
         .parse::<u16>()
         .expect("MCAI_RCON_PORT must be a u16");
-    let rcon_password =
-        env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
 
     timeout_at(Instant::now() + Duration::from_secs(240), async {
         ensure_position_objective(&rcon_host, rcon_port, &rcon_password).await;
