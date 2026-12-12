@@ -110,11 +110,7 @@ async fn drain_updates(session: &mut AgentSession, window: Duration) {
     loop {
         let update = timeout_at(end, session.next_update()).await;
         match update {
-            Ok(Ok(Some(ClientPacketUpdate {
-                packet,
-                acknowledged_transition: _,
-                ..
-            }))) => {
+            Ok(Ok(Some(ClientPacketUpdate { packet, .. }))) => {
                 let name = packet.name.clone().unwrap_or_default();
                 let data = packet.data.clone().unwrap_or(Value::Null);
                 answer_control(session, packet.state, &name, &data).await;
