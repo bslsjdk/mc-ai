@@ -1643,6 +1643,186 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             );
         }
 
+        // Prove the new automatic mining approach against the real Vanilla
+        // server. The player remains at the Crafter test position near z=3;
+        // the log at z=12 is deliberately outside Creative reach. The platform
+        // only extends to z=8, so the agent must navigate to its edge, re-aim,
+        // raycast the actual block and then send the mining action.
+        let closed = session
+            .call_tool("close_container", &json!({}))
+            .await
+            .expect("close the Crafter before the mining approach");
+        assert_eq!(closed["status"], "sent", "Crafter should still be open");
+        let set_log = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "setblock 0 64 12 minecraft:oak_log",
+        )
+        .await;
+        assert!(
+            !set_log.to_ascii_lowercase().contains("error"),
+            "RCON failed to place the remote mining target: {set_log:?}"
+        );
+
+        let approach_target = BlockPos::new(0, 64, 12);
+        let target_loaded_deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = session
+                .runtime()
+                .state()
+                .world()
+                .block_state(mcagent_core::world::state::BlockPosition::new(
+                    approach_target.x,
+                    approach_target.y,
+                    approach_target.z,
+                ))
+                .expect("query remote mining target");
+            if state.is_some_and(|state| state != 0) {
+                break;
+            }
+            assert!(
+                Instant::now() < target_loaded_deadline,
+                "remote mining target was not synchronized to the client"
+            );
+            let update = next_update(&mut session, target_loaded_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+
+        let before_approach = session.runtime().kinematics().movement;
+        let initial_distance = {
+            let dx = f64::from(approach_target.x) + 0.5 - before_approach.x;
+            let dy = f64::from(approach_target.y) + 0.5 - (before_approach.y + 1.62);
+            let dz = f64::from(approach_target.z) + 0.5 - before_approach.z;
+            (dx * dx + dy * dy + dz * dz).sqrt()
+        };
+        assert!(
+            initial_distance > 5.0,
+            "test target must start outside Creative mining reach: distance={initial_distance:.3}"
+        );
+
+        let approaching = session
+            .call_tool(
+                "start_mining_block",
+                &json!({ "x": approach_target.x, "y": approach_target.y, "z": approach_target.z, "face": "up" }),
+            )
+            .await
+            .expect("out-of-reach mining should start an automatic approach");
+        assert_eq!(
+            approaching["status"], "approaching",
+            "the tool should return a pending approach, not an out-of-reach error: {approaching}"
+        );
+        assert_eq!(approaching["target"]["z"], 12);
+        assert!(
+            approaching["estimated_travel_ticks"].as_u64().is_some(),
+            "the selected approach should expose its measured travel cost: {approaching}"
+        );
+        assert_eq!(
+            session.observe()["pending_mining"]["status"],
+            "approaching",
+            "observe must expose the pending mining target"
+        );
+
+        let approach_deadline = Instant::now() + Duration::from_secs(25);
+        let mut approach_result = Value::Null;
+        loop {
+            assert!(
+                Instant::now() < approach_deadline,
+                "automatic mining approach did not converge; last={approach_result}"
+            );
+            let tick = session
+                .tick_navigation()
+                .await
+                .expect("advance automatic mining approach");
+            match tick["status"].as_str().unwrap_or("") {
+                "moving" | "edge_done" => {}
+                "arrived" => {
+                    approach_result = tick;
+                    break;
+                }
+                "failed" | "approach_failed" => {
+                    panic!("automatic mining approach failed: {tick}")
+                }
+                other => panic!("unexpected mining approach navigation status {other:?}: {tick}"),
+            }
+            drain_updates_for_settle_window(&mut session, Duration::from_millis(60)).await;
+        }
+        assert_eq!(
+            approach_result["mining"]["position"]["z"], 12,
+            "arrival must automatically start the requested mining target: {approach_result}"
+        );
+        assert!(
+            approach_result["mining"]["status"] == "completed"
+                || approach_result["mining"]["status"] == "started",
+            "approach must transition into a real mining action: {approach_result}"
+        );
+        let after_approach = session.runtime().kinematics().movement;
+        assert!(
+            (after_approach.x - before_approach.x).hypot(after_approach.z - before_approach.z)
+                > 2.0,
+            "the player must physically move closer before mining: before=({}, {}), after=({}, {})",
+            before_approach.x,
+            before_approach.z,
+            after_approach.x,
+            after_approach.z
+        );
+
+        // Independent server-side oracle: the actual block must be air after
+        // the mining packet sequence, not merely predicted as broken locally.
+        rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard players set mcai_approach_result mcai_pickup 0",
+        )
+        .await;
+        let break_deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "execute if block 0 64 12 minecraft:air run scoreboard players set mcai_approach_result mcai_pickup 1",
+            )
+            .await;
+            let observed = rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                "scoreboard players get mcai_approach_result mcai_pickup",
+            )
+            .await;
+            if observed.contains(" has 1 ") {
+                break;
+            }
+            assert!(
+                Instant::now() < break_deadline,
+                "Vanilla did not confirm the remote log was mined: {observed:?}"
+            );
+            match tokio::time::timeout_at(
+                Instant::now() + Duration::from_millis(100),
+                session.next_update(),
+            )
+            .await
+            {
+                Ok(Ok(Some(update))) => {
+                    let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+                    let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+                    answer_control(&session, update.packet.state, name, &data).await;
+                }
+                Ok(Ok(None)) => panic!("server closed during automatic mining probe"),
+                Ok(Err(error)) => panic!("failed to process mining update: {error:?}"),
+                Err(_) => {}
+            }
+        }
+        assert_eq!(
+            session.observe()["pending_mining"],
+            Value::Null,
+            "pending mining should clear after navigation and mining begin"
+        );
+
     })
     .await
     .expect("live Agent raycast probe exceeded its time budget");
