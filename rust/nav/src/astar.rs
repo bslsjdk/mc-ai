@@ -530,11 +530,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// anywhere within block-interaction reach of a tree). The search runs once
     /// and stops at the first goal removed from the A* frontier, so the returned
     /// path minimizes the same measured tick cost used by ordinary navigation.
-    pub fn find_path_to_any(
-        &mut self,
-        start: Node,
-        goals: &[Node],
-    ) -> Result<Path, PathError> {
+    pub fn find_path_to_any(&mut self, start: Node, goals: &[Node]) -> Result<Path, PathError> {
         let Some(first_goal) = goals.first().copied() else {
             return Err(PathError::NoPath {
                 expanded: 0,
@@ -612,13 +608,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 continue;
             }
             if goal_set.contains(&node) {
-                return Ok(self.reconstruct(
-                    &came_from,
-                    start,
-                    node,
-                    entry.cost,
-                    expanded,
-                ));
+                return Ok(self.reconstruct(&came_from, start, node, entry.cost, expanded));
             }
             expanded += 1;
             if expanded > self.options.node_budget {
