@@ -82,24 +82,33 @@ fn executor_observes_world_changes_between_ticks() {
         .expect("flat ground is walkable");
     let mut executor = Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
 
-    // Reach the first node while the world still matches the planned route.
-    let mut reached_first_node = false;
+    // Start moving while the world still matches the planned route. Mainline
+    // path smoothing may make the whole straight route a single edge, so do not
+    // assume that the first edge ends at x=1.
+    let mut started = false;
     for _ in 0..100 {
         match executor.step(&world, &table) {
-            Step::EdgeDone { to } if to.x == 1 => {
-                reached_first_node = true;
-                break;
+            Step::Move(_) => {
+                if executor.position()[0] >= 1.0 {
+                    started = true;
+                    break;
+                }
             }
-            Step::Arrived { .. } => panic!("the route has more than one edge"),
+            Step::EdgeDone { .. } => {}
+            Step::Arrived { .. } => panic!("the route must not arrive before crossing the wall"),
             Step::Stuck { .. } => panic!("a flat route must not get stuck"),
-            _ => {}
         }
     }
-    assert!(reached_first_node, "the first edge completed");
+    assert!(started, "the executor began moving along the planned route");
+    assert!(
+        executor.position()[0] < 3.0,
+        "the wall is inserted ahead of the player, x = {}",
+        executor.position()[0]
+    );
 
-    // Another player places a wall after planning. Subsequent ticks must read
-    // the updated world rather than a stale snapshot captured when execution began.
-    world.set(2, 0, 0, STONE).set(2, 1, 0, STONE);
+    // Another player places a wall after execution has begun. The next ticks
+    // must read the updated world rather than a stale snapshot captured earlier.
+    world.set(4, 0, 0, STONE).set(4, 1, 0, STONE);
     let mut reported_stuck = false;
     for _ in 0..200 {
         match executor.step(&world, &table) {
@@ -116,7 +125,6 @@ fn executor_observes_world_changes_between_ticks() {
         "the executor observes the new wall and asks the caller to replan"
     );
 }
-
 #[test]
 fn a_straight_route_is_actually_walked_to_the_end() {
     let table = table();
