@@ -233,7 +233,7 @@ async fn natural_terrain_navigation_moves_the_player() {
         let target = candidates.first().unwrap_or_else(|| {
             panic!(
                 "no standable goal within 4 blocks of the natural spawn; survey: {:?}",
-                &survey["columns"]
+                survey["columns"]
             )
         });
         let goal = (

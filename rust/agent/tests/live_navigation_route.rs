@@ -185,20 +185,19 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
             if dx == 0 && dz == 0 {
                 continue;
             }
-            // Explicit booleans, not `!= false`: clippy rejects the latter and
-            // the intent here is "has a floor, is not a hole, is not a step".
+            // Explicit booleans, not `!= false`: clippy rejects the latter.
+            // A one-block step is allowed — the spawn often sits in a dip, and a
+            // step is a walk the executor can climb. A pit is not.
             let has_floor = column["has_floor"].as_bool().unwrap_or(false);
             let is_pit = column["is_pit"].as_bool().unwrap_or(true);
-            let is_step_up = column["is_step_up"].as_bool().unwrap_or(true);
-            if !has_floor || is_pit || is_step_up || column["kind"] != "solid" {
+            if !has_floor || is_pit || column["kind"] != "solid" {
                 continue;
             }
             let Some(surface) = column["surface_y"].as_f64() else {
                 continue;
             };
-            // Stay near the spawn level, but allow a step: the natural world is
-            // often a slope, and demanding an exactly flat pad finds nothing.
-            // A one-block rise is a walk the executor handles; a cliff is not.
+            // Stay near the spawn level: a two-block drop is a cliff the route
+            // should not casually include. One step either way is fine.
             if (surface - start[1]).abs() > 1.5 {
                 continue;
             }
