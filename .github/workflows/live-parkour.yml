@@ -1,0 +1,121 @@
+name: Live parkour map navigation
+
+on:
+  push:
+    branches:
+      - "mc-ai"
+    paths:
+      - "dev/probes/daemon_parkour.py"
+      - "testdata/parkour/**"
+      - "rust/agent/src/**"
+      - "rust/nav/src/**"
+      - "rust/src/**"
+      - ".github/workflows/live-parkour.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  parkour:
+    name: Real parkour map (third-party world)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The map is unpacked into the server's world directory *before* the
+      # container starts, so the server loads a real course instead of
+      # generating terrain. Nothing here builds the map: it is downloaded
+      # content checked into testdata/.
+      - name: Unpack the parkour map
+        run: |
+          set -euo pipefail
+          mkdir -p server-data
+          python - <<'PY'
+          import zipfile, os
+          src = "testdata/parkour/parkour-1.21.1.zip"
+          dst = "server-data/world"
+          os.makedirs(dst, exist_ok=True)
+          with zipfile.ZipFile(src) as archive:
+              names = [n for n in archive.namelist() if n.startswith("Parkour/") and not n.endswith("/")]
+              for name in names:
+                  if ".DS_Store" in name:
+                      continue
+                  rel = name[len("Parkour/"):]
+                  if not rel:
+                      continue
+                  out = os.path.join(dst, rel)
+                  os.makedirs(os.path.dirname(out), exist_ok=True)
+                  with open(out, "wb") as handle:
+                      handle.write(archive.read(name))
+          print("unpacked world entries:", sum(len(f) for _, _, f in os.walk(dst)))
+          PY
+          ls server-data/world
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Start the server on the parkour map
+        run: |
+          docker run -d --name mc-parkour \
+            -p 25570:25565 \
+            -v "$PWD/server-data/world:/data/world" \
+            -e EULA=TRUE \
+            -e VERSION=1.21.1 \
+            -e TYPE=VANILLA \
+            -e ONLINE_MODE=FALSE \
+            -e ENFORCE_SECURE_PROFILE=FALSE \
+            -e LEVEL=world \
+            -e LEVEL_TYPE=DEFAULT \
+            -e MODE=adventure \
+            -e DIFFICULTY=peaceful \
+            -e VIEW_DISTANCE=8 \
+            -e SIMULATION_DISTANCE=6 \
+            -e SPAWN_PROTECTION=0 \
+            -e NETWORK_COMPRESSION_THRESHOLD=256 \
+            -e MAX_PLAYERS=8 \
+            -e MOTD="mc-ai parkour" \
+            itzg/minecraft-server:java21
+          echo "container started"
+
+      - name: Wait for the game port
+        run: |
+          python - <<'PY'
+          import socket, time
+          deadline = time.monotonic() + 300
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection(("127.0.0.1", 25570), timeout=2):
+                      print("game port ready")
+                      break
+              except OSError:
+                  time.sleep(3)
+          else:
+              raise SystemExit("game port never became ready")
+          PY
+
+      - name: Show server log on failure
+        if: failure()
+        run: docker logs mc-parkour || true
+
+      - name: Build headless bot daemon
+        run: cargo build --manifest-path rust/daemon/Cargo.toml
+
+      - name: Drive the daemon on the real parkour map
+        env:
+          MCAI_LIVE_SERVER_HOST: 127.0.0.1
+          MCAI_LIVE_SERVER_PORT: "25570"
+          MCAI_DAEMON_BIN: rust/daemon/target/debug/mcagent-daemon
+          MCAI_DAEMON_HTTP_PORT: "25592"
+        run: python dev/probes/daemon_parkour.py
+
+      - name: Stop the server
+        if: always()
+        run: docker rm -f mc-parkour || true
