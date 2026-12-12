@@ -217,6 +217,19 @@ const DEFAULT_COURSE_LEG: i32 = 6;
 /// them means the route is circling the goal and will never arrive.
 const MAX_COURSE_STALL_LEGS: u32 = 3;
 
+/// Bound synchronous A* work performed by a live AgentSession tool/tick call.
+/// Offline navigation can use the larger Navigator default; the live client
+/// must leave time for packet handling and keep-alive responses.
+const LIVE_NAV_NODE_BUDGET: usize = 6_000;
+
+fn live_nav_options() -> NavOptions {
+    let base = NavOptions::default();
+    NavOptions {
+        node_budget: base.node_budget.min(LIVE_NAV_NODE_BUDGET),
+        ..base
+    }
+}
+
 struct NavigationTask {
     pilot: Pilot,
     goal: Node,
@@ -477,12 +490,8 @@ impl AgentSession {
     ) -> Result<Option<Node>, String> {
         // A leg is a step, not the whole journey: keep the node budget small so
         // one bad leg cannot stall the tick loop for seconds.
-        let base = NavOptions::default();
-        let options = NavOptions {
-            node_budget: base.node_budget.min(6_000),
-            ..base
-        };
-        let mut navigator = Navigator::with_options(view, &self.block_table, options);
+        let mut navigator =
+            Navigator::with_options(view, &self.block_table, live_nav_options());
 
         let dx = final_goal.x - from.x;
         let dz = final_goal.z - from.z;
@@ -1500,7 +1509,10 @@ impl AgentSession {
         );
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
-        let mut navigator = Navigator::new(&view, &self.block_table);
+        // This search runs inside start_mining_block (before the tick loop
+        // can yield), so it must share the same live budget as route/course legs.
+        let mut navigator =
+            Navigator::with_options(&view, &self.block_table, live_nav_options());
 
         let radius = reach.ceil() as i32 + 1;
         let min_x = target.x.saturating_sub(radius);
