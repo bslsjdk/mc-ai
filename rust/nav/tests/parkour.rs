@@ -224,3 +224,96 @@ fn a_straight_jump_is_still_preferred_when_it_works() {
     println!("straight gap route: {} edges, {turning} air-steered", path.edges.len());
     assert_eq!(turning, 0, "a straight gap should not need air steering");
 }
+
+/// The point of `jump::search_jump`: any jump a player can clear must be
+/// reachable by a concrete input sequence, with no strategy list in the way.
+mod exact_input {
+    use mcagent_nav::blocks::BlockTable;
+    use mcagent_nav::jump::{JumpSearchConfig, search_jump};
+    use mcagent_nav::physics::Physics;
+    use mcagent_nav::world::GridWorld;
+
+    const STONE: i32 = 1;
+
+    fn table() -> BlockTable {
+        BlockTable::builtin().expect("embedded block table compiles")
+    }
+
+    fn flat() -> GridWorld {
+        let mut world = GridWorld::new(-64, 384);
+        world.flat(0, STONE);
+        world
+    }
+
+    fn feet(x: i32, y: i32, z: i32) -> [f64; 3] {
+        [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]
+    }
+
+    fn clear_gap(gap: i32, target_x: i32) {
+        let table = table();
+        let mut world = flat();
+        for z in -64..=64 {
+            for x in 2..(2 + gap) {
+                world.set(x, -1, z, 0);
+            }
+        }
+        let start = feet(0, 0, 0);
+        let target = feet(target_x, 0, 0);
+        let solution = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        )
+        .unwrap_or_else(|error| panic!("a {gap}-block gap must be jumpable: {error:?}"));
+
+        // Replay through the same physics the planner used.
+        let physics = Physics::new(&world, &table);
+        let mut position = start;
+        let mut velocity = [0.0, 0.0, 0.0];
+        for input in &solution.ticks {
+            let tick = physics.tick(
+                position,
+                velocity,
+                mcagent_nav::physics::TickInput {
+                    forward: input.forward,
+                    strafe: input.strafe,
+                    yaw: input.yaw,
+                    jump: input.jump,
+                    sneak: false,
+                    sprint: input.sprint,
+                    flying: false,
+                },
+            );
+            position = tick.position;
+            velocity = tick.velocity;
+        }
+        let dx = position[0] - target[0];
+        let dz = position[2] - target[2];
+        assert!(
+            (dx * dx + dz * dz).sqrt() <= 1.0,
+            "replay landed {position:?}, not on {target:?}"
+        );
+        println!("{gap}-block gap cleared by {} input ticks", solution.ticks.len());
+    }
+
+    #[test]
+    fn a_one_block_gap_is_solved_from_inputs() {
+        clear_gap(1, 4);
+    }
+
+    #[test]
+    fn a_two_block_gap_is_solved_from_inputs() {
+        clear_gap(2, 5);
+    }
+
+    #[test]
+    fn a_three_block_gap_is_solved_from_inputs() {
+        // Three blocks is the classic sprint-jump. A strategy table has to know
+        // that; an input search just finds it.
+        clear_gap(3, 6);
+    }
+}

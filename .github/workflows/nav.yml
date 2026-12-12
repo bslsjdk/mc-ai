@@ -90,6 +90,11 @@ jobs:
 
           Formatting is rustfmt's decision, so the workflow applies it rather than
           failing the build over line breaking."
+          # Discard anything rustfmt did not stage before rebasing. A checked-out
+          # file with CRLF line endings otherwise shows up as an unstaged change
+          # and `git rebase` refuses to start, failing the job over line endings
+          # rather than over formatting.
+          git checkout -- .
           target_branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           git fetch origin "$target_branch"
           git rebase --autostash "origin/$target_branch"
