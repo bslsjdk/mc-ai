@@ -1046,7 +1046,10 @@ mod tests {
                 json!({ "entityId": 99, "passengers": [123] }),
             ))
             .unwrap();
-        assert_eq!(state.entities().store().get(99).unwrap().passengers, vec![123]);
+        assert_eq!(
+            state.entities().store().get(99).unwrap().passengers,
+            vec![123]
+        );
         assert!(state.entities().store().get(123).is_none());
 
         // A vehicle can be outside the local tracking range too; retain the
