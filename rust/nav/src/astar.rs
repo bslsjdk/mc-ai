@@ -663,17 +663,19 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         min_z: i32,
         max_z: i32,
     ) -> u32 {
+        let from_x = f64::from(from.x);
+        let from_z = f64::from(from.z);
         let dx = if from.x < min_x {
-            f64::from(min_x - from.x)
+            f64::from(min_x) - from_x
         } else if from.x > max_x {
-            f64::from(from.x - max_x)
+            from_x - f64::from(max_x)
         } else {
             0.0
         };
         let dz = if from.z < min_z {
-            f64::from(min_z - from.z)
+            f64::from(min_z) - from_z
         } else if from.z > max_z {
-            f64::from(from.z - max_z)
+            from_z - f64::from(max_z)
         } else {
             0.0
         };
@@ -920,8 +922,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // Horizontal sprint speed bounds travel at 0.286 blocks/tick. Vertical
         // movement can be faster during a fall, so omitting dy keeps the lower
         // bound admissible for routes that descend as well as climb.
-        let dx = f64::from(from.x - to.x);
-        let dz = f64::from(from.z - to.z);
+        let dx = f64::from(from.x) - f64::from(to.x);
+        let dz = f64::from(from.z) - f64::from(to.z);
         ((dx.mul_add(dx, dz * dz).sqrt()) * 3.5) as u32
     }
 
