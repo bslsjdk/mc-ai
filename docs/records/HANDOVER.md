@@ -1,3 +1,54 @@
+# Latest handover — 2026-12-12 (after PR #68)
+
+## Mainline
+
+- Repository: `bslsjdk/mc-ai`; default branch: `mc-ai`.
+- Main HEAD before this checkpoint update: `8829eab29f316fddf69fdc02cc6b9cdbbd8f584f`.
+- PR #66 `feat(agent): expose vanilla inventory slot pickup` merged at `a20393c65ace430344752928d2db909c8317c475`; its exact-head checks and post-merge push checks passed, including the five-step Crafter pickup RCON probe and 10/10 reference-client suite.
+- PR #67 `test(nav): cover world updates during route execution` merged at `adeac87ed1380b0d9a7530c070c2073d7bd999ec`; its exact-head Rust Core, Agent Runtime, Navigation Client Adapter, Navigation Core and Live Server checks passed. The post-merge Navigation Client Adapter, Agent Runtime, Navigation Core, Android aarch64 and Live Server checks also passed.
+- PR #68 `feat(agent): expose safe container close action` merged at `8829eab29f316fddf69fdc02cc6b9cdbbd8f584f`; final PR head `2114abf09d6d88abc40496728ce5b40d712a698c`. The feature exposes a parameterless `close_container` AgentSession tool:
+  - No active container: safe no-op.
+  - Non-empty cursor: refuse to close, avoiding Vanilla's cursor-stack drop behavior on ScreenHandler close.
+  - Active container with empty cursor: prepare local close state, send `close_window`, then commit local state only after the write succeeds. Vanilla does not echo the client's own close packet.
+- The first PR #68 CI attempt on head `9a9c15df24a10c80e2787f75699110e83c74d705` failed only rustfmt in the new schema assertion; the assertion was formatted and the final head was rerun. Do not report the first attempt as a functional test failure.
+- PR #68 exact-head checks on `2114abf...` all passed:
+  - Rust Core: `48931564865` — success.
+  - Agent Tool Runtime: `48931564843` — success.
+  - Bot Daemon / HTTP Bridge: `48931564768` — success.
+  - Live Minecraft Server Probes: `48931564774` — success; the AgentSession probe exercised the no-window no-op and closed an actual Vanilla Merchant screen through the new tool, then the remaining navigation/daemon/reference-client stages passed.
+- Post-merge push checks on merge SHA `8829eab...` all passed:
+  - Agent Tool Runtime: `48932024984` — success.
+  - Bot Daemon / HTTP Bridge: `48932025042` — success.
+  - Android aarch64 static daemon build: `48932025085` — success.
+  - Live Minecraft Server Probes: `48932025021` — success.
+- Latest open-PR search after PR #68 merge returned none.
+
+## Engineering invariants retained
+
+- Production implementation remains Rust for Minecraft Java 1.21.1 / protocol 767. `mcagent/` and `dev/probes/` remain reference/oracle and live-test surfaces.
+- A successful packet write is not server acknowledgement. Do not fabricate `server_confirmed=true` for client-initiated close packets.
+- For client-initiated `close_window`, local bookkeeping must be cleared locally after a successful write because Vanilla does not echo the close packet.
+- Do not close a container with a carried cursor stack. Place the stack first; otherwise Vanilla's close handling can drop it.
+- Keep the 46-slot Crafter ScreenHandler layout and RCON slot mapping from PR #66: inputs 0..8, player inventory 9..35, hotbar 36..44, offhand 45; menu slots 9..35 map to `inventory.0..26`, 36..44 map to `hotbar.0..8`.
+- The navigation executor must re-read live world state each tick and report `Stuck` so the caller can replan if another player changes the world after planning. Do not regress the authoritative-state synchronization already in main.
+
+## Parallel-agent preservation
+
+- Keep remaining historical branches intact until their unique commits have been classified. A branch name or ahead/behind count does not prove an agent's work is disposable.
+- The historical navigation executor branch supplied only the world-update regression idea; its stale executor implementation was not ported. PR #67 added a test against the mainline authoritative-state executor.
+- The old mining/Crafter/Agent branches inspected after PR #66 overlap current mainline semantics or contain older implementations. Recompare unique commits and file diffs before any future cherry-pick.
+- Preserve `feat/mining-break-delta`, `fix/mining-static-registry-ids`, `test/runtime-mining-context-live`, `feature/crafter-3x3`, `rust/crafter-3x3`, `feat/nav-live-world-executor`, `fix/nav-pilot-test-harness`, `qoder/records`, and `qoder/general-session-oqp6b7` as historical evidence until a concrete missing behavior is identified.
+
+## Next executable work
+
+1. Recheck live main HEAD, open PRs, branch heads and post-merge Actions at the start of the next session.
+2. Continue auditing the AgentSession tool surface against Vanilla 1.21.1 for ordinary non-combat player actions and real correctness gaps. Do not revive stale branch implementations where main already has newer behavior.
+3. Preserve the strict evidence model: unit tests, Rust Core, Agent Runtime, daemon, navigation, disposable live server, and reference-client suite are separate evidence levels. Only exact-head results establish a feature gate.
+4. Update this checkpoint after every meaningful merge or verified milestone.
+
+
+---
+
 # Latest handover — 2026-12-12 (after PR #67)
 
 ## Mainline state
