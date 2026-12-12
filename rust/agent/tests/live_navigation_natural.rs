@@ -123,12 +123,24 @@ async fn drain_updates(session: &mut AgentSession, window: Duration) {
 
 async fn wait_for_login(session: &mut AgentSession) {
     let deadline = Instant::now() + Duration::from_secs(90);
+    let mut joined = false;
     loop {
-        if session.runtime().has_authoritative_position() {
+        if joined && session.runtime().has_authoritative_position() {
             return;
         }
-        assert!(Instant::now() < deadline, "login never produced a position");
-        drain_updates(session, Duration::from_millis(100)).await;
+        // Block on a real packet rather than polling with a short window: the
+        // login/configuration handshake needs every packet answered in order.
+        let update = timeout_at(deadline, session.next_update())
+            .await
+            .expect("timed out waiting for live server packet")
+            .expect("decode and apply live server packet")
+            .expect("server keeps connection open");
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.clone().unwrap_or(Value::Null);
+        if update.packet.state == ProtocolState::Play && name == "login" {
+            joined = true;
+        }
+        answer_control(session, update.packet.state, name, &data).await;
     }
 }
 
