@@ -141,7 +141,7 @@ impl EntityRuntime {
             "entity_update_attributes" => self.attributes(data),
             "entity_effect" => self.effect(data),
             "remove_entity_effect" => self.remove_effect(data),
-            "set_passengers" => self.passengers(data),
+            "set_passengers" => self.passengers(data, &[]),
             _ => Ok(EntityUpdate::Ignored),
         }
     }
@@ -436,7 +436,22 @@ impl EntityRuntime {
         })
     }
 
-    fn passengers(&mut self, data: &Value) -> Result<EntityUpdate, EntityRuntimeError> {
+    /// Apply Set Passengers while allowing explicitly external passenger IDs.
+    /// ClientState uses this for its locally controlled player, which is tracked
+    /// by PlayerState rather than duplicated in EntityStore.
+    pub fn apply_set_passengers_with_external(
+        &mut self,
+        data: &Value,
+        external_passenger_ids: &[i32],
+    ) -> Result<EntityUpdate, EntityRuntimeError> {
+        self.passengers(data, external_passenger_ids)
+    }
+
+    fn passengers(
+        &mut self,
+        data: &Value,
+        external_passenger_ids: &[i32],
+    ) -> Result<EntityUpdate, EntityRuntimeError> {
         let vehicle_id = field_i32(data, "entityId")?;
         let passenger_ids = data
             .get("passengers")
@@ -454,7 +469,11 @@ impl EntityRuntime {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let count = passenger_ids.len();
-        self.store.set_passengers(vehicle_id, passenger_ids)?;
+        self.store.set_passengers_with_external(
+            vehicle_id,
+            passenger_ids,
+            external_passenger_ids,
+        )?;
         Ok(EntityUpdate::PassengersChanged {
             vehicle_id,
             passengers: count,
@@ -864,6 +883,37 @@ mod tests {
                 }),
             )
             .unwrap_err(); // Unknown passenger IDs must not create phantom entities.
+    }
+
+    #[test]
+    fn set_passengers_accepts_only_explicit_external_passenger_ids() {
+        let mut runtime = EntityRuntime::new();
+        runtime
+            .apply_packet("spawn_entity", &spawn_packet())
+            .unwrap();
+
+        assert_eq!(
+            runtime
+                .apply_set_passengers_with_external(
+                    &json!({ "entityId": 42, "passengers": [7] }),
+                    &[7],
+                )
+                .unwrap(),
+            EntityUpdate::PassengersChanged {
+                vehicle_id: 42,
+                passengers: 1
+            }
+        );
+        assert_eq!(runtime.store().get(42).unwrap().passengers, vec![7]);
+        assert!(runtime.store().get(7).is_none());
+        assert!(
+            runtime
+                .apply_set_passengers_with_external(
+                    &json!({ "entityId": 42, "passengers": [8] }),
+                    &[7],
+                )
+                .is_err()
+        );
     }
 
     #[test]
