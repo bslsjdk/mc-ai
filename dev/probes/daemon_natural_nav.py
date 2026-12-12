@@ -87,7 +87,7 @@ def main():
         candidates = [
             c for c in survey["columns"]
             if c.get("standable") is True
-            and c.get("kind") not in ("unknown", "water", "lava", "hazard")
+            and c.get("surface_kind") not in ("unknown", "water", "lava", "hazard")
             and math.hypot(c["offset"]["x"], c["offset"]["z"]) >= 2.0
             and c.get("surface_y") is not None
         ]
