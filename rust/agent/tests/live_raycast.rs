@@ -85,29 +85,65 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     response.2
 }
 
-async fn wait_for_player_pose(
+async fn scoreboard_sneak_time(
     host: &str,
     port: u16,
     password: &str,
     username: &str,
-    expected_pose: &str,
-) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut last = String::new();
+) -> i32 {
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard players get {username} mcai_sneak_time"),
+    )
+    .await;
+    output
+        .split_whitespace()
+        .find_map(|part| part.parse::<i32>().ok())
+        .unwrap_or_else(|| panic!("failed to read authoritative sneak_time score: {output}"))
+}
+
+async fn wait_for_sneak_time_increase(
+    host: &str,
+    port: u16,
+    password: &str,
+    username: &str,
+    previous: i32,
+) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut last = previous;
     while Instant::now() < deadline {
-        last = rcon_command(
-            host,
-            port,
-            password,
-            &format!("data get entity {username} Pose"),
-        )
-        .await;
-        if last.contains(expected_pose) {
-            return;
+        last = scoreboard_sneak_time(host, port, password, username).await;
+        if last > previous {
+            return last;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("Vanilla player pose did not become {expected_pose}; last RCON response: {last}");
+    panic!("Vanilla sneak_time did not increase after start_sneaking; previous={previous}, last={last}");
+}
+
+async fn wait_for_sneak_time_stable(
+    host: &str,
+    port: u16,
+    password: &str,
+    username: &str,
+    initial: i32,
+) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut last = initial;
+    let mut stable_since = Instant::now();
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let current = scoreboard_sneak_time(host, port, password, username).await;
+        if current != last {
+            last = current;
+            stable_since = Instant::now();
+        } else if stable_since.elapsed() >= Duration::from_millis(750) {
+            return current;
+        }
+    }
+    panic!("Vanilla sneak_time did not settle after stop_sneaking; last={last}");
 }
 
 async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str, data: &Value) {
@@ -1602,6 +1638,18 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
     let player_uuid = "00000000-0000-0000-0000-000000000044";
 
     timeout_at(Instant::now() + Duration::from_secs(150), async {
+        let objective = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "scoreboard objectives add mcai_sneak_time minecraft.custom:minecraft.sneak_time",
+        )
+        .await;
+        assert!(
+            objective.contains("Added new objective"),
+            "failed to create authoritative sneak_time objective: {objective}"
+        );
+
         let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
             .await
             .expect("connect live movement-state ClientRuntime");
@@ -1617,6 +1665,8 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
         let initial = session.observe();
         assert_eq!(initial["player"]["sprinting"], false);
         assert_eq!(initial["player"]["sneaking"], false);
+        let initial_sneak_time =
+            scoreboard_sneak_time(&rcon_host, rcon_port, &rcon_password, username).await;
 
         let crouch = session
             .call_tool(
@@ -1629,7 +1679,18 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
         assert_eq!(crouch["commands"], json!(["start_sneaking"]));
         assert_eq!(crouch["server_confirmed"], Value::Null);
         assert_eq!(session.observe()["player"]["sneaking"], true);
-        wait_for_player_pose(&rcon_host, rcon_port, &rcon_password, username, "CROUCHING").await;
+        let crouched_sneak_time = wait_for_sneak_time_increase(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            username,
+            initial_sneak_time,
+        )
+        .await;
+        assert!(
+            crouched_sneak_time > initial_sneak_time,
+            "Vanilla did not advance sneak_time after start_sneaking"
+        );
 
         let unchanged = session
             .call_tool(
@@ -1651,7 +1712,19 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
         assert_eq!(stand["status"], "sent");
         assert_eq!(stand["commands"], json!(["stop_sneaking"]));
         assert_eq!(session.observe()["player"]["sneaking"], false);
-        wait_for_player_pose(&rcon_host, rcon_port, &rcon_password, username, "STANDING").await;
+        let stopped_sneak_time = wait_for_sneak_time_stable(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            username,
+            crouched_sneak_time,
+        )
+        .await;
+        assert_eq!(
+            stopped_sneak_time,
+            crouched_sneak_time,
+            "Vanilla sneak_time kept increasing after stop_sneaking"
+        );
     })
     .await
     .expect("live Agent movement-state probe exceeded its time budget");
