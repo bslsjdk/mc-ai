@@ -143,8 +143,11 @@ fn terrain_goal_candidates(survey: &Value, start: [f64; 3]) -> Vec<((i32, i32, i
         if !column["standable"].as_bool().unwrap_or(false) {
             continue;
         }
+        // `kind` is the cell at the player's current body height. A water
+        // column can therefore report `kind=air` when its surface is below
+        // the player. Candidate safety must use the actual landing cell.
         if matches!(
-            column["kind"].as_str(),
+            column["surface_kind"].as_str(),
             Some("unknown" | "lava" | "water" | "hazard")
         ) {
             continue;
@@ -199,18 +202,27 @@ fn terrain_goal_candidates_measure_world_height_not_voxel_index() {
                 "standable": true,
                 "kind": "air",
                 "position": { "x": 3, "z": 0 },
-                "surface_y": 62.999999
+                "surface_y": 62.999999,
+                "surface_kind": "air"
             },
             {
                 "standable": true,
                 "kind": "air",
                 "position": { "x": -3, "z": 0 },
-                "surface_y": 62.0
+                "surface_y": 62.0,
+                "surface_kind": "air"
+            },
+            {
+                "standable": true,
+                "kind": "air",
+                "position": { "x": 0, "z": 3 },
+                "surface_y": 62.0,
+                "surface_kind": "water"
             }
         ]
     });
     let candidates = terrain_goal_candidates(&survey, [0.5, 63.0, 0.5]);
-    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates.len(), 1, "water landing surfaces are not dry elevation goals");
     assert_eq!(candidates[0].0, (-3, 62, 0));
     assert!((candidates[0].1 + 1.0).abs() < 1.0e-9);
 }
