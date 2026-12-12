@@ -3737,12 +3737,14 @@ mod tests {
             kind: ColumnKind::Unknown,
             climbable: false,
             surface: None,
+            standable: false,
             drop: None,
         };
         let encoded = terrain_column_json(unknown);
         assert_eq!(encoded["kind"], "unknown");
         assert_eq!(encoded["climbable"], false);
         assert_eq!(encoded["surface_y"], Value::Null);
+        assert_eq!(encoded["standable"], false);
         assert_eq!(encoded["drop"], Value::Null);
         assert_eq!(encoded["is_pit"], false);
 
@@ -3754,6 +3756,7 @@ mod tests {
             kind: ColumnKind::Lava,
             climbable: false,
             surface: Some(-2.0),
+            standable: false,
             drop: Some(2.0),
         };
         let encoded = terrain_column_json(pit);
