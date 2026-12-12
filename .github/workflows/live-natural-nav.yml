@@ -1,0 +1,86 @@
+name: Live natural-terrain navigation
+
+on:
+  push:
+    branches:
+      - "mc-ai"
+    paths:
+      - "rust/agent/tests/live_navigation_natural.rs"
+      - "rust/agent/src/**"
+      - "rust/nav/src/**"
+      - "rust/src/**"
+      - ".github/workflows/live-natural-nav.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  natural-nav:
+    name: Natural terrain navigation (no floor, no teleport)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      minecraft:
+        image: itzg/minecraft-server:java21
+        ports:
+          - 25570:25565
+        env:
+          EULA: "TRUE"
+          VERSION: "1.21.1"
+          TYPE: "VANILLA"
+          ONLINE_MODE: "FALSE"
+          ENFORCE_SECURE_PROFILE: "FALSE"
+          LEVEL_TYPE: "DEFAULT"
+          MODE: "survival"
+          DIFFICULTY: "peaceful"
+          VIEW_DISTANCE: "8"
+          SIMULATION_DISTANCE: "6"
+          SPAWN_PROTECTION: "0"
+          NETWORK_COMPRESSION_THRESHOLD: "256"
+          MAX_PLAYERS: "8"
+          MOTD: "mc-ai natural terrain nav"
+        options: >-
+          --health-start-period=120s
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Wait for game port
+        env:
+          MCAI_SERVER_HOST: 127.0.0.1
+          MCAI_GAME_PORT: "25570"
+        run: |
+          python - <<'PY'
+          import os, socket, time
+          host = os.environ["MCAI_SERVER_HOST"]
+          port = int(os.environ["MCAI_GAME_PORT"])
+          deadline = time.monotonic() + 240
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection((host, port), timeout=2):
+                      print("game port ready")
+                      break
+              except OSError:
+                  time.sleep(2)
+          else:
+              raise SystemExit("game port never became ready")
+          PY
+
+      - name: Run natural-terrain navigation probe
+        env:
+          MCAI_LIVE_SERVER_HOST: 127.0.0.1
+          MCAI_LIVE_SERVER_PORT: "25570"
+        run: cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation_natural -- --nocapture --ignored
