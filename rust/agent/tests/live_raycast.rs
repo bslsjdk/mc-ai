@@ -1646,7 +1646,7 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
         )
         .await;
         assert!(
-            objective.contains("Added new objective"),
+            objective.contains("Created new objective"),
             "failed to create authoritative sneak_time objective: {objective}"
         );
 
