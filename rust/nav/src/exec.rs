@@ -340,7 +340,8 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            if distance <= tolerance && can_arrive {
+            let reached_target_node = node_at(self.position) == active.edge.to;
+            if distance <= tolerance && can_arrive && reached_target_node {
                 let to = active.edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
