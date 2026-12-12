@@ -318,6 +318,7 @@ impl AgentSession {
         }
         if !self.runtime.has_authoritative_position() {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::PlayerPositionUnavailable);
         }
 
@@ -326,10 +327,12 @@ impl AgentSession {
         let position = [current.x, current.y, current.z];
         if !current.is_camera {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::NotCameraPlayer);
         }
         if current.has_vehicle {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::MountedUnsupported);
         }
         if self
@@ -340,6 +343,7 @@ impl AgentSession {
             .is_some_and(|abilities| abilities.flying)
         {
             self.navigation = None;
+            self.pending_mining = None;
             return Err(AgentError::FlyingUnsupported);
         }
 
@@ -367,6 +371,7 @@ impl AgentSession {
                     || !simulated.velocity.iter().all(|value| value.is_finite())
                 {
                     self.navigation = None;
+                    self.pending_mining = None;
                     return Err(AgentError::InvalidPhysicsState);
                 }
 
@@ -821,6 +826,13 @@ impl AgentSession {
                 })
             })
             .unwrap_or_else(|| json!({ "status": "idle" }));
+        let pending_mining = self
+            .pending_mining
+            .map(|task| json!({
+                "status": "approaching",
+                "position": block_pos_json(task.position)
+            }))
+            .unwrap_or(Value::Null);
 
         json!({
             "protocol_version": self.runtime.protocol_version(),
@@ -842,9 +854,863 @@ impl AgentSession {
                 "inventory_synced": self.runtime.state().inventory().player_inventory_synced()
             },
             "inventory": self.inventory_snapshot(),
-            "navigation": navigation,
-            "mining": mining
+//! Stateful tool dispatch and navigation orchestration.
+
+use std::sync::OnceLock;
+
+use mcagent_core::{
+    player::{
+        interaction::{
+            BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
+        },
+        inventory::{ItemStack, SlotClickAction, vanilla_item_id},
+        inventory_runtime::{
+            InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
+        },
+        movement::MovementSample,
+        state::GameMode,
+    },
+    runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
+    world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
+};
+use mcagent_nav::{
+    BlockTable, BlockView, Bounds, Column, ColumnKind, Navigator, OutlineTable, Physics, Pilot,
+    PilotConfig, PilotStep, RayFace, RaycastOptions, astar::Node, bridge::SourceView,
+    find_ranges_with_stats,
+};
+use mcagent_nav_client::ClientWorldSource;
+use serde_json::{Value, json};
+use thiserror::Error;
+
+/// Errors at the agent/runtime boundary.
+#[derive(Debug, Error)]
+pub enum AgentError {
+    #[error(transparent)]
+    Runtime(#[from] ClientRuntimeError),
+    #[error("failed to compile the embedded 1.21.1 block table: {0}")]
+    BlockTable(String),
+    #[error("failed to compile the embedded 1.21.1 outline table: {0}")]
+    OutlineTable(String),
+    #[error("vanilla outline raycast failed: {0}")]
+    BlockRaycast(String),
+    #[error("block raycast requires a complete synchronized player inventory")]
+    RaycastInventoryUnavailable,
+    #[error("held item ID {0} exceeds the supported Vanilla outline registry range")]
+    RaycastItemIdOutOfRange(i32),
+    #[error("tool argument '{0}' is missing or is not a valid integer")]
+    InvalidIntegerArgument(&'static str),
+    #[error("tool argument '{0}' is missing or is not a supported string")]
+    InvalidStringArgument(&'static str),
+    #[error("tool argument '{0}' is missing or is not a finite number")]
+    InvalidNumberArgument(&'static str),
+    #[error("tool argument '{0}' is missing or is not a boolean")]
+    InvalidBooleanArgument(&'static str),
+    #[error("inventory pickup slot must be a visible slot index >= 0, got {0}")]
+    InvalidInventoryPickupSlot(i16),
+    #[error("inventory pickup button must be 0 (left) or 1 (right), got {0}")]
+    InvalidInventoryPickupButton(i32),
+    #[error("inventory pickup is unavailable in spectator or unknown game mode")]
+    UnsupportedInventoryPickupGameMode,
+    #[error("Crafter input slot must be in 0..=8, got {0}")]
+    InvalidCrafterSlot(i32),
+    #[error("Crafter input slot {0} has not synchronized its enabled property yet")]
+    CrafterSlotStateUnavailable(u8),
+    #[error("hotbar slot must be in 0..=8, got {0}")]
+    InvalidHotbarSlot(i32),
+    #[error("unknown agent tool: {0}")]
+    UnknownTool(String),
+    #[error("the local player has no initialized position sample yet")]
+    PlayerPositionUnavailable,
+    #[error("the client has not joined a dimension yet")]
+    WorldUnavailable,
+    #[error("navigation physics produced a non-finite sample")]
+    InvalidPhysicsState,
+    #[error("navigation is unavailable while riding an entity")]
+    MountedUnsupported,
+    #[error("navigation is unavailable while the player is flying")]
+    FlyingUnsupported,
+    #[error("navigation requires the locally controlled camera player")]
+    NotCameraPlayer,
+    #[error("dropping a full stack requires confirm=true")]
+    DestructiveActionNotConfirmed,
+    #[error("the server has not synchronized the player's game mode")]
+    GameModeUnavailable,
+    #[error("automatic mining is not enabled for game mode {0}")]
+    UnsupportedMiningGameMode(String),
+    #[error("mining requires a loaded target block")]
+    MiningTargetUnavailable,
+    #[error("the target block is air")]
+    MiningTargetIsAir,
+    #[error("the target block is unbreakable")]
+    MiningTargetUnbreakable,
+    #[error("no safe reachable position was found for mining approach: {0}")]
+    MiningApproachUnavailable(String),
+    #[error("the player's eye block is not loaded; mining speed cannot be determined safely")]
+    MiningEyeBlockUnavailable,
+    #[error("world query failed: {0}")]
+    WorldQuery(String),
+    #[error("mining target is outside interaction range: {distance:.3} > {reach:.3}")]
+    MiningTargetOutOfReach { distance: f64, reach: f64 },
+    #[error("navigation and mining cannot run simultaneously in this client tick loop")]
+    ConflictingWorldTasks,
+    #[error("player movement state cannot be changed while navigation or mining is active")]
+    MovementStateConflictsWithActiveTask,
+    #[error("placement requires a complete synchronized player inventory")]
+    PlacementInventoryUnavailable,
+    #[error("the selected main-hand slot is empty")]
+    PlacementHandEmpty,
+    #[error("the selected item {0} has no verified single-state Vanilla 1.21.1 block mapping")]
+    UnsupportedPlacementItem(String),
+    #[error("the clicked block is not loaded")]
+    PlacementClickedBlockUnavailable,
+    #[error("the clicked position is air")]
+    PlacementClickedBlockIsAir,
+    #[error("entity target {0} is not present in the current synchronized entity table")]
+    EntityTargetUnavailable(i32),
+    #[error("the local player cannot interact with its own entity")]
+    EntityTargetIsSelf,
+    #[error("entity target is outside interaction reach: {distance:.3} >= {reach:.3}")]
+    EntityInteractionOutOfReach { distance: f64, reach: f64 },
+    #[error("entity interaction requires survival, creative or adventure mode")]
+    UnsupportedEntityInteractionGameMode,
+    #[error("entity interaction hit offset must contain only finite coordinates")]
+    InvalidEntityInteractionHit,
+    #[error("offhand swap requires survival, creative or adventure mode")]
+    UnsupportedOffhandSwapGameMode,
+    #[error("the server has not synchronized the complete player inventory")]
+    PlayerInventoryUnavailable,
+    #[error("the synchronized entity interaction range is invalid")]
+    InvalidEntityInteractionRange,
+    #[error("the target block cell is not geometrically placeable: {0}")]
+    PlacementRefused(String),
+    #[error("the hit cursor is outside the clicked face or does not match that face")]
+    InvalidPlacementHit,
+    #[error("terrain survey radius must be between 0 and 8, got {0}")]
+    InvalidSurveyRadius(i32),
+    #[error("the placement hit point is outside interaction reach: {distance:.3} > {reach:.3}")]
+    PlacementOutOfReach { distance: f64, reach: f64 },
+    #[error(
+        "the block interaction hit point is outside interaction reach: {distance:.3} > {reach:.3}"
+    )]
+    BlockInteractionOutOfReach { distance: f64, reach: f64 },
+    #[error("placement coordinate overflow")]
+    PlacementCoordinateOverflow,
+    #[error("blocks must be a non-empty array of at most 16 vanilla block names")]
+    InvalidBlockNames,
+    #[error("unknown Vanilla 1.21.1 block name: {0}")]
+    UnknownVanillaBlockName(String),
+    #[error("block search radius must be between 0 and 12, got {0}")]
+    InvalidBlockSearchRadius(i32),
+    #[error("block search vertical offsets must be ordered, within -16..=16, and span at most 16")]
+    InvalidBlockSearchVerticalRange,
+    #[error("block search result limit must be between 1 and 64, got {0}")]
+    InvalidBlockSearchLimit(i32),
+    #[error("block search coordinates overflow the world coordinate range")]
+    BlockSearchCoordinateOverflow,
+    #[error("block search volume is too large: {0} cells")]
+    BlockSearchVolumeTooLarge(u64),
+    #[error("look_at_block requires an already loaded target block")]
+    LookTargetUnavailable,
+    #[error("look_at_block cannot target air")]
+    LookTargetIsAir,
+    #[error("the local player's synchronized pose metadata is not a valid integer")]
+    InvalidPlayerPoseMetadata,
+    #[error("the local player's synchronized pose is unsupported: {0}")]
+    UnsupportedPlayerPose(i64),
+    #[error("look target coincides with the player's eye position")]
+    LookTargetCoincident,
+    #[error("look target or player eye position is non-finite")]
+    InvalidLookCoordinates,
+}
+
+const DEFAULT_BLOCK_SEARCH_RADIUS: i32 = 8;
+const MAX_BLOCK_SEARCH_RADIUS: i32 = 12;
+const MAX_BLOCK_SEARCH_Y_SPAN: i32 = 16;
+const MAX_BLOCK_SEARCH_CELLS: u64 = 10_625;
+const DEFAULT_BLOCK_SEARCH_LIMIT: usize = 32;
+const MAX_BLOCK_SEARCH_LIMIT: usize = 64;
+
+#[derive(Debug, Clone)]
+struct NamedBlockRange {
+    name: String,
+    min_state_id: i32,
+    max_state_id: i32,
+}
+
+#[derive(Debug, Clone)]
+struct BlockSearchQuery {
+    targets: Vec<NamedBlockRange>,
+    radius: i32,
+    y_min_offset: i32,
+    y_max_offset: i32,
+    limit: usize,
+}
+
+struct NavigationTask {
+    pilot: Pilot,
+    goal: Node,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MiningTask {
+    position: BlockPos,
+    face: Face,
+    progress: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingMiningTask {
+    position: BlockPos,
+}
+
+/// One ordered client session plus its current agent navigation task.
+///
+/// next_update remains the only inbound reader. Tool calls never consume packets
+/// behind the host's back; the host must keep forwarding updates and handling
+/// vanilla control packets such as keep-alives, cookies and resource packs.
+pub struct AgentSession {
+    runtime: ClientRuntime,
+    block_table: BlockTable,
+    navigation: Option<NavigationTask>,
+    navigation_ticks: u64,
+    mining: Option<MiningTask>,
+    /// Mining target queued while the pilot moves into Vanilla interaction reach.
+    pending_mining: Option<PendingMiningTask>,
+}
+
+impl AgentSession {
+    pub fn new(runtime: ClientRuntime) -> Result<Self, AgentError> {
+        let block_table = BlockTable::builtin().map_err(AgentError::BlockTable)?;
+        Ok(Self {
+            runtime,
+            block_table,
+            navigation: None,
+            navigation_ticks: 0,
+            mining: None,
+            pending_mining: None,
         })
+    }
+
+    #[inline]
+    pub fn runtime(&self) -> &ClientRuntime {
+        &self.runtime
+    }
+
+    #[inline]
+    pub fn runtime_mut(&mut self) -> &mut ClientRuntime {
+        &mut self.runtime
+    }
+
+    /// Receive exactly one packet. A position correction rebases the active
+    /// Pilot; a dimension change cancels the route because it belongs to the
+    /// previous world.
+    pub async fn next_update(&mut self) -> Result<Option<ClientPacketUpdate>, AgentError> {
+        let update = self.runtime.next_update().await?;
+        if let Some(packet) = update.as_ref() {
+            if packet.position_correction.is_some()
+                && let Some(task) = self.navigation.as_mut()
+            {
+                task.pilot.invalidate();
+            }
+            if matches!(packet.packet.name.as_deref(), Some("login" | "respawn")) {
+                self.navigation = None;
+                self.mining = None;
+                self.pending_mining = None;
+            }
+        }
+        Ok(update)
+    }
+
+    /// Start a route to a feet-block coordinate. The planner reads live loaded
+    /// chunks from ClientWorld and treats unknown/unloaded terrain as blocked.
+    pub fn start_navigation(&mut self, goal: Node) -> Result<(), AgentError> {
+        if self.mining.is_some() || self.pending_mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            return Err(AgentError::FlyingUnsupported);
+        }
+        let mut pilot = Pilot::new(PilotConfig::default());
+        pilot.set_goal(goal);
+        self.navigation = Some(NavigationTask { pilot, goal });
+        self.navigation_ticks = 0;
+        Ok(())
+    }
+
+    /// Cancel the active route without sending an additional movement input.
+    pub fn cancel_navigation(&mut self) -> bool {
+        let had_navigation = self.navigation.take().is_some();
+        let had_pending_mining = self.pending_mining.take().is_some();
+        had_navigation || had_pending_mining
+    }
+
+    /// Advance one navigation tick and send at most one vanilla movement sample.
+    ///
+    /// Physics is evaluated against the same live world view used by the Pilot.
+    /// The sample updates ClientRuntime's local kinematics and packet tracker;
+    /// later server corrections are consumed by next_update.
+    pub async fn tick_navigation(&mut self) -> Result<Value, AgentError> {
+        if self.navigation.is_none() {
+            return Ok(json!({ "status": "idle" }));
+        }
+        if !self.runtime.has_authoritative_position() {
+            self.navigation = None;
+            self.pending_mining = None;
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+
+        let kinematics = self.runtime.kinematics();
+        let current = kinematics.movement;
+        let position = [current.x, current.y, current.z];
+        if !current.is_camera {
+            self.navigation = None;
+            self.pending_mining = None;
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if current.has_vehicle {
+            self.navigation = None;
+            self.pending_mining = None;
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            self.navigation = None;
+            self.pending_mining = None;
+            return Err(AgentError::FlyingUnsupported);
+        }
+
+        let step = {
+            let task = self.navigation.as_mut().expect("checked above");
+            let source = ClientWorldSource::new(self.runtime.state().world());
+            let view = SourceView::new(&source);
+            task.pilot
+                .step(&view, &self.block_table, position, current.on_ground)
+        };
+
+        match step {
+            PilotStep::Move(move_tick) => {
+                let velocity = [
+                    current.velocity_x,
+                    kinematics.velocity_y,
+                    current.velocity_z,
+                ];
+                let simulated = {
+                    let source = ClientWorldSource::new(self.runtime.state().world());
+                    let view = SourceView::new(&source);
+                    Physics::new(&view, &self.block_table).tick(position, velocity, move_tick.input)
+                };
+                if !simulated.position.iter().all(|value| value.is_finite())
+                    || !simulated.velocity.iter().all(|value| value.is_finite())
+                {
+                    self.navigation = None;
+                    self.pending_mining = None;
+                    return Err(AgentError::InvalidPhysicsState);
+                }
+
+                let sample = MovementSample {
+                    x: simulated.position[0],
+                    y: simulated.position[1],
+                    z: simulated.position[2],
+                    yaw: move_tick.input.yaw as f32,
+                    pitch: current.pitch,
+                    on_ground: simulated.on_ground,
+                    velocity_x: simulated.velocity[0],
+                    velocity_z: simulated.velocity[2],
+                    sprinting: move_tick.input.sprint,
+                    sneaking: move_tick.input.sneak,
+                    is_camera: current.is_camera,
+                    has_vehicle: current.has_vehicle,
+                };
+                self.runtime.update_movement(sample).await?;
+                self.navigation_ticks = self.navigation_ticks.saturating_add(1);
+                let goal = self.navigation.as_ref().map(|task| node_json(task.goal));
+                Ok(json!({
+                    "status": "moving",
+                    "goal": goal,
+                    "position": simulated.position,
+                    "tick": self.navigation_ticks
+                }))
+            }
+            PilotStep::EdgeDone => {
+                let goal = self.navigation.as_ref().map(|task| node_json(task.goal));
+                Ok(json!({
+                    "status": "edge_done",
+                    "goal": goal,
+                    "tick": self.navigation_ticks
+                }))
+            }
+            PilotStep::Arrived(at) => {
+                self.navigation = None;
+                if let Some(pending) = self.pending_mining.take() {
+                    // Movement changes the camera ray. Re-aim at the actual block
+                    // and require a fresh Vanilla outline hit before sending the
+                    // mining packet; the old face supplied before approach may be
+                    // stale after the player has moved.
+                    let look = self.look_at_block(pending.position).await?;
+                    let hit = self.raycast_target()?;
+                    let matches_target = hit["status"] == "hit"
+                        && hit["block"]["x"].as_i64()
+                            == Some(i64::from(pending.position.x))
+                        && hit["block"]["y"].as_i64()
+                            == Some(i64::from(pending.position.y))
+                        && hit["block"]["z"].as_i64()
+                            == Some(i64::from(pending.position.z));
+                    if !matches_target {
+                        return Ok(json!({
+                            "status": "approach_failed",
+                            "reason": "target_not_in_line_of_sight",
+                            "at": node_json(at),
+                            "target": block_pos_json(pending.position),
+                            "look": look,
+                            "raycast": hit
+                        }));
+                    }
+                    let face = parse_face(&hit["face"])?;
+                    let mining = self.start_mining_block(pending.position, face).await?;
+                    return Ok(json!({
+                        "status": "arrived",
+                        "at": node_json(at),
+                        "mining": mining,
+                        "look": look
+                    }));
+                }
+                Ok(json!({ "status": "arrived", "at": node_json(at) }))
+            }
+            PilotStep::Failed => {
+                self.pending_mining = None;
+                let error = self
+                    .navigation
+                    .as_ref()
+                    .and_then(|task| task.pilot.error())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| "navigation failed without a diagnostic".to_owned());
+                self.navigation = None;
+                Ok(json!({ "status": "failed", "error": error }))
+            }
+        }
+    }
+
+    /// Read nearby terrain without issuing movement or world-interaction packets.
+    ///
+    /// The returned grid uses the same vanilla collision-shape table as navigation:
+    /// slabs report their true surface height, pits report their actual drop, and
+    /// unloaded columns remain Unknown instead of being guessed as air.
+    pub fn survey_terrain(&self, radius: i32) -> Result<Value, AgentError> {
+        if !(0..=8).contains(&radius) {
+            return Err(AgentError::InvalidSurveyRadius(radius));
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        let position = [movement.x, movement.y, movement.z];
+        let centre = [
+            floor_to_i32(movement.x)?,
+            floor_to_i32(movement.y)?,
+            floor_to_i32(movement.z)?,
+        ];
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let columns = mcagent_nav::survey(&view, &self.block_table, position, radius);
+        let holes = mcagent_nav::pits(&columns);
+
+        let mut counts = [0_usize; 6];
+        for column in &columns {
+            counts[column_kind_index(column.kind)] += 1;
+        }
+        let mut serialized = Vec::with_capacity(columns.len());
+        for column in &columns {
+            serialized.push(terrain_column_json(*column));
+        }
+        let mut serialized_pits = Vec::with_capacity(holes.len());
+        for column in &holes {
+            serialized_pits.push(terrain_column_json(*column));
+        }
+
+        Ok(json!({
+            "status": "observed",
+            "radius": radius,
+            "centre": {
+                "x": centre[0],
+                "feet_y": centre[1],
+                "z": centre[2]
+            },
+            "column_count": columns.len(),
+            "counts": {
+                "unknown": counts[0],
+                "air": counts[1],
+                "solid": counts[2],
+                "water": counts[3],
+                "lava": counts[4],
+                "hazard": counts[5]
+            },
+            "climbable_columns": columns.iter().filter(|column| column.climbable).count(),
+            "pits_deepest_first": serialized_pits,
+            "columns": serialized
+        }))
+    }
+
+    /// Find named Vanilla blocks in a bounded volume around the player.
+    /// Results are exact block-state matches, nearest-first, and read-only.
+    pub fn find_blocks(&self, arguments: &Value) -> Result<Value, AgentError> {
+        let query = parse_block_search_query(arguments)?;
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        let position = [movement.x, movement.y, movement.z];
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        scan_named_blocks(&view, position, &query)
+    }
+
+    /// Turn the local player's view toward the centre of a loaded block.
+    ///
+    /// The eye anchor uses the current synchronized Vanilla player pose. This
+    /// changes only yaw/pitch; it does not raycast an outline shape or claim a
+    /// line-of-sight hit, face, or interaction acknowledgement.
+    pub async fn look_at_block(&mut self, block: BlockPos) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+
+        let mut sample = self.runtime.kinematics().movement;
+        if !sample.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if sample.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let state = view
+            .block_state(block.x, block.y, block.z)
+            .ok_or(AgentError::LookTargetUnavailable)?;
+        // In the pinned Vanilla 1.21.1 block-state catalogue, air is state 0.
+        if state == 0 {
+            return Err(AgentError::LookTargetIsAir);
+        }
+
+        // Entity tracked-data index 6 is POSE. A newly constructed Player starts
+        // in STANDING (0); subsequent pose changes arrive through entity metadata.
+        let pose_id = self
+            .runtime
+            .state()
+            .player()
+            .entity_metadata()
+            .get(&6)
+            .map(|value| value.as_i64().ok_or(AgentError::InvalidPlayerPoseMetadata))
+            .transpose()?
+            .unwrap_or(0);
+        let eye_height =
+            player_eye_height(pose_id).ok_or(AgentError::UnsupportedPlayerPose(pose_id))?;
+        let eye = [sample.x, sample.y + eye_height, sample.z];
+        let target = [
+            f64::from(block.x) + 0.5,
+            f64::from(block.y) + 0.5,
+            f64::from(block.z) + 0.5,
+        ];
+        let (yaw, pitch, distance) = vanilla_look_angles(eye, target, sample.yaw)?;
+        sample.yaw = yaw;
+        sample.pitch = pitch;
+
+        let update = self.runtime.update_movement(sample).await?;
+        Ok(json!({
+            "status": if update.movement.is_some() { "sent" } else { "already_aligned" },
+            "target_block": { "x": block.x, "y": block.y, "z": block.z },
+            "target_point": target,
+            "eye_position": eye,
+            "pose_id": pose_id,
+            "yaw": yaw,
+            "pitch": pitch,
+            "distance": distance,
+            "movement_packet": update.movement.map(|packet| packet.packet_name()),
+            "server_accepted": Value::Null
+        }))
+    }
+
+    /// Set the local player's Vanilla sprint/sneak action state without moving.
+    ///
+    /// This is mutually exclusive with navigation and mining because those
+    /// tick-driven controllers own the movement flags while active. The
+    /// MovementTracker emits only changed entity-action edges; a successful
+    /// return confirms packet writes, not server acceptance.
+    pub async fn set_player_movement_state(
+        &mut self,
+        sprinting: bool,
+        sneaking: bool,
+    ) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::MovementStateConflictsWithActiveTask);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+
+        let mut sample = self.runtime.kinematics().movement;
+        if !sample.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if sample.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+
+        if sample.sprinting == sprinting && sample.sneaking == sneaking {
+            return Ok(json!({
+                "status": "unchanged",
+                "sprinting": sprinting,
+                "sneaking": sneaking,
+                "commands": [],
+                "movement_packet": Value::Null,
+                "movement_state_source": "client_movement_tracker",
+                "server_confirmed": Value::Null
+            }));
+        }
+
+        sample.sprinting = sprinting;
+        sample.sneaking = sneaking;
+        let update = self.runtime.update_movement(sample).await?;
+        let commands = update
+            .commands
+            .iter()
+            .map(|command| command.wire_name())
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "status": if commands.is_empty() { "unchanged" } else { "sent" },
+            "sprinting": sprinting,
+            "sneaking": sneaking,
+            "commands": commands,
+            "movement_packet": update.movement.map(|packet| packet.packet_name()),
+            "movement_state_source": "client_movement_tracker",
+            "server_confirmed": Value::Null
+        }))
+    }
+
+    /// Raycast the player's current view through Vanilla 1.21.1 block outlines.
+    ///
+    /// This is observational only. It uses the synchronized player pose, both
+    /// hands' authoritative item IDs, and the current game mode's vanilla
+    /// block-interaction reach. Fluid shapes are excluded. States
+    /// whose outlines depend on unsupported world/context data fail closed.
+    pub fn raycast_target(&self) -> Result<Value, AgentError> {
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        let movement = self.runtime.kinematics().movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+
+        let pose_id = self
+            .runtime
+            .state()
+            .player()
+            .entity_metadata()
+            .get(&6)
+            .map(|value| value.as_i64().ok_or(AgentError::InvalidPlayerPoseMetadata))
+            .transpose()?
+            .unwrap_or(0);
+        let eye_height =
+            player_eye_height(pose_id).ok_or(AgentError::UnsupportedPlayerPose(pose_id))?;
+        let eye = [movement.x, movement.y + eye_height, movement.z];
+        let direction = vanilla_rotation_vector(movement.yaw, movement.pitch)?;
+        let game_mode = self
+            .runtime
+            .state()
+            .player()
+            .game_mode()
+            .ok_or(AgentError::GameModeUnavailable)?;
+        let reach = block_interaction_reach(game_mode)?;
+        let end = [
+            eye[0] + direction[0] * reach,
+            eye[1] + direction[1] * reach,
+            eye[2] + direction[2] * reach,
+        ];
+
+        let inventory = self.runtime.state().inventory();
+        if !inventory.player_inventory_synced() {
+            return Err(AgentError::RaycastInventoryUnavailable);
+        }
+        let selected_slot = self
+            .runtime
+            .state()
+            .player()
+            .selected_hotbar_slot()
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let main_stack = inventory
+            .hotbar_slot(selected_slot)
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let off_stack = inventory
+            .offhand()
+            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        let registries = self.runtime.state().world().registries();
+        let options = RaycastOptions {
+            main_hand_item_id: vanilla_outline_held_item_id(main_stack, registries)?,
+            off_hand_item_id: vanilla_outline_held_item_id(off_stack, registries)?,
+            ..RaycastOptions::default()
+        };
+
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let hit = builtin_outline_table()?
+            .raycast(&view, eye, end, options)
+            .map_err(|error| AgentError::BlockRaycast(error.to_string()))?;
+
+        let context = json!({
+            "eye_position": eye,
+            "direction": direction,
+            "yaw": movement.yaw,
+            "pitch": movement.pitch,
+            "pose_id": pose_id,
+            "reach": reach,
+            "main_hand_item_id": options.main_hand_item_id,
+            "off_hand_item_id": options.off_hand_item_id,
+            "fluid_handling": "none",
+            "server_accepted": Value::Null
+        });
+        match hit {
+            Some(hit) => Ok(json!({
+                "status": "hit",
+                "block": {
+                    "x": hit.block.0,
+                    "y": hit.block.1,
+                    "z": hit.block.2
+                },
+                "state_id": hit.state_id,
+                "point": hit.point,
+                "face": ray_face_name(hit.face),
+                "distance": hit.distance,
+                "inside_block": hit.inside_block,
+                "context": context
+            })),
+            None => Ok(json!({
+                "status": "miss",
+                "context": context
+            })),
+        }
+    }
+
+    /// Current player and task summary. Missing values remain JSON null rather
+    /// than being presented as valid zeroes before their source has arrived.
+    pub fn observe(&self) -> Value {
+        let kinematics = self.runtime.kinematics();
+        let movement = kinematics.movement;
+        let ready = self.runtime.has_authoritative_position();
+        let position = if ready {
+            json!([movement.x, movement.y, movement.z])
+        } else {
+            Value::Null
+        };
+        let velocity = if ready {
+            json!([
+                movement.velocity_x,
+                kinematics.velocity_y,
+                movement.velocity_z
+            ])
+        } else {
+            Value::Null
+        };
+        let player = self.runtime.state().player();
+        let navigation = self
+            .navigation
+            .as_ref()
+            .map(|task| {
+                let stats = task.pilot.stats();
+                json!({
+                    "status": "running",
+                    "goal": node_json(task.goal),
+                    "plans": stats.plans,
+                    "replans": stats.replans,
+                    "edges": stats.edges,
+                    "ticks": stats.ticks
+                })
+            })
+            .unwrap_or_else(|| json!({ "status": "idle" }));
+        let mining = self
+            .mining
+            .map(|task| {
+                json!({
+                    "status": "running",
+                    "position": block_pos_json(task.position),
+                    "face": face_name(task.face),
+                    "progress": task.progress
+                })
+            })
+            .unwrap_or_else(|| json!({ "status": "idle" }));
+        let pending_mining = self
+            .pending_mining
+            .map(|task| json!({
+                "status": "approaching",
+                "position": block_pos_json(task.position)
+            }))
+            .unwrap_or(Value::Null);
+
+        json!({
+            "protocol_version": self.runtime.protocol_version(),
+            "position_ready": ready,
+            "player": {
+                "entity_id": player.entity_id(),
+                "position": position,
+                "velocity": velocity,
+                "yaw": if ready { json!(movement.yaw) } else { Value::Null },
+                "pitch": if ready { json!(movement.pitch) } else { Value::Null },
+                "on_ground": if ready { json!(movement.on_ground) } else { Value::Null },
+                "sprinting": if ready { json!(movement.sprinting) } else { Value::Null },
+                "sneaking": if ready { json!(movement.sneaking) } else { Value::Null },
+                "movement_state_source": "client_movement_tracker",
+                "health": player.health(),
+                "food": player.food(),
+                "game_mode": player.game_mode().map(|mode| format!("{mode:?}")),
+                "selected_hotbar_slot": player.selected_hotbar_slot(),
+                "inventory_synced": self.runtime.state().inventory().player_inventory_synced()
+            },
+            "inventory": self.inventory_snapshot(),
+
     }
 
     /// Observe nearby tracked entities from synchronized vanilla 1.21.1 Play
