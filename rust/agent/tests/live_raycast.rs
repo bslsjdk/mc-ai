@@ -262,7 +262,11 @@ async fn wait_for_inventory_actions(
 }
 
 fn rcon_slot_for_open_window(window_slot: usize, window_slot_count: usize) -> Option<String> {
-    let player_tail_start = window_slot_count.checked_sub(36)?;
+    // A Crafter menu has nine input slots (0..=8), followed by the
+    // player's 27 main-inventory slots, nine hotbar slots and offhand.
+    // The window therefore has 46 slots: 9 + 27 + 9 + 1.
+    // The final offhand slot is not part of the RCON inventory/hotbar ranges.
+    let player_tail_start = window_slot_count.checked_sub(37)?;
     let offset = window_slot.checked_sub(player_tail_start)?;
     match offset {
         0..=26 => Some(format!("inventory.{offset}")),
@@ -1361,6 +1365,11 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             answer_control(&session, update.packet.state, name, &data).await;
         };
         assert_eq!(window_slot_count, 46, "Vanilla Crafter menu slot layout");
+        assert_eq!(rcon_slot_for_open_window(9, 46).as_deref(), Some("inventory.0"));
+        assert_eq!(rcon_slot_for_open_window(35, 46).as_deref(), Some("inventory.26"));
+        assert_eq!(rcon_slot_for_open_window(36, 46).as_deref(), Some("hotbar.0"));
+        assert_eq!(rcon_slot_for_open_window(37, 46).as_deref(), Some("hotbar.1"));
+        assert_eq!(rcon_slot_for_open_window(45, 46), None);
 
         let mut pickup_action_ids = Vec::with_capacity(5);
 
