@@ -185,45 +185,6 @@ impl ClientState {
                     }
                 }
 
-                if name == "set_passengers" {
-                    let local_player_id = self.player.entity_id();
-                    let external_passengers = local_player_id.into_iter().collect::<Vec<_>>();
-                    let entity_update = self
-                        .entities
-                        .apply_set_passengers_with_external(data, &external_passengers)?;
-
-                    // The local player is not a remote EntityState. Preserve the
-                    // authoritative vehicle relationship in PlayerState instead.
-                    if let Some(player_id) = local_player_id {
-                        let vehicle_id = data
-                            .get("entityId")
-                            .and_then(Value::as_i64)
-                            .and_then(|value| i32::try_from(value).ok());
-                        let passenger_ids = data
-                            .get("passengers")
-                            .and_then(Value::as_array)
-                            .map(|values| {
-                                values
-                                    .iter()
-                                    .filter_map(|value| {
-                                        value
-                                            .as_i64()
-                                            .and_then(|number| i32::try_from(number).ok())
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        if let Some(vehicle_id) = vehicle_id
-                            && (passenger_ids.contains(&player_id)
-                                || self.player.vehicle_id() == Some(vehicle_id))
-                        {
-                            self.player
-                                .apply_vehicle_passenger_list(vehicle_id, &passenger_ids);
-                        }
-                    }
-                    return Ok(ClientUpdate::Entity(entity_update));
-                }
-
                 let item_entity_type_id = self
                     .world
                     .registries()
@@ -234,6 +195,35 @@ impl ClientState {
                     data,
                     item_entity_type_id,
                 )?;
+                if name == "set_passengers"
+                    && let (Some(player_id), Some(vehicle_id)) = (
+                        self.player.entity_id(),
+                        data.get("entityId")
+                            .and_then(Value::as_i64)
+                            .and_then(|value| i32::try_from(value).ok()),
+                    )
+                {
+                    let passenger_ids = data
+                        .get("passengers")
+                        .and_then(Value::as_array)
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(|value| {
+                                    value
+                                        .as_i64()
+                                        .and_then(|number| i32::try_from(number).ok())
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    if passenger_ids.contains(&player_id)
+                        || self.player.vehicle_id() == Some(vehicle_id)
+                    {
+                        self.player
+                            .apply_vehicle_passenger_list(vehicle_id, &passenger_ids);
+                    }
+                }
                 if name == "entity_destroy"
                     && let Some(entity_ids) = data.get("entityIds").and_then(Value::as_array)
                 {
