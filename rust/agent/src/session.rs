@@ -417,12 +417,9 @@ impl AgentSession {
                     let look = self.look_at_block(pending.position).await?;
                     let hit = self.raycast_target()?;
                     let matches_target = hit["status"] == "hit"
-                        && hit["block"]["x"].as_i64()
-                            == Some(i64::from(pending.position.x))
-                        && hit["block"]["y"].as_i64()
-                            == Some(i64::from(pending.position.y))
-                        && hit["block"]["z"].as_i64()
-                            == Some(i64::from(pending.position.z));
+                        && hit["block"]["x"].as_i64() == Some(i64::from(pending.position.x))
+                        && hit["block"]["y"].as_i64() == Some(i64::from(pending.position.y))
+                        && hit["block"]["z"].as_i64() == Some(i64::from(pending.position.z));
                     if !matches_target {
                         return Ok(json!({
                             "status": "approach_failed",
@@ -828,10 +825,12 @@ impl AgentSession {
             .unwrap_or_else(|| json!({ "status": "idle" }));
         let pending_mining = self
             .pending_mining
-            .map(|task| json!({
-                "status": "approaching",
-                "position": block_pos_json(task.position)
-            }))
+            .map(|task| {
+                json!({
+                    "status": "approaching",
+                    "position": block_pos_json(task.position)
+                })
+            })
             .unwrap_or(Value::Null);
 
         json!({
