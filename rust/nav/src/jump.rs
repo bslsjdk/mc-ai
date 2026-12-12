@@ -28,7 +28,7 @@
 //! says "impossible" when it merely ran out of time is the exact failure this
 //! module exists to prevent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 
 use crate::blocks::BlockTable;
 use crate::physics::{Physics, TickInput};
@@ -572,19 +572,18 @@ impl JumpCache {
         config: JumpSearchConfig,
     ) -> Option<&JumpSolution> {
         let key = SearchKey::new(start, target, config);
-        if !self.solutions.contains_key(&key) {
-            match search_jump(world, table, start, [0.0; 3], true, target, config) {
-                Ok(solution) => {
-                    self.solutions.insert(key, Some(solution));
-                }
+        if let Entry::Vacant(entry) = self.solutions.entry(key) {
+            let result = match search_jump(world, table, start, [0.0; 3], true, target, config) {
+                Ok(solution) => Some(solution),
                 Err(
                     JumpFailure::Budget | JumpFailure::NeverLeftGround | JumpFailure::StartBlocked,
                 ) => {
                     // The config is part of SearchKey, so a larger budget has a
                     // different entry and can still retry this same jump.
-                    self.solutions.insert(key, None);
+                    None
                 }
-            }
+            };
+            entry.insert(result);
         }
         self.solutions.get(&key).and_then(Option::as_ref)
     }
