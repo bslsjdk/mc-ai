@@ -559,7 +559,27 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
                 .unwrap_or_else(|| json!({}));
             let mut guard = bot.lock().await;
             match guard.session.call_tool(name, &arguments).await {
-                Ok(value) => ("200 OK".to_owned(), value.to_string()),
+                Ok(value) => {
+                    // A previous route's terminal nav_diag must never be read as
+                    // the result of a newly accepted route. Reset the diagnostic
+                    // at the action boundary; the next drive-loop tick replaces
+                    // it with authoritative pilot progress.
+                    let starts_navigation = matches!(
+                        name,
+                        "navigate_to" | "navigate_route" | "navigate_course"
+                    ) && value["status"] == "accepted";
+                    let starts_mining_approach =
+                        name == "start_mining_block" && value["status"] == "approaching";
+                    if starts_navigation || starts_mining_approach {
+                        guard.nav_diag = json!({
+                            "status": "starting",
+                            "tool": name
+                        });
+                    } else if name == "cancel_navigation" && value["status"] == "cancelled" {
+                        guard.nav_diag = json!({ "status": "cancelled" });
+                    }
+                    ("200 OK".to_owned(), value.to_string())
+                }
                 Err(error) => (
                     "400 Bad Request".to_owned(),
                     json!({ "error": error.to_string() }).to_string(),
