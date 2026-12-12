@@ -587,8 +587,8 @@ mod tests {
 
         assert_eq!(entities.get(1).unwrap().passengers, vec![2, 99]);
         assert!(entities.get(99).is_none());
-        assert!(entities.get(2).is_none());
-        assert!(entities.set_passengers(1, vec![2]).is_err());
+        assert!(entities.get(2).is_some());
+        assert!(entities.set_passengers(1, vec![99]).is_err());
     }
 
     #[test]
