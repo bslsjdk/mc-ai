@@ -360,75 +360,54 @@ impl EntityStore {
     }
 
     /// Replace a vehicle passenger list and maintain inverse vehicle links.
-    /// Unknown passengers are rejected unless explicitly represented by an
-    /// external owner (for example, the local player tracked in PlayerState).
+    ///
+    /// Set Passengers can mention entities that are not currently in the client's
+    /// tracking range. Preserve the authoritative IDs, update inverse links for
+    /// known passengers, and never fabricate missing EntityState entries.
     pub fn set_passengers(
         &mut self,
         vehicle_id: i32,
         passenger_ids: Vec<i32>,
     ) -> Result<(), EntityError> {
-        self.set_passengers_with_external(vehicle_id, passenger_ids, &[])
-    }
-
-    pub fn set_passengers_with_external(
-        &mut self,
-        vehicle_id: i32,
-        passenger_ids: Vec<i32>,
-        external_passenger_ids: &[i32],
-    ) -> Result<(), EntityError> {
         if passenger_ids.contains(&vehicle_id) {
             return Err(EntityError::SelfPassenger(vehicle_id));
         }
-        if !self.entities.contains_key(&vehicle_id) {
-            return Err(EntityError::MissingEntity(vehicle_id));
-        }
         for passenger_id in &passenger_ids {
-            let is_tracked = self.entities.contains_key(passenger_id);
-            let is_external = external_passenger_ids.contains(passenger_id);
-            if !is_tracked && !is_external {
-                return Err(EntityError::MissingEntity(*passenger_id));
-            }
-            if is_tracked && self.would_create_passenger_cycle(vehicle_id, *passenger_id) {
+            if self.entities.contains_key(passenger_id)
+                && self.would_create_passenger_cycle(vehicle_id, *passenger_id)
+            {
                 return Err(EntityError::PassengerCycle);
             }
         }
 
-        let previous = self
-            .entities
-            .get(&vehicle_id)
-            .expect("checked vehicle")
-            .passengers
-            .clone();
-        for passenger_id in previous {
-            if let Some(passenger) = self.entities.get_mut(&passenger_id)
-                && passenger.vehicle == Some(vehicle_id)
-            {
-                passenger.vehicle = None;
+        // Clear stale inverse links even if the vehicle itself is no longer
+        // tracked; this mirrors the protocol's full-list replacement semantics.
+        for (rider_id, rider) in &mut self.entities {
+            if rider.vehicle == Some(vehicle_id) && !passenger_ids.contains(rider_id) {
+                rider.vehicle = None;
             }
         }
 
-        self.entities
-            .get_mut(&vehicle_id)
-            .expect("checked vehicle")
-            .passengers = passenger_ids.clone();
+        if let Some(vehicle) = self.entities.get_mut(&vehicle_id) {
+            vehicle.passengers = passenger_ids.clone();
+        }
 
         for passenger_id in passenger_ids {
-            // External passengers (the local player) are linked in PlayerState;
-            // they remain in the vehicle's authoritative passenger list but do
-            // not have a duplicate EntityState in the remote-entity store.
-            let Some(passenger) = self.entities.get(&passenger_id) else {
+            let Some(old_vehicle) = self
+                .entities
+                .get(&passenger_id)
+                .and_then(|entry| entry.vehicle)
+            else {
                 continue;
             };
-            let old_vehicle = passenger.vehicle;
-            if let Some(old_vehicle) = old_vehicle
-                && old_vehicle != vehicle_id
+            if old_vehicle != vehicle_id
                 && let Some(old) = self.entities.get_mut(&old_vehicle)
             {
                 old.passengers.retain(|id| *id != passenger_id);
             }
             self.entities
                 .get_mut(&passenger_id)
-                .expect("checked passenger")
+                .expect("tracked passenger")
                 .vehicle = Some(vehicle_id);
         }
         Ok(())
@@ -576,19 +555,21 @@ mod tests {
     }
 
     #[test]
-    fn external_passenger_is_retained_without_a_phantom_entity() {
+    fn passenger_lists_tolerate_untracked_entities_without_creating_phantoms() {
         let mut entities = EntityStore::new();
         entities.spawn(spawn(1, [0.0; 3]));
         entities.spawn(spawn(2, [0.0; 3]));
 
-        entities
-            .set_passengers_with_external(1, vec![2, 99], &[99])
-            .unwrap();
-
+        entities.set_passengers(1, vec![2, 99]).unwrap();
         assert_eq!(entities.get(1).unwrap().passengers, vec![2, 99]);
+        assert_eq!(entities.get(2).unwrap().vehicle, Some(1));
         assert!(entities.get(99).is_none());
-        assert!(entities.get(2).is_some());
-        assert!(entities.set_passengers(1, vec![99]).is_err());
+
+        // A passenger can outlive the local tracking entry for its vehicle.
+        entities.set_passengers(77, vec![2]).unwrap();
+        assert_eq!(entities.get(1).unwrap().passengers, vec![99]);
+        assert_eq!(entities.get(2).unwrap().vehicle, Some(77));
+        assert!(entities.get(77).is_none());
     }
 
     #[test]
