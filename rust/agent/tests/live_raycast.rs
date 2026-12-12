@@ -85,6 +85,35 @@ async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> S
     response.2
 }
 
+async fn ensure_sneak_time_objective(host: &str, port: u16, password: &str) {
+    let mut create_response = String::new();
+    let mut list_response = String::new();
+
+    for _ in 0..3 {
+        create_response = rcon_command(
+            host,
+            port,
+            password,
+            "scoreboard objectives add mcai_sneak_time minecraft.custom:minecraft.sneak_time",
+        )
+        .await;
+        if create_response.contains("Created new objective") {
+            return;
+        }
+
+        list_response = rcon_command(host, port, password, "scoreboard objectives list").await;
+        if list_response.contains("mcai_sneak_time") {
+            return;
+        }
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    panic!(
+        "failed to ensure authoritative sneak_time objective; last create response: {create_response:?}; last objective list: {list_response:?}"
+    );
+}
+
 async fn scoreboard_sneak_time(host: &str, port: u16, password: &str, username: &str) -> i32 {
     let output = rcon_command(
         host,
@@ -1639,17 +1668,7 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
     let player_uuid = "00000000-0000-0000-0000-000000000044";
 
     timeout_at(Instant::now() + Duration::from_secs(150), async {
-        let objective = rcon_command(
-            &rcon_host,
-            rcon_port,
-            &rcon_password,
-            "scoreboard objectives add mcai_sneak_time minecraft.custom:minecraft.sneak_time",
-        )
-        .await;
-        assert!(
-            objective.contains("Created new objective"),
-            "failed to create authoritative sneak_time objective: {objective}"
-        );
+        ensure_sneak_time_objective(&rcon_host, rcon_port, &rcon_password).await;
 
         let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
             .await
