@@ -85,21 +85,35 @@ jobs:
             itzg/minecraft-server:java21
           echo "container started"
 
-      - name: Wait for the game port
+      - name: Wait for the game port and a stable server
         run: |
           python - <<'PY'
           import socket, time
-          deadline = time.monotonic() + 300
+          # A parkour map has to load before the port opens, and the container
+          # restarts once while it prepares the world. Require the port to be
+          # reachable twice with a gap, so a restart mid-check is not mistaken
+          # for readiness.
+          deadline = time.monotonic() + 600
+          confirmed = 0
           while time.monotonic() < deadline:
               try:
                   with socket.create_connection(("127.0.0.1", 25570), timeout=2):
-                      print("game port ready")
-                      break
+                      confirmed += 1
+                      print("game port reachable, confirmation", confirmed)
+                      if confirmed >= 2:
+                          break
               except OSError:
-                  time.sleep(3)
+                  confirmed = 0
+              time.sleep(15)
           else:
-              raise SystemExit("game port never became ready")
+              raise SystemExit("game port never stayed ready")
+          print("game port stable")
           PY
+
+      - name: Check the server container is still running
+        run: |
+          docker ps -a
+          docker logs --tail 40 mc-parkour
 
       - name: Show server log on failure
         if: failure()
