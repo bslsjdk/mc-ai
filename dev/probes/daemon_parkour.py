@@ -79,7 +79,12 @@ def main():
         time.sleep(4)
 
         columns = survey_ring(4)
-        floors = [c for c in columns if c.get("has_floor")]
+        floors = [
+            c for c in columns
+            if c.get("has_floor")
+            and c.get("standable") is True
+            and c.get("surface_kind") not in ("unknown", "water", "lava", "hazard")
+        ]
         print(f"survey radius=4: {len(columns)} columns, {len(floors)} with a floor")
         for column in columns[:8]:
             print(
@@ -104,6 +109,7 @@ def main():
             c
             for c in floors
             if not c.get("is_pit")
+            and c.get("surface_kind") not in ("unknown", "water", "lava", "hazard")
             and abs(c["offset"]["x"]) + abs(c["offset"]["z"]) >= 2
         ]
         assert candidates, f"no reachable parkour target in survey: {floors[:4]}"
