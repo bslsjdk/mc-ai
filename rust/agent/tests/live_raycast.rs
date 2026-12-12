@@ -93,6 +93,10 @@ async fn scoreboard_sneak_time(host: &str, port: u16, password: &str, username: 
         &format!("scoreboard players get {username} mcai_sneak_time"),
     )
     .await;
+    // Vanilla does not create a score entry until this statistic has increased.
+    if output.contains("none is set") {
+        return 0;
+    }
     output
         .split_whitespace()
         .find_map(|part| part.parse::<i32>().ok())
