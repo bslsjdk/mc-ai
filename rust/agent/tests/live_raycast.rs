@@ -198,7 +198,9 @@ async fn drain_updates_for_quiet_window(session: &mut AgentSession, quiet_for: D
                 answer_control(session, update.packet.state, name, &data).await;
                 deadline = Instant::now() + quiet_for;
             }
-            Ok(Ok(None)) => panic!("server closed the AgentSession during inventory click settling"),
+            Ok(Ok(None)) => {
+                panic!("server closed the AgentSession during inventory click settling")
+            },
             Ok(Err(error)) => panic!("failed to decode inventory click update: {error:?}"),
         }
     }
@@ -218,7 +220,9 @@ async fn wait_for_inventory_actions(
                     continue;
                 };
                 if action_ids.contains(&action_id)
-                    && !events.iter().any(|existing: &Value| existing["action_id"].as_u64() == Some(action_id))
+                    && !events
+                        .iter()
+                        .any(|existing: &Value| existing["action_id"].as_u64() == Some(action_id))
                 {
                     events.push(event.clone());
                 }
@@ -246,7 +250,9 @@ async fn wait_for_inventory_actions(
                 let data = update.packet.data.as_ref().cloned().unwrap_or_default();
                 answer_control(session, update.packet.state, name, &data).await;
             }
-            Ok(Ok(None)) => panic!("server closed the AgentSession while awaiting inventory reconciliation"),
+            Ok(Ok(None)) => {
+                panic!("server closed the AgentSession while awaiting inventory reconciliation")
+            },
             Ok(Err(error)) => panic!("failed to decode inventory reconciliation update: {error:?}"),
         }
     }
