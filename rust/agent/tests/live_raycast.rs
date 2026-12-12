@@ -265,7 +265,7 @@ fn rcon_slot_for_open_window(window_slot: usize, window_slot_count: usize) -> Op
     let player_tail_start = window_slot_count.checked_sub(36)?;
     let offset = window_slot.checked_sub(player_tail_start)?;
     match offset {
-        0..=26 => Some(format!("inventory.{}", 9 + offset)),
+        0..=26 => Some(format!("inventory.{offset}")),
         27..=35 => Some(format!("hotbar.{}", offset - 27)),
         _ => None,
     }
@@ -1390,7 +1390,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         ).await;
         assert!(
             source_two && cursor_two,
-            "Vanilla rejected right-click half pickup: source_count_2={source_two}, cursor_count_2={cursor_two}"
+            "Vanilla right-click half pickup mismatch: window_slot={source_slot}, rcon_slot={source_rcon_slot}, source_count_2={source_two}, cursor_count_2={cursor_two}"
         );
 
         // Right-click one item into Crafter slot 1.
