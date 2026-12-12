@@ -7,7 +7,7 @@ use mcagent_core::{
         interaction::{
             BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
         },
-        inventory::{ItemStack, vanilla_item_id},
+        inventory::{ItemStack, SlotClickAction, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
         },
@@ -48,6 +48,12 @@ pub enum AgentError {
     InvalidNumberArgument(&'static str),
     #[error("tool argument '{0}' is missing or is not a boolean")]
     InvalidBooleanArgument(&'static str),
+    #[error("inventory pickup slot must be a visible slot index >= 0, got {0}")]
+    InvalidInventoryPickupSlot(i16),
+    #[error("inventory pickup button must be 0 (left) or 1 (right), got {0}")]
+    InvalidInventoryPickupButton(i32),
+    #[error("inventory pickup is unavailable in spectator or unknown game mode")]
+    UnsupportedInventoryPickupGameMode,
     #[error("Crafter input slot must be in 0..=8, got {0}")]
     InvalidCrafterSlot(i32),
     #[error("Crafter input slot {0} has not synchronized its enabled property yet")]
@@ -1671,6 +1677,52 @@ impl AgentSession {
         })
     }
 
+    /// Perform a normal Vanilla left- or right-button pickup in a visible
+    /// ScreenHandler slot. Left-click moves the whole stack; right-click
+    /// picks up/places one item according to Vanilla's cursor rules.
+    ///
+    /// Negative slot IDs are rejected so this tool cannot click outside the
+    /// window and accidentally drop the carried cursor stack. The caller must
+    /// keep processing next_update; the returned action ID is reconciled only
+    /// from authoritative slot/cursor updates or the bounded timeout.
+    pub async fn pickup_inventory_slot(
+        &mut self,
+        slot: i16,
+        button: i8,
+    ) -> Result<Value, AgentError> {
+        if slot < 0 {
+            return Err(AgentError::InvalidInventoryPickupSlot(slot));
+        }
+        if !(0..=1).contains(&button) {
+            return Err(AgentError::InvalidInventoryPickupButton(i32::from(button)));
+        }
+        let creative = match self
+            .runtime
+            .state()
+            .player()
+            .game_mode()
+            .ok_or(AgentError::GameModeUnavailable)?
+        {
+            GameMode::Survival | GameMode::Adventure => false,
+            GameMode::Creative => true,
+            GameMode::Spectator | GameMode::Unknown => {
+                return Err(AgentError::UnsupportedInventoryPickupGameMode);
+            }
+        };
+        let (_, action_id) = self
+            .runtime
+            .click_inventory_tracked(slot, button, SlotClickAction::Pickup, creative, &[])
+            .await?;
+        Ok(self.inventory_action_result(
+            action_id,
+            if button == 0 {
+                "pickup_left"
+            } else {
+                "pickup_right"
+            },
+        ))
+    }
+
     fn new_inventory_action_id(&self, before: &[u64]) -> Option<u64> {
         self.runtime
             .pending_inventory_action_ids()
@@ -1859,6 +1911,11 @@ impl AgentSession {
                 self.place_block(clicked, face, cursor, inside_block).await
             }
             "inventory_status" => Ok(self.inventory_status()),
+            "pickup_inventory_slot" => {
+                let slot = required_inventory_pickup_slot(arguments)?;
+                let button = required_inventory_pickup_button(arguments)?;
+                self.pickup_inventory_slot(slot, button).await
+            }
             "quick_move_inventory_slot" => {
                 let source_slot = required_i16(arguments, "source_slot")?;
                 let before = self.runtime.pending_inventory_action_ids();
@@ -2677,6 +2734,22 @@ fn required_crafter_slot(arguments: &Value) -> Result<u8, AgentError> {
     slot.ok_or(AgentError::InvalidCrafterSlot(raw))
 }
 
+fn required_inventory_pickup_slot(arguments: &Value) -> Result<i16, AgentError> {
+    let slot = required_i16(arguments, "slot")?;
+    if slot < 0 {
+        return Err(AgentError::InvalidInventoryPickupSlot(slot));
+    }
+    Ok(slot)
+}
+
+fn required_inventory_pickup_button(arguments: &Value) -> Result<i8, AgentError> {
+    match required_i32(arguments, "button")? {
+        0 => Ok(0),
+        1 => Ok(1),
+        button => Err(AgentError::InvalidInventoryPickupButton(button)),
+    }
+}
+
 fn required_confirmation(arguments: &Value) -> bool {
     arguments.get("confirm").and_then(Value::as_bool) == Some(true)
 }
@@ -3064,6 +3137,22 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "pickup_inventory_slot",
+                "description": "Use Vanilla's normal left/right button pickup on one visible slot in the active ScreenHandler. Button 0 moves/picks up a whole stack; button 1 picks up or places one item. This supports ordinary crafting-grid and container slot operations. Negative/outside-window slots are rejected, so it cannot drop the cursor stack outside the menu. The result is only a packet-write receipt; use inventory_status for server-authoritative reconciliation.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "slot": { "type": "integer", "minimum": 0, "maximum": 32767 },
+                        "button": { "type": "integer", "enum": [0, 1] }
+                    },
+                    "required": ["slot", "button"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "quick_move_inventory_slot",
                 "description": "Use the active vanilla ScreenHandler quick-move rule for a visible slot. Requires the corresponding container to be open.",
                 "parameters": {
@@ -3173,7 +3262,8 @@ mod tests {
         optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
         parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
         player_eye_height, required_bool_argument, required_confirmation, required_crafter_slot,
-        required_f32, required_hotbar_slot, required_i16, required_i32, scan_named_blocks,
+        required_f32, required_hotbar_slot, required_i16, required_i32,
+        required_inventory_pickup_button, required_inventory_pickup_slot, scan_named_blocks,
         terrain_column_json, tool_definitions, validate_entity_interaction_hit,
         validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
         vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
@@ -3215,6 +3305,61 @@ mod tests {
         assert!(optional_observe_entities_radius(&json!({ "radius": -1 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": 129 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": "x" })).is_err());
+    }
+
+    #[test]
+    fn pickup_inventory_tool_schema_is_closed_and_limits_buttons_and_slots() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "pickup_inventory_slot")
+            .expect("inventory pickup tool exists");
+        let function = &tool["function"];
+        assert_eq!(
+            function["parameters"]["required"],
+            json!(["slot", "button"])
+        );
+        assert_eq!(function["parameters"]["properties"]["slot"]["minimum"], 0);
+        assert_eq!(
+            function["parameters"]["properties"]["slot"]["maximum"],
+            32767
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["button"]["enum"],
+            json!([0, 1])
+        );
+        assert_eq!(function["parameters"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn pickup_inventory_arguments_reject_outside_window_slots_and_other_buttons() {
+        assert_eq!(
+            required_inventory_pickup_slot(&json!({"slot": 0})).unwrap(),
+            0
+        );
+        assert_eq!(
+            required_inventory_pickup_slot(&json!({"slot": 32767})).unwrap(),
+            32767
+        );
+        assert!(matches!(
+            required_inventory_pickup_slot(&json!({"slot": -1})),
+            Err(AgentError::InvalidInventoryPickupSlot(-1))
+        ));
+        assert_eq!(
+            required_inventory_pickup_button(&json!({"button": 0})).unwrap(),
+            0
+        );
+        assert_eq!(
+            required_inventory_pickup_button(&json!({"button": 1})).unwrap(),
+            1
+        );
+        assert!(matches!(
+            required_inventory_pickup_button(&json!({"button": 2})),
+            Err(AgentError::InvalidInventoryPickupButton(2))
+        ));
+        assert!(matches!(
+            required_inventory_pickup_button(&json!({"button": "left"})),
+            Err(AgentError::InvalidIntegerArgument("button"))
+        ));
     }
 
     #[test]
@@ -3332,7 +3477,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 28);
+        assert_eq!(definitions.len(), 29);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
