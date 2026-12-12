@@ -3,26 +3,200 @@
 //! The corridor probe in `live_navigation.rs` lays a stone floor with RCON and
 //! teleports the player to a flat start, so it never exercises the navigator on
 //! the terrain a real server generates. On a phone against a real world the bot
-//! accepted `navigate_to` and then never moved, because planning from natural,
-//! partially-loaded terrain behaves differently.
+//! was observed to accept `navigate_to` and then never move, because planning
+//! from natural, partially-loaded terrain behaves differently.
 //!
-//! This probe never fills blocks and never teleports the player. It navigates
-//! from wherever the server spawned the player and asserts the authoritative
+//! This probe never fills blocks or teleports the player. It navigates from
+//! wherever the server spawned the player and asserts that the authoritative
 //! server position actually changes. If natural terrain cannot be planned, the
-//! planner reason is printed instead of the test silently passing.
+//! failure and its planner reason are printed instead of silently passing.
 
 use std::{env, time::Duration};
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 use mcagent_agent::AgentSession;
 use mcagent_core::{
     protocol::schema::ProtocolState,
-    runtime::{ClientPacketUpdate, ClientRuntime},
+    runtime::ClientRuntime,
 };
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
 const USERNAME: &str = "mcai_navnatural";
 const PLAYER_UUID: &str = "00000000-0000-0000-0000-000000000045";
+const POSITION_OBJECTIVE: &str = "mcai_natural";
+
+async fn rcon_read(stream: &mut TcpStream) -> (i32, i32, String) {
+    let mut length = [0_u8; 4];
+    stream
+        .read_exact(&mut length)
+        .await
+        .expect("read RCON packet length");
+    let length = usize::try_from(i32::from_le_bytes(length))
+        .expect("RCON packet length is non-negative");
+    assert!(
+        (10..=4096).contains(&length),
+        "RCON response length is bounded: {length}"
+    );
+    let mut packet = vec![0_u8; length];
+    stream
+        .read_exact(&mut packet)
+        .await
+        .expect("read RCON packet");
+    let request_id = i32::from_le_bytes(packet[0..4].try_into().unwrap());
+    let packet_type = i32::from_le_bytes(packet[4..8].try_into().unwrap());
+    let text_end = packet[8..]
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(packet.len() - 8);
+    let response = String::from_utf8_lossy(&packet[8..8 + text_end]).into_owned();
+    (request_id, packet_type, response)
+}
+
+async fn rcon_send(stream: &mut TcpStream, request_id: i32, packet_type: i32, payload: &str) {
+    let mut body = Vec::with_capacity(10 + payload.len());
+    body.extend_from_slice(&request_id.to_le_bytes());
+    body.extend_from_slice(&packet_type.to_le_bytes());
+    body.extend_from_slice(payload.as_bytes());
+    body.extend_from_slice(&[0, 0]);
+
+    let mut packet = Vec::with_capacity(body.len() + 4);
+    packet.extend_from_slice(&(body.len() as i32).to_le_bytes());
+    packet.extend_from_slice(&body);
+    stream.write_all(&packet).await.expect("write RCON packet");
+}
+
+async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(5),
+        TcpStream::connect((host, port)),
+    )
+    .await
+    .expect("RCON connect timed out")
+    .expect("connect RCON");
+
+    rcon_send(&mut stream, 1, 3, password).await;
+    let auth = tokio::time::timeout(Duration::from_secs(5), rcon_read(&mut stream))
+        .await
+        .expect("RCON authentication timed out");
+    assert_eq!(auth.0, 1, "RCON authentication response ID");
+    assert_eq!(auth.1, 2, "RCON authentication response type");
+    assert_ne!(auth.0, -1, "RCON authentication succeeded");
+
+    rcon_send(&mut stream, 2, 2, command).await;
+    let response = tokio::time::timeout(Duration::from_secs(5), rcon_read(&mut stream))
+        .await
+        .expect("RCON command timed out");
+    assert_eq!(response.0, 2, "RCON command response ID");
+    assert_eq!(response.1, 0, "RCON command response type");
+    response.2
+}
+
+async fn ensure_position_objective(host: &str, port: u16, password: &str) {
+    let response = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard objectives add {POSITION_OBJECTIVE} dummy"),
+    )
+    .await;
+    let lower = response.to_ascii_lowercase();
+    assert!(
+        response.contains("Created new objective") || lower.contains("already exists"),
+        "could not initialize the natural-navigation position objective: {response:?}"
+    );
+}
+
+async fn rcon_position_axis(
+    host: &str,
+    port: u16,
+    password: &str,
+    axis: &str,
+    index: u8,
+) -> f64 {
+    let holder = format!("mcai_natural_{axis}");
+    let store = format!(
+        "execute store result score {holder} {POSITION_OBJECTIVE} run data get entity {USERNAME} Pos[{index}] 1000"
+    );
+    rcon_command(host, port, password, &store).await;
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard players get {holder} {POSITION_OBJECTIVE}"),
+    )
+    .await;
+    let scaled = output
+        .split_whitespace()
+        .find_map(|part| part.parse::<i64>().ok())
+        .unwrap_or_else(|| panic!("RCON position score is not numeric: {output:?}"));
+    scaled as f64 / 1000.0
+}
+
+async fn rcon_position(host: &str, port: u16, password: &str) -> [f64; 3] {
+    [
+        rcon_position_axis(host, port, password, "x", 0).await,
+        rcon_position_axis(host, port, password, "y", 1).await,
+        rcon_position_axis(host, port, password, "z", 2).await,
+    ]
+}
+
+fn terrain_goal_candidates(survey: &Value, start: [f64; 3]) -> Vec<((i32, i32, i32), i32, f64)> {
+    let start_y = start[1].floor() as i32;
+    let mut candidates = Vec::new();
+    let Some(columns) = survey["columns"].as_array() else {
+        return candidates;
+    };
+
+    for column in columns {
+        if !column["has_floor"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        if matches!(
+            column["kind"].as_str(),
+            Some("unknown" | "lava" | "water" | "hazard")
+        ) {
+            continue;
+        }
+        let (Some(x), Some(z), Some(surface_y)) = (
+            column["position"]["x"].as_i64(),
+            column["position"]["z"].as_i64(),
+            column["surface_y"].as_f64(),
+        ) else {
+            continue;
+        };
+        let (Ok(x), Ok(z)) = (i32::try_from(x), i32::try_from(z)) else {
+            continue;
+        };
+        let goal_y = surface_y.floor() as i32;
+        let elevation_delta = goal_y - start_y;
+        if elevation_delta.abs() < 1 || elevation_delta.abs() > 4 {
+            continue;
+        }
+        let dx = f64::from(x) + 0.5 - start[0];
+        let dz = f64::from(z) + 0.5 - start[2];
+        let horizontal_distance = dx.hypot(dz);
+        if !(3.0..=8.0).contains(&horizontal_distance) {
+            continue;
+        }
+        candidates.push(((x, goal_y, z), elevation_delta, horizontal_distance));
+    }
+
+    // Prefer a visible change in elevation, then the least horizontal travel.
+    candidates.sort_by(|left, right| {
+        right
+            .1
+            .abs()
+            .cmp(&left.1.abs())
+            .then_with(|| left.2.total_cmp(&right.2))
+    });
+    candidates.dedup_by_key(|candidate| candidate.0);
+    candidates
+}
 
 async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str, data: &Value) {
     match (state, name) {
@@ -74,6 +248,13 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
                 .await
                 .expect("reply with empty known-pack intersection");
         }
+        (ProtocolState::Play, "chunk_batch_finished") => {
+            session
+                .runtime()
+                .send_packet("chunk_batch_received", &json!({ "chunksPerTick": 7.0 }))
+                .await
+                .expect("acknowledge completed natural-world chunk batch");
+        }
         (ProtocolState::Configuration | ProtocolState::Play, "keep_alive") => {
             session
                 .runtime()
@@ -110,13 +291,15 @@ async fn drain_updates(session: &mut AgentSession, window: Duration) {
     loop {
         let update = timeout_at(end, session.next_update()).await;
         match update {
-            Ok(Ok(Some(ClientPacketUpdate { packet, .. }))) => {
+            Ok(Ok(Some(update))) => {
+                let packet = update.packet;
                 let name = packet.name.clone().unwrap_or_default();
                 let data = packet.data.clone().unwrap_or(Value::Null);
                 answer_control(session, packet.state, &name, &data).await;
             }
-            Ok(Ok(None)) => break,
-            _ => break,
+            Ok(Ok(None)) => panic!("server closed during natural-terrain navigation"),
+            Ok(Err(error)) => panic!("failed to process natural-world packet: {error:?}"),
+            Err(_) => break,
         }
     }
 }
@@ -145,104 +328,180 @@ async fn wait_for_login(session: &mut AgentSession) {
 }
 
 #[tokio::test]
-async fn natural_terrain_navigation_moves_the_player() {
+async fn natural_terrain_navigation_moves_across_real_generated_elevation() {
     let host = env::var("MCAI_LIVE_SERVER_HOST").expect("MCAI_LIVE_SERVER_HOST is required");
     let port = env::var("MCAI_LIVE_SERVER_PORT")
         .expect("MCAI_LIVE_SERVER_PORT is required")
         .parse::<u16>()
         .expect("MCAI_LIVE_SERVER_PORT must be a u16");
+    let rcon_host = env::var("MCAI_RCON_HOST").expect("MCAI_RCON_HOST is required");
+    let rcon_port = env::var("MCAI_RCON_PORT")
+        .expect("MCAI_RCON_PORT is required")
+        .parse::<u16>()
+        .expect("MCAI_RCON_PORT must be a u16");
+    let rcon_password =
+        env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
 
-    timeout_at(Instant::now() + Duration::from_secs(180), async {
+    timeout_at(Instant::now() + Duration::from_secs(240), async {
+        ensure_position_objective(&rcon_host, rcon_port, &rcon_password).await;
+
         let runtime = ClientRuntime::connect(&host, port)
             .await
-            .expect("connect live ClientRuntime");
+            .expect("connect natural-world ClientRuntime");
         let mut session = AgentSession::new(runtime).expect("construct AgentSession");
         session
             .runtime_mut()
             .begin_login(&host, port, USERNAME, PLAYER_UUID)
             .await
-            .expect("begin vanilla login");
+            .expect("begin vanilla natural-world login");
 
         wait_for_login(&mut session).await;
+        // The client must acknowledge every chunk batch; otherwise it can stay
+        // on the first spawn batch and mistake unseen columns for empty space.
+        drain_updates(&mut session, Duration::from_secs(8)).await;
 
-        // Natural spawn: let the world stream in around the player.
-        drain_updates(&mut session, Duration::from_secs(3)).await;
-
-        let movement = session.runtime().kinematics().movement;
-        let start = [movement.x, movement.y, movement.z];
-        println!("natural spawn at {start:?}");
-
-        // Survey what the client can actually see before planning. If the world
-        // is not loaded this must be visible in the failure, not a silent hang.
-        let survey = session.survey_terrain(4).expect("survey natural terrain");
-        let unknown = survey["columns"]
-            .as_array()
-            .map(|cols| cols.iter().filter(|c| c["kind"] == "unknown").count())
-            .unwrap_or(0);
-        println!("survey radius=4 columns with unknown chunks: {unknown}");
-
-        // Pick a nearby goal a few blocks away, at the player's feet height.
-        // Stay short so a single plan is enough; natural terrain can be steep.
-        let goal = (
-            start[0].floor() as i32 + 3,
-            start[1].floor() as i32,
-            start[2].floor() as i32,
-        );
-        println!("navigate to {goal:?}");
-
-        let accepted = session
-            .call_tool(
-                "navigate_to",
-                &json!({ "x": goal.0, "y": goal.1, "z": goal.2 }),
-            )
-            .await
-            .expect("navigate_to call");
-        assert_eq!(
-            accepted["status"], "accepted",
-            "navigate_to rejected: {accepted}"
+        let initial_client = session.runtime().kinematics().movement;
+        let start = [initial_client.x, initial_client.y, initial_client.z];
+        let initial_server = rcon_position(&rcon_host, rcon_port, &rcon_password).await;
+        println!("normal-world spawn client={start:?}, RCON={initial_server:?}");
+        let spawn_delta = (0..3)
+            .map(|axis| (start[axis] - initial_server[axis]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!(
+            spawn_delta < 1.5,
+            "client spawn position did not converge to the server: client={start:?}, RCON={initial_server:?}"
         );
 
-        let deadline = Instant::now() + Duration::from_secs(40);
-        let mut last = Value::Null;
-        let mut saw_moving = false;
-        loop {
-            assert!(
-                Instant::now() < deadline,
-                "natural-terrain navigation never converged; last: {last}"
+        // Wait for a fully generated neighbourhood and select a standable
+        // column whose surface differs from spawn by at least one block. The
+        // test therefore cannot silently degrade into another same-height walk.
+        let mut candidates = Vec::new();
+        let mut last_unknown = usize::MAX;
+        let survey_deadline = Instant::now() + Duration::from_secs(30);
+        while candidates.is_empty() {
+            let survey = session
+                .survey_terrain(8)
+                .expect("survey generated natural terrain");
+            last_unknown = survey["columns"]
+                .as_array()
+                .map(|columns| {
+                    columns
+                        .iter()
+                        .filter(|column| column["kind"] == "unknown")
+                        .count()
+                })
+                .unwrap_or(0);
+            candidates = terrain_goal_candidates(&survey, start);
+            println!(
+                "natural survey: unknown_columns={last_unknown}, elevation_candidates={}",
+                candidates.len()
             );
-            let tick = session.tick_navigation().await.expect("tick_navigation");
-            last = tick.clone();
-            match tick["status"].as_str().unwrap_or("") {
-                "moving" => saw_moving = true,
-                "edge_done" => {}
-                "arrived" => break,
-                "failed" => {
-                    panic!("natural-terrain navigation failed with planner reason: {tick}")
-                }
-                other => panic!("unexpected status {other:?}: {tick}"),
+            if !candidates.is_empty() {
+                break;
             }
-            drain_updates(&mut session, Duration::from_millis(60)).await;
+            assert!(
+                Instant::now() < survey_deadline,
+                "normal world had no loaded, standable goal with a real elevation change;                  unknown_columns={last_unknown}, survey={survey}"
+            );
+            drain_updates(&mut session, Duration::from_secs(2)).await;
         }
 
-        let movement = session.runtime().kinematics().movement;
-        let dx = movement.x - start[0];
-        let dz = movement.z - start[2];
-        let moved = (dx * dx + dz * dz).sqrt();
+        let mut failures = Vec::new();
+        let mut reached = None;
+        for (goal, elevation_delta, horizontal_distance) in candidates.iter().take(6).copied() {
+            println!(
+                "trying natural terrain goal={goal:?}, elevation_delta={elevation_delta},                  horizontal_distance={horizontal_distance:.2}"
+            );
+            let accepted = session
+                .call_tool(
+                    "navigate_to",
+                    &json!({ "x": goal.0, "y": goal.1, "z": goal.2 }),
+                )
+                .await
+                .expect("navigate_to on generated terrain");
+            assert_eq!(
+                accepted["status"], "accepted",
+                "navigation rejected natural terrain goal {goal:?}: {accepted}"
+            );
+
+            let route_deadline = Instant::now() + Duration::from_secs(18);
+            let mut last = Value::Null;
+            let mut saw_moving = false;
+            loop {
+                if Instant::now() >= route_deadline {
+                    failures.push(format!(
+                        "goal={goal:?}, timed out, last={last}"
+                    ));
+                    session.cancel_navigation();
+                    break;
+                }
+                let tick = session
+                    .tick_navigation()
+                    .await
+                    .expect("tick navigation on generated terrain");
+                last = tick.clone();
+                match tick["status"].as_str().unwrap_or("") {
+                    "moving" => saw_moving = true,
+                    "edge_done" => {}
+                    "arrived" => {
+                        reached = Some((goal, elevation_delta, saw_moving, tick));
+                        break;
+                    }
+                    "failed" => {
+                        failures.push(format!("goal={goal:?}, planner={tick}"));
+                        break;
+                    }
+                    other => panic!("unexpected natural navigation status {other:?}: {tick}"),
+                }
+                drain_updates(&mut session, Duration::from_millis(60)).await;
+            }
+            if reached.is_some() {
+                break;
+            }
+        }
+
+        let (goal, elevation_delta, saw_moving, arrival) = reached.unwrap_or_else(|| {
+            panic!(
+                "no natural elevated goal was reachable; tried={} failures={failures:#?}",
+                candidates.len().min(6)
+            )
+        });
+        assert!(
+            saw_moving,
+            "pilot did not emit any movement tick on natural terrain: {arrival}"
+        );
+
+        // Let server corrections arrive, then read the entity's position from
+        // the independent RCON observer. Local prediction alone is not enough.
+        drain_updates(&mut session, Duration::from_millis(500)).await;
+        let final_client = session.runtime().kinematics().movement;
+        let final_server = rcon_position(&rcon_host, rcon_port, &rcon_password).await;
+        let server_dx = final_server[0] - initial_server[0];
+        let server_dy = final_server[1] - initial_server[1];
+        let server_dz = final_server[2] - initial_server[2];
+        let horizontal_moved = server_dx.hypot(server_dz);
+        let final_goal_dx = final_server[0] - (f64::from(goal.0) + 0.5);
+        let final_goal_dz = final_server[2] - (f64::from(goal.2) + 0.5);
+        let final_goal_horizontal = final_goal_dx.hypot(final_goal_dz);
         println!(
-            "moved {moved:.2} blocks; authoritative position now ({:.2},{:.2})",
-            movement.x, movement.z
+            "natural navigation result: goal={goal:?}, requested_elevation_delta={elevation_delta},              RCON start={initial_server:?}, final={final_server:?}, client_final=({}, {}, {}),              horizontal_moved={horizontal_moved:.2}, final_goal_distance={final_goal_horizontal:.2}",
+            final_client.x, final_client.y, final_client.z
         );
 
         assert!(
-            saw_moving,
-            "pilot never emitted a movement tick on natural terrain"
+            horizontal_moved > 2.0,
+            "Vanilla server position did not advance: start={initial_server:?}, final={final_server:?}"
         );
         assert!(
-            moved > 0.5,
-            "server position did not advance on natural terrain (moved {moved:.2}): the bot \
-             accepted the route but the world never changed"
+            server_dy.abs() > 0.6,
+            "the natural-world route did not traverse a real elevation change:              requested_delta={elevation_delta}, start={initial_server:?}, final={final_server:?}"
+        );
+        assert!(
+            final_goal_horizontal < 2.0,
+            "server did not arrive near the selected elevated goal {goal:?}: final={final_server:?}"
         );
     })
     .await
-    .expect("natural-terrain probe exceeded its time budget");
+    .expect("normal-world terrain navigation probe exceeded its time budget");
 }
