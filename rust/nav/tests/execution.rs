@@ -73,6 +73,51 @@ fn drive(
 }
 
 #[test]
+fn executor_observes_world_changes_between_ticks() {
+    let table = table();
+    let mut world = flat();
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
+        .expect("flat ground is walkable");
+    let mut executor = Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
+
+    // Reach the first node while the world still matches the planned route.
+    let mut reached_first_node = false;
+    for _ in 0..100 {
+        match executor.step(&world, &table) {
+            Step::EdgeDone { to } if to.x == 1 => {
+                reached_first_node = true;
+                break;
+            }
+            Step::Arrived { .. } => panic!("the route has more than one edge"),
+            Step::Stuck { .. } => panic!("a flat route must not get stuck"),
+            _ => {}
+        }
+    }
+    assert!(reached_first_node, "the first edge completed");
+
+    // Another player places a wall after planning. Subsequent ticks must read
+    // the updated world rather than a stale snapshot captured when execution began.
+    world.set(2, 0, 0, STONE).set(2, 1, 0, STONE);
+    let mut reported_stuck = false;
+    for _ in 0..200 {
+        match executor.step(&world, &table) {
+            Step::Stuck { .. } => {
+                reported_stuck = true;
+                break;
+            }
+            Step::Arrived { .. } => panic!("the updated wall blocks the planned route"),
+            _ => {}
+        }
+    }
+    assert!(
+        reported_stuck,
+        "the executor observes the new wall and asks the caller to replan"
+    );
+}
+
+#[test]
 fn a_straight_route_is_actually_walked_to_the_end() {
     let table = table();
     let world = flat();
