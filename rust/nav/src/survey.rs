@@ -186,9 +186,8 @@ pub fn survey<V: BlockView + ?Sized>(
             let x = x0 + dx;
             let z = z0 + dz;
             let surface = column_surface(&physics, x, z, feet_y);
-            let standable = surface.is_some_and(|height| {
-                physics.standable(x, height.floor() as i32, z)
-            });
+            let standable =
+                surface.is_some_and(|height| physics.standable(x, height.floor() as i32, z));
             let drop = surface.zip(own).map(|(other, here)| here - other);
             let (kind, climbable) = column_kind(view, table, x, feet_y, z);
             out.push(Column {
