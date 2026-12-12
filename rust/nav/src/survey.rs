@@ -73,6 +73,11 @@ pub struct Column {
     /// both are "do not step here blindly", and the caller has `kind` to tell
     /// them apart.
     pub surface: Option<f64>,
+    /// Whether a player can safely stand at the reported floor height.
+    ///
+    /// Unlike `has_floor`, this checks the full player footprint, body clearance,
+    /// head cell, hazards and chunk availability through `Physics::standable`.
+    pub standable: bool,
     /// How much lower this column's floor is than the player's own footing.
     ///
     /// Positive means a drop (a pit or ledge a jump/bridge has to cross);
@@ -181,6 +186,9 @@ pub fn survey<V: BlockView + ?Sized>(
             let x = x0 + dx;
             let z = z0 + dz;
             let surface = column_surface(&physics, x, z, feet_y);
+            let standable = surface.is_some_and(|height| {
+                physics.standable(x, height.floor() as i32, z)
+            });
             let drop = surface.zip(own).map(|(other, here)| here - other);
             let (kind, climbable) = column_kind(view, table, x, feet_y, z);
             out.push(Column {
@@ -191,6 +199,7 @@ pub fn survey<V: BlockView + ?Sized>(
                 kind,
                 climbable,
                 surface,
+                standable,
                 drop,
             });
         }
@@ -260,6 +269,8 @@ mod tests {
         let centre = at(&columns, 0, 0);
         assert_eq!(centre.kind, ColumnKind::Air, "body-height cell is air");
         assert!((centre.surface.unwrap() - 0.0).abs() < 1.0e-6);
+        assert!(centre.has_floor());
+        assert!(centre.standable, "flat ground is a valid standing position");
         assert!(pits(&columns).is_empty(), "flat ground has no holes");
     }
 
@@ -323,13 +334,29 @@ mod tests {
     }
 
     #[test]
+    fn headroom_is_part_of_standability_not_just_floor_presence() {
+        let table = table();
+        let mut world = world();
+        world.set(1, 1, 0, STONE); // The floor is present, but the player's head is blocked.
+        let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
+        let blocked = at(&columns, 1, 0);
+        assert!(blocked.has_floor(), "the column still has a valid floor");
+        assert!(
+            !blocked.standable,
+            "a ceiling block makes the column invalid for a two-block-tall player"
+        );
+    }
+
+    #[test]
     fn a_hazard_in_the_body_cell_is_flagged() {
         let table = table();
         let mut world = world();
         // Body-height cell beside the player, floor still intact.
         world.set(1, 0, 0, COBWEB);
         let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
-        assert_eq!(at(&columns, 1, 0).kind, ColumnKind::Hazard);
+        let hazard = at(&columns, 1, 0);
+        assert_eq!(hazard.kind, ColumnKind::Hazard);
+        assert!(!hazard.standable, "a body-height hazard is not a safe goal");
     }
 
     #[test]
@@ -349,6 +376,7 @@ mod tests {
         let unknown = at(&columns, 1, 0);
         assert_eq!(unknown.kind, ColumnKind::Unknown);
         assert_eq!(unknown.surface, None, "unknown terrain is not a floor");
+        assert!(!unknown.standable, "unloaded terrain is never a safe goal");
         assert_eq!(unknown.drop, None);
     }
 
