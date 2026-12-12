@@ -393,22 +393,18 @@ impl EntityStore {
         }
 
         for passenger_id in passenger_ids {
-            let Some(old_vehicle) = self
+            if let Some(old_vehicle) = self
                 .entities
                 .get(&passenger_id)
                 .and_then(|entry| entry.vehicle)
-            else {
-                continue;
-            };
-            if old_vehicle != vehicle_id
+                && old_vehicle != vehicle_id
                 && let Some(old) = self.entities.get_mut(&old_vehicle)
             {
                 old.passengers.retain(|id| *id != passenger_id);
             }
-            self.entities
-                .get_mut(&passenger_id)
-                .expect("tracked passenger")
-                .vehicle = Some(vehicle_id);
+            if let Some(passenger) = self.entities.get_mut(&passenger_id) {
+                passenger.vehicle = Some(vehicle_id);
+            }
         }
         Ok(())
     }
