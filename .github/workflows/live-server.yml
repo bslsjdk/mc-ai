@@ -77,7 +77,7 @@ jobs:
           ENABLE_RCON: "TRUE"
           RCON_PASSWORD: "mcagent-natural"
           RCON_PORT: "25575"
-          LEVEL_TYPE: "DEFAULT"
+          LEVEL_TYPE: "normal"
           SEED: "-599799549"
           MODE: "creative"
           DIFFICULTY: "normal"
