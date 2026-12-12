@@ -4077,8 +4077,9 @@ mod tests {
     use super::{
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
         entity_interaction_origin_distance, face_name, floor_to_i32, hand_name,
-        horizontal_distance, is_hostile_entity_name, item_stack_json, mining_interaction_reach,
-        mining_target_distance, optional_observe_entities_radius, optional_survey_radius,
+        horizontal_distance, is_hostile_entity_name, item_stack_json, live_nav_options,
+        mining_interaction_reach, mining_target_distance, optional_observe_entities_radius,
+        optional_survey_radius,
         parse_block_search_query, parse_face, parse_hand, placement_hit_distance,
         player_entity_interaction_range, player_eye_height, required_bool_argument,
         required_confirmation, required_crafter_slot, required_f32, required_hotbar_slot,
@@ -4089,6 +4090,13 @@ mod tests {
         vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
         world_bearing,
     };
+
+    #[test]
+    fn live_navigation_and_mining_searches_share_a_bounded_node_budget() {
+        let options = live_nav_options();
+        assert_eq!(options.node_budget, 6_000);
+        assert!(options.node_budget < NavOptions::default().node_budget);
+    }
 
     #[test]
     fn route_waypoints_are_parsed_strictly_and_in_order() {
