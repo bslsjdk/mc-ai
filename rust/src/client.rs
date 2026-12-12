@@ -1039,16 +1039,35 @@ mod tests {
             .unwrap();
         assert_eq!(state.player().vehicle_id(), None);
 
-        assert!(
-            state
-                .apply_inbound(&packet(
-                    ProtocolState::Play,
-                    "set_passengers",
-                    json!({ "entityId": 99, "passengers": [123] }),
-                ))
-                .is_err(),
-            "unrecognized passenger IDs must still be rejected"
-        );
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 99, "passengers": [123] }),
+            ))
+            .unwrap();
+        assert_eq!(state.entities().store().get(99).unwrap().passengers, vec![123]);
+        assert!(state.entities().store().get(123).is_none());
+
+        // A vehicle can be outside the local tracking range too; retain the
+        // player relationship without creating a vehicle entity.
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 404, "passengers": [7] }),
+            ))
+            .unwrap();
+        assert_eq!(state.player().vehicle_id(), Some(404));
+        assert!(state.entities().store().get(404).is_none());
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 404, "passengers": [] }),
+            ))
+            .unwrap();
+        assert_eq!(state.player().vehicle_id(), None);
 
         state
             .apply_inbound(&packet(
