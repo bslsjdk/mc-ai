@@ -145,7 +145,10 @@ def main():
                 continue
             if column.get("is_pit") or column.get("is_step_up"):
                 continue
-            if column.get("kind") != "solid" or column["surface_y"] is None:
+            # `kind` is the block at eye height, so a standable cell reads as
+            # "air" with has_floor=true. Filtering on kind=="solid" selects the
+            # cells a player cannot occupy.
+            if column.get("surface_y") is None:
                 continue
             if abs(column["surface_y"] - int(start[1])) > 0.5:
                 continue

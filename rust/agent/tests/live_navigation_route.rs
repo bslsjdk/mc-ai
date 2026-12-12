@@ -186,9 +186,13 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         let columns = survey["columns"].as_array().cloned().unwrap_or_default();
         let mut cells: Vec<(i32, i32, i32)> = Vec::new();
         for column in &columns {
+            // Do NOT filter on `kind`: it describes the block at eye height, so
+            // a cell you can stand on is reported as `air` (with `has_floor`
+            // true and a real `surface_y`). Requiring `solid` selects exactly
+            // the cells a player cannot occupy.
             let has_floor = column["has_floor"].as_bool().unwrap_or(false);
             let is_pit = column["is_pit"].as_bool().unwrap_or(true);
-            if !has_floor || is_pit || column["kind"] != "solid" {
+            if !has_floor || is_pit {
                 continue;
             }
             let Some(surface) = column["surface_y"].as_f64() else {
