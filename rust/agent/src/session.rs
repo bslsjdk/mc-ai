@@ -4106,7 +4106,7 @@ mod tests {
         );
         assert!(matches!(
             vanilla_outline_held_item_id(&ItemStack::new(99, 1, 64), &registries),
-            Err(AgentError::RaycastInventoryUnavailable)
+            Err(AgentError::RaycastInventoryUnavailable(_))
         ));
     }
 
