@@ -79,7 +79,7 @@ jobs:
           RCON_PORT: "25575"
           LEVEL_TYPE: "normal"
           SEED: "-599799549"
-          MODE: "creative"
+          MODE: "survival"
           DIFFICULTY: "normal"
           VIEW_DISTANCE: "8"
           SIMULATION_DISTANCE: "6"
