@@ -7072,6 +7072,90 @@ mod action_reconciliation_tests {
     }
 
     #[test]
+    fn superseded_same_slot_predictions_keep_final_authoritative_state() {
+        let inventory = player_inventory(1);
+        let (after_first, first_action_id) = predicted_pickup(&inventory);
+
+        // The second click right-places one item back into the same slot. Its
+        // prediction therefore supersedes the first click's intermediate
+        // empty-slot value while continuing to depend on the first cursor
+        // value.
+        let (mut after_second, second_packet) = after_first
+            .predict_click(36, 1, SlotClickAction::Pickup, false, &[])
+            .unwrap();
+        let second_action_id = after_second
+            .register_predicted_action(&after_first, &second_packet)
+            .unwrap()
+            .expect("the right-click changes the same slot and cursor");
+        assert_eq!(second_packet.changed_slots.len(), 1);
+        assert_eq!(second_packet.changed_slots[0].slot, 36);
+        assert_eq!(second_packet.changed_slots[0].stack.count, 1);
+        assert_eq!(second_packet.cursor.count, 4);
+
+        // Model a server that only emits the final value for the shared slot
+        // and cursor. This can happen when intermediate mutations are batched
+        // before a screen-handler synchronization pass.
+        after_second
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 2,
+                    "slot": 36,
+                    "item": wire_stack(1, 1)
+                }),
+            )
+            .unwrap();
+        after_second
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 0,
+                    "slot": -1,
+                    "item": wire_stack(4, 1)
+                }),
+            )
+            .unwrap();
+
+        assert_eq!(after_second.hotbar_slot(0).unwrap().count, 1);
+        assert_eq!(after_second.cursor().count, 4);
+        assert_eq!(after_second.pending_action_ids(), vec![first_action_id]);
+        let events = after_second.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, second_action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::Confirmed);
+
+        // A later complete sync still protects the server-authoritative final
+        // state. The first action's intermediate state is no longer the live
+        // state, so its unresolved record is corrected rather than rolling
+        // back the newer slot/cursor values.
+        let mut final_items = vec![wire_stack(0, 0); 46];
+        final_items[36] = wire_stack(1, 1);
+        after_second
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 0,
+                    "stateId": 2,
+                    "items": final_items,
+                    "carriedItem": wire_stack(4, 1)
+                }),
+            )
+            .unwrap();
+
+        let events = after_second.take_action_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action_id, first_action_id);
+        assert_eq!(events[0].resolution, InventoryActionResolution::Corrected);
+        assert_eq!(events[0].mismatched_slots, vec![36]);
+        assert!(events[0].cursor_mismatch);
+        assert_eq!(after_second.hotbar_slot(0).unwrap().count, 1);
+        assert_eq!(after_second.cursor().count, 4);
+        assert!(after_second.pending_action_ids().is_empty());
+    }
+
+    #[test]
     fn player_inventory_special_slot_updates_correlate_without_revision() {
         let inventory = player_inventory(1);
         let (mut predicted, action_id) = predicted_pickup(&inventory);
