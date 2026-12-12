@@ -53,6 +53,45 @@ async fn rcon_send(stream: &mut TcpStream, request_id: i32, packet_type: i32, pa
     stream.write_all(&packet).await.expect("write RCON packet");
 }
 
+async fn rcon_position_axis(
+    host: &str,
+    port: u16,
+    password: &str,
+    axis: &str,
+    index: u8,
+) -> f64 {
+    let holder = format!("mcai_approach_{axis}");
+    rcon_command(
+        host,
+        port,
+        password,
+        &format!(
+            "execute store result score {holder} mcai_pickup run data get entity {USERNAME} Pos[{index}] 1000"
+        ),
+    )
+    .await;
+    let output = rcon_command(
+        host,
+        port,
+        password,
+        &format!("scoreboard players get {holder} mcai_pickup"),
+    )
+    .await;
+    let scaled = output
+        .split_whitespace()
+        .find_map(|part| part.parse::<i64>().ok())
+        .unwrap_or_else(|| panic!("RCON position score is not numeric: {output:?}"));
+    scaled as f64 / 1000.0
+}
+
+async fn rcon_position(host: &str, port: u16, password: &str) -> [f64; 3] {
+    [
+        rcon_position_axis(host, port, password, "x", 0).await,
+        rcon_position_axis(host, port, password, "y", 1).await,
+        rcon_position_axis(host, port, password, "z", 2).await,
+    ]
+}
+
 async fn rcon_command(host: &str, port: u16, password: &str, command: &str) -> String {
     let mut stream = timeout_at(
         Instant::now() + Duration::from_secs(5),
@@ -1644,14 +1683,44 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         }
 
         // Prove automatic mining approach against the real Vanilla server.
-        // This remains a controlled reach test on the existing flat fixture:
-        // the player is near z=3 and the log is at z=12, outside Creative reach.
-        // The separate normal-world probe verifies navigation across elevation.
+        // This is a controlled reach test on the existing flat fixture. Record
+        // the position left by the preceding interaction tests, then reset only
+        // the test player's starting position to the known platform. The route
+        // itself must be walked and is verified independently through RCON.
         let closed = session
             .call_tool("close_container", &json!({}))
             .await
             .expect("close the Crafter before the mining approach");
         assert_eq!(closed["status"], "sent", "Crafter should still be open");
+        let pre_approach_client = session.runtime().kinematics().movement;
+        let pre_approach_server =
+            rcon_position(&rcon_host, rcon_port, &rcon_password).await;
+        eprintln!(
+            "MCAI mining preflight position: client=({}, {}, {}), server={pre_approach_server:?}",
+            pre_approach_client.x, pre_approach_client.y, pre_approach_client.z
+        );
+
+        let reset = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("tp {USERNAME} 0.5 64 3.5 0 0"),
+        )
+        .await;
+        assert!(
+            reset.contains("Teleported"),
+            "RCON failed to set a deterministic mining test start: {reset:?}"
+        );
+        let crafter_state = target_state(&session).expect("Crafter remains loaded at the raycast target");
+        wait_for_target_and_pose(
+            &mut session,
+            crafter_state,
+            [0.5, 64.0, 3.5],
+            0.0,
+            0.0,
+        )
+        .await;
+
         let set_log = rcon_command(
             &rcon_host,
             rcon_port,
@@ -1691,6 +1760,18 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         }
 
         let before_approach = session.runtime().kinematics().movement;
+        let initial_server_position =
+            rcon_position(&rcon_host, rcon_port, &rcon_password).await;
+        let client_server_delta = [
+            before_approach.x - initial_server_position[0],
+            before_approach.y - initial_server_position[1],
+            before_approach.z - initial_server_position[2],
+        ];
+        assert!(
+            client_server_delta.iter().all(|delta| delta.abs() < 0.1),
+            "client and server must agree on the actual mining start: client=({}, {}, {}), server={initial_server_position:?}",
+            before_approach.x, before_approach.y, before_approach.z
+        );
         let initial_distance = {
             let dx = f64::from(approach_target.x) + 0.5 - before_approach.x;
             let dy = f64::from(approach_target.y) + 0.5 - (before_approach.y + 1.62);
@@ -1758,14 +1839,27 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "approach must transition into a real mining action: {approach_result}"
         );
         let after_approach = session.runtime().kinematics().movement;
+        let final_server_position =
+            rcon_position(&rcon_host, rcon_port, &rcon_password).await;
+        let server_moved = (final_server_position[0] - initial_server_position[0])
+            .hypot(final_server_position[2] - initial_server_position[2]);
+        eprintln!(
+            "MCAI mining approach movement: client_after=({}, {}, {}), server_start={initial_server_position:?}, server_after={final_server_position:?}, server_horizontal_delta={server_moved:.3}",
+            after_approach.x, after_approach.y, after_approach.z
+        );
         assert!(
-            (after_approach.x - before_approach.x).hypot(after_approach.z - before_approach.z)
-                > 2.0,
-            "the player must physically move closer before mining: before=({}, {}), after=({}, {})",
-            before_approach.x,
-            before_approach.z,
-            after_approach.x,
-            after_approach.z
+            server_moved > 2.0,
+            "the authoritative server position must confirm real approach movement: start={initial_server_position:?}, final={final_server_position:?}"
+        );
+        let client_server_after_delta = [
+            after_approach.x - final_server_position[0],
+            after_approach.y - final_server_position[1],
+            after_approach.z - final_server_position[2],
+        ];
+        assert!(
+            client_server_after_delta.iter().all(|delta| delta.abs() < 0.2),
+            "client prediction must converge to the server position after approach: client=({}, {}, {}), server={final_server_position:?}",
+            after_approach.x, after_approach.y, after_approach.z
         );
 
         // Independent server-side oracle: the actual block must be air after
