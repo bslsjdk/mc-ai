@@ -1,3 +1,45 @@
+# Latest handover — 2026-12-12 (after PR #67)
+
+## Mainline state
+
+- Repository: `bslsjdk/mc-ai`; default branch: `mc-ai`.
+- Current main HEAD: `adeac87ed1380b0d9a7530c070c2073d7bd999ec`.
+- PR #66 inventory pickup was merged at `a20393c65ace430344752928d2db909c8317c475`; its four exact-head checks and four post-merge push checks all passed. The live AgentSession test verifies five vanilla Crafter inventory pickup operations using RCON, and the reference-client suite passed 10/10.
+- PR #67 `test(nav): cover world updates during route execution` was merged at `adeac87ed1380b0d9a7530c070c2073d7bd999ec`. Final PR head: `4ecaf77117bccfbca85a3cb7d1f8294c42bb5671`. It adds a regression test only; no production executor logic was changed.
+- PR #67 exact-head checks all passed:
+  - Rust Core: `48929959155` — success.
+  - Agent Tool Runtime: `48929959151` — success.
+  - Navigation Client Adapter: `48929959164` — success.
+  - Navigation Core: `48929959173` — success.
+  - Live Minecraft Server Probes: `48929959233` — success.
+- After the regression test failed once, the cause was traced to an invalid test assumption: mainline path smoothing may combine multiple grid nodes into one edge. The final test detects initial forward movement rather than requiring the first edge to terminate at x=1, then inserts a wall ahead of the moving executor and requires `Step::Stuck`. The final test now passes on exact head `4ecaf771...`.
+- Post-merge push checks on merge SHA `adeac87ed1380b0d9a7530c070c2073d7bd999ec` all passed:
+  - Navigation Client Adapter: `48930416988` — success.
+  - Agent Tool Runtime: `48930416934` — success.
+  - Navigation Core: `48930416939` — success.
+  - Android aarch64 daemon build: `48930416929` — success.
+  - Live Minecraft Server Probes: `48930416954` — success.
+- Latest open-PR search: none.
+
+## Parallel-agent branch audit after PR #67
+
+- Historical branch `feat/nav-live-world-executor` had a useful world-change regression. Only its test concept was ported; its old executor implementation was not copied because mainline already has the more complete `sync_authoritative_state` path. `fix/nav-pilot-test-harness` overlaps the historical navigation executor work and should not be merged wholesale.
+- `test/runtime-mining-context-live` contains no test function names absent from current `rust/tests/live_server.rs`; current main already contains mining break-context coverage. Its diff is not a reason to merge the old branch blindly.
+- `feat/mining-break-delta` and `fix/mining-static-registry-ids` are historical implementations of mining code. Current main's `rust/src/player/mining.rs` is substantially more complete (about 50 KB versus 8 KB and 47.5 KB on the old branches) and includes a unified attribute-definition resolver. Do not replace current mining code with either branch.
+- `feature/crafter-3x3` and `rust/crafter-3x3` overlap current inventory/runtime code and are historical only unless a concrete missing behavior is demonstrated.
+- Old Agent search/terrain/Crafter/entity interaction branches were compared with main. Their exposed tool behavior is already represented by mainline; preserve the refs, but do not merge their stale `session.rs` files wholesale.
+- Branch names are provenance only, not proof of current Agent identity. Before any cherry-pick, compare unique commits and changed-file semantics to the latest main.
+
+## Current engineering baseline and next work
+
+- Production implementation remains Rust for Minecraft Java 1.21.1 / protocol 767. `mcagent/` and `dev/probes/` remain reference/oracle and live-test surfaces.
+- Keep server state authoritative. A packet-write receipt is not proof of action success; use protocol responses or an independent server-state probe.
+- The current AgentSession has ordinary entity interaction and part-sensitive interaction-at; no additional entity attack action should be inferred merely because the lower-level protocol enum can encode it. Continue auditing only safe, ordinary player-facing actions and their vanilla semantics.
+- Next step: inventory the public Agent tool surface against implemented session methods and README, then select a concrete missing non-combat capability or a demonstrated correctness gap. Avoid reviving stale branch implementations. Run unit tests and full exact-head live server/reference-client workflows for each meaningful change.
+
+
+---
+
 # Latest handover — 2026-12-12
 
 GitHub is the source of truth. At the beginning of the next session, recheck the live main ref, PRs, branch heads, and exact-head Actions before editing.
