@@ -81,7 +81,7 @@ jobs:
             -e SPAWN_PROTECTION=0 \
             -e NETWORK_COMPRESSION_THRESHOLD=256 \
             -e MAX_PLAYERS=8 \
-            -e MOTD=mc-ai parkour \
+            -e MOTD="mc-ai parkour" \
             itzg/minecraft-server:java21
           echo "container started"
 
