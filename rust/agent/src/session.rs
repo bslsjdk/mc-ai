@@ -94,6 +94,8 @@ pub enum AgentError {
     MiningTargetOutOfReach { distance: f64, reach: f64 },
     #[error("navigation and mining cannot run simultaneously in this client tick loop")]
     ConflictingWorldTasks,
+    #[error("player movement state cannot be changed while navigation or mining is active")]
+    MovementStateConflictsWithActiveTask,
     #[error("placement requires a complete synchronized player inventory")]
     PlacementInventoryUnavailable,
     #[error("the selected main-hand slot is empty")]
@@ -557,6 +559,63 @@ impl AgentSession {
         }))
     }
 
+    /// Set the local player's Vanilla sprint/sneak action state without moving.
+    ///
+    /// This is mutually exclusive with navigation and mining because those
+    /// tick-driven controllers own the movement flags while active. The
+    /// MovementTracker emits only changed entity-action edges; a successful
+    /// return confirms packet writes, not server acceptance.
+    pub async fn set_player_movement_state(
+        &mut self,
+        sprinting: bool,
+        sneaking: bool,
+    ) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::MovementStateConflictsWithActiveTask);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+
+        let mut sample = self.runtime.kinematics().movement;
+        if !sample.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if sample.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+
+        if sample.sprinting == sprinting && sample.sneaking == sneaking {
+            return Ok(json!({
+                "status": "unchanged",
+                "sprinting": sprinting,
+                "sneaking": sneaking,
+                "commands": [],
+                "movement_packet": Value::Null,
+                "movement_state_source": "client_movement_tracker",
+                "server_confirmed": Value::Null
+            }));
+        }
+
+        sample.sprinting = sprinting;
+        sample.sneaking = sneaking;
+        let update = self.runtime.update_movement(sample).await?;
+        let commands = update
+            .commands
+            .iter()
+            .map(|command| command.wire_name())
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "status": if commands.is_empty() { "unchanged" } else { "sent" },
+            "sprinting": sprinting,
+            "sneaking": sneaking,
+            "commands": commands,
+            "movement_packet": update.movement.map(|packet| packet.packet_name()),
+            "movement_state_source": "client_movement_tracker",
+            "server_confirmed": Value::Null
+        }))
+    }
+
     /// Raycast the player's current view through Vanilla 1.21.1 block outlines.
     ///
     /// This is observational only. It uses the synchronized player pose, both
@@ -725,6 +784,9 @@ impl AgentSession {
                 "yaw": if ready { json!(movement.yaw) } else { Value::Null },
                 "pitch": if ready { json!(movement.pitch) } else { Value::Null },
                 "on_ground": if ready { json!(movement.on_ground) } else { Value::Null },
+                "sprinting": if ready { json!(movement.sprinting) } else { Value::Null },
+                "sneaking": if ready { json!(movement.sneaking) } else { Value::Null },
+                "movement_state_source": "client_movement_tracker",
                 "health": player.health(),
                 "food": player.food(),
                 "game_mode": player.game_mode().map(|mode| format!("{mode:?}")),
@@ -1829,6 +1891,11 @@ impl AgentSession {
                 let slot = required_hotbar_slot(arguments)?;
                 self.runtime.select_hotbar_slot(slot).await?;
                 Ok(json!({ "status": "sent", "slot": slot }))
+            }
+            "set_player_movement_state" => {
+                let sprinting = required_bool_argument(arguments, "sprinting")?;
+                let sneaking = required_bool_argument(arguments, "sneaking")?;
+                self.set_player_movement_state(sprinting, sneaking).await
             }
             "start_mining_block" => {
                 let x = required_i32(arguments, "x")?;
@@ -2963,6 +3030,22 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "set_player_movement_state",
+                "description": "Set the local player's normal Vanilla sprint and sneak action flags without moving. State changes are rejected while navigation or mining owns movement. The returned state is the client's movement tracker, not a server acknowledgement; inspect observe for the latest local flags.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "sprinting": { "type": "boolean", "description": "Whether to request the normal start/stop sprint action." },
+                        "sneaking": { "type": "boolean", "description": "Whether to request the normal start/stop sneak action." }
+                    },
+                    "required": ["sprinting", "sneaking"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "start_mining_block",
                 "description": "Start vanilla block breaking for a loaded target within interaction reach. The target and face must come from the agent's current world/camera targeting; unsupported Adventure/Spectator modes are rejected.",
                 "parameters": {
@@ -3357,6 +3440,28 @@ mod tests {
     }
 
     #[test]
+    fn player_movement_state_tool_schema_requires_both_flags_and_is_closed() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "set_player_movement_state")
+            .expect("player movement state tool exists");
+        let function = &tool["function"];
+        assert_eq!(
+            function["parameters"]["required"],
+            json!(["sprinting", "sneaking"])
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["sprinting"]["type"],
+            "boolean"
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["sneaking"]["type"],
+            "boolean"
+        );
+        assert_eq!(function["parameters"]["additionalProperties"], false);
+    }
+
+    #[test]
     fn pickup_inventory_tool_schema_is_closed_and_limits_buttons_and_slots() {
         let tool = tool_definitions()
             .into_iter()
@@ -3526,7 +3631,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 30);
+        assert_eq!(definitions.len(), 31);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
