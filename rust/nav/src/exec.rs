@@ -274,7 +274,7 @@ impl Executor {
             let can_arrive = if in_liquid_before_tick {
                 self.config.swim
             } else {
-                self.on_ground
+                self.on_ground && physics.supported(self.position)
             };
             // Horizontal proximity alone is not arrival: at the lip of a
             // one-block drop the player can be within 0.35 blocks of the lower
@@ -338,7 +338,7 @@ impl Executor {
             let can_arrive = if in_liquid_after_tick {
                 self.config.swim
             } else {
-                self.on_ground
+                self.on_ground && physics.supported(self.position)
             };
             let reached_target_node = node_at(self.position) == active.edge.to;
             if distance <= tolerance && can_arrive && reached_target_node {
