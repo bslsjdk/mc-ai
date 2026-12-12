@@ -317,3 +317,46 @@ mod exact_input {
         clear_gap(3, 6);
     }
 }
+
+/// End to end: the planner must *use* the exact search, not just have it.
+#[test]
+fn the_planner_falls_back_to_exact_inputs_for_a_curving_jump() {
+    use mcagent_nav::astar::NavOptions;
+
+    let table = table();
+    let mut world = flat();
+    // A gap wide enough that no straight jump from the take-off row reaches the
+    // island, plus the island itself offset in Z so the landing needs a curve.
+    for z in -64..=64 {
+        for x in 3..=7 {
+            world.set(x, -1, z, 0);
+        }
+    }
+    world.set(5, -1, 4, STONE);
+
+    let options = NavOptions {
+        exact_jump_fallback: true,
+        exact_jump_radius: 6,
+        ..NavOptions::default()
+    };
+    let mut navigator = Navigator::with_options(&world, &table, options);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(5, 0, 4))
+        .expect("the exact search must find a route to the offset island");
+    let exact_edges = path.edges.iter().filter(|edge| edge.exact).count();
+    println!(
+        "offset island: {} edges, {exact_edges} from the exact search, {} exact sequences",
+        path.edges.len(),
+        path.exact_inputs.len()
+    );
+    assert!(
+        exact_edges >= 1,
+        "the planner did not use the exact search: {:?}",
+        path.edges
+    );
+    assert_eq!(
+        exact_edges,
+        path.exact_inputs.len(),
+        "every exact edge must carry its input sequence, or the executor cannot replay it"
+    );
+}

@@ -92,6 +92,14 @@ pub struct Edge {
     pub duration: u32,
     /// True when the move left the ground (a jump or a drop).
     pub airborne: bool,
+    /// True when this edge came from the exact jump search rather than from a
+    /// named strategy.
+    ///
+    /// The input sequence itself lives in [`Path::exact_inputs`], keyed by edge
+    /// index, because `Edge` is `Copy` and a `Vec` would end that. An exact edge
+    /// must be replayed verbatim: it was found by searching, so no strategy can
+    /// reconstruct it.
+    pub exact: bool,
     /// Mid-air yaw offset in degrees, added to `yaw` once airborne.
     ///
     /// Stored rather than inferred because the executor cannot recover it from
@@ -233,6 +241,10 @@ impl MovePlan {
 pub struct Path {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    /// Concrete input sequences for edges whose `exact` flag is set, keyed by
+    /// edge index. Kept beside the edges instead of inside them so `Edge` stays
+    /// `Copy`, which the whole planner relies on.
+    pub exact_inputs: HashMap<usize, Vec<crate::jump::InputTick>>,
     /// Total measured ticks; the executor's time budget.
     pub ticks: u32,
     /// Nodes expanded, for diagnosing a slow plan.
@@ -328,6 +340,19 @@ pub struct NavOptions {
     pub forbid_water: bool,
     /// Refuse any drop deeper than this.
     pub max_fall: i32,
+    /// Fall back to [`crate::jump::search_jump`] for a cell the strategy table
+    /// cannot reach.
+    ///
+    /// Off by default because it is expensive: the exact search runs real
+    /// physics thousands of times per query. It exists so a jump that a player
+    /// can clear but the three named strategies cannot is found rather than
+    /// reported impossible. Turn it on for parkour work, leave it off for long
+    /// overland walks.
+    pub exact_jump_fallback: bool,
+    /// Cell distance at which the fallback is attempted. Only neighbours within
+    /// this range are tried, so one unreachable cell cannot trigger a search for
+    /// every cell in the map.
+    pub exact_jump_radius: i32,
     /// Collapse runs of level, same-direction walk edges into one physically
     /// verified sprint edge. On by default: without it the executor stops at
     /// every cell centre and a diagonal route zigzags, which is exactly the
@@ -348,6 +373,8 @@ impl Default for NavOptions {
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
+            exact_jump_fallback: false,
+            exact_jump_radius: 5,
             smooth_paths: true,
         }
     }
@@ -427,6 +454,13 @@ const STRATEGIES: [Strategy; 3] = [Strategy::Walk, Strategy::Jump, Strategy::Spr
 /// jump dead straight, so a platform that is reachable by curving in the air —
 /// the single most common parkour move — looks unreachable.
 const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
+
+/// How many nearby cells the exact jump search is allowed to try per node.
+///
+/// Each attempt runs a full beam search, so this is the knob that keeps a
+/// parkour search finite instead of turning every expansion into a second-long
+/// physics sweep.
+const EXACT_JUMP_CANDIDATES: usize = 12;
 
 /// Longest run of edges a shortcut may replace. Bounded so smoothing a long
 /// route stays linear instead of becoming a quadratic scan.
@@ -591,6 +625,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return Ok(Path {
                 nodes: vec![start],
                 edges: Vec::new(),
+                exact_inputs: HashMap::new(),
                 ticks: 0,
                 expanded: 1,
             });
@@ -598,7 +633,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
         let mut open: BinaryHeap<OpenEntry> = BinaryHeap::new();
         let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
-        let mut came_from: HashMap<Node, (Node, Edge)> = HashMap::new();
+        let mut came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)> =
+            HashMap::new();
         let mut expanded = 0usize;
 
         cost_so_far.insert(start, 0);
@@ -624,7 +660,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 });
             }
 
-            for edge in self.edges_from(node) {
+            let (edges, exact) = self.edges_from(node);
+            for edge in edges {
                 let next_cost = entry.cost.saturating_add(edge.ticks);
                 let better = match cost_so_far.get(&edge.to) {
                     Some(existing) => next_cost < *existing,
@@ -633,8 +670,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 if !better {
                     continue;
                 }
+                // A found input sequence must travel with its edge, or the
+                // reconstruct step has no way to replay it.
+                let sequence = exact
+                    .iter()
+                    .find(|(to, _)| *to == edge.to)
+                    .map(|(_, inputs)| inputs.clone());
                 cost_so_far.insert(edge.to, next_cost);
-                came_from.insert(edge.to, (node, edge));
+                came_from.insert(edge.to, (node, edge, sequence));
                 open.push(OpenEntry {
                     estimated_total: next_cost.saturating_add(self.heuristic(edge.to, goal)),
                     cost: next_cost,
@@ -651,7 +694,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
     fn reconstruct(
         &self,
-        came_from: &HashMap<Node, (Node, Edge)>,
+        came_from: &HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)>,
         start: Node,
         goal: Node,
         ticks: u32,
@@ -659,20 +702,30 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     ) -> Path {
         let mut nodes = vec![goal];
         let mut edges = Vec::new();
+        let mut inputs = Vec::new();
         let mut cursor = goal;
         while cursor != start {
-            let Some((previous, edge)) = came_from.get(&cursor) else {
+            let Some((previous, edge, exact)) = came_from.get(&cursor) else {
                 break;
             };
             edges.push(*edge);
+            inputs.push(exact.clone());
             nodes.push(*previous);
             cursor = *previous;
         }
         nodes.reverse();
         edges.reverse();
+        inputs.reverse();
+        let mut exact_inputs = HashMap::new();
+        for (index, sequence) in inputs.into_iter().enumerate() {
+            if let Some(sequence) = sequence {
+                exact_inputs.insert(index, sequence);
+            }
+        }
         Path {
             nodes,
             edges,
+            exact_inputs,
             ticks,
             expanded,
         }
@@ -714,10 +767,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 }
             }
         }
+        // Shortcuts replace whole runs of edges, so an exact-input edge inside a
+        // collapsed run no longer exists at its old index. Drop the map and keep
+        // only the edges that survived: replaying a stale sequence on a
+        // different edge is worse than replaying a named strategy.
         Path {
             ticks: edges.iter().map(|edge| edge.ticks).sum(),
             nodes,
             edges,
+            exact_inputs: HashMap::new(),
             expanded: path.expanded,
         }
     }
@@ -796,6 +854,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     duration: measured,
                     airborne: false,
                     air_turn: 0.0,
+                    exact: false,
                 });
             }
             if distance >= last_distance - 1.0e-4 {
@@ -819,8 +878,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         (from.distance_to(to) * 3.5) as u32
     }
 
-    fn edges_from(&mut self, node: Node) -> Vec<Edge> {
+    fn edges_from(
+        &mut self,
+        node: Node,
+    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
         let mut edges = Vec::new();
+        let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
             let diagonal = direction.0 != 0 && direction.1 != 0;
             // Diagonals only walk: a diagonal *take-off* needs a 45-degree yaw
@@ -859,7 +922,80 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 }
             }
         }
-        edges
+        if self.options.exact_jump_fallback {
+            self.exact_edges(node, &mut edges, &mut exact);
+        }
+        (edges, exact)
+    }
+
+    /// Add edges found by searching the real input space.
+    ///
+    /// The strategy loop only produces jumps that happen to match a named
+    /// pattern. Anything else - a curved jump, a delayed take-off, a strafe that
+    /// catches a corner - is invisible to it and would be reported unreachable.
+    /// This asks [`crate::jump::search_jump`] directly for nearby standing cells
+    /// the strategy loop missed, and turns each found input sequence into an
+    /// edge that the executor can replay.
+    fn exact_edges(
+        &mut self,
+        node: Node,
+        edges: &mut Vec<Edge>,
+        exact: &mut Vec<(Node, Vec<crate::jump::InputTick>)>,
+    ) {
+        let radius = self.options.exact_jump_radius;
+        let start = self.start_position(node);
+        let reached: std::collections::HashSet<Node> = edges.iter().map(|edge| edge.to).collect();
+        let mut candidates: Vec<Node> = Vec::new();
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                if dx == 0 && dz == 0 {
+                    continue;
+                }
+                if dx.abs() + dz.abs() > radius {
+                    continue;
+                }
+                for dy in -2..=1 {
+                    let candidate = Node::new(node.x + dx, node.y + dy, node.z + dz);
+                    if reached.contains(&candidate) {
+                        continue;
+                    }
+                    candidates.push(candidate);
+                }
+            }
+        }
+        // Nearest first, so a cheap local jump is found before a distant one and
+        // the search can stop early on a small budget.
+        candidates.sort_by_key(|candidate| candidate.distance_to(node).round() as i64);
+        for candidate in candidates.into_iter().take(EXACT_JUMP_CANDIDATES) {
+            if !self.is_standable(candidate) {
+                continue;
+            }
+            let target = self.start_position(candidate);
+            let Ok(solution) = crate::jump::search_jump(
+                self.view,
+                self.table,
+                start,
+                [0.0, 0.0, 0.0],
+                true,
+                target,
+                crate::jump::JumpSearchConfig::default(),
+            ) else {
+                continue;
+            };
+            let ticks = solution.ticks.len() as u32;
+            edges.push(Edge {
+                to: candidate,
+                yaw: solution.ticks.first().map_or(0.0, |input| input.yaw),
+                jump: solution.ticks.iter().any(|input| input.jump),
+                sprint: solution.ticks.iter().any(|input| input.sprint),
+                ticks,
+                duration: ticks,
+                airborne: true,
+                air_turn: 0.0,
+                exact: true,
+            });
+            exact.push((candidate, solution.ticks));
+        }
     }
 
     /// Run the physics and read off where the player ends up standing.
@@ -1029,6 +1165,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             duration: ticks,
             airborne: saw_air,
             air_turn,
+            exact: false,
         })
     }
 
