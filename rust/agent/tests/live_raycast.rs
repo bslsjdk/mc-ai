@@ -1388,9 +1388,20 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_cur",
             "player.cursor", "minecraft:oak_planks[count=2]",
         ).await;
+        let inventory_nbt = if !source_two || !cursor_two {
+            rcon_command(
+                &rcon_host,
+                rcon_port,
+                &rcon_password,
+                &format!("data get entity {USERNAME} Inventory"),
+            )
+            .await
+        } else {
+            "not needed".to_owned()
+        };
         assert!(
             source_two && cursor_two,
-            "Vanilla right-click half pickup mismatch: window_slot={source_slot}, rcon_slot={source_rcon_slot}, source_count_2={source_two}, cursor_count_2={cursor_two}"
+            "Vanilla right-click half pickup mismatch: window_slot={source_slot}, rcon_slot={source_rcon_slot}, source_count_2={source_two}, cursor_count_2={cursor_two}, server_inventory={inventory_nbt}"
         );
 
         // Right-click one item into Crafter slot 1.
