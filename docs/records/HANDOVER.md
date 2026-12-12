@@ -562,3 +562,36 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 - Continue the non-combat Vanilla player/inventory audit. Prioritize inventory state reconciliation and ordinary container/slot operations: trace tool → packet(s) → speculative local state → server slot/cursor updates → final reconciliation. Find a reproducible gap before adding a new tool or changing runtime behavior.
 - Do not revive stale feature branches wholesale. Recompare any candidate branch with current `mc-ai`, extract only proven unique changes, and keep other agents' branches intact.
 - Preserve the established merge rule: exact-head Rust Core, Agent Runtime, Bot Daemon, and full Live Minecraft Server checks must pass before promptly merging. Verify merge-SHA push checks separately and record their actual conclusions.
+
+---
+
+## 2026-12-12 follow-up checkpoint — PR #70 merged and post-merge CI clean
+
+### PR #70 — resilient RCON setup for the live sneak-state probe
+- PR #70 `test(agent): harden sneak statistic RCON setup` was squash-merged.
+- Merge commit / main HEAD at checkpoint: `c44d496cb13d666ee093fd92ec8e458daf6ac37a`.
+- Exact PR head: `04a912cbdb4d9186bb5d95e8702169376df62ffe`.
+- All four exact-head PR workflow groups passed:
+  - Agent Tool Runtime: run `48936468208` — fmt, Clippy and tests passed.
+  - Bot Daemon / HTTP control bridge: run `48936468206` — fmt, Clippy and build passed.
+  - Rust Core: run `48936468213` — tests passed.
+  - Full Live Minecraft Server probes: run `48936468214` — every stage passed, including the movement-state probe and the reference-client suite.
+- The test setup now runs the objective-add command, independently checks `scoreboard objectives list`, accepts an already-created objective, and retries at most three times if an RCON command response is empty and the objective is not yet present. It keeps the actual server-side sneak statistic increase/stop assertions unchanged. No runtime production code changed.
+
+### PR #69 post-merge Live failure — root cause and resolution
+- PR #69 exact-head Live run `48935267775` passed.
+- Its merge-SHA push Live run `48935711340` failed before the movement action was sent: the RCON objective-add command returned an empty response and the server log did not show creation of `mcai_sneak_time`. The panic was in the test fixture's single-shot setup assertion; it was not evidence that `set_player_movement_state` failed.
+- PR #70 fixes this test setup. Its exact-head Live workflow passed; the subsequent merge-SHA Live push run below also passed on main.
+
+### Post-merge push verification for PR #70 merge SHA
+- Agent Tool Runtime: run `48936976362` — success.
+- Bot Daemon / HTTP control bridge: run `48936976340` — success.
+- Android aarch64 static daemon build and artifact verification: run `48936976360` — success.
+- Full Live Minecraft Server probes: run `48936976435` — success. This includes Rust live protocol integration, AgentSession (including the sneak-stat RCON setup and movement transition), navigation, daemon build, HTTP bridge, and full reference-client probes.
+- Therefore the prior PR #69 post-merge Live failure is resolved by a separately reviewed, test-only fix and has passed again on the PR #70 merge SHA.
+
+### Current state and next executable work
+- `mc-ai` remains the source-of-truth development branch at `c44d496cb13d666ee093fd92ec8e458daf6ac37a`. PR #69 and #70 are merged; the open-PR query returned none.
+- Continue the ordinary non-combat inventory/container audit. The prediction and reconciliation machinery is already substantial; do not add another tool based on a superficial gap. Trace a concrete sequence involving multiple pending actions, partial slot updates, cursor updates, full-sync correction and window replacement, then add a minimal reproducer if a real miscorrelation or stale local state is demonstrated.
+- Keep all concurrent agent branches intact. Compare them against the current main before extracting any unique work.
+- Preserve the merge gate: exact-head Rust Core, Agent Runtime, Bot Daemon, and full Live Minecraft Server checks must pass before promptly merging; verify merge-SHA push workflows separately.
