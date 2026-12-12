@@ -187,8 +187,12 @@ async fn next_update(
         .expect("server keeps AgentSession connection open")
 }
 
-async fn drain_updates_for_quiet_window(session: &mut AgentSession, quiet_for: Duration) {
-    let mut deadline = Instant::now() + quiet_for;
+async fn drain_updates_for_settle_window(session: &mut AgentSession, settle_for: Duration) {
+    // Use a fixed deadline rather than waiting for a quiet socket. Time updates
+    // and unrelated entity packets can arrive continuously in a live world;
+    // they must not make this test's settling phase unbounded. Any packets
+    // received during this bounded interval are still applied in order.
+    let deadline = Instant::now() + settle_for;
     loop {
         match timeout_at(deadline, session.next_update()).await {
             Err(_) => return,
@@ -196,7 +200,6 @@ async fn drain_updates_for_quiet_window(session: &mut AgentSession, quiet_for: D
                 let name = update.packet.name.as_deref().unwrap_or("<unknown>");
                 let data = update.packet.data.as_ref().cloned().unwrap_or_default();
                 answer_control(session, update.packet.state, name, &data).await;
-                deadline = Instant::now() + quiet_for;
             }
             Ok(Ok(None)) => {
                 panic!("server closed the AgentSession during inventory click settling")
@@ -1375,7 +1378,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .as_u64()
             .expect("right-click pickup creates a reconciliation action");
         pickup_action_ids.push(right_action_id);
-        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
+        drain_updates_for_settle_window(&mut session, Duration::from_millis(500)).await;
 
         let source_two = rcon_item_slot_matches(
             &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_src",
@@ -1402,7 +1405,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .as_u64()
             .expect("right-click placement creates a reconciliation action");
         pickup_action_ids.push(place_action_id);
-        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
+        drain_updates_for_settle_window(&mut session, Duration::from_millis(500)).await;
 
         let grid_one = rcon_block_item_slot_matches(
             &rcon_host, rcon_port, &rcon_password, "pick_grid",
@@ -1429,7 +1432,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .as_u64()
             .expect("left-click merge creates a reconciliation action");
         pickup_action_ids.push(merge_action_id);
-        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
+        drain_updates_for_settle_window(&mut session, Duration::from_millis(500)).await;
 
         let source_three = rcon_item_slot_matches(
             &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_src",
@@ -1460,7 +1463,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .as_u64()
             .expect("left-click retrieval creates a reconciliation action");
         pickup_action_ids.push(retrieve_action_id);
-        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
+        drain_updates_for_settle_window(&mut session, Duration::from_millis(500)).await;
 
         let grid_empty = !rcon_block_item_slot_matches(
             &rcon_host, rcon_port, &rcon_password, "pick_grid",
@@ -1486,7 +1489,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .as_u64()
             .expect("left-click restoration creates a reconciliation action");
         pickup_action_ids.push(restore_action_id);
-        drain_updates_for_quiet_window(&mut session, Duration::from_millis(500)).await;
+        drain_updates_for_settle_window(&mut session, Duration::from_millis(500)).await;
 
         let source_four = rcon_item_slot_matches(
             &rcon_host, rcon_port, &rcon_password, USERNAME, "pick_src",
