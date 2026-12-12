@@ -200,7 +200,7 @@ async fn drain_updates_for_quiet_window(session: &mut AgentSession, quiet_for: D
             }
             Ok(Ok(None)) => {
                 panic!("server closed the AgentSession during inventory click settling")
-            },
+            }
             Ok(Err(error)) => panic!("failed to decode inventory click update: {error:?}"),
         }
     }
@@ -252,7 +252,7 @@ async fn wait_for_inventory_actions(
             }
             Ok(Ok(None)) => {
                 panic!("server closed the AgentSession while awaiting inventory reconciliation")
-            },
+            }
             Ok(Err(error)) => panic!("failed to decode inventory reconciliation update: {error:?}"),
         }
     }
