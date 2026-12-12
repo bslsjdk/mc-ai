@@ -1811,15 +1811,16 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
                 .await
                 .expect("advance automatic mining approach");
             match tick["status"].as_str().unwrap_or("") {
-                "moving" | "edge_done" => {}
-                "arrived" => {
+                "moving" | "edge_done" | "waiting_for_inventory" | "waiting_for_target"
+                | "waiting_for_player_state" | "waiting_for_world" | "approaching" => {}
+                "mining_started" => {
                     approach_result = tick;
                     break;
                 }
                 "failed" | "approach_failed" => {
                     panic!("automatic mining approach failed: {tick}")
                 }
-                other => panic!("unexpected mining approach navigation status {other:?}: {tick}"),
+                other => panic!("unexpected mining approach status {other:?}: {tick}"),
             }
             drain_updates_for_settle_window(&mut session, Duration::from_millis(60)).await;
         }
