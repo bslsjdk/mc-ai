@@ -579,6 +579,7 @@ mod tests {
     fn external_passenger_is_retained_without_a_phantom_entity() {
         let mut entities = EntityStore::new();
         entities.spawn(spawn(1, [0.0; 3]));
+        entities.spawn(spawn(2, [0.0; 3]));
 
         entities
             .set_passengers_with_external(1, vec![2, 99], &[99])
