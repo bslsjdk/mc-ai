@@ -1292,6 +1292,7 @@ impl ClientRuntime {
 
 #[cfg(test)]
 mod tests {
+    use super::active_window_to_close;
     use bytes::Bytes;
     use serde_json::{Value, json};
     use tokio::{
