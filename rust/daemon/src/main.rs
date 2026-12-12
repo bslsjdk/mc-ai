@@ -392,7 +392,10 @@ async fn drive(bot: &SharedBot) {
                 // readable later instead of vanishing before the brain polls.
                 if let Some(nav) = value.get("navigation") {
                     let status = nav.get("status").and_then(Value::as_str).unwrap_or("");
-                    if matches!(status, "failed" | "arrived" | "edge_done" | "moving") {
+                    if matches!(
+                        status,
+                        "failed" | "arrived" | "waypoint" | "edge_done" | "moving"
+                    ) {
                         guard.nav_diag = nav.clone();
                     }
                 }
