@@ -133,8 +133,7 @@ async fn rcon_position(host: &str, port: u16, password: &str) -> [f64; 3] {
     ]
 }
 
-fn terrain_goal_candidates(survey: &Value, start: [f64; 3]) -> Vec<((i32, i32, i32), i32, f64)> {
-    let start_y = start[1].floor() as i32;
+fn terrain_goal_candidates(survey: &Value, start: [f64; 3]) -> Vec<((i32, i32, i32), f64, f64)> {
     let mut candidates = Vec::new();
     let Some(columns) = survey["columns"].as_array() else {
         return candidates;
@@ -161,8 +160,12 @@ fn terrain_goal_candidates(survey: &Value, start: [f64; 3]) -> Vec<((i32, i32, i
             continue;
         };
         let goal_y = surface_y.floor() as i32;
-        let elevation_delta = goal_y - start_y;
-        if elevation_delta.abs() < 1 || elevation_delta.abs() > 4 {
+        // surface_y is a world-space feet height; its floored block-cell
+        // coordinate is not an elevation measurement. Near an integer boundary,
+        // e.g. 62.999999 vs a player at 63.0, voxel indices differ by one while
+        // the physical height difference is effectively zero.
+        let elevation_delta = surface_y - start[1];
+        if elevation_delta.abs() < 0.7 || elevation_delta.abs() > 4.0 {
             continue;
         }
         let dx = f64::from(x) + 0.5 - start[0];
@@ -181,11 +184,35 @@ fn terrain_goal_candidates(survey: &Value, start: [f64; 3]) -> Vec<((i32, i32, i
     candidates.sort_by(|left, right| {
         left.1
             .abs()
-            .cmp(&right.1.abs())
+            .total_cmp(&right.1.abs())
             .then_with(|| left.2.total_cmp(&right.2))
     });
     candidates.dedup_by_key(|candidate| candidate.0);
     candidates
+}
+
+#[test]
+fn terrain_goal_candidates_measure_world_height_not_voxel_index() {
+    let survey = json!({
+        "columns": [
+            {
+                "standable": true,
+                "kind": "air",
+                "position": { "x": 3, "z": 0 },
+                "surface_y": 62.999999
+            },
+            {
+                "standable": true,
+                "kind": "air",
+                "position": { "x": -3, "z": 0 },
+                "surface_y": 62.0
+            }
+        ]
+    });
+    let candidates = terrain_goal_candidates(&survey, [0.5, 63.0, 0.5]);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].0, (-3, 62, 0));
+    assert!((candidates[0].1 + 1.0).abs() < 1.0e-9);
 }
 
 async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str, data: &Value) {
