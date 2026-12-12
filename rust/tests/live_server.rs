@@ -1299,6 +1299,184 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             1
         );
         assert!(client.state().inventory().cursor().is_empty());
+
+        // Exercise two ordinary left-clicks without consuming any inbound
+        // packets between them. The second action swaps the cursor's Stone
+        // with the Dirt already in hotbar slot 1. Depending on Vanilla's
+        // revision validation, the second click may be accepted or corrected;
+        // either way, the client must converge to the authoritative result.
+        for (command, label) in [
+            (
+                "item replace entity mcai_click hotbar.0 with minecraft:stone 5",
+                "seed rapid-click Stone",
+            ),
+            (
+                "item replace entity mcai_click hotbar.1 with minecraft:dirt 3",
+                "seed rapid-click Dirt",
+            ),
+            (
+                "item replace entity mcai_click hotbar.2 with minecraft:air",
+                "clear rapid-click destination",
+            ),
+        ] {
+            let response =
+                rcon_command(&rcon_host, rcon_port, &rcon_password, command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to {label}: {response}"
+            );
+        }
+        settle_live_screen_updates(&mut client, "rapid-click inventory seed").await;
+        assert_eq!(
+            client.state().inventory().hotbar_slot(0).unwrap().count,
+            5,
+            "server-seeded Stone must be synchronized before rapid clicks"
+        );
+        assert_eq!(
+            client.state().inventory().hotbar_slot(1).unwrap().count,
+            3,
+            "server-seeded Dirt must be synchronized before rapid clicks"
+        );
+        assert!(client.state().inventory().cursor().is_empty());
+        assert!(
+            client.state().inventory().hotbar_slot(2).unwrap().is_empty(),
+            "reserved rapid-click destination must be empty"
+        );
+
+        let rapid_first = client
+            .click_inventory(36, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("send first click in rapid inventory sequence");
+        let rapid_second = client
+            .click_inventory(37, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("send second click without reading an intervening server update");
+        assert_eq!(
+            rapid_first.revision, rapid_second.revision,
+            "back-to-back click calls without inbound reads should use the same last-known server revision"
+        );
+        eprintln!(
+            "MCAI rapid Click Container requests: first_revision={} second_revision={} first={} second={}",
+            rapid_first.revision,
+            rapid_second.revision,
+            rapid_first.payload(),
+            rapid_second.payload()
+        );
+
+        settle_live_screen_updates(&mut client, "rapid inventory clicks").await;
+
+        let rapid_source_stone = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_rapid_source",
+            "hotbar.0",
+            "minecraft:stone",
+        )
+        .await;
+        let rapid_target_stone = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_rapid_target_stone",
+            "hotbar.1",
+            "minecraft:stone",
+        )
+        .await;
+        let rapid_target_dirt = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_rapid_target_dirt",
+            "hotbar.1",
+            "minecraft:dirt",
+        )
+        .await;
+        let rapid_cursor_stone = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_rapid_cursor_stone",
+            "player.cursor",
+            "minecraft:stone",
+        )
+        .await;
+        let rapid_cursor_dirt = rcon_item_slot_matches(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            "mcai_rapid_cursor_dirt",
+            "player.cursor",
+            "minecraft:dirt",
+        )
+        .await;
+        let second_click_accepted = rapid_target_stone && rapid_cursor_dirt;
+        let second_click_corrected = rapid_target_dirt && rapid_cursor_stone;
+        eprintln!(
+            "MCAI rapid-click authoritative state: source_stone={rapid_source_stone} target_stone={rapid_target_stone} target_dirt={rapid_target_dirt} cursor_stone={rapid_cursor_stone} cursor_dirt={rapid_cursor_dirt} accepted={second_click_accepted} corrected={second_click_corrected}"
+        );
+        assert!(
+            !rapid_source_stone
+                && (second_click_accepted ^ second_click_corrected),
+            "Vanilla ended in an unexpected state after back-to-back clicks"
+        );
+
+        let expected_target_count = if second_click_accepted { 5 } else { 3 };
+        let expected_cursor_count = if second_click_accepted { 3 } else { 5 };
+        assert!(
+            client.state().inventory().hotbar_slot(0).unwrap().is_empty(),
+            "local hotbar slot 0 must match the server after rapid-click reconciliation"
+        );
+        assert_eq!(
+            client.state().inventory().hotbar_slot(1).unwrap().count,
+            expected_target_count,
+            "local hotbar slot 1 must converge to the server-authoritative result"
+        );
+        assert_eq!(
+            client.state().inventory().cursor().count,
+            expected_cursor_count,
+            "local cursor must converge to the server-authoritative result"
+        );
+
+        // Return the authoritative cursor stack to the known-empty third
+        // hotbar slot, then restore the exact inventory baseline required by
+        // the right-click tests that follow this scenario.
+        client
+            .click_inventory(38, 0, SlotClickAction::Pickup, false, &[])
+            .await
+            .expect("place the rapid-click cursor stack into the reserved empty slot");
+        settle_live_screen_updates(&mut client, "deposit rapid-click cursor").await;
+        assert!(client.state().inventory().cursor().is_empty());
+        for (command, label) in [
+            (
+                "item replace entity mcai_click hotbar.0 with minecraft:stone 5",
+                "restore right-click Stone source",
+            ),
+            (
+                "item replace entity mcai_click hotbar.1 with minecraft:air",
+                "clear rapid-click Dirt destination",
+            ),
+            (
+                "item replace entity mcai_click hotbar.2 with minecraft:air",
+                "clear rapid-click cursor destination",
+            ),
+        ] {
+            let response =
+                rcon_command(&rcon_host, rcon_port, &rcon_password, command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to {label}: {response}"
+            );
+        }
+        settle_live_screen_updates(&mut client, "restore right-click inventory baseline").await;
+        assert_eq!(
+            client.state().inventory().hotbar_slot(0).unwrap().count,
+            5
+        );
+        assert!(client.state().inventory().hotbar_slot(1).unwrap().is_empty());
+        assert!(client.state().inventory().hotbar_slot(2).unwrap().is_empty());
+        assert!(client.state().inventory().cursor().is_empty());
+
         // Exercise real right-click semantics with an odd-sized stack:
         // picking up 5 must leave 2 in the slot and put 3 on the cursor.
         let response = rcon_command(
