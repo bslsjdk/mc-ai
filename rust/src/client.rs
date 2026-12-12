@@ -214,8 +214,8 @@ impl ClientState {
                             })
                             .unwrap_or_default();
                         if let Some(vehicle_id) = vehicle_id
-                            && passenger_ids.contains(&player_id)
-                                || self.player.vehicle_id() == vehicle_id
+                            && (passenger_ids.contains(&player_id)
+                                || self.player.vehicle_id() == Some(vehicle_id))
                         {
                             self.player
                                 .apply_vehicle_passenger_list(vehicle_id, &passenger_ids);
