@@ -163,8 +163,18 @@ def main():
                     "d": abs(offset["x"]) + abs(offset["z"]),
                 }
             )
+        # Order by distance from spawn so the list is a course outward, and skip
+        # cells that are not at least two blocks from the previous waypoint: a
+        # route of near-identical points finishes in one leg and proves nothing.
         route.sort(key=lambda w: w["d"])
-        route = route[:4]
+        distinct = []
+        for candidate in route:
+            if all(
+                abs(candidate["x"] - picked["x"]) + abs(candidate["z"] - picked["z"]) >= 2
+                for picked in distinct
+            ):
+                distinct.append(candidate)
+        route = distinct[:4]
         assert len(route) >= 3, f"no multi-leg course on this terrain: {route}"
         final_goal = route[-1]
         payload = [{k: w[k] for k in ("x", "y", "z")} for w in route]
@@ -173,18 +183,18 @@ def main():
         assert accepted.get("waypoints") == len(payload), f"route lost waypoints: {accepted}"
         print("navigate_route accepted:", len(payload), "waypoints ->", final_goal)
 
+        # Count hand-overs from the daemon's own counter: nav_diag keeps only the
+        # latest frame, and a `moving` tick overwrites a `waypoint` one long
+        # before this loop can poll it.
         armed = 0
         deadline = time.time() + 90
         while time.time() < deadline:
             health = http("/health", timeout=3)
+            armed = int(health.get("route_legs_armed", 0))
             diag = health.get("nav_diag") or {}
             status = diag.get("status")
             if status == "failed":
                 raise SystemExit(f"auto-run route failed: {diag}")
-            if status == "waypoint":
-                armed += 1
-                print("  auto-armed next leg:", diag.get("next"), "remaining:",
-                      diag.get("remaining"))
             if status == "arrived":
                 break
             time.sleep(0.2)
