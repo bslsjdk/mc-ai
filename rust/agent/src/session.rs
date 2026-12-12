@@ -490,8 +490,7 @@ impl AgentSession {
     ) -> Result<Option<Node>, String> {
         // A leg is a step, not the whole journey: keep the node budget small so
         // one bad leg cannot stall the tick loop for seconds.
-        let mut navigator =
-            Navigator::with_options(view, &self.block_table, live_nav_options());
+        let mut navigator = Navigator::with_options(view, &self.block_table, live_nav_options());
 
         let dx = final_goal.x - from.x;
         let dz = final_goal.z - from.z;
@@ -1511,8 +1510,7 @@ impl AgentSession {
         let view = SourceView::new(&source);
         // This search runs inside start_mining_block (before the tick loop
         // can yield), so it must share the same live budget as route/course legs.
-        let mut navigator =
-            Navigator::with_options(&view, &self.block_table, live_nav_options());
+        let mut navigator = Navigator::with_options(&view, &self.block_table, live_nav_options());
 
         let radius = reach.ceil() as i32 + 1;
         let min_x = target.x.saturating_sub(radius);
@@ -4075,15 +4073,14 @@ mod tests {
     use mcagent_nav::astar::Node;
 
     use super::{
-        AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
-        entity_interaction_origin_distance, face_name, floor_to_i32, hand_name,
-        horizontal_distance, is_hostile_entity_name, item_stack_json, live_nav_options, NavOptions,
+        AgentError, Column, ColumnKind, NavOptions, adjacent_block, block_interaction_reach,
+        column_kind_index, entity_interaction_origin_distance, face_name, floor_to_i32, hand_name,
+        horizontal_distance, is_hostile_entity_name, item_stack_json, live_nav_options,
         mining_interaction_reach, mining_target_distance, optional_observe_entities_radius,
-        optional_survey_radius,
-        parse_block_search_query, parse_face, parse_hand, placement_hit_distance,
-        player_entity_interaction_range, player_eye_height, required_bool_argument,
-        required_confirmation, required_crafter_slot, required_f32, required_hotbar_slot,
-        required_i16, required_i32, required_inventory_pickup_button,
+        optional_survey_radius, parse_block_search_query, parse_face, parse_hand,
+        placement_hit_distance, player_entity_interaction_range, player_eye_height,
+        required_bool_argument, required_confirmation, required_crafter_slot, required_f32,
+        required_hotbar_slot, required_i16, required_i32, required_inventory_pickup_button,
         required_inventory_pickup_slot, required_route_waypoints, scan_named_blocks,
         terrain_column_json, tool_definitions, validate_entity_interaction_hit,
         validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
