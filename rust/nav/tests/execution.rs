@@ -73,6 +73,59 @@ fn drive(
 }
 
 #[test]
+fn executor_observes_world_changes_between_ticks() {
+    let table = table();
+    let mut world = flat();
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
+        .expect("flat ground is walkable");
+    let mut executor = Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
+
+    // Start moving while the world still matches the planned route. Mainline
+    // path smoothing may make the whole straight route a single edge, so do not
+    // assume that the first edge ends at x=1.
+    let mut started = false;
+    for _ in 0..100 {
+        match executor.step(&world, &table) {
+            Step::Move(_) => {
+                if executor.position()[0] >= 1.0 {
+                    started = true;
+                    break;
+                }
+            }
+            Step::EdgeDone { .. } => {}
+            Step::Arrived { .. } => panic!("the route must not arrive before crossing the wall"),
+            Step::Stuck { .. } => panic!("a flat route must not get stuck"),
+        }
+    }
+    assert!(started, "the executor began moving along the planned route");
+    assert!(
+        executor.position()[0] < 3.0,
+        "the wall is inserted ahead of the player, x = {}",
+        executor.position()[0]
+    );
+
+    // Another player places a wall after execution has begun. The next ticks
+    // must read the updated world rather than a stale snapshot captured earlier.
+    world.set(4, 0, 0, STONE).set(4, 1, 0, STONE);
+    let mut reported_stuck = false;
+    for _ in 0..200 {
+        match executor.step(&world, &table) {
+            Step::Stuck { .. } => {
+                reported_stuck = true;
+                break;
+            }
+            Step::Arrived { .. } => panic!("the updated wall blocks the planned route"),
+            _ => {}
+        }
+    }
+    assert!(
+        reported_stuck,
+        "the executor observes the new wall and asks the caller to replan"
+    );
+}
+#[test]
 fn a_straight_route_is_actually_walked_to_the_end() {
     let table = table();
     let world = flat();
