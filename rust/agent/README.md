@@ -9,7 +9,7 @@ inventory, recipe, or world state.
 ## Current tool surface
 
 Player, navigation, mining, search, and placement:
-- observe: synchronized player status, inventory snapshot, navigation task, and mining task.
+- observe: player position, health, game mode, selected slot, local sprint/sneak flags, inventory snapshot, navigation task, and mining task. Movement flags are the client's last requested state, not a server acknowledgement.
 - survey_terrain: inspect loaded terrain columns, true surface heights, pits, steps, climbable blocks, liquids, hazards, and unknown chunks (default radius 3, maximum 8).
 - find_blocks: search up to 16 named Vanilla 1.21.1 block types in a bounded loaded-world volume; exact coordinates are returned nearest-first.
 - raycast_target: read the current camera ray against vanilla block OUTLINE shapes, returning the first hit point and face; checks both hands and never sends an interaction packet.
@@ -17,6 +17,7 @@ Player, navigation, mining, search, and placement:
 - navigate_to: start a route to a feet-block coordinate.
 - cancel_navigation: stop the active route.
 - select_hotbar_slot: select a vanilla hotbar slot.
+- set_player_movement_state: request Vanilla start/stop sprint and sneak actions without moving; idempotent when unchanged and rejected while navigation/mining owns movement.
 - start_mining_block: start vanilla block breaking for a loaded target within reach.
 - cancel_mining_block: send vanilla ABORT_DESTROY_BLOCK for the active target.
 - interact_block: right-click a loaded block (buttons, levers, doors, containers and stations) with either hand after face-hit/reach validation.
@@ -34,6 +35,8 @@ version supports only vanilla block items whose state range contains exactly one
 state. Orientation/state-dependent blocks such as slabs, stairs, doors, and logs are
 rejected until their vanilla state resolver is implemented. Modded block registries
 are not yet mapped to the pinned vanilla shape table.
+
+`set_player_movement_state` uses the ordinary Vanilla sprint/sneak entity-action transitions. It changes only movement flags, not position or velocity, and cannot run while navigation or mining is active. `observe` reports these flags from the local movement tracker; the result is not a server acknowledgement.
 
 The host should call AgentSession::tick() once per client player tick. It advances
 the active navigation or mining state machine; do not invoke it at LLM tool-call
