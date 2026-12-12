@@ -524,9 +524,31 @@ async fn natural_terrain_navigation_moves_across_real_generated_elevation() {
         let final_goal_dx = final_server[0] - (f64::from(goal.0) + 0.5);
         let final_goal_dz = final_server[2] - (f64::from(goal.2) + 0.5);
         let final_goal_horizontal = final_goal_dx.hypot(final_goal_dz);
+        let final_observation = session.observe();
+        let final_survey = session
+            .call_tool("survey_terrain", &json!({ "radius": 2 }))
+            .await
+            .expect("survey final landing state");
+        let final_columns = final_survey["columns"]
+            .as_array()
+            .map(|columns| {
+                columns
+                    .iter()
+                    .filter(|column| {
+                        column["offset"]["x"].as_i64().unwrap_or(99).abs() <= 1
+                            && column["offset"]["z"].as_i64().unwrap_or(99).abs() <= 1
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         println!(
             "natural navigation result: goal={goal:?}, requested_elevation_delta={elevation_delta},              RCON start={initial_server:?}, final={final_server:?}, client_final=({}, {}, {}),              horizontal_moved={horizontal_moved:.2}, final_goal_distance={final_goal_horizontal:.2}",
             final_client.x, final_client.y, final_client.z
+        );
+        println!(
+            "landing diagnostic: observed_player={}, final_RCON={final_server:?}, centre_neighbourhood={final_columns:?}",
+            final_observation["player"]
         );
 
         assert!(
