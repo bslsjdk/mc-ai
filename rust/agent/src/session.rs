@@ -7,7 +7,7 @@ use mcagent_core::{
         interaction::{
             BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
         },
-        inventory::{ItemStack, vanilla_item_id},
+        inventory::{ItemStack, SlotClickAction, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
         },
@@ -59,6 +59,18 @@ pub enum AgentError {
     InvalidStringArgument(&'static str),
     #[error("tool argument '{0}' is missing or is not a finite number")]
     InvalidNumberArgument(&'static str),
+    #[error("tool argument '{0}' is missing or is not a boolean")]
+    InvalidBooleanArgument(&'static str),
+    #[error("inventory pickup slot must be a visible slot index >= 0, got {0}")]
+    InvalidInventoryPickupSlot(i16),
+    #[error("inventory pickup button must be 0 (left) or 1 (right), got {0}")]
+    InvalidInventoryPickupButton(i32),
+    #[error("inventory pickup is unavailable in spectator or unknown game mode")]
+    UnsupportedInventoryPickupGameMode,
+    #[error("Crafter input slot must be in 0..=8, got {0}")]
+    InvalidCrafterSlot(i32),
+    #[error("Crafter input slot {0} has not synchronized its enabled property yet")]
+    CrafterSlotStateUnavailable(u8),
     #[error("hotbar slot must be in 0..=8, got {0}")]
     InvalidHotbarSlot(i32),
     #[error("unknown agent tool: {0}")]
@@ -95,6 +107,8 @@ pub enum AgentError {
     MiningTargetOutOfReach { distance: f64, reach: f64 },
     #[error("navigation and mining cannot run simultaneously in this client tick loop")]
     ConflictingWorldTasks,
+    #[error("player movement state cannot be changed while navigation or mining is active")]
+    MovementStateConflictsWithActiveTask,
     #[error("placement requires a complete synchronized player inventory")]
     PlacementInventoryUnavailable,
     #[error("the selected main-hand slot is empty")]
@@ -186,6 +200,21 @@ struct BlockSearchQuery {
     limit: usize,
 }
 
+/// Upper bound on waypoints in a single auto-run route. A course longer than
+/// this is a level-design problem, not a navigation problem, and an unbounded
+/// list would let one call pin the tick loop forever.
+const MAX_ROUTE_WAYPOINTS: usize = 512;
+
+/// Default auto-advance leg length, in blocks. Six is short enough that a leg
+/// is replanned from freshly streamed chunks every second or so, and long
+/// enough that the bot is not re-planning every other tick.
+const DEFAULT_COURSE_LEG: i32 = 6;
+
+/// Consecutive auto-advance legs allowed to make no progress before a course
+/// gives up. A detour around a wall costs one or two sideways legs; a run of
+/// them means the route is circling the goal and will never arrive.
+const MAX_COURSE_STALL_LEGS: u32 = 3;
+
 struct NavigationTask {
     pilot: Pilot,
     goal: Node,
@@ -217,21 +246,6 @@ struct MiningTask {
     face: Face,
     progress: f32,
 }
-
-/// Upper bound on waypoints in a single auto-run route. A course longer than
-/// this is a level-design problem, not a navigation problem, and an unbounded
-/// list would let one call pin the tick loop forever.
-const MAX_ROUTE_WAYPOINTS: usize = 512;
-
-/// Default auto-advance leg length, in blocks. Six is short enough that a leg
-/// is replanned from freshly streamed chunks every second or so, and long
-/// enough that the bot is not re-planning every other tick.
-const DEFAULT_COURSE_LEG: i32 = 6;
-
-/// Consecutive auto-advance legs allowed to make no progress before a course
-/// gives up. A detour around a wall costs one or two sideways legs; a run of
-/// them means the route is circling the goal and will never arrive.
-const MAX_COURSE_STALL_LEGS: u32 = 3;
 
 /// One ordered client session plus its current agent navigation task.
 ///
@@ -294,11 +308,7 @@ impl AgentSession {
     }
 
     /// Arm one leg. Shared by a single goal and by every leg of a route.
-    fn begin_navigation(
-        &mut self,
-        goal: Node,
-        config: PilotConfig,
-    ) -> Result<(), AgentError> {
+    fn begin_navigation(&mut self, goal: Node, config: PilotConfig) -> Result<(), AgentError> {
         if self.mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
@@ -393,6 +403,8 @@ impl AgentSession {
                 radius: 2,
             });
         };
+        // Exact legs: a course leg that silently snapped backwards would make
+        // the bot orbit its destination instead of reaching it.
         let config = PilotConfig {
             goal_snap_radius: 0,
             ..PilotConfig::default()
@@ -688,11 +700,7 @@ impl AgentSession {
                         Some(node_json(task.goal)),
                         task.route.len(),
                     ),
-                    None => (
-                        "navigation failed without a diagnostic".to_owned(),
-                        None,
-                        0,
-                    ),
+                    None => ("navigation failed without a diagnostic".to_owned(), None, 0),
                 };
                 self.navigation = None;
                 Ok(json!({
@@ -856,6 +864,63 @@ impl AgentSession {
             "distance": distance,
             "movement_packet": update.movement.map(|packet| packet.packet_name()),
             "server_accepted": Value::Null
+        }))
+    }
+
+    /// Set the local player's Vanilla sprint/sneak action state without moving.
+    ///
+    /// This is mutually exclusive with navigation and mining because those
+    /// tick-driven controllers own the movement flags while active. The
+    /// MovementTracker emits only changed entity-action edges; a successful
+    /// return confirms packet writes, not server acceptance.
+    pub async fn set_player_movement_state(
+        &mut self,
+        sprinting: bool,
+        sneaking: bool,
+    ) -> Result<Value, AgentError> {
+        if self.navigation.is_some() || self.mining.is_some() {
+            return Err(AgentError::MovementStateConflictsWithActiveTask);
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+
+        let mut sample = self.runtime.kinematics().movement;
+        if !sample.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if sample.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+
+        if sample.sprinting == sprinting && sample.sneaking == sneaking {
+            return Ok(json!({
+                "status": "unchanged",
+                "sprinting": sprinting,
+                "sneaking": sneaking,
+                "commands": [],
+                "movement_packet": Value::Null,
+                "movement_state_source": "client_movement_tracker",
+                "server_confirmed": Value::Null
+            }));
+        }
+
+        sample.sprinting = sprinting;
+        sample.sneaking = sneaking;
+        let update = self.runtime.update_movement(sample).await?;
+        let commands = update
+            .commands
+            .iter()
+            .map(|command| command.wire_name())
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "status": if commands.is_empty() { "unchanged" } else { "sent" },
+            "sprinting": sprinting,
+            "sneaking": sneaking,
+            "commands": commands,
+            "movement_packet": update.movement.map(|packet| packet.packet_name()),
+            "movement_state_source": "client_movement_tracker",
+            "server_confirmed": Value::Null
         }))
     }
 
@@ -1029,6 +1094,9 @@ impl AgentSession {
                 "yaw": if ready { json!(movement.yaw) } else { Value::Null },
                 "pitch": if ready { json!(movement.pitch) } else { Value::Null },
                 "on_ground": if ready { json!(movement.on_ground) } else { Value::Null },
+                "sprinting": if ready { json!(movement.sprinting) } else { Value::Null },
+                "sneaking": if ready { json!(movement.sneaking) } else { Value::Null },
+                "movement_state_source": "client_movement_tracker",
                 "health": player.health(),
                 "food": player.food(),
                 "game_mode": player.game_mode().map(|mode| format!("{mode:?}")),
@@ -1795,6 +1863,65 @@ impl AgentSession {
         }))
     }
 
+    /// Observe the active Crafter's server-synchronized grid configuration.
+    ///
+    /// Slot properties arrive independently, so each enabled flag is represented
+    /// as true, false, or null (not yet synchronized). The triggered property is
+    /// included only when the complete ten-property snapshot is available.
+    pub fn crafter_status(&self) -> Result<Value, AgentError> {
+        let properties = self.runtime.crafter_properties()?;
+        let enabled_slots = (0_u8..9)
+            .map(|slot| self.runtime.crafter_slot_enabled(slot))
+            .collect::<Result<Vec<_>, _>>()?;
+        let known_slots = enabled_slots.iter().filter(|state| state.is_some()).count();
+        Ok(json!({
+            "status": if properties.is_some() { "synchronized" } else if known_slots > 0 {
+                "partially_synchronized"
+            } else {
+                "awaiting_properties"
+            },
+            "enabled_slots": enabled_slots,
+            "known_slots": known_slots,
+            "triggered": properties.as_ref().map(|value| value.triggered),
+            "properties_complete": properties.is_some()
+        }))
+    }
+
+    /// Enable or disable one empty Crafter input slot.
+    ///
+    /// The core runtime validates the active menu, synchronized slot property,
+    /// slot bounds and empty-slot invariant. The server's following property
+    /// packet remains the authoritative confirmation.
+    pub async fn set_crafter_slot_enabled(
+        &mut self,
+        slot: u8,
+        enabled: bool,
+    ) -> Result<Value, AgentError> {
+        if slot >= 9 {
+            return Err(AgentError::InvalidCrafterSlot(i32::from(slot)));
+        }
+        let before = self
+            .runtime
+            .crafter_slot_enabled(slot)?
+            .ok_or(AgentError::CrafterSlotStateUnavailable(slot))?;
+        if before == enabled {
+            return Ok(json!({
+                "status": "unchanged",
+                "slot": slot,
+                "enabled": before,
+                "server_confirmed": true
+            }));
+        }
+        self.runtime.set_crafter_slot_enabled(slot, enabled).await?;
+        Ok(json!({
+            "status": "sent",
+            "slot": slot,
+            "before_enabled": before,
+            "requested_enabled": enabled,
+            "server_confirmed": Value::Null
+        }))
+    }
+
     /// Advance every active client-side task by one tick.
     pub async fn tick(&mut self) -> Result<Value, AgentError> {
         // Shulker animation advances at client game-tick cadence, independently
@@ -1922,6 +2049,75 @@ impl AgentSession {
         })
     }
 
+    /// Close the currently open Vanilla container.
+    ///
+    /// The runtime refuses when the carried cursor stack is non-empty, because
+    /// closing a ScreenHandler can drop that stack. Vanilla does not echo the
+    /// client's own close-window packet; the local window state is cleared only
+    /// after the packet write succeeds.
+    pub async fn close_container(&mut self) -> Result<Value, AgentError> {
+        match self.runtime.close_active_window().await? {
+            Some(window_id) => Ok(json!({
+                "status": "sent",
+                "window_id": window_id,
+                "local_state_cleared": true,
+                "server_confirmed": Value::Null
+            })),
+            None => Ok(json!({
+                "status": "unchanged",
+                "reason": "no_active_window",
+                "window_id": Value::Null,
+                "server_confirmed": Value::Null
+            })),
+        }
+    }
+
+    /// Perform a normal Vanilla left- or right-button pickup in a visible
+    /// ScreenHandler slot. Left-click moves the whole stack; right-click
+    /// picks up/places one item according to Vanilla's cursor rules.
+    ///
+    /// Negative slot IDs are rejected so this tool cannot click outside the
+    /// window and accidentally drop the carried cursor stack. The caller must
+    /// keep processing next_update; the returned action ID is reconciled only
+    /// from authoritative slot/cursor updates or the bounded timeout.
+    pub async fn pickup_inventory_slot(
+        &mut self,
+        slot: i16,
+        button: i8,
+    ) -> Result<Value, AgentError> {
+        if slot < 0 {
+            return Err(AgentError::InvalidInventoryPickupSlot(slot));
+        }
+        if !(0..=1).contains(&button) {
+            return Err(AgentError::InvalidInventoryPickupButton(i32::from(button)));
+        }
+        let creative = match self
+            .runtime
+            .state()
+            .player()
+            .game_mode()
+            .ok_or(AgentError::GameModeUnavailable)?
+        {
+            GameMode::Survival | GameMode::Adventure => false,
+            GameMode::Creative => true,
+            GameMode::Spectator | GameMode::Unknown => {
+                return Err(AgentError::UnsupportedInventoryPickupGameMode);
+            }
+        };
+        let (_, action_id) = self
+            .runtime
+            .click_inventory_tracked(slot, button, SlotClickAction::Pickup, creative, &[])
+            .await?;
+        Ok(self.inventory_action_result(
+            action_id,
+            if button == 0 {
+                "pickup_left"
+            } else {
+                "pickup_right"
+            },
+        ))
+    }
+
     fn new_inventory_action_id(&self, before: &[u64]) -> Option<u64> {
         self.runtime
             .pending_inventory_action_ids()
@@ -2025,6 +2221,11 @@ impl AgentSession {
                 self.runtime.select_hotbar_slot(slot).await?;
                 Ok(json!({ "status": "sent", "slot": slot }))
             }
+            "set_player_movement_state" => {
+                let sprinting = required_bool_argument(arguments, "sprinting")?;
+                let sneaking = required_bool_argument(arguments, "sneaking")?;
+                self.set_player_movement_state(sprinting, sneaking).await
+            }
             "start_mining_block" => {
                 let x = required_i32(arguments, "x")?;
                 let y = required_i32(arguments, "y")?;
@@ -2099,6 +2300,12 @@ impl AgentSession {
             }
             "stop_using_item" => self.stop_using_item().await,
             "swap_offhand" => self.swap_offhand().await,
+            "crafter_status" => self.crafter_status(),
+            "set_crafter_slot_enabled" => {
+                let slot = required_crafter_slot(arguments)?;
+                let enabled = required_bool_argument(arguments, "enabled")?;
+                self.set_crafter_slot_enabled(slot, enabled).await
+            }
             "place_block" => {
                 let clicked = BlockPos::new(
                     required_i32(arguments, "x")?,
@@ -2123,6 +2330,12 @@ impl AgentSession {
                 self.place_block(clicked, face, cursor, inside_block).await
             }
             "inventory_status" => Ok(self.inventory_status()),
+            "close_container" => self.close_container().await,
+            "pickup_inventory_slot" => {
+                let slot = required_inventory_pickup_slot(arguments)?;
+                let button = required_inventory_pickup_button(arguments)?;
+                self.pickup_inventory_slot(slot, button).await
+            }
             "quick_move_inventory_slot" => {
                 let source_slot = required_i16(arguments, "source_slot")?;
                 let before = self.runtime.pending_inventory_action_ids();
@@ -2939,16 +3152,39 @@ fn required_hotbar_slot(arguments: &Value) -> Result<u8, AgentError> {
     Ok(slot)
 }
 
+fn required_bool_argument(arguments: &Value, name: &'static str) -> Result<bool, AgentError> {
+    arguments
+        .get(name)
+        .and_then(Value::as_bool)
+        .ok_or(AgentError::InvalidBooleanArgument(name))
+}
+
+fn required_crafter_slot(arguments: &Value) -> Result<u8, AgentError> {
+    let raw = required_i32(arguments, "slot")?;
+    let slot = u8::try_from(raw).ok().filter(|slot| *slot < 9);
+    slot.ok_or(AgentError::InvalidCrafterSlot(raw))
+}
+
+fn required_inventory_pickup_slot(arguments: &Value) -> Result<i16, AgentError> {
+    let slot = required_i16(arguments, "slot")?;
+    if slot < 0 {
+        return Err(AgentError::InvalidInventoryPickupSlot(slot));
+    }
+    Ok(slot)
+}
+
+fn required_inventory_pickup_button(arguments: &Value) -> Result<i8, AgentError> {
+    match required_i32(arguments, "button")? {
+        0 => Ok(0),
+        1 => Ok(1),
+        button => Err(AgentError::InvalidInventoryPickupButton(button)),
+    }
+}
+
 fn required_confirmation(arguments: &Value) -> bool {
     arguments.get("confirm").and_then(Value::as_bool) == Some(true)
 }
 
-/// Parse `waypoints: [{x,y,z}, ...]` into feet-block nodes.
-///
-/// Closed on purpose: an unknown key or a non-integer coordinate is an error, not
-/// a silently dropped leg. A route that quietly loses a waypoint is worse than a
-/// route that refuses to start, because the bot then runs a course that is not
-/// the course the caller asked for.
 fn optional_course_leg(arguments: &Value) -> Result<Option<i32>, AgentError> {
     match arguments.get("leg_blocks") {
         None | Some(Value::Null) => Ok(None),
@@ -2965,14 +3201,19 @@ fn optional_course_leg(arguments: &Value) -> Result<Option<i32>, AgentError> {
     }
 }
 
+/// Parse `waypoints: [{x,y,z}, ...]` into feet-block nodes.
+///
+/// Closed on purpose: an unknown key or a non-integer coordinate is an error, not
+/// a silently dropped leg. A route that quietly loses a waypoint is worse than a
+/// route that refuses to start, because the bot then runs a course that is not
+/// the course the caller asked for.
 fn required_route_waypoints(arguments: &Value) -> Result<Vec<Node>, AgentError> {
-    let list = arguments
-        .get("waypoints")
-        .and_then(Value::as_array)
-        .ok_or(AgentError::InvalidRouteWaypoints {
+    let list = arguments.get("waypoints").and_then(Value::as_array).ok_or(
+        AgentError::InvalidRouteWaypoints {
             got: 0,
             max: MAX_ROUTE_WAYPOINTS,
-        })?;
+        },
+    )?;
     if list.is_empty() || list.len() > MAX_ROUTE_WAYPOINTS {
         return Err(AgentError::InvalidRouteWaypoints {
             got: list.len(),
@@ -2981,12 +3222,10 @@ fn required_route_waypoints(arguments: &Value) -> Result<Vec<Node>, AgentError> 
     }
     let mut waypoints = Vec::with_capacity(list.len());
     for entry in list {
-        let object = entry
-            .as_object()
-            .ok_or(AgentError::InvalidRouteWaypoints {
-                got: list.len(),
-                max: MAX_ROUTE_WAYPOINTS,
-            })?;
+        let object = entry.as_object().ok_or(AgentError::InvalidRouteWaypoints {
+            got: list.len(),
+            max: MAX_ROUTE_WAYPOINTS,
+        })?;
         if object
             .keys()
             .any(|key| !matches!(key.as_str(), "x" | "y" | "z"))
@@ -3244,6 +3483,22 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "set_player_movement_state",
+                "description": "Set the local player's normal Vanilla sprint and sneak action flags without moving. State changes are rejected while navigation or mining owns movement. The returned state is the client's movement tracker, not a server acknowledgement; inspect observe for the latest local flags.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "sprinting": { "type": "boolean", "description": "Whether to request the normal start/stop sprint action." },
+                        "sneaking": { "type": "boolean", "description": "Whether to request the normal start/stop sneak action." }
+                    },
+                    "required": ["sprinting", "sneaking"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "start_mining_block",
                 "description": "Start vanilla block breaking for a loaded target within interaction reach. The target and face must come from the agent's current world/camera targeting; unsupported Adventure/Spectator modes are rejected.",
                 "parameters": {
@@ -3338,6 +3593,34 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "crafter_status",
+                "description": "Read the active Vanilla 1.21.1 Crafter's nine slot-enable properties and triggered state. Each slot is true, false or null until its property arrives; triggered remains null until all ten properties are synchronized.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "set_crafter_slot_enabled",
+                "description": "Enable or disable one empty input slot in the active Vanilla 1.21.1 Crafter menu. Requires the slot's server-synchronized property and an empty slot; the subsequent server property update, not the packet write, confirms a changed state.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "slot": { "type": "integer", "minimum": 0, "maximum": 8 },
+                        "enabled": { "type": "boolean" }
+                    },
+                    "required": ["slot", "enabled"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "use_item",
                 "description": "Use the selected item once in the main or off hand at the player's current rotation. Long-duration uses can later be released with stop_using_item.",
                 "parameters": {
@@ -3407,6 +3690,34 @@ pub fn tool_definitions() -> Vec<Value> {
                 "parameters": {
                     "type": "object",
                     "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "close_container",
+                "description": "Close the active non-player Vanilla container screen. The cursor must be empty; otherwise the action is refused to prevent Vanilla from dropping the carried item when the screen closes. If no container is open, this is a no-op. The server does not echo a client-initiated close packet, so the local window state is cleared after a successful packet write.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "pickup_inventory_slot",
+                "description": "Use Vanilla's normal left/right button pickup on one visible slot in the active ScreenHandler. Button 0 moves/picks up a whole stack; button 1 picks up or places one item. This supports ordinary crafting-grid and container slot operations. Negative/outside-window slots are rejected, so it cannot drop the cursor stack outside the menu. The result is only a packet-write receipt; use inventory_status for server-authoritative reconciliation.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "slot": { "type": "integer", "minimum": 0, "maximum": 32767 },
+                        "button": { "type": "integer", "enum": [0, 1] }
+                    },
+                    "required": ["slot", "button"],
                     "additionalProperties": false
                 }
             }
@@ -3514,8 +3825,8 @@ mod tests {
     use mcagent_core::player::interaction::{BlockPos, Face, MiningMode};
     use mcagent_core::player::inventory::ItemStack;
     use mcagent_core::player::state::GameMode;
-    use mcagent_nav::astar::Node;
     use mcagent_nav::GridWorld;
+    use mcagent_nav::astar::Node;
 
     use super::{
         AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
@@ -3523,13 +3834,123 @@ mod tests {
         is_hostile_entity_name, item_stack_json, mining_interaction_reach, mining_target_distance,
         optional_observe_entities_radius, optional_survey_radius, parse_block_search_query,
         parse_face, parse_hand, placement_hit_distance, player_entity_interaction_range,
-        player_eye_height, required_confirmation, required_f32, required_hotbar_slot, required_i16,
-        horizontal_distance, required_i32, scan_named_blocks, terrain_column_json,
-        tool_definitions,
-        validate_entity_interaction_hit, validate_placement_hit, vanilla_block_state_range,
-        vanilla_look_angles, vanilla_outline_held_item_id, vanilla_rotation_vector,
-        vanilla_single_state_block_state, world_bearing,
+        player_eye_height, required_bool_argument, required_confirmation, required_crafter_slot,
+        required_f32, required_hotbar_slot, required_i16, required_i32,
+        horizontal_distance, required_inventory_pickup_button, required_inventory_pickup_slot,
+        required_route_waypoints, scan_named_blocks, terrain_column_json, tool_definitions,
+        validate_entity_interaction_hit,
+        validate_placement_hit, vanilla_block_state_range, vanilla_look_angles,
+        vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
+        world_bearing,
     };
+
+    #[test]
+    fn route_waypoints_are_parsed_strictly_and_in_order() {
+        let arguments = json!({
+            "waypoints": [
+                { "x": 0, "y": -42, "z": 0 },
+                { "x": 0, "y": -42, "z": 3 },
+                { "x": 2, "y": -41, "z": 10 }
+            ]
+        });
+        let waypoints = required_route_waypoints(&arguments).expect("ordered route parses");
+        assert_eq!(
+            waypoints,
+            vec![
+                Node::new(0, -42, 0),
+                Node::new(0, -42, 3),
+                Node::new(2, -41, 10)
+            ]
+        );
+
+        // A route that silently drops a leg is worse than one that refuses to
+        // start: the bot would then run a course nobody asked for.
+        let misspelled = json!({ "waypoints": [{ "x": 0, "y": -42, "w": 3 }] });
+        assert!(matches!(
+            required_route_waypoints(&misspelled),
+            Err(AgentError::InvalidRouteWaypoints { .. })
+        ));
+        let empty = json!({ "waypoints": [] });
+        assert!(matches!(
+            required_route_waypoints(&empty),
+            Err(AgentError::InvalidRouteWaypoints { .. })
+        ));
+        let not_an_array = json!({ "waypoints": { "x": 0, "y": -42, "z": 0 } });
+        assert!(matches!(
+            required_route_waypoints(&not_an_array),
+            Err(AgentError::InvalidRouteWaypoints { .. })
+        ));
+    }
+
+    #[test]
+    fn course_leg_length_is_optional_and_bounded() {
+        assert_eq!(super::optional_course_leg(&json!({})).unwrap(), None);
+        assert_eq!(
+            super::optional_course_leg(&json!({ "leg_blocks": 4 })).unwrap(),
+            Some(4)
+        );
+        // Out-of-range and non-integer values are refused, not clamped: silently
+        // turning a 40-block leg into 8 would walk a different course.
+        assert!(matches!(
+            super::optional_course_leg(&json!({ "leg_blocks": 0 })),
+            Err(AgentError::InvalidCourseLeg(0))
+        ));
+        assert!(matches!(
+            super::optional_course_leg(&json!({ "leg_blocks": 9 })),
+            Err(AgentError::InvalidCourseLeg(9))
+        ));
+        assert!(matches!(
+            super::optional_course_leg(&json!({ "leg_blocks": "4" })),
+            Err(AgentError::InvalidCourseLeg(0))
+        ));
+    }
+
+    #[test]
+    fn navigate_route_tool_schema_is_closed_and_bounded() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "navigate_route")
+            .expect("route tool exists");
+        let parameters = &tool["function"]["parameters"];
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(parameters["required"], json!(["waypoints"]));
+        let waypoints = &parameters["properties"]["waypoints"];
+        assert_eq!(waypoints["minItems"], 1);
+        assert_eq!(waypoints["maxItems"], super::MAX_ROUTE_WAYPOINTS as u64);
+        assert_eq!(waypoints["items"]["additionalProperties"], false);
+        assert_eq!(waypoints["items"]["required"], json!(["x", "y", "z"]));
+    }
+
+    #[test]
+    fn navigate_course_tool_schema_is_closed_and_bounded() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "navigate_course")
+            .expect("course tool exists");
+        let parameters = &tool["function"]["parameters"];
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(parameters["required"], json!(["x", "y", "z"]));
+        let leg = &parameters["properties"]["leg_blocks"];
+        assert_eq!(leg["minimum"], 1);
+        assert_eq!(leg["maximum"], 8);
+        assert_eq!(leg["default"], super::DEFAULT_COURSE_LEG as u64);
+    }
+
+    #[test]
+    fn course_progress_ignores_height_but_sees_horizontal_orbits() {
+        // Climbing a staircase increases vertical distance while closing on the
+        // goal horizontally; that must count as progress, not as a stall.
+        let low = Node::new(0, 64, 0);
+        let high = Node::new(3, 68, 0);
+        let goal = Node::new(10, 80, 0);
+        assert!(horizontal_distance(high, goal) < horizontal_distance(low, goal));
+
+        // A leg that stays the same horizontal distance is an orbit: the caller
+        // must be able to tell that apart from a detour that does close in.
+        let detour = Node::new(0, 64, 4);
+        assert!(horizontal_distance(detour, goal) > horizontal_distance(low, goal));
+        assert_eq!(horizontal_distance(low, low), 0.0);
+    }
 
     #[test]
     fn entity_bearing_matches_world_axes() {
@@ -3566,6 +3987,148 @@ mod tests {
         assert!(optional_observe_entities_radius(&json!({ "radius": -1 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": 129 })).is_err());
         assert!(optional_observe_entities_radius(&json!({ "radius": "x" })).is_err());
+    }
+
+    #[test]
+    fn close_container_tool_schema_is_empty_and_closed() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "close_container")
+            .expect("close container tool exists");
+        assert_eq!(tool["function"]["parameters"]["properties"], json!({}));
+        assert_eq!(
+            tool["function"]["parameters"]["additionalProperties"],
+            false
+        );
+    }
+
+    #[test]
+    fn player_movement_state_tool_schema_requires_both_flags_and_is_closed() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "set_player_movement_state")
+            .expect("player movement state tool exists");
+        let function = &tool["function"];
+        assert_eq!(
+            function["parameters"]["required"],
+            json!(["sprinting", "sneaking"])
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["sprinting"]["type"],
+            "boolean"
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["sneaking"]["type"],
+            "boolean"
+        );
+        assert_eq!(function["parameters"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn pickup_inventory_tool_schema_is_closed_and_limits_buttons_and_slots() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "pickup_inventory_slot")
+            .expect("inventory pickup tool exists");
+        let function = &tool["function"];
+        assert_eq!(
+            function["parameters"]["required"],
+            json!(["slot", "button"])
+        );
+        assert_eq!(function["parameters"]["properties"]["slot"]["minimum"], 0);
+        assert_eq!(
+            function["parameters"]["properties"]["slot"]["maximum"],
+            32767
+        );
+        assert_eq!(
+            function["parameters"]["properties"]["button"]["enum"],
+            json!([0, 1])
+        );
+        assert_eq!(function["parameters"]["additionalProperties"], false);
+    }
+
+    #[test]
+    fn pickup_inventory_arguments_reject_outside_window_slots_and_other_buttons() {
+        assert_eq!(
+            required_inventory_pickup_slot(&json!({"slot": 0})).unwrap(),
+            0
+        );
+        assert_eq!(
+            required_inventory_pickup_slot(&json!({"slot": 32767})).unwrap(),
+            32767
+        );
+        assert!(matches!(
+            required_inventory_pickup_slot(&json!({"slot": -1})),
+            Err(AgentError::InvalidInventoryPickupSlot(-1))
+        ));
+        assert_eq!(
+            required_inventory_pickup_button(&json!({"button": 0})).unwrap(),
+            0
+        );
+        assert_eq!(
+            required_inventory_pickup_button(&json!({"button": 1})).unwrap(),
+            1
+        );
+        assert!(matches!(
+            required_inventory_pickup_button(&json!({"button": 2})),
+            Err(AgentError::InvalidInventoryPickupButton(2))
+        ));
+        assert!(matches!(
+            required_inventory_pickup_button(&json!({"button": "left"})),
+            Err(AgentError::InvalidIntegerArgument("button"))
+        ));
+    }
+
+    #[test]
+    fn crafter_tool_schemas_are_closed_and_bounded() {
+        let definitions = tool_definitions();
+        let status = definitions
+            .iter()
+            .find(|tool| tool["function"]["name"] == "crafter_status")
+            .expect("Crafter status tool exists");
+        assert_eq!(status["function"]["parameters"]["properties"], json!({}));
+        assert_eq!(
+            status["function"]["parameters"]["additionalProperties"],
+            false
+        );
+
+        let toggle = definitions
+            .iter()
+            .find(|tool| tool["function"]["name"] == "set_crafter_slot_enabled")
+            .expect("Crafter slot toggle tool exists");
+        assert_eq!(
+            toggle["function"]["parameters"]["required"],
+            json!(["slot", "enabled"])
+        );
+        assert_eq!(
+            toggle["function"]["parameters"]["properties"]["slot"]["minimum"],
+            0
+        );
+        assert_eq!(
+            toggle["function"]["parameters"]["properties"]["slot"]["maximum"],
+            8
+        );
+        assert_eq!(
+            toggle["function"]["parameters"]["properties"]["enabled"]["type"],
+            "boolean"
+        );
+        assert_eq!(
+            toggle["function"]["parameters"]["additionalProperties"],
+            false
+        );
+    }
+
+    #[test]
+    fn crafter_tool_arguments_reject_missing_or_wrong_boolean_and_invalid_slots() {
+        assert!(required_bool_argument(&json!({"enabled": true}), "enabled").unwrap());
+        assert!(matches!(
+            required_bool_argument(&json!({"enabled": "true"}), "enabled"),
+            Err(AgentError::InvalidBooleanArgument("enabled"))
+        ));
+        assert!(required_crafter_slot(&json!({"slot": 0})).is_ok());
+        assert!(required_crafter_slot(&json!({"slot": 8})).is_ok());
+        assert!(required_crafter_slot(&json!({"slot": -1})).is_err());
+        assert!(required_crafter_slot(&json!({"slot": 9})).is_err());
     }
 
     #[test]
@@ -3631,7 +4194,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 28);
+        assert_eq!(definitions.len(), 33);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -3641,110 +4204,6 @@ mod tests {
                 false
             );
         }
-    }
-
-    #[test]
-    fn route_waypoints_are_parsed_strictly_and_in_order() {
-        let arguments = json!({
-            "waypoints": [
-                { "x": 0, "y": -42, "z": 0 },
-                { "x": 0, "y": -42, "z": 3 },
-                { "x": 2, "y": -41, "z": 10 }
-            ]
-        });
-        let waypoints = super::required_route_waypoints(&arguments).expect("ordered route parses");
-        assert_eq!(
-            waypoints,
-            vec![Node::new(0, -42, 0), Node::new(0, -42, 3), Node::new(2, -41, 10)]
-        );
-
-        // A route that silently drops a leg is worse than one that refuses to
-        // start: the bot would then run a course nobody asked for.
-        let misspelled = json!({ "waypoints": [{ "x": 0, "y": -42, "w": 3 }] });
-        assert!(matches!(
-            super::required_route_waypoints(&misspelled),
-            Err(AgentError::InvalidRouteWaypoints { .. })
-        ));
-        let empty = json!({ "waypoints": [] });
-        assert!(matches!(
-            super::required_route_waypoints(&empty),
-            Err(AgentError::InvalidRouteWaypoints { .. })
-        ));
-        let not_an_array = json!({ "waypoints": { "x": 0, "y": -42, "z": 0 } });
-        assert!(matches!(
-            super::required_route_waypoints(&not_an_array),
-            Err(AgentError::InvalidRouteWaypoints { .. })
-        ));
-    }
-
-    #[test]
-    fn course_progress_ignores_height_but_sees_horizontal_orbits() {
-        // Climbing a staircase increases vertical distance while closing on the
-        // goal horizontally; that must count as progress, not as a stall.
-        let low = Node::new(0, 64, 0);
-        let high = Node::new(3, 68, 0);
-        let goal = Node::new(10, 80, 0);
-        assert!(horizontal_distance(high, goal) < horizontal_distance(low, goal));
-
-        // A leg that stays the same horizontal distance is an orbit: the caller
-        // must be able to tell that apart from a detour that does close in.
-        let detour = Node::new(0, 64, 4);
-        assert!(horizontal_distance(detour, goal) > horizontal_distance(low, goal));
-        assert_eq!(horizontal_distance(low, low), 0.0);
-    }
-
-    #[test]
-    fn course_leg_length_is_optional_and_bounded() {
-        assert_eq!(super::optional_course_leg(&json!({})).unwrap(), None);
-        assert_eq!(
-            super::optional_course_leg(&json!({ "leg_blocks": 4 })).unwrap(),
-            Some(4)
-        );
-        // Out-of-range and non-integer values are refused, not clamped: silently
-        // turning a 40-block leg into 8 would walk a different course.
-        assert!(matches!(
-            super::optional_course_leg(&json!({ "leg_blocks": 0 })),
-            Err(AgentError::InvalidCourseLeg(0))
-        ));
-        assert!(matches!(
-            super::optional_course_leg(&json!({ "leg_blocks": 9 })),
-            Err(AgentError::InvalidCourseLeg(9))
-        ));
-        assert!(matches!(
-            super::optional_course_leg(&json!({ "leg_blocks": "4" })),
-            Err(AgentError::InvalidCourseLeg(0))
-        ));
-    }
-
-    #[test]
-    fn navigate_course_tool_schema_is_closed_and_bounded() {
-        let tool = tool_definitions()
-            .into_iter()
-            .find(|tool| tool["function"]["name"] == "navigate_course")
-            .expect("course tool exists");
-        let parameters = &tool["function"]["parameters"];
-        assert_eq!(parameters["additionalProperties"], false);
-        assert_eq!(parameters["required"], json!(["x", "y", "z"]));
-        let leg = &parameters["properties"]["leg_blocks"];
-        assert_eq!(leg["minimum"], 1);
-        assert_eq!(leg["maximum"], 8);
-        assert_eq!(leg["default"], super::DEFAULT_COURSE_LEG as u64);
-    }
-
-    #[test]
-    fn navigate_route_tool_schema_is_closed_and_bounded() {
-        let tool = tool_definitions()
-            .into_iter()
-            .find(|tool| tool["function"]["name"] == "navigate_route")
-            .expect("route tool exists");
-        let parameters = &tool["function"]["parameters"];
-        assert_eq!(parameters["additionalProperties"], false);
-        assert_eq!(parameters["required"], json!(["waypoints"]));
-        let waypoints = &parameters["properties"]["waypoints"];
-        assert_eq!(waypoints["minItems"], 1);
-        assert_eq!(waypoints["maxItems"], super::MAX_ROUTE_WAYPOINTS as u64);
-        assert_eq!(waypoints["items"]["additionalProperties"], false);
-        assert_eq!(waypoints["items"]["required"], json!(["x", "y", "z"]));
     }
 
     #[test]

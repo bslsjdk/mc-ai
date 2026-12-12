@@ -177,12 +177,12 @@ async fn natural_terrain_navigation_moves_the_player() {
 
         // Survey what the client can actually see before planning. If the world
         // is not loaded this must be visible in the failure, not a silent hang.
-        let survey = session.survey_terrain(4).expect("survey natural terrain");
+        let survey = session.survey_terrain(6).expect("survey natural terrain");
         let unknown = survey["columns"]
             .as_array()
             .map(|cols| cols.iter().filter(|c| c["kind"] == "unknown").count())
             .unwrap_or(0);
-        println!("survey radius=4 columns with unknown chunks: {unknown}");
+        println!("survey radius=6 columns with unknown chunks: {unknown}");
 
         // Diagnose the neighbourhood the planner will actually see. A route
         // that fails next to the player is a terrain/standing problem, not a
@@ -205,14 +205,43 @@ async fn natural_terrain_navigation_moves_the_player() {
             }
         }
 
-        // Pick a nearby goal a few blocks away, at the player's feet height.
-        // Stay short so a single plan is enough; natural terrain can be steep.
+        // Pick a goal the survey says is actually standable. A hard-coded
+        // `start + 3` lands inside a tree or off a ledge as often as not, and the
+        // planner is then right to refuse it — which reads as "navigation is
+        // broken" when the truth is that the goal was never a place to stand.
+        let mut candidates = survey["columns"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|column| {
+                let has_floor = column["has_floor"].as_bool().unwrap_or(false);
+                let is_pit = column["is_pit"].as_bool().unwrap_or(true);
+                let is_step_up = column["is_step_up"].as_bool().unwrap_or(true);
+                if !has_floor || is_pit || is_step_up {
+                    return false;
+                }
+                let dx = column["offset"]["x"].as_i64().unwrap_or(0).abs();
+                let dz = column["offset"]["z"].as_i64().unwrap_or(0).abs();
+                dx + dz >= 2 && dx + dz <= 5
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|column| {
+            column["offset"]["x"].as_i64().unwrap_or(0).abs()
+                + column["offset"]["z"].as_i64().unwrap_or(0).abs()
+        });
+        let target = candidates.first().unwrap_or_else(|| {
+            panic!(
+                "no standable goal within 4 blocks of the natural spawn; survey: {:?}",
+                &survey["columns"]
+            )
+        });
         let goal = (
-            start[0].floor() as i32 + 3,
-            start[1].floor() as i32,
-            start[2].floor() as i32,
+            target["position"]["x"].as_i64().expect("goal X") as i32,
+            target["surface_y"].as_f64().expect("goal surface") as i32,
+            target["position"]["z"].as_i64().expect("goal Z") as i32,
         );
-        println!("navigate to {goal:?}");
+        println!("navigate to {goal:?} (survey said has_floor, not a pit, not a step)");
 
         let accepted = session
             .call_tool(
