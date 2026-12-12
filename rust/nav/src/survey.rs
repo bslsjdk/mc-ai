@@ -73,6 +73,12 @@ pub struct Column {
     /// both are "do not step here blindly", and the caller has `kind` to tell
     /// them apart.
     pub surface: Option<f64>,
+    /// What occupies the feet cell at the reported surface height.
+    ///
+    /// Unlike `kind`, which classifies the player's current body-height cell,
+    /// this classifies the candidate landing cell. It is therefore the correct
+    /// field for rejecting water/lava landing surfaces at a different elevation.
+    pub surface_kind: Option<ColumnKind>,
     /// Whether a player can safely stand at the reported floor height.
     ///
     /// Unlike `has_floor`, this checks the full player footprint, body clearance,
@@ -186,6 +192,8 @@ pub fn survey<V: BlockView + ?Sized>(
             let x = x0 + dx;
             let z = z0 + dz;
             let surface = column_surface(&physics, x, z, feet_y);
+            let surface_kind =
+                surface.map(|height| column_kind(view, table, x, height.floor() as i32, z).0);
             let standable =
                 surface.is_some_and(|height| physics.standable(x, height.floor() as i32, z));
             let drop = surface.zip(own).map(|(other, here)| here - other);
@@ -198,6 +206,7 @@ pub fn survey<V: BlockView + ?Sized>(
                 kind,
                 climbable,
                 surface,
+                surface_kind,
                 standable,
                 drop,
             });
@@ -330,6 +339,19 @@ mod tests {
         let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
         assert_eq!(at(&columns, 1, 0).kind, ColumnKind::Water);
         assert_eq!(at(&columns, -1, 0).kind, ColumnKind::Lava);
+    }
+
+    #[test]
+    fn surface_kind_describes_the_landing_cell_not_current_body_height() {
+        let table = table();
+        let mut world = world();
+        world.set(1, 0, 0, WATER);
+        // Observe from one block above the water: the body-height cell is air,
+        // but the candidate landing cell at the floor height is water.
+        let columns = survey(&world, &table, [0.5, 1.0, 0.5], 1);
+        let water_column = at(&columns, 1, 0);
+        assert_eq!(water_column.kind, ColumnKind::Air);
+        assert_eq!(water_column.surface_kind, Some(ColumnKind::Water));
     }
 
     #[test]
