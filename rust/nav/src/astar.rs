@@ -23,7 +23,7 @@
 //!   edge goes, which is why a jump edge is allowed to span several blocks.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use crate::blocks::BlockTable;
 use crate::physics::{Physics, TickInput};
@@ -523,6 +523,165 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         Ok(self.smooth_path(path))
     }
 
+    /// Plan to the cheapest reachable member of a set of valid standing goals.
+    ///
+    /// This is useful when an action has a *region* of acceptable player
+    /// positions rather than one exact destination (for example, standing
+    /// anywhere within block-interaction reach of a tree). The search runs once
+    /// and stops at the first goal removed from the A* frontier, so the returned
+    /// path minimizes the same measured tick cost used by ordinary navigation.
+    pub fn find_path_to_any(
+        &mut self,
+        start: Node,
+        goals: &[Node],
+    ) -> Result<Path, PathError> {
+        let Some(first_goal) = goals.first().copied() else {
+            return Err(PathError::NoPath {
+                expanded: 0,
+                budget: self.options.node_budget,
+            });
+        };
+
+        let mut start = start;
+        if !self.is_standable(start) {
+            let from = self.start_position(start);
+            let (settled, _) = {
+                let physics = &mut self.physics;
+                physics.settle(from, 40)
+            };
+            let node = Node::new(
+                settled[0].floor() as i32,
+                settled[1].floor() as i32,
+                settled[2].floor() as i32,
+            );
+            if self.is_standable(node) {
+                start = node;
+            } else {
+                return Err(PathError::StartNotStanding(start));
+            }
+        }
+
+        let valid_goals: Vec<Node> = goals
+            .iter()
+            .copied()
+            .filter(|goal| self.is_standable(*goal))
+            .collect();
+        if valid_goals.is_empty() {
+            return Err(PathError::GoalNotStanding(first_goal));
+        }
+
+        let path = self.search_any(start, &valid_goals)?;
+        Ok(self.smooth_path(path))
+    }
+
+    fn search_any(&mut self, start: Node, goals: &[Node]) -> Result<Path, PathError> {
+        let goal_set: HashSet<Node> = goals.iter().copied().collect();
+        if goal_set.contains(&start) {
+            return Ok(Path {
+                nodes: vec![start],
+                edges: Vec::new(),
+                ticks: 0,
+                expanded: 1,
+            });
+        }
+
+        // Every accepted goal lies inside this horizontal bounding box.
+        // Distance to the box is therefore a lower bound on distance to every
+        // goal, and can be evaluated in O(1) per expanded node instead of
+        // scanning the entire candidate set (which can contain >1,000 cells).
+        let min_x = goals.iter().map(|goal| goal.x).min().unwrap_or(start.x);
+        let max_x = goals.iter().map(|goal| goal.x).max().unwrap_or(start.x);
+        let min_z = goals.iter().map(|goal| goal.z).min().unwrap_or(start.z);
+        let max_z = goals.iter().map(|goal| goal.z).max().unwrap_or(start.z);
+
+        let mut open: BinaryHeap<OpenEntry> = BinaryHeap::new();
+        let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
+        let mut came_from: HashMap<Node, (Node, Edge)> = HashMap::new();
+        let mut expanded = 0usize;
+
+        cost_so_far.insert(start, 0);
+        open.push(OpenEntry {
+            estimated_total: self.heuristic_to_bounds(start, min_x, max_x, min_z, max_z),
+            cost: 0,
+            node: start,
+        });
+
+        while let Some(entry) = open.pop() {
+            let node = entry.node;
+            if entry.cost > *cost_so_far.get(&node).unwrap_or(&u32::MAX) {
+                continue;
+            }
+            if goal_set.contains(&node) {
+                return Ok(self.reconstruct(
+                    &came_from,
+                    start,
+                    node,
+                    entry.cost,
+                    expanded,
+                ));
+            }
+            expanded += 1;
+            if expanded > self.options.node_budget {
+                return Err(PathError::NoPath {
+                    expanded,
+                    budget: self.options.node_budget,
+                });
+            }
+
+            for edge in self.edges_from(node) {
+                let next_cost = entry.cost.saturating_add(edge.ticks);
+                let better = match cost_so_far.get(&edge.to) {
+                    Some(existing) => next_cost < *existing,
+                    None => true,
+                };
+                if !better {
+                    continue;
+                }
+                cost_so_far.insert(edge.to, next_cost);
+                came_from.insert(edge.to, (node, edge));
+                open.push(OpenEntry {
+                    estimated_total: next_cost.saturating_add(
+                        self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z),
+                    ),
+                    cost: next_cost,
+                    node: edge.to,
+                });
+            }
+        }
+
+        Err(PathError::NoPath {
+            expanded,
+            budget: self.options.node_budget,
+        })
+    }
+
+    fn heuristic_to_bounds(
+        &self,
+        from: Node,
+        min_x: i32,
+        max_x: i32,
+        min_z: i32,
+        max_z: i32,
+    ) -> u32 {
+        let from_x = f64::from(from.x);
+        let from_z = f64::from(from.z);
+        let dx = if from.x < min_x {
+            f64::from(min_x) - from_x
+        } else if from.x > max_x {
+            from_x - f64::from(max_x)
+        } else {
+            0.0
+        };
+        let dz = if from.z < min_z {
+            f64::from(min_z) - from_z
+        } else if from.z > max_z {
+            from_z - f64::from(max_z)
+        } else {
+            0.0
+        };
+        ((dx.mul_add(dx, dz * dz).sqrt()) * 3.5) as u32
+    }
+
     fn search(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
         let tolerance = self.options.goal_tolerance;
         let reached = |node: Node| {
@@ -760,7 +919,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// sprint at 0.286 blocks/tick, i.e. 3.50 ticks per block, so this never
     /// overestimates.
     fn heuristic(&self, from: Node, to: Node) -> u32 {
-        (from.distance_to(to) * 3.5) as u32
+        // Horizontal sprint speed bounds travel at 0.286 blocks/tick. Vertical
+        // movement can be faster during a fall, so omitting dy keeps the lower
+        // bound admissible for routes that descend as well as climb.
+        let dx = f64::from(from.x) - f64::from(to.x);
+        let dz = f64::from(from.z) - f64::from(to.z);
+        ((dx.mul_add(dx, dz * dz).sqrt()) * 3.5) as u32
     }
 
     fn edges_from(&mut self, node: Node) -> Vec<Edge> {
