@@ -2412,11 +2412,11 @@ fn vanilla_outline_held_item_id(
     if stack.is_empty() {
         return Ok(None);
     }
-    let entry = registries
-        .registry_entry("minecraft:item", stack.item_id)
-        .ok_or(AgentError::RaycastInventoryUnavailable(
-            "held item is absent from the synchronized item registry",
-        ))?;
+    let Some(entry) = registries.registry_entry("minecraft:item", stack.item_id) else {
+        // Unknown or modded server item IDs cannot match any pinned Vanilla
+        // held-item predicate. Do not reuse the raw server ID as a Vanilla ID.
+        return Ok(None);
+    };
     let Some(path) = entry.key.strip_prefix("minecraft:") else {
         return Ok(None);
     };
@@ -4104,10 +4104,11 @@ mod tests {
             vanilla_outline_held_item_id(&ItemStack::empty(), &registries).unwrap(),
             None
         );
-        assert!(matches!(
-            vanilla_outline_held_item_id(&ItemStack::new(99, 1, 64), &registries),
-            Err(AgentError::RaycastInventoryUnavailable(_))
-        ));
+        assert_eq!(
+            vanilla_outline_held_item_id(&ItemStack::new(99, 1, 64), &registries).unwrap(),
+            None,
+            "an unknown server item ID cannot match a pinned Vanilla held-item predicate"
+        );
     }
 
     #[test]
