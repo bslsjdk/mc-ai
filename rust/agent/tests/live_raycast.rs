@@ -1643,11 +1643,10 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             );
         }
 
-        // Prove the new automatic mining approach against the real Vanilla
-        // server. The player remains at the Crafter test position near z=3;
-        // the log at z=12 is deliberately outside Creative reach. The platform
-        // only extends to z=8, so the agent must navigate to its edge, re-aim,
-        // raycast the actual block and then send the mining action.
+        // Prove automatic mining approach against the real Vanilla server.
+        // This remains a controlled reach test on the existing flat fixture:
+        // the player is near z=3 and the log is at z=12, outside Creative reach.
+        // The separate normal-world probe verifies navigation across elevation.
         let closed = session
             .call_tool("close_container", &json!({}))
             .await
