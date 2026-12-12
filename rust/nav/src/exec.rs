@@ -276,7 +276,12 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            if distance <= tolerance && can_arrive {
+            // Horizontal proximity alone is not arrival: at the lip of a
+            // one-block drop the player can be within 0.35 blocks of the lower
+            // target while still standing on the upper floor. Require the
+            // authoritative feet cell to match the planned destination as well.
+            let reached_target_node = node_at(self.position) == active.edge.to;
+            if distance <= tolerance && can_arrive && reached_target_node {
                 let to = active.edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
