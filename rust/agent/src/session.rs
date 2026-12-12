@@ -1148,7 +1148,7 @@ impl AgentSession {
                 "reach": reach,
                 "estimated_travel_ticks": estimated_ticks,
                 "estimated_travel_seconds_at_20_tps": f64::from(estimated_ticks) / 20.0,
-                "follow_up": "keep calling tick() and next_update(); the session will re-raycast and start mining on arrival"
+                "follow_up": "keep calling tick() and next_update() until mining_started; waiting_for_inventory or waiting_for_target means the approach is complete and the session is retrying the final interaction"
             }));
         }
 
