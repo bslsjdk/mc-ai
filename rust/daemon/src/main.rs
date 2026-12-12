@@ -61,6 +61,11 @@ struct Bot {
     nav_diag: Value,
     /// Monotonic count of completed drive-loop ticks (liveness proof).
     tick_count: u64,
+    /// How many times a route armed its own next leg since the last tool call.
+    /// `nav_diag` keeps only the latest frame and a `moving` tick overwrites a
+    /// `waypoint` one within milliseconds, so this counter is the only honest
+    /// proof that the tick loop, not the caller, advanced the course.
+    route_legs_armed: u64,
 }
 
 /// How often (in ticks) to refresh the passive perception snapshot. At ~20 tps
@@ -411,6 +416,9 @@ async fn drive(bot: &SharedBot) {
                 // readable later instead of vanishing before the brain polls.
                 if let Some(nav) = value.get("navigation") {
                     let status = nav.get("status").and_then(Value::as_str).unwrap_or("");
+                    if status == "waypoint" {
+                        guard.route_legs_armed = guard.route_legs_armed.wrapping_add(1);
+                    }
                     if matches!(
                         status,
                         "failed" | "arrived" | "waypoint" | "edge_done" | "moving"
@@ -527,6 +535,7 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
                 "last_tick": guard.last_tick,
                 "threat_level": guard.threats["level"],
                 "tick_count": guard.tick_count,
+                "route_legs_armed": guard.route_legs_armed,
                 "nav_diag": guard.nav_diag,
             });
             ("200 OK".to_owned(), response.to_string())
@@ -652,6 +661,7 @@ async fn main() {
         messages: Vec::new(),
         nav_diag: json!({ "status": "none" }),
         tick_count: 0,
+        route_legs_armed: 0,
     }));
 
     let http_bot = bot.clone();

@@ -6,6 +6,7 @@ on:
       - "mc-ai"
     paths:
       - "dev/probes/daemon_natural_nav.py"
+      - "dev/probes/daemon_natural_nav.py"
       - "rust/agent/tests/live_navigation_natural.rs"
       - "rust/agent/tests/live_navigation_route.rs"
       - "rust/agent/src/**"
@@ -14,6 +15,7 @@ on:
       - ".github/workflows/live-natural-nav.yml"
   pull_request:
     paths:
+      - "dev/probes/daemon_natural_nav.py"
       - "dev/probes/daemon_natural_nav.py"
       - "rust/agent/tests/live_navigation_natural.rs"
       - "rust/agent/tests/live_navigation_route.rs"

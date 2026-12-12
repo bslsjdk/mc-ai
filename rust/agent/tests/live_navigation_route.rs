@@ -173,18 +173,19 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         let start = [movement.x, movement.y, movement.z];
         println!("route start at {start:?}");
 
-        // Build the waypoint list from the survey, never from guessed offsets: a
-        // hard-coded coordinate lands inside a tree or off a cliff and the
+        // Build the waypoint list from the survey, never from guessed offsets:
+        // a hard-coded coordinate lands inside a tree or off a cliff and the
         // planner is then right to refuse it.
+        //
+        // The chain is built one step at a time instead of sorting by absolute
+        // height. Natural spawns are often in a dip, so "only cells level with
+        // the spawn" can be empty while a perfectly walkable staircase out of
+        // the dip exists. Each leg may rise or drop at most one block, which is
+        // exactly what the executor can climb.
         let survey = session.survey_terrain(6).expect("survey route terrain");
         let columns = survey["columns"].as_array().cloned().unwrap_or_default();
-        let mut waypoints: Vec<(i32, i32, i32)> = Vec::new();
+        let mut cells: Vec<(i32, i32, i32)> = Vec::new();
         for column in &columns {
-            let dx = column["offset"]["x"].as_i64().unwrap_or(0);
-            let dz = column["offset"]["z"].as_i64().unwrap_or(0);
-            if dx == 0 && dz == 0 {
-                continue;
-            }
             let standable = column["standable"].as_bool().unwrap_or(false);
             let safe_surface = !matches!(
                 column["surface_kind"].as_str(),
@@ -196,33 +197,60 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
             let Some(surface) = column["surface_y"].as_f64() else {
                 continue;
             };
-            // Stay near the spawn level, but allow a step: the natural world is
-            // often a slope, and demanding an exactly flat pad finds nothing.
-            // A one-block rise is a walk the executor handles; a cliff is not.
-            if (surface - start[1]).abs() > 1.5 {
+            // Route waypoints use feet-block coordinates; do not truncate slabs.
+            if (surface - surface.round()).abs() > 0.01 {
                 continue;
             }
-            waypoints.push((
+            cells.push((
                 column["position"]["x"].as_i64().unwrap_or(0) as i32,
                 surface as i32,
                 column["position"]["z"].as_i64().unwrap_or(0) as i32,
             ));
         }
+
+        let mut current = (
+            start[0].floor() as i32,
+            start[1].floor() as i32,
+            start[2].floor() as i32,
+        );
+        let mut waypoints: Vec<(i32, i32, i32)> = Vec::new();
+        while waypoints.len() < 4 {
+            let mut best: Option<(f64, (i32, i32, i32))> = None;
+            for cell in &cells {
+                let dx = f64::from(cell.0 - current.0);
+                let dz = f64::from(cell.2 - current.2);
+                let horizontal = (dx * dx + dz * dz).sqrt();
+                if horizontal < 1.5 || horizontal > 4.0 {
+                    continue;
+                }
+                if (cell.1 - current.1).abs() > 1 {
+                    continue;
+                }
+                if waypoints.contains(cell) {
+                    continue;
+                }
+                // Prefer the leg that gains the most ground while staying level.
+                let score = horizontal - f64::from((cell.1 - current.1).abs()) * 2.0;
+                if best.is_none_or(|(best_score, _)| score > best_score) {
+                    best = Some((score, *cell));
+                }
+            }
+            match best {
+                Some((_, next)) => {
+                    waypoints.push(next);
+                    current = next;
+                }
+                None => break,
+            }
+        }
+        let final_waypoint = waypoints.last().copied().unwrap_or((0, 0, 0));
         assert!(
             waypoints.len() >= 3,
-            "need at least three standable cells near the spawn for a route,              got {} from {} columns: {:?}",
+            "need at least three safe walkable cells to build a route, got {} from {} survey columns; spawn at {start:?}; first columns: {:?}",
             waypoints.len(),
             columns.len(),
             columns.iter().take(6).collect::<Vec<_>>()
         );
-        // Order by distance so the route is a real course outward from spawn.
-        waypoints.sort_by_key(|(x, _, z)| {
-            let dx = f64::from(*x) - start[0];
-            let dz = f64::from(*z) - start[2];
-            ((dx * dx + dz * dz).sqrt() * 100.0) as i64
-        });
-        waypoints.truncate(4);
-        let final_waypoint = *waypoints.last().expect("route is non-empty");
         println!("route waypoints: {waypoints:?}");
 
         let payload = waypoints
@@ -275,7 +303,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         );
         assert!(
             legs_armed >= 1,
-            "the route finished without arming a single next leg: it stopped after              the first waypoint instead of running the course"
+            "the route finished without arming a single next leg: it stopped after the first waypoint"
         );
         assert!(
             off < 1.5 && vertical_off < 1.0,

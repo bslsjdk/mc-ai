@@ -155,33 +155,39 @@ def main():
         # tick loop arms each leg. This is the path a parkour run actually uses,
         # so it has to work over HTTP too, not only in-process.
         survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 6}})
-        route = []
+        cells = []
         for column in survey["columns"]:
             if column.get("standable") is not True:
                 continue
             if column.get("surface_kind") in ("unknown", "water", "lava", "hazard"):
                 continue
             surface = column.get("surface_y")
-            # Natural spawn slopes commonly need a one-block step. Keep
-            # the route leg walkable instead of requiring a flat pad.
-            if surface is None or abs(surface - int(final[1])) > 1.5:
+            if surface is None or abs(surface - round(surface)) > 0.01:
                 continue
-            # Keep route nodes integral: the route API addresses feet-block cells.
-            if abs(surface - round(surface)) > 0.01:
-                continue
-            offset = column["offset"]
-            if offset["x"] == 0 and offset["z"] == 0:
-                continue
-            route.append(
-                {
-                    "x": column["position"]["x"],
-                    "y": int(column["surface_y"]),
-                    "z": column["position"]["z"],
-                    "d": abs(offset["x"]) + abs(offset["z"]),
-                }
-            )
-        route.sort(key=lambda w: w["d"])
-        route = route[:4]
+            cells.append((
+                int(column["position"]["x"]),
+                int(round(surface)),
+                int(column["position"]["z"]),
+            ))
+
+        current = (math.floor(final[0]), math.floor(final[1]), math.floor(final[2]))
+        route = []
+        while len(route) < 4:
+            best = None
+            for cell in cells:
+                horizontal = math.hypot(cell[0] - current[0], cell[2] - current[2])
+                vertical = abs(cell[1] - current[1])
+                if horizontal < 1.5 or horizontal > 4.0 or vertical > 1:
+                    continue
+                if any((waypoint["x"], waypoint["y"], waypoint["z"]) == cell for waypoint in route):
+                    continue
+                score = horizontal - vertical * 2.0
+                if best is None or score > best[0]:
+                    best = (score, cell)
+            if best is None:
+                break
+            current = best[1]
+            route.append({"x": current[0], "y": current[1], "z": current[2]})
         assert len(route) >= 3, f"no multi-leg course on this terrain: {route}"
         final_goal = route[-1]
         payload = [{k: w[k] for k in ("x", "y", "z")} for w in route]
@@ -190,18 +196,17 @@ def main():
         assert accepted.get("waypoints") == len(payload), f"route lost waypoints: {accepted}"
         print("navigate_route accepted:", len(payload), "waypoints ->", final_goal)
 
+        # Count hand-overs from the daemon's monotonic counter. nav_diag only
+        # stores the latest frame, which a moving tick can overwrite quickly.
         armed = 0
         deadline = time.time() + 90
         while time.time() < deadline:
             health = http("/health", timeout=3)
+            armed = int(health.get("route_legs_armed", 0))
             diag = health.get("nav_diag") or {}
             status = diag.get("status")
             if status == "failed":
                 raise SystemExit(f"auto-run route failed: {diag}")
-            if status == "waypoint":
-                armed += 1
-                print("  auto-armed next leg:", diag.get("next"), "remaining:",
-                      diag.get("remaining"))
             if status == "arrived":
                 break
             time.sleep(0.2)
@@ -209,16 +214,17 @@ def main():
             raise SystemExit(f"auto-run route never finished: {health.get('nav_diag')}")
 
         pos = http("/observe", timeout=3)["player"]["position"]
-        dx = pos[0] - final_goal["x"]
-        dz = pos[2] - final_goal["z"]
+        dx = pos[0] - (final_goal["x"] + 0.5)
+        dz = pos[2] - (final_goal["z"] + 0.5)
         off = (dx * dx + dz * dz) ** 0.5
+        vertical_off = abs(pos[1] - final_goal["y"])
         assert armed >= 1, (
             "the daemon finished the route without arming a next leg: it stopped "
             f"after the first waypoint; nav_diag: {health.get('nav_diag')}"
         )
-        assert off < 2.0, (
-            f"daemon stopped {off:.2} blocks from the last waypoint {final_goal}; "
-            f"it ran part of the course and quit; nav_diag: {health.get('nav_diag')}"
+        assert off < 1.5 and vertical_off < 1.0, (
+            f"daemon stopped {off:.2f} horizontal and {vertical_off:.2f} vertical "
+            f"blocks from the last waypoint {final_goal}; nav_diag: {health.get('nav_diag')}"
         )
         print("auto-run route finished:", pos, f"({armed} legs auto-armed, {off:.2} off)")
         print("natural-terrain daemon navigation OK")
