@@ -3831,6 +3831,7 @@ mod tests {
             kind: ColumnKind::Unknown,
             climbable: false,
             surface: None,
+            surface_kind: None,
             standable: false,
             drop: None,
         };
@@ -3838,6 +3839,7 @@ mod tests {
         assert_eq!(encoded["kind"], "unknown");
         assert_eq!(encoded["climbable"], false);
         assert_eq!(encoded["surface_y"], Value::Null);
+        assert_eq!(encoded["surface_kind"], Value::Null);
         assert_eq!(encoded["standable"], false);
         assert_eq!(encoded["drop"], Value::Null);
         assert_eq!(encoded["is_pit"], false);
@@ -3850,6 +3852,7 @@ mod tests {
             kind: ColumnKind::Lava,
             climbable: false,
             surface: Some(-2.0),
+            surface_kind: Some(ColumnKind::Lava),
             standable: false,
             drop: Some(2.0),
         };
@@ -3857,6 +3860,7 @@ mod tests {
         assert_eq!(encoded["kind"], "lava");
         assert_eq!(encoded["climbable"], false);
         assert_eq!(encoded["surface_y"], -2.0);
+        assert_eq!(encoded["surface_kind"], "lava");
         assert_eq!(encoded["is_pit"], true);
         assert_eq!(column_kind_index(ColumnKind::Hazard), 5);
     }
