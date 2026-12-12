@@ -184,6 +184,27 @@ async fn natural_terrain_navigation_moves_the_player() {
             .unwrap_or(0);
         println!("survey radius=4 columns with unknown chunks: {unknown}");
 
+        // Diagnose the neighbourhood the planner will actually see. A route
+        // that fails next to the player is a terrain/standing problem, not a
+        // search-budget problem, so print the surface heights around the feet.
+        if let Some(columns) = survey["columns"].as_array() {
+            for column in columns {
+                let offset = &column["offset"];
+                let dx = offset["x"].as_i64().unwrap_or(0);
+                let dz = offset["z"].as_i64().unwrap_or(0);
+                if dx.abs() <= 2 && dz.abs() <= 2 {
+                    println!(
+                        "  col dx={dx:+} dz={dz:+} kind={} surface={} floor={} pit={} step={}",
+                        column["kind"],
+                        column["surface_y"],
+                        column["has_floor"],
+                        column["is_pit"],
+                        column["is_step_up"],
+                    );
+                }
+            }
+        }
+
         // Pick a nearby goal a few blocks away, at the player's feet height.
         // Stay short so a single plan is enough; natural terrain can be steep.
         let goal = (
