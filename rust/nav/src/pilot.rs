@@ -27,6 +27,9 @@ use crate::blocks::BlockTable;
 use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
 use crate::world::BlockView;
 
+/// Keep one live planning attempt bounded so it cannot starve the packet loop.
+const DEFAULT_PILOT_NODE_BUDGET: usize = 6_000;
+
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
 pub struct PilotConfig {
@@ -46,10 +49,16 @@ pub struct PilotConfig {
 
 impl Default for PilotConfig {
     fn default() -> Self {
+        // A Pilot is called from the live client tick loop. The general-purpose
+        // Navigator keeps a larger offline-search budget, but allowing 40,000
+        // simulated nodes here can block packet processing long enough for a
+        // server keep-alive timeout. Match the bounded live course-leg budget.
+        let mut nav = NavOptions::default();
+        nav.node_budget = nav.node_budget.min(DEFAULT_PILOT_NODE_BUDGET);
         Self {
             max_replans: 8,
             goal_snap_radius: 2,
-            nav: NavOptions::default(),
+            nav,
             exec: ExecutorConfig::default(),
         }
     }
@@ -343,4 +352,17 @@ fn node_at(position: [f64; 3]) -> Node {
         position[1].floor() as i32,
         position[2].floor() as i32,
     )
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_PILOT_NODE_BUDGET, PilotConfig};
+
+    #[test]
+    fn default_pilot_search_budget_is_bounded_for_live_tick_loops() {
+        let config = PilotConfig::default();
+        assert_eq!(config.nav.node_budget, DEFAULT_PILOT_NODE_BUDGET);
+        assert!(config.nav.node_budget < 40_000);
+    }
 }
