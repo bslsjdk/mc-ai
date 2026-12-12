@@ -1,3 +1,66 @@
+# Latest handover — 2026-12-12
+
+GitHub is the source of truth. At the beginning of the next session, recheck the live main ref, PRs, branch heads, and exact-head Actions before editing.
+
+## Mainline and merged work
+
+- Repository: `bslsjdk/mc-ai`; default development branch: `mc-ai`.
+- Main HEAD after PR #66: `a20393c65ace430344752928d2db909c8317c475`.
+- PR #66, `feat(agent): expose vanilla inventory slot pickup`, was squash-merged using expected head `645ac8be07d2c43a1dd77c88cfde8dd971a7a30f`.
+- Merge commit: `a20393c65ace430344752928d2db909c8317c475`.
+- PR #66 is closed/merged. The latest open-PR search returned no open PRs.
+- The merged feature adds AgentSession tool `pickup_inventory_slot` for normal Vanilla left/right PICKUP clicks in the active ScreenHandler. Button 0 is left-click; button 1 is right-click. It reuses `ClientRuntime::click_inventory_tracked` / `SlotClickAction::Pickup`, adds strict schema and argument tests, and rejects negative slots, unsupported buttons, spectator and unknown game modes. The tool returns a packet-write receipt and reconciliation ID where the prediction has an observable transition; it does not fabricate server acknowledgement.
+
+## Exact-head verification for PR #66
+
+All four required workflow groups passed on exact PR head `645ac8be07d2c43a1dd77c88cfde8dd971a7a30f`:
+
+- Agent Tool Runtime: run `48928655486` — success.
+- Rust Core: run `48928655495` — success.
+- Bot Daemon / HTTP Bridge: run `48928655484` — success.
+- Live Minecraft Server Probes: run `48928655482` — success.
+
+The full live workflow passed Rust protocol integration, the AgentSession raycast/Crafter inventory probe, AgentSession navigation, daemon build, daemon HTTP bridge, and live reference-client probes. The reference-client suite reported `passed processes: 10/10`.
+
+Post-merge push workflows on merge SHA `a20393c65ace430344752928d2db909c8317c475` were in progress at this checkpoint:
+- Agent Tool Runtime: `48929079853`
+- Bot Daemon / HTTP Bridge: `48929079841`
+- Android aarch64 daemon build: `48929079833`
+- Live Minecraft Server Probes: `48929079858`
+
+Do not report those post-merge checks as complete until their final conclusions are re-read.
+
+## Verified inventory-probe findings
+
+- Minecraft 1.21.1 can omit redundant Set Slot echoes when the server result matches the client prediction. The live test therefore checks actual server slots, `player.cursor`, and Crafter block slots through RCON. A missing echo may legitimately become `Unconfirmed` after the bounded reconciliation timeout; the test accepts that only after the independent RCON checks prove the server state. Never convert this into a false `Confirmed`.
+- The inventory test's settling helper uses a fixed deadline while continuing to process inbound control packets. It must not extend its deadline every time another packet arrives; otherwise continuous world/time/entity updates can make a nominal 500 ms quiet period unbounded.
+- The 46-slot Vanilla Crafter ScreenHandler layout is: Crafter inputs 0..8, player main inventory 9..35, hotbar 36..44, offhand 45. Thus RCON mapping is menu slots 9..35 -> `inventory.0..26`, 36..44 -> `hotbar.0..8`; slot 45 is offhand and not represented in these RCON ranges. Live server NBT confirmed the Oak Planks source stack at NBT `Slot: 1b`, so menu slot 37 maps to `hotbar.1`, not `hotbar.0`.
+- The live AgentSession probe verifies five operations against Vanilla 1.21.1: right-click split, right-click place one into Crafter slot 1, left-click merge, left-click retrieve, and left-click restore. It checks each server-side result through RCON and finally checks action reconciliation states.
+
+## Parallel-agent preservation
+
+The branch inventory was rechecked after PR #66. No open PRs were returned, but the following branches still exist. Their presence is not proof that their work is obsolete; compare unique commits and changed files against the latest `mc-ai` before cherry-picking, rebasing, closing, or deleting anything.
+
+- Agent/tool features: `feat/agent-block-placement`, `feat/agent-block-search`, `feat/agent-block-search-current`, `feat/agent-crafter-tools`, `feat/agent-entity-interact`, `feat/agent-interact-entity-at`, `feat/agent-interaction-tools`, `feat/agent-inventory-pickup` (merged branch; keep as provenance unless cleanup is explicitly planned), `feat/agent-inventory-tools`, `feat/agent-live-raycast-probe`, `feat/agent-look-at-block`, `feat/agent-look-at-block-current`, `feat/agent-mining-tools`, `feat/agent-outline-raycast`, `feat/agent-swap-offhand`, `feat/agent-terrain-survey`, `feat/agent-terrain-survey-current`, `feat/agent-tool-runtime`.
+- Mining: `feat/mining-break-delta`, `feat/mining-default-tool-components`, `feat/mining-input-adapter`, `feat/mining-input-adapter-verified`, `feat/mining-input-adapter-verified2`, `feat/mining-input-adapter-verified3`, `fix/mining-static-registry-ids`, `integrate/mining-break-delta`, `integrate/mining-break-delta-current`, `integrate/mining-static-registry-ids-current`, `test/runtime-mining-context-live`.
+- Navigation/raycast: `feat/nav-client-world-adapter`, `feat/nav-interaction-face-correction`, `feat/nav-live-world-executor`, `feat/nav-raycast-correction-regressions`, `feat/nav-shulker-animation-state`, `feat/nav-shulker-outline-context`, `feat/raycast-out-of-cell-outlines`, `feat/raycast-positional-offsets`, `feat/raycast-vanilla-face-correction`, `nav/core`, `nav/physics-verified`, `fix/nav-climbable-live-quiescence`, `fix/nav-climbable-live-settling-final`, `fix/nav-jump-test`, `fix/nav-overhanging-colliders`, `fix/nav-overhanging-colliders-current`, `fix/nav-pilot-authoritative-state`, `fix/nav-pilot-authoritative-state-current`, `fix/nav-pilot-test-harness`, `fix/nav-post-tick-liquid-arrival`, `fix/nav-restore-climbable-current`, `fix/nav-restore-climbable-latest`, `fix/nav-restore-survey-climbable`, `fix/nav-snow-collision-shapes`, `fix/nav-swim-disabled-arrival`, `fix/player-self-velocity-routing`, `test/nav-block-only-fluid-semantics`.
+- World/interaction integration: `feat/agent-tool-runtime` is listed above; `feat/runtime-mining-context`, `feat/runtime-player-interactions`, `feat/world-block-entity-state`, `feature/agent-action-reconciliation-api`, `feature/crafter-3x3`, `fix/crafter-partial-property-validation`, `integration/agent-crafter-after-interact-at`, `integration/crafter-send-chat`, `rust/core-bootstrap`, `rust/crafter-3x3`, `rust/verify-pr49-live-20261211`.
+- Qoder/history: `qoder/general-session-oqp6b7`, `qoder/records`.
+- Legacy default/working refs still visible: `main`, `mc-ai`.
+
+Historical notes already in this document remain useful; this section supersedes their older repository, PR, and main-HEAD snapshots.
+
+## Next executable work
+
+1. Re-read post-merge push checks `48929079853`, `48929079841`, `48929079833`, and `48929079858` and record their exact conclusions.
+2. Inspect remaining parallel feature branches against new main using commit comparisons and file diffs. Prioritize completed Agent features that have no open PR, but do not assume the oldest or farthest-ahead branch is the best candidate.
+3. Preserve unique work from mining, Crafter, navigation, and Qoder branches. Reconcile overlaps deliberately; do not merge multiple branches touching the same runtime files blindly.
+4. Continue using exact-head tests and live Vanilla 1.21.1 server/reference-client probes. A sent packet, local prediction, or successful compile alone is not proof of server-side behavior.
+5. Merge each completed, fully validated feature promptly and refresh this checkpoint after meaningful milestones.
+
+
+---
+
 # Live recovery checkpoint — 2026-12-12 00:30 +05:00
 
 GitHub is the source of truth. Recheck the live refs, PRs and Actions before acting.
