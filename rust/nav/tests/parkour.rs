@@ -68,7 +68,11 @@ fn drive(world: &GridWorld, table: &BlockTable, start: Node, goal: Node) -> (Nod
                 executor.sync_authoritative_state(position, velocity, on_ground);
             }
             Step::Arrived { at } => return (at, ticks),
-            Step::Stuck { at, edge, ticks: stuck } => {
+            Step::Stuck {
+                at,
+                edge,
+                ticks: stuck,
+            } => {
                 panic!("parkour edge {edge} got stuck at {at:?} after {stuck} ticks");
             }
         }
@@ -125,7 +129,11 @@ fn clears_a_two_block_gap_with_a_run_up() {
         }
     }
     let (at, ticks) = drive(&world, &table, Node::new(0, 0, 0), Node::new(8, 0, 0));
-    assert_eq!(at, Node::new(8, 0, 0), "did not land after the two-block gap");
+    assert_eq!(
+        at,
+        Node::new(8, 0, 0),
+        "did not land after the two-block gap"
+    );
     println!("two-block gap cleared in {ticks} ticks");
 }
 
