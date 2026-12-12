@@ -50,9 +50,7 @@ pub use astar::{Edge, MovePlan, NavOptions, Navigator, Node, Path, PathError};
 pub use blocks::{BlockInfo, BlockTable, ShapeBox};
 pub use bridge::{BlockSource, Snapshot, SourceView};
 pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
-pub use jump::{
-    InputTick, JumpCache, JumpFailure, JumpSearchConfig, JumpSolution, search_jump,
-};
+pub use jump::{InputTick, JumpCache, JumpFailure, JumpSearchConfig, JumpSolution, search_jump};
 pub use physics::{Physics, Tick, TickInput};
 pub use pilot::{Pilot, PilotConfig, PilotError, PilotStats, PilotStep};
 pub use place::{BreakCheck, Placement, Refusal, can_place, check_break, standing_still_valid};

@@ -683,10 +683,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
         let mut open: BinaryHeap<OpenEntry> = BinaryHeap::new();
         let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
-        let mut came_from: HashMap<
-            Node,
-            (Node, Edge, Option<Vec<crate::jump::InputTick>>),
-        > = HashMap::new();
+        let mut came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)> =
+            HashMap::new();
         let mut expanded = 0usize;
 
         cost_so_far.insert(start, 0);
