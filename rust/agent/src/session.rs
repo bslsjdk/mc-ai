@@ -701,13 +701,6 @@ impl AgentSession {
                     return Ok(result);
                 }
                 self.navigation = None;
-                if self.pending_mining.is_some() {
-                    let mut result = self.finish_pending_mining().await?;
-                    if result["status"] == "mining_started" {
-                        result["at"] = node_json(at);
-                    }
-                    return Ok(result);
-                }
                 Ok(json!({ "status": "arrived", "at": node_json(at) }))
             }
             PilotStep::Failed => {
