@@ -563,10 +563,10 @@ impl JumpCache {
 
     /// Look up, or search and remember.
     ///
-    /// Successful solutions and definitive no-take-off/blocked-start results are
-    /// cached. A `Budget` failure is deliberately not cached: exhausting a small
-    /// search is not proof that the jump is impossible, and a later call may use
-    /// a larger budget. Reuse this cache only with the same immutable world.
+    /// Results are cached per search configuration. Because the budget and beam
+    /// are part of the key, a `Budget` result can be reused for identical work
+    /// without poisoning a later call with a larger search. Reuse this cache only
+    /// with the same immutable world.
     pub fn get_or_search<V: BlockView + ?Sized>(
         &mut self,
         world: &V,
@@ -581,11 +581,11 @@ impl JumpCache {
                 Ok(solution) => {
                     self.solutions.insert(key, Some(solution));
                 }
-                Err(JumpFailure::Budget) => {
-                    // A budget failure is not evidence of impossibility. Leave it
-                    // uncached so a later call can retry with a larger budget.
-                }
-                Err(JumpFailure::NeverLeftGround | JumpFailure::StartBlocked) => {
+                Err(JumpFailure::Budget
+                | JumpFailure::NeverLeftGround
+                | JumpFailure::StartBlocked) => {
+                    // The config is part of SearchKey, so a larger budget has a
+                    // different entry and can still retry this same jump.
                     self.solutions.insert(key, None);
                 }
             }
@@ -733,12 +733,13 @@ mod tests {
             attempts: 1,
         };
         assert!(cache.get_or_search(&world, &table, start, target, tiny).is_none());
-        assert!(cache.is_empty(), "budget exhaustion must not be cached as impossible");
+        assert_eq!(cache.len(), 1, "the tiny-budget result is cached by config");
 
         let solution = cache
             .get_or_search(&world, &table, start, target, JumpSearchConfig::default())
             .expect("the larger search must still be allowed to find the jump");
         replay(&world, &table, start, solution);
+        assert_eq!(cache.len(), 2, "different search budgets use distinct entries");
     }
 
     #[test]

@@ -316,15 +316,33 @@ impl Executor {
                 ..TickInput::default()
             }
         } else {
-            // `!self.on_ground` is the same latch the planner uses: the air yaw
-            // takes effect on the tick after take-off, so a curving jump replays
-            // exactly as it was planned instead of straightening out.
-            active.plan.input_with_air(
-                active.ticks,
-                &mut jumped,
-                in_liquid_before_tick,
-                !self.on_ground,
-            )
+            match self
+                .path
+                .exact_inputs
+                .get(&self.edge_index)
+                .and_then(|inputs| inputs.get(active.ticks as usize))
+            {
+                // An exact edge is replayed verbatim: it was found by searching
+                // the input space, so no strategy can reconstruct it.
+                Some(input) => TickInput {
+                    forward: input.forward,
+                    strafe: input.strafe,
+                    yaw: input.yaw,
+                    jump: input.jump,
+                    sneak: false,
+                    sprint: input.sprint,
+                    flying: false,
+                },
+                // `!self.on_ground` is the same latch the planner uses: the air
+                // yaw takes effect on the tick after take-off, so a curving jump
+                // replays as it was planned instead of straightening out.
+                None => active.plan.input_with_air(
+                    active.ticks,
+                    &mut jumped,
+                    in_liquid_before_tick,
+                    !self.on_ground,
+                ),
+            }
         };
 
         let tick = physics.tick(self.position, self.velocity, input);

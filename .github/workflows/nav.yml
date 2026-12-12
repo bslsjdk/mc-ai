@@ -90,22 +90,28 @@ jobs:
 
           Formatting is rustfmt's decision, so the workflow applies it rather than
           failing the build over line breaking."
-          # Discard anything rustfmt did not stage before rebasing. A checked-out
-          # file with CRLF line endings otherwise shows up as an unstaged change
-          # and `git rebase` refuses to start, failing the job over line endings
-          # rather than over formatting.
-          # The formatter commit above contains only the navigation source paths.
-          # Discard unrelated checkout-time line-ending changes before rebasing.
+          # The formatting is already committed above, so anything left in the
+          # working tree is noise - typically a data file whose CRLF line endings
+          # show up as a modification every time git touches it. That noise made
+          # `git rebase` refuse to start, which failed the job over line endings
+          # instead of over formatting. Drop it, and turn the conversion off so it
+          # does not come back.
           git config core.autocrlf false
           git reset --hard HEAD
+          # Some generated catalogue files still appear dirty after checkout
+          # because of platform line-ending filters. They are not part of the
+          # formatter commit; stash and discard this runner-only noise before
+          # rebasing instead of letting git rebase abort.
+          git stash push --include-untracked -m "ci-unrelated-checkout-noise"
           if [ -n "$(git status --porcelain)" ]; then
-            echo "::error::worktree is not clean after resetting the formatter commit"
+            echo "::error::worktree is still dirty after stashing checkout noise"
             git status --short
             exit 1
           fi
           target_branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           git fetch origin "$target_branch"
           git rebase "origin/$target_branch"
+          git stash drop || true
           git push origin HEAD:"$target_branch"
 
       - name: Clippy
