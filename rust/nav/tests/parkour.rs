@@ -271,7 +271,7 @@ mod exact_input {
         .unwrap_or_else(|error| panic!("a {gap}-block gap must be jumpable: {error:?}"));
 
         // Replay through the same physics the planner used.
-        let physics = Physics::new(&world, &table);
+        let mut physics = Physics::new(&world, &table);
         let mut position = start;
         let mut velocity = [0.0, 0.0, 0.0];
         for input in &solution.ticks {

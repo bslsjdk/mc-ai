@@ -143,7 +143,7 @@ pub fn search_jump<V: BlockView + ?Sized>(
     target: [f64; 3],
     config: JumpSearchConfig,
 ) -> Result<JumpSolution, JumpFailure> {
-    let physics = Physics::new(world, table);
+    let mut physics = Physics::new(world, table);
     if !physics.free(start) {
         return Err(JumpFailure::StartBlocked);
     }
@@ -184,7 +184,7 @@ pub fn search_jump<V: BlockView + ?Sized>(
             // different places and only one of them may clear the gap.
             for run_up in 0..=RUN_UP_SAMPLES {
                 if let Some(state) = run_up_state(
-                    &physics,
+                    &mut physics,
                     start,
                     start_velocity,
                     start_on_ground,
@@ -305,7 +305,7 @@ const RUN_UP_SAMPLES: u32 = 4;
 const BRANCHES: usize = 5;
 
 fn run_up_state<V: BlockView + ?Sized>(
-    physics: &Physics<'_, V>,
+    physics: &mut Physics<'_, V>,
     start: [f64; 3],
     start_velocity: [f64; 3],
     start_on_ground: bool,
@@ -569,7 +569,7 @@ mod tests {
 
     /// Replay a found solution through the same physics and check it lands.
     fn replay(world: &GridWorld, table: &BlockTable, start: [f64; 3], solution: &JumpSolution) {
-        let physics = Physics::new(world, table);
+        let mut physics = Physics::new(world, table);
         let mut position = start;
         let mut velocity = [0.0, 0.0, 0.0];
         for input in &solution.ticks {
