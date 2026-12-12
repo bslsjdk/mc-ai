@@ -344,11 +344,7 @@ impl PlayerState {
 
     /// Apply the authoritative passenger list for one vehicle.
     /// Returns true only when the local player's vehicle relationship changed.
-    pub fn apply_vehicle_passenger_list(
-        &mut self,
-        vehicle_id: i32,
-        passenger_ids: &[i32],
-    ) -> bool {
+    pub fn apply_vehicle_passenger_list(&mut self, vehicle_id: i32, passenger_ids: &[i32]) -> bool {
         let Some(player_id) = self.entity_id else {
             return false;
         };
