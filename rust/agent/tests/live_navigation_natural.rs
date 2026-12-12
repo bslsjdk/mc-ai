@@ -367,13 +367,12 @@ async fn natural_terrain_navigation_moves_across_real_generated_elevation() {
         // column whose surface differs from spawn by at least one block. The
         // test therefore cannot silently degrade into another same-height walk.
         let mut candidates = Vec::new();
-        let mut last_unknown = usize::MAX;
         let survey_deadline = Instant::now() + Duration::from_secs(30);
         while candidates.is_empty() {
             let survey = session
                 .survey_terrain(8)
                 .expect("survey generated natural terrain");
-            last_unknown = survey["columns"]
+            let last_unknown = survey["columns"]
                 .as_array()
                 .map(|columns| {
                     columns
