@@ -68,11 +68,7 @@ fn drive(world: &GridWorld, table: &BlockTable, start: Node, goal: Node) -> (Nod
                 executor.sync_authoritative_state(position, velocity, on_ground);
             }
             Step::Arrived { at } => return (at, ticks),
-            Step::Stuck {
-                at,
-                edge,
-                ticks: stuck,
-            } => {
+            Step::Stuck { at, edge, ticks: stuck } => {
                 panic!("parkour edge {edge} got stuck at {at:?} after {stuck} ticks");
             }
         }
@@ -129,11 +125,7 @@ fn clears_a_two_block_gap_with_a_run_up() {
         }
     }
     let (at, ticks) = drive(&world, &table, Node::new(0, 0, 0), Node::new(8, 0, 0));
-    assert_eq!(
-        at,
-        Node::new(8, 0, 0),
-        "did not land after the two-block gap"
-    );
+    assert_eq!(at, Node::new(8, 0, 0), "did not land after the two-block gap");
     println!("two-block gap cleared in {ticks} ticks");
 }
 
@@ -170,4 +162,158 @@ fn refuses_a_three_block_wall() {
         result.map(|path| path.edges.len())
     );
     println!("three-block wall correctly refused");
+}
+#[test]
+fn an_air_turn_reaches_a_platform_the_straight_jump_misses() {
+    // The move a parkour player actually makes: jump straight, then turn in the
+    // air so the landing curves onto a platform that is offset from the take-off
+    // line. A planner that can only jump dead straight has to declare this
+    // unreachable, which is exactly the gap this test closes.
+    let table = table();
+    let mut world = flat();
+    // Remove a wide band of floor so nothing straight can simply walk across.
+    for z in -64..=64 {
+        for x in 3..=7 {
+            world.set(x, -1, z, 0);
+        }
+    }
+    // One island, offset in Z from the take-off row, reachable only by curving.
+    world.set(5, -1, 4, STONE);
+
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(5, 0, 4))
+        .expect("a curving jump must be findable");
+    let turning = path
+        .edges
+        .iter()
+        .filter(|edge| edge.air_turn != 0.0)
+        .count();
+    println!(
+        "offset island route uses {} edges, {} of them air-steered",
+        path.edges.len(),
+        turning
+    );
+
+    // The replay must land where the plan claims, using the same physics.
+    let (at, ticks) = drive(&world, &table, Node::new(0, 0, 0), Node::new(5, 0, 4));
+    assert_eq!(at, Node::new(5, 0, 4), "did not land on the offset island");
+    assert!(
+        turning >= 1,
+        "expected an air-steered edge, got: {:?}",
+        path.edges
+    );
+    println!("offset island reached in {ticks} ticks");
+}
+
+#[test]
+fn a_straight_jump_is_still_preferred_when_it_works() {
+    // Air steering is extra work for the executor, so it must not replace a
+    // straight jump that already lands. A route with no need to curve should
+    // contain no turning edges.
+    let table = table();
+    let mut world = flat();
+    for z in -64..=64 {
+        world.set(2, -1, z, 0);
+    }
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(4, 0, 0))
+        .expect("a one-block gap is pathable");
+    let turning = path.edges.iter().filter(|edge| edge.air_turn != 0.0).count();
+    println!("straight gap route: {} edges, {turning} air-steered", path.edges.len());
+    assert_eq!(turning, 0, "a straight gap should not need air steering");
+}
+
+/// The point of `jump::search_jump`: any jump a player can clear must be
+/// reachable by a concrete input sequence, with no strategy list in the way.
+mod exact_input {
+    use mcagent_nav::blocks::BlockTable;
+    use mcagent_nav::jump::{JumpSearchConfig, search_jump};
+    use mcagent_nav::physics::Physics;
+    use mcagent_nav::world::GridWorld;
+
+    const STONE: i32 = 1;
+
+    fn table() -> BlockTable {
+        BlockTable::builtin().expect("embedded block table compiles")
+    }
+
+    fn flat() -> GridWorld {
+        let mut world = GridWorld::new(-64, 384);
+        world.flat(0, STONE);
+        world
+    }
+
+    fn feet(x: i32, y: i32, z: i32) -> [f64; 3] {
+        [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]
+    }
+
+    fn clear_gap(gap: i32, target_x: i32) {
+        let table = table();
+        let mut world = flat();
+        for z in -64..=64 {
+            for x in 2..(2 + gap) {
+                world.set(x, -1, z, 0);
+            }
+        }
+        let start = feet(0, 0, 0);
+        let target = feet(target_x, 0, 0);
+        let solution = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        )
+        .unwrap_or_else(|error| panic!("a {gap}-block gap must be jumpable: {error:?}"));
+
+        // Replay through the same physics the planner used.
+        let mut physics = Physics::new(&world, &table);
+        let mut position = start;
+        let mut velocity = [0.0, 0.0, 0.0];
+        for input in &solution.ticks {
+            let tick = physics.tick(
+                position,
+                velocity,
+                mcagent_nav::physics::TickInput {
+                    forward: input.forward,
+                    strafe: input.strafe,
+                    yaw: input.yaw,
+                    jump: input.jump,
+                    sneak: false,
+                    sprint: input.sprint,
+                    flying: false,
+                },
+            );
+            position = tick.position;
+            velocity = tick.velocity;
+        }
+        let dx = position[0] - target[0];
+        let dz = position[2] - target[2];
+        assert!(
+            (dx * dx + dz * dz).sqrt() <= 1.0,
+            "replay landed {position:?}, not on {target:?}"
+        );
+        println!("{gap}-block gap cleared by {} input ticks", solution.ticks.len());
+    }
+
+    #[test]
+    fn a_one_block_gap_is_solved_from_inputs() {
+        clear_gap(1, 4);
+    }
+
+    #[test]
+    fn a_two_block_gap_is_solved_from_inputs() {
+        clear_gap(2, 5);
+    }
+
+    #[test]
+    fn a_three_block_gap_is_solved_from_inputs() {
+        // Three blocks is the classic sprint-jump. A strategy table has to know
+        // that; an input search just finds it.
+        clear_gap(3, 6);
+    }
 }

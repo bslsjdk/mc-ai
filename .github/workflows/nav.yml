@@ -90,9 +90,22 @@ jobs:
 
           Formatting is rustfmt's decision, so the workflow applies it rather than
           failing the build over line breaking."
+          # Discard anything rustfmt did not stage before rebasing. A checked-out
+          # file with CRLF line endings otherwise shows up as an unstaged change
+          # and `git rebase` refuses to start, failing the job over line endings
+          # rather than over formatting.
+          # The formatter commit above contains only the navigation source paths.
+          # Discard unrelated checkout-time line-ending changes before rebasing.
+          git config core.autocrlf false
+          git reset --hard HEAD
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::worktree is not clean after resetting the formatter commit"
+            git status --short
+            exit 1
+          fi
           target_branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           git fetch origin "$target_branch"
-          git rebase --autostash "origin/$target_branch"
+          git rebase "origin/$target_branch"
           git push origin HEAD:"$target_branch"
 
       - name: Clippy

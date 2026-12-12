@@ -177,7 +177,7 @@ def main():
             for cell in cells:
                 horizontal = math.hypot(cell[0] - current[0], cell[2] - current[2])
                 vertical = abs(cell[1] - current[1])
-                if horizontal < 1.5 or horizontal > 4.0 or vertical > 1:
+                if horizontal < 2.0 or horizontal > 4.0 or vertical > 1:
                     continue
                 if any((waypoint["x"], waypoint["y"], waypoint["z"]) == cell for waypoint in route):
                     continue

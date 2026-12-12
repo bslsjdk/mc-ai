@@ -220,7 +220,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
                 let dx = f64::from(cell.0 - current.0);
                 let dz = f64::from(cell.2 - current.2);
                 let horizontal = (dx * dx + dz * dz).sqrt();
-                if horizontal < 1.5 || horizontal > 4.0 {
+                if horizontal < 2.0 || horizontal > 4.0 {
                     continue;
                 }
                 if (cell.1 - current.1).abs() > 1 {
@@ -246,7 +246,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         let final_waypoint = waypoints.last().copied().unwrap_or((0, 0, 0));
         assert!(
             waypoints.len() >= 3,
-            "need at least three safe walkable cells to build a route, got {} from {} survey columns; spawn at {start:?}; first columns: {:?}",
+            "need at least three safe walkable cells; got {} from {} columns, spawn={start:?}, first={:?}",
             waypoints.len(),
             columns.len(),
             columns.iter().take(6).collect::<Vec<_>>()
@@ -303,11 +303,11 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         );
         assert!(
             legs_armed >= 1,
-            "the route finished without arming a single next leg: it stopped after the first waypoint"
+            "the route finished without arming a next leg; last status: {last}"
         );
         assert!(
             off < 1.5 && vertical_off < 1.0,
-            "the bot stopped {off:.2} horizontal and {vertical_off:.2} vertical blocks from the final waypoint {final_waypoint:?}: it ran part of the course and quit"
+            "stopped {off:.2} horizontal and {vertical_off:.2} vertical from final waypoint {final_waypoint:?}"
         );
     })
     .await

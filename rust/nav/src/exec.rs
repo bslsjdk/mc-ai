@@ -316,9 +316,15 @@ impl Executor {
                 ..TickInput::default()
             }
         } else {
-            active
-                .plan
-                .input(active.ticks, &mut jumped, in_liquid_before_tick)
+            // `!self.on_ground` is the same latch the planner uses: the air yaw
+            // takes effect on the tick after take-off, so a curving jump replays
+            // exactly as it was planned instead of straightening out.
+            active.plan.input_with_air(
+                active.ticks,
+                &mut jumped,
+                in_liquid_before_tick,
+                !self.on_ground,
+            )
         };
 
         let tick = physics.tick(self.position, self.velocity, input);

@@ -11,6 +11,10 @@
 //!   collision shapes**, so a slab is half a block and a fence is three posts.
 //! * [`astar`] — A* whose edges are *simulated* with that physics. A move exists
 //!   only if the simulation lands the player on a standable block.
+//! * [`jump`] — searches the *real* input space for the keys that clear a jump.
+//!   No named strategies: if a per-tick input sequence exists that lands the
+//!   player on the target, it is found. This is what keeps "a player can do it"
+//!   and "the bot can do it" the same set.
 //! * [`exec`] — replays a planned path tick by tick, notices when the world
 //!   disagrees, and reports "replan" instead of walking into a wall forever.
 //! * [`pilot`] — the loop around the other two: plan, walk, notice, replan, and
@@ -33,6 +37,7 @@ pub mod astar;
 pub mod blocks;
 pub mod bridge;
 pub mod exec;
+pub mod jump;
 pub mod physics;
 pub mod pilot;
 pub mod place;
@@ -45,6 +50,9 @@ pub use astar::{Edge, MovePlan, NavOptions, Navigator, Node, Path, PathError};
 pub use blocks::{BlockInfo, BlockTable, ShapeBox};
 pub use bridge::{BlockSource, Snapshot, SourceView};
 pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
+pub use jump::{
+    InputTick, JumpCache, JumpFailure, JumpSearchConfig, JumpSolution, search_jump,
+};
 pub use physics::{Physics, Tick, TickInput};
 pub use pilot::{Pilot, PilotConfig, PilotError, PilotStats, PilotStep};
 pub use place::{BreakCheck, Placement, Refusal, can_place, check_break, standing_still_valid};
