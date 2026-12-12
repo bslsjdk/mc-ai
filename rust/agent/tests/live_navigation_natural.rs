@@ -222,7 +222,11 @@ fn terrain_goal_candidates_measure_world_height_not_voxel_index() {
         ]
     });
     let candidates = terrain_goal_candidates(&survey, [0.5, 63.0, 0.5]);
-    assert_eq!(candidates.len(), 1, "water landing surfaces are not dry elevation goals");
+    assert_eq!(
+        candidates.len(),
+        1,
+        "water landing surfaces are not dry elevation goals"
+    );
     assert_eq!(candidates[0].0, (-3, 62, 0));
     assert!((candidates[0].1 + 1.0).abs() < 1.0e-9);
 }
