@@ -64,9 +64,12 @@ jobs:
 
       - name: Start the server on the parkour map
         run: |
+          # The world is bind-mounted read-only from the checkout, but the
+          # server must write session.lock and level data. Copy it in with
+          # docker cp instead of mounting, so ownership is the container user.
           docker run -d --name mc-parkour \
             -p 25570:25565 \
-            -v "$PWD/server-data/world:/data/world" \
+            -v "$PWD/server-data:/seed" \
             -e EULA=TRUE \
             -e VERSION=1.21.1 \
             -e TYPE=VANILLA \
@@ -84,6 +87,16 @@ jobs:
             -e MOTD="mc-ai parkour" \
             itzg/minecraft-server:java21
           echo "container started"
+          # Wait for the container entrypoint to create /data, then place the map.
+          for _ in $(seq 1 60); do
+            if docker exec mc-parkour test -d /data; then break; fi
+            sleep 2
+          done
+          docker exec mc-parkour rm -rf /data/world || true
+          docker cp server-data/world mc-parkour:/data/world
+          docker exec mc-parkour chown -R 1000:1000 /data/world || true
+          docker restart mc-parkour
+          echo "parkour world installed"
 
       - name: Wait for the game port and a stable server
         run: |
