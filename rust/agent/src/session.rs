@@ -2977,6 +2977,7 @@ fn terrain_column_json(column: Column) -> Value {
         "kind": column_kind_name(column.kind),
         "climbable": column.climbable,
         "surface_y": column.surface,
+        "surface_kind": column.surface_kind.map(column_kind_name),
         "drop": column.drop,
         "has_floor": column.has_floor(),
         "standable": column.standable,
