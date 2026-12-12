@@ -107,6 +107,54 @@ fn a_straight_walk_on_flat_ground_is_planned() {
 }
 
 #[test]
+fn find_path_to_any_minimizes_measured_ticks_across_reachable_goals() {
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goals = [
+        Node::new(10, 0, -4),
+        Node::new(10, 0, 0),
+        Node::new(10, 0, 4),
+    ];
+
+    let mut multi_goal = Navigator::new(&world, &table);
+    let chosen = multi_goal
+        .find_path_to_any(start, &goals)
+        .expect("at least one goal is reachable");
+    assert!(
+        goals.contains(&chosen.goal().expect("path has a terminal node")),
+        "the route must end at one of the requested interaction positions"
+    );
+
+    let mut best_ticks = u32::MAX;
+    for goal in goals {
+        let mut single_goal = Navigator::new(&world, &table);
+        let path = single_goal
+            .find_path(start, goal)
+            .expect("each flat-world goal is reachable");
+        best_ticks = best_ticks.min(path.ticks);
+    }
+    assert_eq!(
+        chosen.ticks, best_ticks,
+        "multi-goal search must choose the minimum measured travel cost"
+    );
+}
+
+#[test]
+fn find_path_to_any_discards_unstandable_goals_without_faking_a_route() {
+    let table = table();
+    let world = flat();
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path_to_any(
+            Node::new(0, 0, 0),
+            &[Node::new(8, 8, 0), Node::new(6, 0, 0)],
+        )
+        .expect("the second goal is a valid standing position");
+    assert_eq!(path.goal(), Some(Node::new(6, 0, 0)));
+}
+
+#[test]
 fn the_route_is_a_chain_of_adjacent_blocks() {
     let table = table();
     let world = flat();
