@@ -141,7 +141,7 @@ fn terrain_goal_candidates(survey: &Value, start: [f64; 3]) -> Vec<((i32, i32, i
     };
 
     for column in columns {
-        if !column["has_floor"].as_bool().unwrap_or(false) {
+        if !column["standable"].as_bool().unwrap_or(false) {
             continue;
         }
         if matches!(
