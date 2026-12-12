@@ -75,7 +75,10 @@ fn drive(
 #[test]
 fn authoritative_arrival_requires_the_target_vertical_node() {
     let table = table();
-    let world = flat();
+    let mut world = flat();
+    // Remove the top floor block in the destination column, leaving its next
+    // surface at Y=-1 while the surrounding platform remains at Y=0.
+    world.set(1, -1, 0, 0);
     let start = Node::new(0, 0, 0);
     let lower_goal = Node::new(1, -1, 0);
     let path = Path {
@@ -104,12 +107,22 @@ fn authoritative_arrival_requires_the_target_vertical_node() {
     );
     assert_eq!(executor.remaining_edges(), 1);
 
-    // Once the authoritative feet position actually enters the destination cell,
-    // the same horizontal proximity is sufficient to complete the route.
-    executor.sync_authoritative_state([1.35, -1.0, 0.5], [0.0, -1.0, 0.0], true);
+    // Crossing the voxel boundary alone is still insufficient: the player can
+    // be inside the lower feet cell while its AABB remains supported by the
+    // neighbouring upper platform. It must reach the actual collider top.
+    executor.sync_authoritative_state([1.35, -0.1, 0.5], [0.0, -0.1, 0.0], true);
+    assert!(
+        matches!(executor.step(&world, &table), Step::Move(_)),
+        "a matching feet cell above the target surface is not supported arrival"
+    );
+    assert_eq!(executor.remaining_edges(), 1);
+
+    // Only once the feet are actually supported by the lower floor may the
+    // executor complete this drop edge.
+    executor.sync_authoritative_state([1.35, -1.0, 0.5], [0.0, -0.9, 0.0], true);
     assert!(
         matches!(executor.step(&world, &table), Step::Arrived { at } if at == lower_goal),
-        "arrival is confirmed only after the feet cell reaches the planned Y node"
+        "arrival requires the target feet cell and real collision support"
     );
     assert!(executor.is_finished());
 }
