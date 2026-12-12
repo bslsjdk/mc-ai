@@ -210,9 +210,7 @@ impl ClientState {
                             values
                                 .iter()
                                 .filter_map(|value| {
-                                    value
-                                        .as_i64()
-                                        .and_then(|number| i32::try_from(number).ok())
+                                    value.as_i64().and_then(|number| i32::try_from(number).ok())
                                 })
                                 .collect::<Vec<_>>()
                         })
@@ -1006,11 +1004,7 @@ mod tests {
             .player_mut()
             .apply_join(7, &json!({ "gamemode": "survival" }));
         state
-            .apply_inbound(&packet(
-                ProtocolState::Play,
-                "spawn_entity",
-                spawn_entity(),
-            ))
+            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", spawn_entity()))
             .unwrap();
 
         assert_eq!(
@@ -1027,7 +1021,10 @@ mod tests {
             })
         );
         assert_eq!(state.player().vehicle_id(), Some(99));
-        assert_eq!(state.entities().store().get(99).unwrap().passengers, vec![7]);
+        assert_eq!(
+            state.entities().store().get(99).unwrap().passengers,
+            vec![7]
+        );
         assert!(state.entities().store().get(7).is_none());
 
         state
