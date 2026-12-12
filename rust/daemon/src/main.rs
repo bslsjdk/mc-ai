@@ -56,6 +56,11 @@ struct Bot {
     /// Server text messages/titles/commands seen so far (bounded ring buffer).
     /// The brain reads these to see login instructions and other prompts.
     messages: Vec<Value>,
+    /// Persistent navigation diagnostic. PilotStep::Failed only survives one
+    /// 50ms tick, so the reason must outlive the tick that produced it.
+    nav_diag: Value,
+    /// Monotonic count of completed drive-loop ticks (liveness proof).
+    tick_count: u64,
 }
 
 /// How often (in ticks) to refresh the passive perception snapshot. At ~20 tps
@@ -383,10 +388,21 @@ async fn drive(bot: &SharedBot) {
         match tick {
             Ok(value) => {
                 let mut guard = bot.lock().await;
+                // Persist the navigation outcome so a one-tick failure is still
+                // readable later instead of vanishing before the brain polls.
+                if let Some(nav) = value.get("navigation") {
+                    let status = nav.get("status").and_then(Value::as_str).unwrap_or("");
+                    if matches!(status, "failed" | "arrived" | "edge_done" | "moving") {
+                        guard.nav_diag = nav.clone();
+                    }
+                }
+                guard.tick_count = guard.tick_count.wrapping_add(1);
                 guard.last_tick = value;
             }
             Err(error) => {
                 let mut guard = bot.lock().await;
+                guard.nav_diag = json!({ "status": "tick_error", "error": error.to_string() });
+                guard.tick_count = guard.tick_count.wrapping_add(1);
                 guard.last_tick = json!({ "status": "error", "error": error.to_string() });
             }
         }
@@ -488,6 +504,8 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
                 "position_ready": guard.ready,
                 "last_tick": guard.last_tick,
                 "threat_level": guard.threats["level"],
+                "tick_count": guard.tick_count,
+                "nav_diag": guard.nav_diag,
             });
             ("200 OK".to_owned(), response.to_string())
         }
@@ -601,6 +619,8 @@ async fn main() {
         perception: json!({ "status": "unavailable" }),
         threats: json!({ "status": "unavailable", "level": "unknown", "nearby": [] }),
         messages: Vec::new(),
+        nav_diag: json!({ "status": "none" }),
+        tick_count: 0,
     }));
 
     let http_bot = bot.clone();
