@@ -4101,6 +4101,28 @@ mod tests {
     }
 
     #[test]
+    fn preview_navigation_tool_schema_is_read_only_and_budget_bounded() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "preview_navigation")
+            .expect("read-only navigation preview tool exists");
+        let parameters = &tool["function"]["parameters"];
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(parameters["required"], json!(["x", "y", "z"]));
+        let budget = &parameters["properties"]["budget_ms"];
+        assert_eq!(budget["type"], "integer");
+        assert_eq!(budget["minimum"], 250);
+        assert_eq!(budget["maximum"], 3_000);
+        assert_eq!(budget["default"], 1_500);
+        assert!(
+            tool["function"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("read-only")
+        );
+    }
+
+    #[test]
     fn navigate_route_tool_schema_is_closed_and_bounded() {
         let tool = tool_definitions()
             .into_iter()
@@ -4389,7 +4411,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 33);
+        assert_eq!(definitions.len(), 34);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
