@@ -333,6 +333,10 @@ impl PathSearch {
         self.expanded
     }
 
+    pub fn start(&self) -> Node {
+        self.start
+    }
+
     pub fn goal(&self) -> Node {
         self.goal
     }
