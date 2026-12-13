@@ -141,6 +141,57 @@ fn find_path_to_any_minimizes_measured_ticks_across_reachable_goals() {
 }
 
 #[test]
+fn incremental_multi_goal_search_matches_the_synchronous_minimum() {
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goals = [
+        Node::new(10, 0, -4),
+        Node::new(10, 0, 0),
+        Node::new(10, 0, 4),
+    ];
+
+    let mut synchronous = Navigator::new(&world, &table);
+    let expected = synchronous
+        .find_path_to_any(start, &goals)
+        .expect("at least one goal is reachable");
+
+    let mut first_view = Navigator::new(&world, &table);
+    let mut search = first_view
+        .begin_path_search_to_any(start, &goals)
+        .expect("the region search starts");
+    let mut previous_expanded = 0;
+    let mut batches = 0;
+    loop {
+        // A fresh Navigator represents a new client-tick world view. The A*
+        // frontier and goal set must survive without borrowing that view.
+        let mut navigator = Navigator::new(&world, &table);
+        match navigator.advance_path_search(&mut search, 2) {
+            mcagent_nav::astar::SearchProgress::Pending { expanded } => {
+                assert!(
+                    expanded - previous_expanded <= 2,
+                    "one tick expands no more than two fresh nodes"
+                );
+                previous_expanded = expanded;
+                batches += 1;
+            }
+            mcagent_nav::astar::SearchProgress::Complete(actual) => {
+                assert_eq!(actual.goal(), expected.goal());
+                assert_eq!(actual.nodes, expected.nodes);
+                assert_eq!(actual.edges, expected.edges);
+                assert_eq!(actual.exact_inputs, expected.exact_inputs);
+                assert_eq!(actual.ticks, expected.ticks);
+                assert!(batches >= 2, "the region search spans bounded batches");
+                break;
+            }
+            mcagent_nav::astar::SearchProgress::Failed(error) => {
+                panic!("incremental multi-goal search failed: {error}");
+            }
+        }
+    }
+}
+
+#[test]
 fn find_path_to_any_discards_unstandable_goals_without_faking_a_route() {
     let table = table();
     let world = flat();
