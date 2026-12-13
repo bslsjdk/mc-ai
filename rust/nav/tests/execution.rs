@@ -112,8 +112,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         ticks: 1,
         expanded: 1,
     };
-    let mut exact_executor =
-        Executor::start(ExecutorConfig::default(), exact_path, position, true);
+    let mut exact_executor = Executor::start(ExecutorConfig::default(), exact_path, position, true);
     exact_executor.sync_authoritative_state(position, velocity, true);
     let expected_exact = Physics::new(&world, &table).tick(
         position,
@@ -149,8 +148,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         ticks: 1,
         expanded: 1,
     };
-    let mut named_executor =
-        Executor::start(ExecutorConfig::default(), named_path, position, true);
+    let mut named_executor = Executor::start(ExecutorConfig::default(), named_path, position, true);
     named_executor.sync_authoritative_state(position, velocity, true);
     let expected_named = Physics::new(&world, &table).tick(
         position,
@@ -202,8 +200,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         ticks: 5,
         expanded: 2,
     };
-    let mut later_executor =
-        Executor::start(ExecutorConfig::default(), later_path, position, true);
+    let mut later_executor = Executor::start(ExecutorConfig::default(), later_path, position, true);
     let mut later_physics = Physics::new(&world, &table);
     let mut later_position = position;
     let mut later_velocity = [0.0; 3];
@@ -226,7 +223,10 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
             }
         }
     }
-    assert!(reached_exact_edge, "the prefix must hand off to its exact jump");
+    assert!(
+        reached_exact_edge,
+        "the prefix must hand off to its exact jump"
+    );
     later_executor.sync_authoritative_state(later_position, later_velocity, true);
     let expected_later = later_physics.tick(
         later_position,
