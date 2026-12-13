@@ -360,6 +360,10 @@ impl EntityStore {
     }
 
     /// Replace a vehicle passenger list and maintain inverse vehicle links.
+    ///
+    /// Set Passengers can mention entities that are not currently in the client's
+    /// tracking range. Preserve the authoritative IDs, update inverse links for
+    /// known passengers, and never fabricate missing EntityState entries.
     pub fn set_passengers(
         &mut self,
         vehicle_id: i32,
@@ -368,34 +372,26 @@ impl EntityStore {
         if passenger_ids.contains(&vehicle_id) {
             return Err(EntityError::SelfPassenger(vehicle_id));
         }
-        if !self.entities.contains_key(&vehicle_id) {
-            return Err(EntityError::MissingEntity(vehicle_id));
-        }
         for passenger_id in &passenger_ids {
-            if !self.entities.contains_key(passenger_id) {
-                return Err(EntityError::MissingEntity(*passenger_id));
-            }
-            if self.would_create_passenger_cycle(vehicle_id, *passenger_id) {
+            if self.entities.contains_key(passenger_id)
+                && self.would_create_passenger_cycle(vehicle_id, *passenger_id)
+            {
                 return Err(EntityError::PassengerCycle);
             }
         }
-        let previous = self
-            .entities
-            .get(&vehicle_id)
-            .expect("checked vehicle")
-            .passengers
-            .clone();
-        for passenger_id in previous {
-            if let Some(passenger) = self.entities.get_mut(&passenger_id)
-                && passenger.vehicle == Some(vehicle_id)
-            {
-                passenger.vehicle = None;
+
+        // Clear stale inverse links even if the vehicle itself is no longer
+        // tracked; this mirrors the protocol's full-list replacement semantics.
+        for (rider_id, rider) in &mut self.entities {
+            if rider.vehicle == Some(vehicle_id) && !passenger_ids.contains(rider_id) {
+                rider.vehicle = None;
             }
         }
-        self.entities
-            .get_mut(&vehicle_id)
-            .expect("checked vehicle")
-            .passengers = passenger_ids.clone();
+
+        if let Some(vehicle) = self.entities.get_mut(&vehicle_id) {
+            vehicle.passengers = passenger_ids.clone();
+        }
+
         for passenger_id in passenger_ids {
             if let Some(old_vehicle) = self
                 .entities
@@ -406,10 +402,9 @@ impl EntityStore {
             {
                 old.passengers.retain(|id| *id != passenger_id);
             }
-            self.entities
-                .get_mut(&passenger_id)
-                .expect("checked passenger")
-                .vehicle = Some(vehicle_id);
+            if let Some(passenger) = self.entities.get_mut(&passenger_id) {
+                passenger.vehicle = Some(vehicle_id);
+            }
         }
         Ok(())
     }
@@ -553,6 +548,24 @@ mod tests {
         assert_eq!(entities.get(3).unwrap().vehicle, Some(1));
         entities.remove(1);
         assert_eq!(entities.get(3).unwrap().vehicle, None);
+    }
+
+    #[test]
+    fn passenger_lists_tolerate_untracked_entities_without_creating_phantoms() {
+        let mut entities = EntityStore::new();
+        entities.spawn(spawn(1, [0.0; 3]));
+        entities.spawn(spawn(2, [0.0; 3]));
+
+        entities.set_passengers(1, vec![2, 99]).unwrap();
+        assert_eq!(entities.get(1).unwrap().passengers, vec![2, 99]);
+        assert_eq!(entities.get(2).unwrap().vehicle, Some(1));
+        assert!(entities.get(99).is_none());
+
+        // A passenger can outlive the local tracking entry for its vehicle.
+        entities.set_passengers(77, vec![2]).unwrap();
+        assert_eq!(entities.get(1).unwrap().passengers, vec![99]);
+        assert_eq!(entities.get(2).unwrap().vehicle, Some(77));
+        assert!(entities.get(77).is_none());
     }
 
     #[test]
