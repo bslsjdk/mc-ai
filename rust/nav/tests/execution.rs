@@ -73,6 +73,110 @@ fn drive(
 }
 
 #[test]
+fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() {
+    use std::collections::HashMap;
+
+    use mcagent_nav::astar::{Edge, Path};
+    use mcagent_nav::jump::InputTick;
+    use mcagent_nav::{Physics, TickInput};
+
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let target = Node::new(1, 0, 0);
+    let position = [0.5, 0.0, 0.5];
+    let velocity = [0.25, 0.0, 0.0];
+    let input = InputTick {
+        forward: 1.0,
+        strafe: 0.0,
+        yaw: -90.0,
+        jump: true,
+        sprint: false,
+    };
+
+    let exact_edge = Edge {
+        to: target,
+        yaw: -90.0,
+        jump: true,
+        sprint: false,
+        ticks: 1,
+        duration: 1,
+        airborne: true,
+        air_turn: 0.0,
+        exact: true,
+    };
+    let exact_path = Path {
+        nodes: vec![start, target],
+        edges: vec![exact_edge],
+        exact_inputs: HashMap::from([(0, vec![input])]),
+        ticks: 1,
+        expanded: 1,
+    };
+    let mut exact_executor =
+        Executor::start(ExecutorConfig::default(), exact_path, position, true);
+    exact_executor.sync_authoritative_state(position, velocity, true);
+    let expected_exact = Physics::new(&world, &table).tick(
+        position,
+        velocity,
+        TickInput {
+            forward: input.forward,
+            strafe: input.strafe,
+            yaw: input.yaw,
+            jump: input.jump,
+            sneak: false,
+            sprint: input.sprint,
+            flying: false,
+        },
+    );
+    assert!(
+        matches!(exact_executor.step(&world, &table), Step::Move(_)),
+        "the searched edge must replay its first input"
+    );
+    assert_eq!(
+        exact_executor.position(),
+        expected_exact.position,
+        "an exact jump must retain the initial velocity used by its input search"
+    );
+
+    let named_edge = Edge {
+        exact: false,
+        ..exact_edge
+    };
+    let named_path = Path {
+        nodes: vec![start, target],
+        edges: vec![named_edge],
+        exact_inputs: HashMap::new(),
+        ticks: 1,
+        expanded: 1,
+    };
+    let mut named_executor =
+        Executor::start(ExecutorConfig::default(), named_path, position, true);
+    named_executor.sync_authoritative_state(position, velocity, true);
+    let expected_named = Physics::new(&world, &table).tick(
+        position,
+        [0.0, 0.0, 0.0],
+        TickInput {
+            forward: 1.0,
+            strafe: 0.0,
+            yaw: -90.0,
+            jump: true,
+            sneak: false,
+            sprint: false,
+            flying: false,
+        },
+    );
+    assert!(
+        matches!(named_executor.step(&world, &table), Step::Move(_)),
+        "the named strategy edge must replay its first input"
+    );
+    assert_eq!(
+        named_executor.position(),
+        expected_named.position,
+        "a named jump must replay from the horizontal rest state it was verified with"
+    );
+}
+
+#[test]
 fn a_straight_route_is_actually_walked_to_the_end() {
     let table = table();
     let world = flat();
