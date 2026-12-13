@@ -460,14 +460,17 @@ impl AgentSession {
             // velocity into the next leg rather than replaying unsmoothed edges.
             ..NavOptions::default()
         };
-        // Keep one Navigator so its world/standability caches are shared across
-        // legs. Initial-state edges still bypass the Node-only movement cache.
-        let mut navigator = Navigator::with_options(&view, &self.block_table, options);
         let mut legs = Vec::with_capacity(waypoints.len());
         let mut total_ticks = 0_u64;
         let mut total_expanded = 0_usize;
 
         for (index, goal) in waypoints.iter().copied().enumerate() {
+            // Match Pilot::plan: every route leg gets a fresh Navigator and
+            // cold standability/movement caches. Sharing one instance here would
+            // make later preview legs look cheaper than the real daemon, which
+            // constructs a new Navigator after each waypoint hand-off.
+            let mut navigator =
+                Navigator::with_options(&view, &self.block_table, options.clone());
             let path = match navigator.find_path_from_state(state, goal) {
                 Ok(path) => path,
                 Err(PathError::TimedOut {
