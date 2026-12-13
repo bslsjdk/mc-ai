@@ -22,13 +22,22 @@
 //! pilot's lifetime. A live session actor must be able to apply block updates
 //! between ticks, and holding a borrow would make that impossible.
 
-use crate::astar::{NavOptions, Navigator, Node, PathError};
+use crate::astar::{NavOptions, Navigator, Node, PathError, PathSearch, SearchProgress};
 use crate::blocks::BlockTable;
 use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
 use crate::world::BlockView;
 
-/// Keep one live planning attempt bounded so it cannot starve the packet loop.
-const DEFAULT_PILOT_NODE_BUDGET: usize = 256;
+/// Total expansions allowed for one route before it is reported unreachable.
+const DEFAULT_PILOT_NODE_BUDGET: usize = 8_192;
+/// Keep each client tick's synchronous A* work small enough for packet handling.
+const DEFAULT_PILOT_EXPANSIONS_PER_TICK: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanStatus {
+    Pending,
+    Ready,
+    Failed,
+}
 
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
@@ -43,21 +52,23 @@ pub struct PilotConfig {
     pub goal_snap_radius: i32,
     /// Forwarded to the planner.
     pub nav: NavOptions,
+    /// Maximum A* expansions performed by one call to Pilot::step.
+    pub planning_expansions_per_tick: usize,
     /// Forwarded to the executor.
     pub exec: ExecutorConfig,
 }
 
 impl Default for PilotConfig {
     fn default() -> Self {
-        // A Pilot is called from the live client tick loop. Each expanded node
-        // can simulate many candidate edges, so a large node count can block
-        // packet/keep-alive handling. Keep the synchronous work tightly bounded.
+        // The total search may span many ticks, but each tick only expands a
+        // small batch so world/network processing remains responsive.
         let mut nav = NavOptions::default();
         nav.node_budget = nav.node_budget.min(DEFAULT_PILOT_NODE_BUDGET);
         Self {
             max_replans: 8,
             goal_snap_radius: 2,
             nav,
+            planning_expansions_per_tick: DEFAULT_PILOT_EXPANSIONS_PER_TICK,
             exec: ExecutorConfig::default(),
         }
     }
@@ -92,7 +103,9 @@ impl std::error::Error for PilotError {}
 pub enum PilotStep {
     /// Send this movement for this tick.
     Move(MoveTick),
-    /// A route was completed; the caller sends nothing this tick.
+    /// Planning is continuing; the caller sends nothing this tick.
+    Planning,
+    /// A route edge was completed; the caller sends nothing this tick.
     EdgeDone,
     /// The goal was reached.
     Arrived(Node),
@@ -118,6 +131,8 @@ pub struct Pilot {
     config: PilotConfig,
     goal: Option<Node>,
     executor: Option<Executor>,
+    /// A* frontier retained between ticks while the route is being planned.
+    search: Option<PathSearch>,
     /// Set when the player is already standing on the goal, so there is no route to
     /// walk and no executor to drive.
     done: Option<Node>,
@@ -134,6 +149,7 @@ impl Pilot {
             config,
             goal: None,
             executor: None,
+            search: None,
             done: None,
             error: None,
             stats: PilotStats::default(),
@@ -149,6 +165,7 @@ impl Pilot {
     pub fn set_goal(&mut self, goal: Node) {
         self.goal = Some(goal);
         self.executor = None;
+        self.search = None;
         self.done = None;
         self.error = None;
         self.stats = PilotStats::default();
@@ -161,6 +178,11 @@ impl Pilot {
 
     pub fn stats(&self) -> PilotStats {
         self.stats
+    }
+
+    /// Number of A* nodes expanded in the current incremental search.
+    pub fn planning_expanded(&self) -> Option<usize> {
+        self.search.as_ref().map(PathSearch::expanded)
     }
 
     /// Why the pilot stopped, once it has.
@@ -180,6 +202,7 @@ impl Pilot {
     /// pilot cannot see: only the caller knows the server disagreed.
     pub fn invalidate(&mut self) {
         self.executor = None;
+        self.search = None;
         self.done = None;
         // A teleport/correction is not player velocity. Start a new observation
         // window so the next sample cannot turn a position jump into a velocity.
@@ -212,6 +235,18 @@ impl Pilot {
         // consecutive observations as a velocity estimate and resync the executor
         // before it predicts the next input. The executor can therefore notice a
         // server/client that did not move, rather than reaching its goal on paper.
+        let previous_position = self.last_position;
+        let moved_while_planning = self.search.is_some()
+            && previous_position.is_some_and(|previous| {
+                let dx = position[0] - previous[0];
+                let dy = position[1] - previous[1];
+                let dz = position[2] - previous[2];
+                dx.mul_add(dx, dy.mul_add(dy, dz * dz)) > 0.01
+            });
+        if moved_while_planning {
+            // A knockback or correction invalidates the frontier's start node.
+            self.search = None;
+        }
         let velocity = self
             .last_position
             .map(|previous| {
@@ -224,8 +259,12 @@ impl Pilot {
             .unwrap_or([0.0, 0.0, 0.0]);
         self.last_position = Some(position);
 
-        if self.executor.is_none() && !self.plan(world, table, position, goal, on_ground) {
-            return PilotStep::Failed;
+        if self.executor.is_none() {
+            match self.plan(world, table, position, goal, on_ground) {
+                PlanStatus::Pending => return PilotStep::Planning,
+                PlanStatus::Failed => return PilotStep::Failed,
+                PlanStatus::Ready => {}
+            }
         }
         if let Some(at) = self.done {
             return PilotStep::Arrived(at);
@@ -261,6 +300,7 @@ impl Pilot {
                 }
                 Step::Stuck { at, .. } => {
                     self.executor = None;
+                    self.search = None;
                     self.stats.replans = self.stats.replans.saturating_add(1);
                     if self.stats.replans > self.config.max_replans {
                         self.error = Some(PilotError::GaveUp {
@@ -269,8 +309,10 @@ impl Pilot {
                         });
                         return PilotStep::Failed;
                     }
-                    if !self.plan(world, table, position, goal, on_ground) {
-                        return PilotStep::Failed;
+                    match self.plan(world, table, position, goal, on_ground) {
+                        PlanStatus::Pending => return PilotStep::Planning,
+                        PlanStatus::Failed => return PilotStep::Failed,
+                        PlanStatus::Ready => {}
                     }
                     if let Some(at) = self.done {
                         return PilotStep::Arrived(at);
@@ -301,32 +343,51 @@ impl Pilot {
         position: [f64; 3],
         goal: Node,
         on_ground: bool,
-    ) -> bool {
+    ) -> PlanStatus {
         let start = node_at(position);
         let mut navigator = Navigator::with_options(world, table, self.config.nav.clone());
 
-        // Snap the goal before planning, and not the start: a goal that is one block
-        // off is the caller's convenience to ask for, while a start that is not a
-        // legal node is a real problem and must be reported by the planner (it
-        // settles the player and plans from wherever they land).
-        let goal = if self.config.goal_snap_radius > 0 {
-            match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
-                Some(snapped) => snapped,
-                None => {
-                    self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
-                    return false;
+        if self.search.is_none() {
+            // Snap the goal before planning, and not the start: a goal that is one
+            // block off is the caller's convenience to ask for, while a start that
+            // is not a legal node is a real problem and must be reported.
+            let resolved_goal = if self.config.goal_snap_radius > 0 {
+                match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
+                    Some(snapped) => snapped,
+                    None => {
+                        self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+                        return PlanStatus::Failed;
+                    }
+                }
+            } else {
+                goal
+            };
+
+            match navigator.begin_path_search(start, resolved_goal) {
+                Ok(search) => self.search = Some(search),
+                Err(error) => {
+                    self.error = Some(PilotError::NoPath(error));
+                    return PlanStatus::Failed;
                 }
             }
-        } else {
-            goal
-        };
+        }
 
-        match navigator.find_path(start, goal) {
-            Ok(path) => {
+        let Some(search) = self.search.as_mut() else {
+            self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+            return PlanStatus::Failed;
+        };
+        match navigator.advance_path_search(
+            search,
+            self.config.planning_expansions_per_tick,
+        ) {
+            SearchProgress::Pending { .. } => PlanStatus::Pending,
+            SearchProgress::Complete(path) => {
+                self.search = None;
+                let reached = path.nodes.last().copied().unwrap_or(goal);
                 if path.edges.is_empty() {
-                    self.done = Some(goal);
+                    self.done = Some(reached);
                     self.executor = None;
-                    return true;
+                    return PlanStatus::Ready;
                 }
                 self.executor = Some(Executor::start(
                     self.config.exec.clone(),
@@ -334,12 +395,13 @@ impl Pilot {
                     position,
                     on_ground,
                 ));
-                self.stats.plans += 1;
-                true
+                self.stats.plans = self.stats.plans.saturating_add(1);
+                PlanStatus::Ready
             }
-            Err(error) => {
+            SearchProgress::Failed(error) => {
+                self.search = None;
                 self.error = Some(PilotError::NoPath(error));
-                false
+                PlanStatus::Failed
             }
         }
     }
@@ -355,12 +417,19 @@ fn node_at(position: [f64; 3]) -> Node {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_PILOT_NODE_BUDGET, PilotConfig};
+    use super::{
+        DEFAULT_PILOT_EXPANSIONS_PER_TICK, DEFAULT_PILOT_NODE_BUDGET, PilotConfig,
+    };
 
     #[test]
-    fn default_pilot_search_budget_is_bounded_for_live_tick_loops() {
+    fn pilot_search_has_a_total_budget_and_a_small_per_tick_batch() {
         let config = PilotConfig::default();
         assert_eq!(config.nav.node_budget, DEFAULT_PILOT_NODE_BUDGET);
         assert!(config.nav.node_budget < 40_000);
+        assert_eq!(
+            config.planning_expansions_per_tick,
+            DEFAULT_PILOT_EXPANSIONS_PER_TICK
+        );
+        assert!(config.planning_expansions_per_tick <= 8);
     }
 }
