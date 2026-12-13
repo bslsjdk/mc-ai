@@ -682,3 +682,21 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
   - Full Live Minecraft Server probes `49122392833` — success; includes Rust live protocol, outline raycast, AgentSession navigation, natural-terrain movement, daemon build, HTTP bridge and reference-client probes.
 - The subsequent documentation-only handover commit is `72a57d02727447795dd6efb78bfb0e46112081cb`; path filters did not start additional workflows for that docs-only change.
 - PR #84 is closed/merged. Main was verified at merge SHA `f1a775a...` before the handover documentation commit, and then at `72a57d0...` after the checkpoint update.
+
+
+---
+
+## 2026-12-13 natural-terrain test determinism checkpoint — PR #85 merged
+
+- PR #85 `test(nav): pin natural-terrain navigation world seed` was squash-merged.
+- Merge commit / main HEAD at merge: `870d08a9bbaa38e644052e85cb62e5e0da4339d7`.
+- Exact PR head: `c4b0b193780fc14e466acbe07cd9d2019a977bad`.
+- `.github/workflows/live-natural-nav.yml` now pins `SEED: "-599799549"` and no longer supplies legacy `LEVEL_TYPE: "DEFAULT"` (the previous server log showed this value being rejected and silently falling back to normal generation).
+- Exact-head natural workflow `49123000379` passed all steps: single-goal natural terrain, multi-waypoint auto-run route, headless daemon build, and daemon HTTP control bridge.
+- Evidence for the seed predates this PR: PR #79's live natural-terrain run `49086886605` used the same seed and passed its full route probe, arming three legs and finishing 0.42 blocks horizontally / 0.00 vertically from the last waypoint.
+- Post-merge push workflow on merge SHA `870d08a...`: `49123213434` — still in progress at this checkpoint; recheck the final conclusion.
+- The PR #85 merge gives PR #82 a reproducible route fixture. A failure under this pinned seed can now be compared against main without the previous random spawn/terrain variation.
+- Current open PRs remain #82 (`fix/nav-smooth-short-routes`, head `a642186...`), #83 (`feat/remote-mining-approach-mainline`, head `6937cbc...`, draft), and #79 (`feat/navigation-approach-mining-v5`, head `83b1cfd...`, old base `1e854bc...`). #82 and #83 are based on pre-#84 main `62c1bcf...`; both must sync to the current main before merge. #79 must be re-based/ported rather than merged wholesale.
+- PR comments were added with the precise CI failures and recommended next actions:
+  - #82: natural route failure after second waypoint on an unpinned world; compare against the newly fixed seed.
+  - #83: add `surface_kind` / `standable` to the unknown and lava-pit `Column` test fixtures, then rerun Agent Runtime.
