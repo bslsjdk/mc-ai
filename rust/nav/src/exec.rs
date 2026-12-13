@@ -311,7 +311,12 @@ impl Executor {
                 ..TickInput::default()
             }
         } else {
-            match self.path.exact_inputs.get(&self.edge_index).and_then(|inputs| inputs.get(active.ticks as usize)) {
+            match self
+                .path
+                .exact_inputs
+                .get(&self.edge_index)
+                .and_then(|inputs| inputs.get(active.ticks as usize))
+            {
                 // An exact edge is replayed verbatim: it was found by searching
                 // the input space, so no strategy can reconstruct it.
                 Some(input) => TickInput {
