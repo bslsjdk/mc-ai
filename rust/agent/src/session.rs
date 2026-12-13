@@ -510,7 +510,6 @@ impl AgentSession {
             executor.sync_authoritative_state(state.position, state.velocity, state.on_ground);
 
             let mut simulated_ticks = 0_u32;
-            let mut arrived = false;
             loop {
                 match executor.step(&view, &self.block_table) {
                     Step::Move(_) => {
@@ -537,7 +536,6 @@ impl AgentSession {
                                 "completed_legs": legs
                             }));
                         }
-                        arrived = true;
                         break;
                     }
                     Step::Stuck { at, edge, ticks } => {
@@ -552,15 +550,6 @@ impl AgentSession {
                         }));
                     }
                 }
-            }
-
-            if !arrived {
-                return Ok(json!({
-                    "status": "simulation_timeout",
-                    "failed_leg": index,
-                    "goal": node_json(goal),
-                    "completed_legs": legs
-                }));
             }
 
             state = MovementState::new(
