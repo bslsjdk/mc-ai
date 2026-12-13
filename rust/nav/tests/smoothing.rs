@@ -19,8 +19,8 @@ fn flat() -> GridWorld {
 
 #[test]
 fn state_aware_path_uses_off_center_position_and_live_forward_velocity() {
-    use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
     use mcagent_nav::Physics;
+    use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
 
     let table = table();
     let world = flat();
