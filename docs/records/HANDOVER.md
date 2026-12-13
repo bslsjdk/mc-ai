@@ -624,3 +624,48 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 - Continue with reconciliation edge cases that are not covered by the new same-revision two-click sequence. In particular, build a small unit model and live repro for two consecutive predictions that touch the same slot and cursor, where the second action supersedes the first before any inbound update is consumed. Examine whether observe_server_slot_inner and observe_server_cursor can attribute later authoritative values to the wrong pending action, and whether full-content sync resolves the whole pending chain correctly.
 - Preserve production behavior unless a concrete reproducible miscorrelation or stale state is demonstrated. Existing event semantics may legitimately leave an earlier superseded action Unconfirmed when protocol 767 provides no isolated acknowledgement.
 - Keep concurrent agent branches intact and continue using exact-head CI, prompt squash merge, post-merge push verification, and checkpoint records.
+
+
+---
+
+## 2026-12-13 navigation checkpoint — PR #84 merged
+
+### Mainline
+- Repository: `bslsjdk/mc-ai`; default branch: `mc-ai`.
+- Current main HEAD after PR #84: `f1a775a2fb31f120dc67eb2dd788e23abe364afd`.
+- PR #84 `feat(nav): extend continuous sprint shortcuts for natural movement` was squash-merged.
+- Final PR head: `2802dcd3753d4723cd97f4f1ec195ea87214957e`.
+- Change: raise `SMOOTH_MAX_SPAN` from 12 to 24 verified graph edges. This reduces artificial stop/restart boundaries on long open routes without changing the continuous player-footprint arrival rule.
+- Added `an_oblique_open_route_uses_one_continuous_sprint_without_centre_seeking`: a 16x24 oblique path must collapse into one arbitrary-heading sprint and remain grounded, collision-free, supported, and inside the destination cell without targeting its centre.
+- All six exact-head PR checks passed on `2802dcd...`:
+  - Navigation Core: run `49121861209` — success.
+  - Rust Core: run `49121861232` — success.
+  - Agent Tool Runtime: run `49121861206` — success.
+  - Navigation Client Adapter: run `49121861225` — success.
+  - Live natural-terrain navigation: run `49121861208` — success.
+  - Full Live Minecraft Server probes: run `49121861198` — success, including live AgentSession raycast/navigation, natural terrain, daemon build, HTTP bridge, and reference-client probes.
+- Post-merge push workflows on merge SHA `f1a775a...` were started and must be rechecked before claiming post-merge CI clean:
+  - Agent Tool Runtime: `49122392844`.
+  - Live Minecraft Server probes: `49122392833`.
+  - Android aarch64 daemon build: `49122392837`.
+  - Live natural-terrain navigation: `49122392845`.
+  - Navigation Client Adapter: `49122392839`.
+  - Live parkour map navigation: `49122392847`.
+  - Navigation Core: `49122392826`.
+
+### Concurrent agent PRs — preserve, do not merge until fixed/revalidated
+- PR #82 `fix(nav): smooth short continuous routes`, branch `fix/nav-smooth-short-routes`, head `a64218671f86706532ffd0dd727bd0f1500f1874`, was based on the pre-#84 main SHA `62c1bcf...`. Its unique behavior lowers the smoothing early-return threshold so two-edge routes can be collapsed, with a live-kinematics regression test. Rust Core, Agent Tool Runtime, Navigation Client Adapter, Navigation Core, and full Live Server passed; Live natural-terrain workflow `49121210392` failed in the auto-run route phase. The route auto-armed two legs, then failed while planning the third: start `(6,101,35)` was not a standing position for goal `(6,103,31)`. The first single-goal natural navigation probe passed. Do not attribute this to the smoothing threshold without a reproducer; inspect authoritative position / waypoint transitions and re-run the full natural route probe.
+- PR #83 `feat(core): track local vehicle state and standable terrain`, branch `feat/remote-mining-approach-mainline`, head `6937cbc5f93821bbfb282bb3133803388c9e15a2`, was also based on `62c1bcf...` and remains draft. It adds authoritative local vehicle relationship tracking for Set Passengers and enriches survey columns with `surface_kind` and `standable`. Rust Core, Navigation Core, Navigation Client Adapter, daemon, Live natural-terrain, and Live Server passed. Agent Tool Runtime run `49121383904` failed compilation in two test fixtures in `rust/agent/src/session.rs` (around lines 4631 and 4648): `Column` initializers omit the new `surface_kind` and `standable` fields. The unknown and pit fixtures should explicitly represent unknown/non-standable surfaces; fix with the PR author and rerun exact-head CI. Preserve this draft and branch.
+- PR #79 `feat(agent): approach distant mining targets with incremental navigation`, branch `feat/navigation-approach-mining-v5`, head `83b1cfd14abc9ca38d86d8887611f4c068919ea6`, is still based on old merge-base `1e854bc...` (20 commits behind main before #84). Do not merge wholesale. Its exact-head Navigation Core failures include `a_route_around_a_wall_is_walked_without_touching_it` (executor stuck at `(3,0,-7)`) and `smoothing_makes_a_long_straight_run_noticeably_faster` (stuck at edge 2). Its Live Server raycast test also expects immediate `estimated_travel_ticks`, but incremental mining approach correctly returns `status=approaching` with null goal/cost while planning; update the probe to observe planning progress and then inspect the resolved goal/cost, not to block a client tick synchronously. Port/rebase only after comparing against the newer continuous-footprint and continuous-kinematics mainline.
+
+### Other parallel work and preservation
+- Preserve Qoder checkpoint branches: `qoder/records` at `5d559a841705d1ce002942416b2c5ecdddca18cd`; `qoder/general-session-oqp6b7` at `b1ff2759e6646238394f7ecf2d6eacdc139e35af`.
+- Do not delete historical agent branches or copy old navigation/session files wholesale. Compare unique commits and current blobs before extracting any behavior.
+- PR #82 and #83 base refs now trail main by the #84 merge; recheck exact diffs and update branches only after confirming the other agent's latest head.
+
+### Next executable work
+1. Recheck all seven post-merge push workflows for `f1a775a...`; record actual conclusions.
+2. Continue human-like navigation with #82's short-route smoothing as the next candidate, but fix and prove the natural multi-waypoint route failure before merge. Maintain the invariant: movement is continuous across a supported footprint, not forced to block centres; planner and executor must agree on arrival.
+3. Coordinate with the #83 author to add the missing `Column` fixture fields, then rerun all exact-head checks. Its vehicle tracking must remain server-authoritative and must not create phantom entities.
+4. Rebase/port #79 onto current main only after the above work is reconciled. Preserve incremental planning across ticks and make mining approach observability truthful while planning.
+5. Keep the merge gate: exact-head Navigation Core, Rust Core, Agent Runtime, adapter, required live natural-terrain and full Live Server/reference-client checks; verify merge-SHA push workflows independently.
