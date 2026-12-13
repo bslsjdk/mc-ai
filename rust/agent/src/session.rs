@@ -576,6 +576,24 @@ impl AgentSession {
         };
 
         match step {
+            PilotStep::Planning => {
+                let (goal, expanded) = self
+                    .navigation
+                    .as_ref()
+                    .map(|task| {
+                        (
+                            node_json(task.goal),
+                            task.pilot.planning_expanded().unwrap_or(0),
+                        )
+                    })
+                    .unwrap_or((Value::Null, 0));
+                Ok(json!({
+                    "status": "planning",
+                    "goal": goal,
+                    "expanded": expanded,
+                    "tick": self.navigation_ticks
+                }))
+            }
             PilotStep::Move(move_tick) => {
                 let velocity = [
                     current.velocity_x,
