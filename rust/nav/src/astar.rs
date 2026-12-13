@@ -622,11 +622,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// Plan a route. `start` should be the player's current standing node.
     /// Start a single-goal A* search. The returned state can be advanced across
     /// multiple client ticks without retaining a borrow of the world.
-    pub fn begin_path_search(
-        &mut self,
-        start: Node,
-        goal: Node,
-    ) -> Result<PathSearch, PathError> {
+    pub fn begin_path_search(&mut self, start: Node, goal: Node) -> Result<PathSearch, PathError> {
         let mut start = start;
         if !self.is_standable(start) {
             let from = self.start_position(start);
@@ -753,9 +749,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     .find(|(to, _)| *to == edge.to)
                     .map(|(_, inputs)| inputs.clone());
                 search.cost_so_far.insert(edge.to, next_cost);
-                search
-                    .came_from
-                    .insert(edge.to, (node, edge, sequence));
+                search.came_from.insert(edge.to, (node, edge, sequence));
                 search.open.push(OpenEntry {
                     estimated_total: next_cost.saturating_add(self.heuristic(edge.to, search.goal)),
                     cost: next_cost,
