@@ -42,17 +42,30 @@ fn drive(
 ) -> Result<([f64; 3], u32), String> {
     let mut executor = Executor::start(ExecutorConfig::default(), path, start, true);
     let mut ticks = 0u32;
+    let mut previous_position = executor.position();
     // A generous ceiling: a path's own tick count plus slack for the arrival
     // radius. Exceeding it means the executor is looping, which is a failure.
     let limit = 4_000;
     loop {
         match executor.step(world, table) {
             Step::Move(tick) => {
-                // The executor must keep producing input, and it must be honest
-                // about whether the player is grounded.
-                let _ = tick.on_ground;
+                let position = executor.position();
+                if executor.edge_index() == 2 {
+                    println!(
+                        "edge2 tick={} yaw={} position={position:?} delta=({:.3},{:.3},{:.3}) grounded={}",
+                        ticks,
+                        tick.input.yaw,
+                        position[0] - previous_position[0],
+                        position[1] - previous_position[1],
+                        position[2] - previous_position[2],
+                        tick.on_ground
+                    );
+                }
+                previous_position = position;
             }
-            Step::EdgeDone { .. } => {}
+            Step::EdgeDone { .. } => {
+                previous_position = executor.position();
+            }
             Step::Arrived { .. } => return Ok((executor.position(), ticks)),
             Step::Stuck {
                 at,
