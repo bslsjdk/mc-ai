@@ -331,10 +331,10 @@ impl Pilot {
     /// executor: a route can start mid-fall (the planner settles such a start), and
     /// claiming the player is grounded would make the first tick's friction wrong.
     ///
-    /// Returns `true` when there is now something to drive: either an executor, or
-    /// the `done` marker when the player is already standing on the goal. That
-    /// second case is why `done` exists — a route with no edges must read as
-    /// "arrived", not as "no executor, therefore failure".
+    /// Returns Ready when there is now something to drive, Pending when the
+    /// persistent A* frontier needs another tick, or Failed when no route exists.
+    /// A route with no edges sets the done marker so the caller reports Arrived
+    /// rather than interpreting the missing executor as a failure.
     fn plan<V: BlockView + ?Sized>(
         &mut self,
         world: &V,
