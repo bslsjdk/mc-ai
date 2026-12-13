@@ -166,8 +166,7 @@ pub fn search_jump<V: BlockView + ?Sized>(
             config.yaw_samples * 2
         };
 
-        let mut beam: Vec<State> =
-            Vec::with_capacity(samples * (RUN_UP_SAMPLES as usize + 1));
+        let mut beam: Vec<State> = Vec::with_capacity(samples * (RUN_UP_SAMPLES as usize + 1));
         for index in 0..samples {
             let offset = if samples == 1 {
                 0.0
