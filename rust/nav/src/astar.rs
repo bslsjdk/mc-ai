@@ -776,152 +776,140 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// ten-block straight line becomes ten starts and stops. A shortcut is kept
     /// only if the *same physics the planner uses* walks it without leaving the
     /// ground, touching liquid or hazard, or stalling against a wall.
-    /// Replay the unsmoothed path with the executor's state transitions and
-    /// capture the kinematic state at the start of every edge.
-    ///
-    /// A shortcut after a jump or a turn must start where the previous edges
-    /// actually leave the player, not at a canonical block centre with zero
-    /// velocity. Otherwise the planner verifies a different trajectory from the
-    /// one the executor will drive.
-    fn replay_path_states(
+    /// Replay one original edge exactly as the executor does and return the
+    /// resulting state. This is also used after an unshortened edge so later
+    /// shortcuts are verified from the path the executor will actually have run.
+    fn replay_edge_state(
         &mut self,
         path: &Path,
-    ) -> Vec<Option<([f64; 3], [f64; 3], bool)>> {
-        let mut states = vec![None; path.edges.len()];
-        let Some(start) = path.nodes.first().copied() else {
-            return states;
+        index: usize,
+        mut position: [f64; 3],
+        mut velocity: [f64; 3],
+        mut on_ground: bool,
+    ) -> Option<([f64; 3], [f64; 3], bool)> {
+        let edge = *path.edges.get(index)?;
+        if edge.jump {
+            velocity[0] = 0.0;
+            velocity[2] = 0.0;
+        }
+
+        let plan = edge.plan();
+        let mut jumped = false;
+        let (target_x, target_z) = edge.to.block_center();
+        let mut best_distance = {
+            let dx = position[0] - target_x;
+            let dz = position[2] - target_z;
+            (dx * dx + dz * dz).sqrt()
         };
+        let mut idle = 0u32;
+        let tick_budget = edge.duration.max(24).saturating_add(16);
+        let tolerance = if edge.airborne { 0.70 } else { 0.35 };
+        let exact = path.exact_inputs.get(&index);
 
-        let mut position = self.start_position(start);
-        let mut velocity = [0.0, 0.0, 0.0];
-        let mut on_ground = true;
-
-        for (index, edge) in path.edges.iter().copied().enumerate() {
-            states[index] = Some((position, velocity, on_ground));
-
-            // Executor::begin_edge deliberately clears horizontal momentum before
-            // a planned jump; ordinary ground edges preserve it.
-            if edge.jump {
-                velocity[0] = 0.0;
-                velocity[2] = 0.0;
-            }
-
-            let plan = edge.plan();
-            let mut jumped = false;
-            let mut best_distance = {
-                let dx = position[0] - (f64::from(edge.to.x) + 0.5);
-                let dz = position[2] - (f64::from(edge.to.z) + 0.5);
-                (dx * dx + dz * dz).sqrt()
+        for tick_index in 0..tick_budget {
+            let in_liquid_before_tick = self.physics.in_liquid(position);
+            let input = match exact.and_then(|inputs| inputs.get(tick_index as usize)) {
+                Some(input) => TickInput {
+                    forward: input.forward,
+                    strafe: input.strafe,
+                    yaw: input.yaw,
+                    jump: input.jump,
+                    sneak: false,
+                    sprint: input.sprint,
+                    flying: false,
+                },
+                None => plan.input_with_air(
+                    tick_index,
+                    &mut jumped,
+                    in_liquid_before_tick,
+                    !on_ground,
+                ),
             };
-            let mut idle = 0u32;
-            let tick_budget = edge.duration.max(24).saturating_add(16);
-            let tolerance = if edge.airborne { 0.70 } else { 0.35 };
-            let exact = path.exact_inputs.get(&index);
-            let mut arrived = false;
 
-            for tick_index in 0..tick_budget {
-                let in_liquid_before_tick = self.physics.in_liquid(position);
-                let input = match exact.and_then(|inputs| inputs.get(tick_index as usize)) {
-                    Some(input) => TickInput {
-                        forward: input.forward,
-                        strafe: input.strafe,
-                        yaw: input.yaw,
-                        jump: input.jump,
-                        sneak: false,
-                        sprint: input.sprint,
-                        flying: false,
-                    },
-                    None => plan.input_with_air(
-                        tick_index,
-                        &mut jumped,
-                        in_liquid_before_tick,
-                        !on_ground,
-                    ),
-                };
+            let tick = self.physics.tick(position, velocity, input);
+            position = tick.position;
+            velocity = tick.velocity;
+            on_ground = tick.on_ground;
 
-                let tick = self.physics.tick(position, velocity, input);
-                position = tick.position;
-                velocity = tick.velocity;
-                on_ground = tick.on_ground;
-
-                let in_liquid_after_tick = self.physics.in_liquid(position);
-                let can_arrive = in_liquid_after_tick || on_ground;
-                let dx = position[0] - (f64::from(edge.to.x) + 0.5);
-                let dz = position[2] - (f64::from(edge.to.z) + 0.5);
-                let distance = (dx * dx + dz * dz).sqrt();
-                if (distance <= tolerance || node_at(position) == edge.to) && can_arrive {
-                    arrived = true;
-                    break;
-                }
-
-                if distance < best_distance - 1.0e-4 {
-                    best_distance = distance;
-                    idle = 0;
-                } else {
-                    idle = idle.saturating_add(1);
-                }
-                if idle >= 20 {
-                    break;
-                }
+            let in_liquid_after_tick = self.physics.in_liquid(position);
+            let can_arrive = in_liquid_after_tick || on_ground;
+            let dx = position[0] - target_x;
+            let dz = position[2] - target_z;
+            let distance = (dx * dx + dz * dz).sqrt();
+            if (distance <= tolerance || node_at(position) == edge.to) && can_arrive {
+                return Some((position, velocity, on_ground));
             }
 
-            // Once the original route itself cannot be replayed, later
-            // checkpoints are unknown. Keep the remaining edges unsmoothed.
-            if !arrived {
-                break;
+            if distance < best_distance - 1.0e-4 {
+                best_distance = distance;
+                idle = 0;
+            } else {
+                idle = idle.saturating_add(1);
+            }
+            if idle >= 20 {
+                return None;
             }
         }
 
-        states
+        None
     }
 
     fn smooth_path(&mut self, path: Path) -> Path {
         if !self.options.smooth_paths || path.edges.len() < 3 {
             return path;
         }
-        let replay_states = self.replay_path_states(&path);
         let mut nodes = vec![path.nodes[0]];
         let mut edges = Vec::with_capacity(path.edges.len());
+        let mut exact_inputs = HashMap::new();
+        let mut state = Some((
+            self.start_position(path.nodes[0]),
+            [0.0, 0.0, 0.0],
+            true,
+        ));
         let mut i = 0;
         while i < path.edges.len() {
             let last = (i + SMOOTH_MAX_SPAN).min(path.edges.len());
             let mut best = None;
-            let start_state = replay_states.get(i).copied().flatten();
             // Longest first: one long verified edge beats several short ones.
-            // A shortcut is only considered when the executor-faithful replay
-            // reached this edge's actual start state.
-            if let Some((position, velocity, on_ground)) = start_state {
+            // The state is advanced through the already-smoothed prefix, so a
+            // second shortcut starts at the first shortcut's real endpoint and
+            // retains its momentum.
+            if let Some(start_state) = state {
                 for j in (i + 1..=last).rev() {
-                    if let Some(edge) =
-                        self.try_shortcut(&path, i, j, position, velocity, on_ground)
+                    if let Some((edge, end_state)) =
+                        self.try_shortcut(&path, i, j, start_state)
                     {
-                        best = Some((j, edge));
+                        best = Some((j, edge, end_state));
                         break;
                     }
                 }
             }
             match best {
-                Some((j, edge)) => {
+                Some((j, edge, end_state)) => {
                     nodes.push(path.nodes[j]);
                     edges.push(edge);
+                    state = Some(end_state);
                     i = j;
                 }
                 None => {
                     nodes.push(path.nodes[i + 1]);
                     edges.push(path.edges[i]);
+                    if let Some((position, velocity, on_ground)) = state {
+                        state = self.replay_edge_state(&path, i, position, velocity, on_ground);
+                    }
+                    if let Some(inputs) = path.exact_inputs.get(&i) {
+                        exact_inputs.insert(edges.len() - 1, inputs.clone());
+                    }
                     i += 1;
                 }
             }
         }
-        // Shortcuts replace whole runs of edges, so an exact-input edge inside a
-        // collapsed run no longer exists at its old index. Drop the map and keep
-        // only the edges that survived: replaying a stale sequence on a
-        // different edge is worse than replaying a named strategy.
+        // Exact input sequences survive for edges that were not collapsed.
         Path {
             ticks: edges.iter().map(|edge| edge.ticks).sum(),
             nodes,
             edges,
-            exact_inputs: HashMap::new(),
+            exact_inputs,
             expanded: path.expanded,
         }
     }
@@ -936,10 +924,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         path: &Path,
         i: usize,
         j: usize,
-        mut position: [f64; 3],
-        mut velocity: [f64; 3],
-        on_ground: bool,
-    ) -> Option<Edge> {
+        start_state: ([f64; 3], [f64; 3], bool),
+    ) -> Option<(Edge, ([f64; 3], [f64; 3], bool))> {
         let from = path.nodes[i];
         let to = path.nodes[j];
         if from.y != to.y || from.horizontal_gap(to) < 2 {
@@ -947,7 +933,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
         for k in i..j {
             let edge = path.edges[k];
-            if edge.jump || edge.airborne || path.nodes[k + 1].y != from.y {
+            if edge.exact || edge.jump || edge.airborne || path.nodes[k + 1].y != from.y {
                 return None;
             }
         }
@@ -956,8 +942,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
 
         // Aim from the actual continuous position, not the geometric centre
-        // of the source cell. The state comes from replaying the complete prefix
+        // of the source cell. The state comes from replaying the selected prefix
         // with the executor's edge hand-offs and velocity rules.
+        let (mut position, mut velocity, mut on_ground) = start_state;
         let (tx, tz) = to.block_center();
         let dx = tx - position[0];
         let dz = tz - position[2];
@@ -1014,17 +1001,20 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 && self.physics.free(position)
             {
                 let measured = ticks + 1;
-                return Some(Edge {
-                    to,
-                    yaw,
-                    jump: false,
-                    sprint: true,
-                    ticks: measured,
-                    duration: measured,
-                    airborne: false,
-                    air_turn: 0.0,
-                    exact: false,
-                });
+                return Some((
+                    Edge {
+                        to,
+                        yaw,
+                        jump: false,
+                        sprint: true,
+                        ticks: measured,
+                        duration: measured,
+                        airborne: false,
+                        air_turn: 0.0,
+                        exact: false,
+                    },
+                    (position, velocity, on_ground),
+                ));
             }
             let remaining_dx = position[0] - tx;
             let remaining_dz = position[2] - tz;
