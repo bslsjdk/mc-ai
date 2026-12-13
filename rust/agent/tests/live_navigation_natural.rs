@@ -498,6 +498,7 @@ async fn natural_terrain_navigation_moves_across_real_generated_elevation() {
                     .expect("tick navigation on generated terrain");
                 last = tick.clone();
                 match tick["status"].as_str().unwrap_or("") {
+                    "planning" => {}
                     "moving" => saw_moving = true,
                     "edge_done" => {}
                     "arrived" => {
