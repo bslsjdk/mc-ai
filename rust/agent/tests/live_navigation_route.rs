@@ -278,7 +278,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
             let tick = session.tick_navigation().await.expect("tick_navigation");
             last = tick.clone();
             match tick["status"].as_str().unwrap_or("") {
-                "moving" | "edge_done" => {}
+                "planning" | "moving" | "edge_done" => {}
                 // A waypoint tick is the whole point: the bot armed the next leg
                 // itself, with no second tool call from the brain.
                 "waypoint" => {
