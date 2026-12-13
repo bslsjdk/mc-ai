@@ -42,6 +42,7 @@ fn drive(
     let mut velocity = [0.0; 3];
     for tick in 0..6_000 {
         match pilot.step(world, table, position, true) {
+            PilotStep::Planning => {}
             PilotStep::Move(tick_move) => {
                 // Re-simulate with the same physics the executor used, so the loop
                 // is closed: the position fed back in is the one the movement
@@ -106,6 +107,7 @@ fn a_goal_inside_a_wall_is_snapped_to_the_floor_beside_it() {
     let mut velocity = [0.0; 3];
     for _ in 0..4_000 {
         match pilot.step(&world, &table, position, true) {
+            PilotStep::Planning => {}
             PilotStep::Move(tick) => {
                 position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
@@ -265,6 +267,7 @@ fn an_invalidated_route_is_replanned_from_the_new_position() {
     let mut arrived = false;
     for _ in 0..2_000 {
         match pilot.step(&world, &table, position, true) {
+            PilotStep::Planning => {}
             PilotStep::Move(tick) => {
                 position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
@@ -301,10 +304,19 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
     // With a zero replan budget, the first confirmed stall must become GaveUp.
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0; 3];
-    let first = pilot.step(&world, &table, position, true);
-    let PilotStep::Move(first_tick) = first else {
-        panic!("a clear flat world must produce the first movement, got {first:?}");
-    };
+    let mut first_tick = None;
+    for _ in 0..200 {
+        match pilot.step(&world, &table, position, true) {
+            PilotStep::Planning | PilotStep::EdgeDone => {}
+            PilotStep::Move(tick) => {
+                first_tick = Some(tick);
+                break;
+            }
+            PilotStep::Arrived(_) => panic!("the distant goal must not already be reached"),
+            PilotStep::Failed => panic!("a clear flat world must produce a route"),
+        }
+    }
+    let first_tick = first_tick.expect("incremental planning eventually produces movement");
     position = simulate(&world, &table, position, &mut velocity, first_tick.input);
     for y in 0..3 {
         world.set(1, y, 0, STONE);
@@ -313,6 +325,7 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
     let mut failed = None;
     for _ in 0..100 {
         match pilot.step(&world, &table, position, true) {
+            PilotStep::Planning => {}
             PilotStep::Move(tick) => {
                 position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
@@ -358,7 +371,7 @@ fn a_frozen_authoritative_player_is_never_predicted_to_the_goal() {
     let position = [0.5, 0.0, 0.5];
     for _ in 0..500 {
         match pilot.step(&world, &table, position, true) {
-            PilotStep::Move(_) | PilotStep::EdgeDone => {}
+            PilotStep::Planning | PilotStep::Move(_) | PilotStep::EdgeDone => {}
             PilotStep::Arrived(at) => {
                 panic!("a frozen player cannot arrive at {at:?}");
             }
