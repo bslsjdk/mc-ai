@@ -190,6 +190,7 @@ def main():
         route = None
         preview_failures = []
         for _, candidate in candidates[:12]:
+            before_preview = http("/observe", timeout=5)["player"]["position"]
             preview = http(
                 "/call",
                 {
@@ -203,15 +204,33 @@ def main():
                 },
                 timeout=5,
             )
+            after_preview = http("/observe", timeout=5)["player"]["position"]
+            preview_drift = sum(
+                (after_preview[axis] - before_preview[axis]) ** 2 for axis in range(3)
+            ) ** 0.5
+            assert preview_drift < 0.05, (
+                "read-only preview changed the authoritative player position: "
+                f"{before_preview} -> {after_preview} (delta={preview_drift:.3f})"
+            )
             print(
                 "route preview:",
                 candidate,
                 preview.get("status"),
                 "expanded:",
                 preview.get("expanded"),
+                "elapsed_ms:",
+                preview.get("elapsed_ms"),
             )
             if preview.get("status") != "reachable":
-                preview_failures.append((candidate, preview.get("status"), preview.get("error")))
+                preview_failures.append(
+                    (
+                        candidate,
+                        preview.get("status"),
+                        preview.get("error"),
+                        preview.get("expanded"),
+                        preview.get("elapsed_ms"),
+                    )
+                )
                 continue
 
             path_nodes = preview.get("nodes") or []
