@@ -26,8 +26,14 @@ fn a_sprint_shortcut_finishes_on_entering_the_goal_cell_not_at_its_centre() {
     let mut navigator = Navigator::new(&world, &table);
     let start = Node::new(0, 0, 0);
     let goal = Node::new(12, 0, 0);
-    let path = navigator.find_path(start, goal).expect("flat ground is reachable");
-    assert_eq!(path.edges.len(), 1, "open ground should be one continuous sprint");
+    let path = navigator
+        .find_path(start, goal)
+        .expect("flat ground is reachable");
+    assert_eq!(
+        path.edges.len(),
+        1,
+        "open ground should be one continuous sprint"
+    );
     let edge = path.edges[0];
     let mut physics = Physics::new(&world, &table);
     let mut position = navigator.start_position(start);
@@ -45,7 +51,10 @@ fn a_sprint_shortcut_finishes_on_entering_the_goal_cell_not_at_its_centre() {
         (position[0] - (f64::from(goal.x) + 0.5)).abs() > 0.05,
         "the sprint should not add an artificial centre-seeking stop: {position:?}"
     );
-    assert!(physics.supported(position), "the edge arrival must retain footprint support");
+    assert!(
+        physics.supported(position),
+        "the edge arrival must retain footprint support"
+    );
 }
 
 #[test]
