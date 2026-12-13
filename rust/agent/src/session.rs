@@ -587,12 +587,9 @@ impl AgentSession {
         }))
     }
 
-    /// Preview a physically verified route from the current authoritative pose.
-    ///
-    /// This is read-only: it sends no movement packets and does not replace the
-    /// active task. The returned raw path nodes can be used to build route
-    /// waypoints that share the planner's collision/loaded-world proof.
-    fn preview_navigation(&self, goal: Node, budget_ms: u64) -> Result<Value, AgentError> {
+    /// Start a route to a feet-block coordinate. The planner reads live loaded
+    /// chunks from ClientWorld and treats unknown/unloaded terrain as blocked.
+    pub fn start_navigation(&mut self, goal: Node) -> Result<(), AgentError> {
         self.begin_navigation(goal, PilotConfig::default())
     }
 
