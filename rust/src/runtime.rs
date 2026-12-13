@@ -152,6 +152,8 @@ pub enum ClientRuntimeError {
         "player position/ground state has not been initialized by movement or server correction"
     )]
     PlayerPositionUnavailable,
+    #[error("predicted player vertical velocity must be finite")]
+    InvalidVerticalVelocity,
     #[error("selected hotbar slot {0} has no available synchronized item stack")]
     SelectedHotbarItemUnavailable(u8),
     #[error("block at {0:?} is not present in the loaded world state")]
@@ -1196,6 +1198,10 @@ impl ClientRuntime {
     /// packets in order. Sprint/sneak edge commands precede the minimal movement
     /// packet selected by MovementTracker.
     ///
+    /// This compatibility entry point preserves the last known vertical velocity.
+    /// Callers that ran local physics should use the vertical-velocity variant
+    /// below so all three velocity components advance with the predicted position.
+    ///
     /// Position corrections rebase the tracker, so the next sample is compared
     /// against the server-corrected position rather than stale pre-correction
     /// coordinates. A successful return means all selected frames were written
@@ -1204,6 +1210,28 @@ impl ClientRuntime {
         &mut self,
         sample: MovementSample,
     ) -> Result<MovementUpdate, ClientRuntimeError> {
+        let velocity_y = self.kinematics.velocity_y;
+        self.update_movement_with_vertical_velocity(sample, velocity_y)
+            .await
+    }
+
+    /// Apply one post-physics movement sample and the matching predicted vertical
+    /// velocity. MovementSample carries the packet-facing X/Z velocities; Y is
+    /// stored separately in PlayerKinematics because vanilla movement packets
+    /// do not transmit it. Keeping the local prediction in sync prevents the next
+    /// navigation tick from combining a fresh position/XZ velocity with stale Y
+    /// momentum.
+    ///
+    /// A later authoritative Entity Velocity or Position correction packet still
+    /// replaces the predicted velocity components according to vanilla semantics.
+    pub async fn update_movement_with_vertical_velocity(
+        &mut self,
+        sample: MovementSample,
+        velocity_y: f64,
+    ) -> Result<MovementUpdate, ClientRuntimeError> {
+        if !velocity_y.is_finite() {
+            return Err(ClientRuntimeError::InvalidVerticalVelocity);
+        }
         let entity_id = self
             .state
             .player_entity_id()
@@ -1224,6 +1252,7 @@ impl ClientRuntime {
 
         self.movement_tracker = next_tracker;
         self.kinematics.movement = sample;
+        self.kinematics.velocity_y = velocity_y;
         self.has_authoritative_position = true;
         Ok(update)
     }
@@ -1747,19 +1776,23 @@ mod tests {
         assert_eq!(kinematics.movement.pitch, 15.0);
 
         let movement = runtime
-            .update_movement(MovementSample {
-                x: 13.0,
-                y: 71.0,
-                z: -8.25,
-                yaw: 90.0,
-                pitch: 15.0,
-                on_ground: false,
-                sprinting: true,
-                sneaking: true,
-                ..MovementSample::default()
-            })
+            .update_movement_with_vertical_velocity(
+                MovementSample {
+                    x: 13.0,
+                    y: 71.0,
+                    z: -8.25,
+                    yaw: 90.0,
+                    pitch: 15.0,
+                    on_ground: false,
+                    sprinting: true,
+                    sneaking: true,
+                    ..MovementSample::default()
+                },
+                -0.0784,
+            )
             .await
             .unwrap();
+        assert_eq!(runtime.kinematics().velocity_y, -0.0784);
         assert_eq!(
             movement.commands,
             vec![PlayerCommand::StartSprinting, PlayerCommand::StartSneaking]

@@ -22,9 +22,10 @@
 //! pilot's lifetime. A live session actor must be able to apply block updates
 //! between ticks, and holding a borrow would make that impossible.
 
-use crate::astar::{NavOptions, Navigator, Node, PathError};
+use crate::astar::{MovementState, NavOptions, Navigator, Node, PathError};
 use crate::blocks::BlockTable;
 use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
+use crate::physics::Physics;
 use crate::world::BlockView;
 
 use std::time::Duration;
@@ -201,16 +202,41 @@ impl Pilot {
         self.last_position = None;
     }
 
-    /// Advance one tick from the caller's authoritative position.
+    /// Advance one tick using the caller's authoritative position.
     ///
-    /// `position` and `on_ground` come from the client, not from the executor's own
-    /// simulation: the client owns the truth, and a plan made from a simulation that
-    /// has drifted is a plan for a different world.
+    /// Compatibility entry point for callers that do not expose velocity. It
+    /// estimates per-tick displacement from consecutive observed positions.
     pub fn step<V: BlockView + ?Sized>(
         &mut self,
         world: &V,
         table: &BlockTable,
         position: [f64; 3],
+        on_ground: bool,
+    ) -> PilotStep {
+        let velocity = self
+            .last_position
+            .map(|previous| {
+                [
+                    position[0] - previous[0],
+                    position[1] - previous[1],
+                    position[2] - previous[2],
+                ]
+            })
+            .unwrap_or([0.0, 0.0, 0.0]);
+        self.step_with_velocity(world, table, position, velocity, on_ground)
+    }
+
+    /// Advance one tick with the live player's continuous position and velocity.
+    ///
+    /// Supplying velocity lets the planner simulate the first edge under the
+    /// same initial condition that the executor will receive. The rest of the
+    /// A* search remains cell-bounded.
+    pub fn step_with_velocity<V: BlockView + ?Sized>(
+        &mut self,
+        world: &V,
+        table: &BlockTable,
+        position: [f64; 3],
+        velocity: [f64; 3],
         on_ground: bool,
     ) -> PilotStep {
         if self.error.is_some() {
@@ -223,23 +249,17 @@ impl Pilot {
             return PilotStep::Arrived(node_at(position));
         };
 
-        // This API receives the caller's latest player position every tick. Use
-        // consecutive observations as a velocity estimate and resync the executor
-        // before it predicts the next input. The executor can therefore notice a
-        // server/client that did not move, rather than reaching its goal on paper.
-        let velocity = self
-            .last_position
-            .map(|previous| {
-                [
-                    position[0] - previous[0],
-                    position[1] - previous[1],
-                    position[2] - previous[2],
-                ]
-            })
-            .unwrap_or([0.0, 0.0, 0.0]);
         self.last_position = Some(position);
 
-        if self.executor.is_none() && !self.plan(world, table, position, goal, on_ground) {
+        // A server position correction acknowledges the corrected position with
+        // onGround=false. That flag alone is not proof that the player is falling:
+        // the feet may already be exactly supported by a loaded floor. Resolve
+        // this boundary case from the same collision geometry used by movement
+        // physics, so the planner and executor agree about the first grounded tick.
+        let grounded = on_ground || Physics::new(world, table).supported(position);
+        let initial = MovementState::new(position, velocity, grounded);
+
+        if self.executor.is_none() && !self.plan(world, table, initial, goal) {
             return if self.error.is_some() {
                 PilotStep::Failed
             } else {
@@ -253,7 +273,7 @@ impl Pilot {
         let Some(executor) = self.executor.as_mut() else {
             return PilotStep::Failed;
         };
-        executor.sync_authoritative_state(position, velocity, on_ground);
+        executor.sync_authoritative_state(position, velocity, grounded);
 
         // A newly replanned route may itself be immediately blocked (for example,
         // the start cell became invalid while a packet was in flight). Process
@@ -288,7 +308,7 @@ impl Pilot {
                         });
                         return PilotStep::Failed;
                     }
-                    if !self.plan(world, table, position, goal, on_ground) {
+                    if !self.plan(world, table, initial, goal) {
                         return if self.error.is_some() {
                             PilotStep::Failed
                         } else {
@@ -301,7 +321,7 @@ impl Pilot {
                     let Some(executor) = self.executor.as_mut() else {
                         return PilotStep::Failed;
                     };
-                    executor.sync_authoritative_state(position, velocity, on_ground);
+                    executor.sync_authoritative_state(position, velocity, grounded);
                 }
             }
         }
@@ -321,17 +341,15 @@ impl Pilot {
         &mut self,
         world: &V,
         table: &BlockTable,
-        position: [f64; 3],
+        initial: MovementState,
         goal: Node,
-        on_ground: bool,
     ) -> bool {
-        let start = node_at(position);
+        let position = initial.position;
         let mut navigator = Navigator::with_options(world, table, self.config.nav.clone());
 
-        // Snap the goal before planning, and not the start: a goal that is one block
-        // off is the caller's convenience to ask for, while a start that is not a
-        // legal node is a real problem and must be reported by the planner (it
-        // settles the player and plans from wherever they land).
+        // Snap the goal before planning, but never canonicalize the start. The
+        // planner must begin from the exact feet position and velocity observed
+        // by the executor, including legitimate partial-footprint edge support.
         let goal = if self.config.goal_snap_radius > 0 {
             match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
                 Some(snapped) => snapped,
@@ -344,7 +362,8 @@ impl Pilot {
             goal
         };
 
-        match navigator.find_path(start, goal) {
+        let planned = navigator.find_path_from_state(initial, goal);
+        match planned {
             Ok(path) => {
                 if path.edges.is_empty() {
                     self.done = Some(goal);
@@ -355,7 +374,7 @@ impl Pilot {
                     self.config.exec.clone(),
                     path,
                     position,
-                    on_ground,
+                    initial.on_ground,
                 ));
                 self.stats.plans += 1;
                 // Back to the caller's original budget: a single hard plan must

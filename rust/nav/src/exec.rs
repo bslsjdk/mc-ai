@@ -172,6 +172,14 @@ impl Executor {
         self.on_ground
     }
 
+    /// Current simulated per-tick velocity.
+    ///
+    /// Exposed for dry-run route previews that must carry the exact kinematic
+    /// state from one executor segment into the next.
+    pub const fn velocity(&self) -> [f64; 3] {
+        self.velocity
+    }
+
     /// True once the last edge has been completed.
     pub const fn is_finished(&self) -> bool {
         self.finished
@@ -210,6 +218,18 @@ impl Executor {
         on_ground: bool,
     ) {
         self.position = position;
+        let mut velocity = velocity;
+        // Named jump edges are planned from horizontal rest. Reapply that same
+        // hand-off rule when the first authoritative sample arrives; otherwise
+        // the sync would immediately undo begin_edge's reset and invalidate the
+        // verified jump trajectory. Exact-input jumps retain their searched
+        // initial velocity and must not be reset here.
+        if self.active.as_ref().is_some_and(|active| {
+            active.edge.jump && (!active.edge.exact || self.edge_index != 0) && active.ticks == 0
+        }) {
+            velocity[0] = 0.0;
+            velocity[2] = 0.0;
+        }
         self.velocity = velocity;
         self.on_ground = on_ground;
         self.authoritative_state = true;
@@ -235,7 +255,7 @@ impl Executor {
         // Carrying the previous edge's momentum into it made a chain of jumps
         // land off-target and report itself stuck, which looked like a planning
         // bug but was an initial-condition mismatch.
-        if edge.jump {
+        if edge.jump && (!edge.exact || self.edge_index != 0) {
             self.velocity = [0.0, self.velocity[1], 0.0];
         }
         let target = edge_target(edge);

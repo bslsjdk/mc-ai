@@ -88,9 +88,20 @@ def main():
             if c.get("has_floor")
             and not c.get("is_pit")
             and not c.get("is_step_up")
-            and abs(c["offset"]["x"]) + abs(c["offset"]["z"]) >= 2
+            and 2 <= abs(c["offset"]["x"]) + abs(c["offset"]["z"]) <= 5
+            and c.get("surface_y") is not None
+            and abs(float(c["surface_y"]) - float(start[1])) <= 1.0
         ]
-        assert candidates, f"no standable goal in survey: {survey['columns'][:4]}"
+        candidates.sort(
+            key=lambda c: (
+                abs(c["offset"]["x"]) + abs(c["offset"]["z"]),
+                abs(float(c["surface_y"]) - float(start[1])),
+            )
+        )
+        assert candidates, (
+            "no nearby level standable goal in survey; "
+            f"spawn={start}; columns={survey['columns'][:8]}"
+        )
         target = candidates[0]
         goal = {
             "x": target["position"]["x"],
@@ -156,11 +167,11 @@ def main():
         # tick loop arms each leg. This is the path a parkour run actually uses,
         # so it has to work over HTTP too, not only in-process.
         survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 6}})
-        # Chain the course from the survey instead of taking the closest cells.
-        # Picking by distance alone produced waypoints one or two blocks apart,
-        # which the pilot kept replanning until it gave up. Each leg must be a
-        # real step (2..4 blocks) and climb or drop at most one block, which is
-        # exactly what the executor can walk.
+        # A floor survey is not a reachability proof. Ask AgentSession's
+        # read-only live-physics planner for a route from the *current*
+        # authoritative position/velocity, then use its raw path nodes as
+        # waypoints. This avoids sending the daemon behind a tree, wall or
+        # overhang just because a column happens to have a floor.
         cells = []
         for column in survey["columns"]:
             if not column.get("has_floor") or column.get("is_pit"):
@@ -174,30 +185,141 @@ def main():
                     column["position"]["z"],
                 )
             )
-        # Survey after the first route has arrived. The route must begin
-        # at the player's current authoritative cell, not the original spawn.
         current = (int(final[0] // 1), int(final[1] // 1), int(final[2] // 1))
-        route = []
-        while len(route) < 4:
-            best = None
-            for cell in cells:
-                if cell in route:
-                    continue
-                dx = cell[0] - current[0]
-                dz = cell[2] - current[2]
-                horizontal = (dx * dx + dz * dz) ** 0.5
-                if horizontal < 2.0 or horizontal > 4.0:
-                    continue
-                if abs(cell[1] - current[1]) > 1:
-                    continue
-                score = horizontal - abs(cell[1] - current[1]) * 2.0
-                if best is None or score > best[0]:
-                    best = (score, cell)
-            if best is None:
-                break
-            route.append(best[1])
-            current = best[1]
-        assert len(route) >= 3, f"no multi-leg course on this terrain: {route}"
+        candidates = []
+        for cell in cells:
+            dx = cell[0] - current[0]
+            dz = cell[2] - current[2]
+            horizontal = (dx * dx + dz * dz) ** 0.5
+            if horizontal < 3.0 or horizontal > 6.0:
+                continue
+            if abs(cell[1] - current[1]) > 1:
+                continue
+            candidates.append((horizontal, cell))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+
+        route = None
+        preview_failures = []
+        for _, candidate in candidates[:12]:
+            before_preview = http("/observe", timeout=5)["player"]["position"]
+            preview = http(
+                "/call",
+                {
+                    "name": "preview_navigation",
+                    "arguments": {
+                        "x": candidate[0],
+                        "y": candidate[1],
+                        "z": candidate[2],
+                        "budget_ms": 1800,
+                    },
+                },
+                timeout=5,
+            )
+            after_preview = http("/observe", timeout=5)["player"]["position"]
+            preview_drift = sum(
+                (after_preview[axis] - before_preview[axis]) ** 2 for axis in range(3)
+            ) ** 0.5
+            assert preview_drift < 0.05, (
+                "read-only preview changed the authoritative player position: "
+                f"{before_preview} -> {after_preview} (delta={preview_drift:.3f})"
+            )
+            print(
+                "route preview:",
+                candidate,
+                preview.get("status"),
+                "expanded:",
+                preview.get("expanded"),
+                "elapsed_ms:",
+                preview.get("elapsed_ms"),
+            )
+            if preview.get("status") != "reachable":
+                preview_failures.append(
+                    (
+                        candidate,
+                        preview.get("status"),
+                        preview.get("error"),
+                        preview.get("expanded"),
+                        preview.get("elapsed_ms"),
+                    )
+                )
+                continue
+
+            path_nodes = preview.get("nodes") or []
+            # The planner returns [current, ..., goal]. Every returned node is
+            # a standable cell on an edge simulated with Vanilla collision
+            # physics. Keep all raw nodes so subsequent route legs are short
+            # and each new plan has a nearby, exact target.
+            candidate_route = [
+                (int(node["x"]), int(node["y"]), int(node["z"]))
+                for node in path_nodes[1:]
+            ]
+            if len(candidate_route) >= 3:
+                before_route_preview = http("/observe", timeout=5)["player"]["position"]
+                route_preview = http(
+                    "/call",
+                    {
+                        "name": "preview_route",
+                        "arguments": {
+                            "waypoints": [
+                                {"x": node[0], "y": node[1], "z": node[2]}
+                                for node in candidate_route
+                            ],
+                            "budget_ms": 1800,
+                        },
+                    },
+                    timeout=20,
+                )
+                after_route_preview = http("/observe", timeout=5)["player"]["position"]
+                route_preview_drift = sum(
+                    (after_route_preview[axis] - before_route_preview[axis]) ** 2
+                    for axis in range(3)
+                ) ** 0.5
+                assert route_preview_drift < 0.05, (
+                    "sequential route preview changed the authoritative player "
+                    f"position: {before_route_preview} -> {after_route_preview}"
+                )
+                print(
+                    "sequential route preview:",
+                    route_preview.get("status"),
+                    "legs:",
+                    route_preview.get("leg_count"),
+                    "total_ticks:",
+                    route_preview.get("total_ticks"),
+                    "diagnostic:",
+                    route_preview.get("failed_leg"),
+                )
+                if route_preview.get("status") == "reachable":
+                    route = candidate_route
+                    print(
+                        "selected sequentially executable route:",
+                        path_nodes,
+                        "path_ticks:",
+                        preview.get("ticks"),
+                        "path_expanded:",
+                        preview.get("expanded"),
+                        "leg_results:",
+                        route_preview.get("legs"),
+                    )
+                    break
+                preview_failures.append(
+                    (
+                        candidate,
+                        "sequential_" + str(route_preview.get("status")),
+                        route_preview.get("failed_leg"),
+                        route_preview.get("error"),
+                        route_preview.get("completed_legs"),
+                    )
+                )
+                continue
+            preview_failures.append(
+                (candidate, "too_short", len(candidate_route))
+            )
+
+        assert route is not None, (
+            "no 3-leg physically reachable route could be previewed from the "
+            f"current live kinematic state; candidates={candidates}; "
+            f"preview_failures={preview_failures}"
+        )
         final_goal = {"x": route[-1][0], "y": route[-1][1], "z": route[-1][2]}
         payload = [{"x": w[0], "y": w[1], "z": w[2]} for w in route]
         accepted = http("/call", {"name": "navigate_route", "arguments": {"waypoints": payload}})
@@ -215,6 +337,8 @@ def main():
         armed = 0
         health = {}
         last_error = None
+        last_progress_key = None
+        last_observation = None
         deadline = time.time() + 180
         while time.time() < deadline:
             try:
@@ -226,15 +350,43 @@ def main():
             armed = int(health.get("route_legs_armed", 0))
             diag = health.get("nav_diag") or {}
             status = diag.get("status")
+            progress_key = (status, json.dumps(diag.get("goal"), sort_keys=True))
+            if progress_key != last_progress_key:
+                try:
+                    last_observation = http("/observe", timeout=5)
+                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                    last_error = exc
+                print(
+                    "route execution progress:",
+                    diag,
+                    "route_legs_armed:",
+                    armed,
+                    "tick_count:",
+                    health.get("tick_count"),
+                    "player:",
+                    (last_observation or {}).get("player"),
+                )
+                last_progress_key = progress_key
             if status == "failed":
-                raise SystemExit(f"auto-run route failed: {diag}")
+                raise SystemExit(
+                    f"auto-run route failed: nav_diag={diag}; health={health}; "
+                    f"player={(last_observation or {}).get('player')}"
+                )
             if status == "arrived":
                 break
             time.sleep(0.2)
         else:
+            try:
+                last_observation = http("/observe", timeout=5)
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last_error = exc
             raise SystemExit(
                 "auto-run route never finished: "
-                f"nav_diag={health.get('nav_diag')} last_error={last_error!r}"
+                f"nav_diag={health.get('nav_diag')} "
+                f"route_legs_armed={armed} tick_count={health.get('tick_count')} "
+                f"player={(last_observation or {}).get('player')} "
+                f"navigation={(last_observation or {}).get('navigation')} "
+                f"last_error={last_error!r}"
             )
 
         pos = None

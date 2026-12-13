@@ -20,8 +20,9 @@ use mcagent_core::{
 use mcagent_nav::{
     BlockTable, BlockView, Bounds, Column, ColumnKind, OutlineTable, Physics, Pilot, PilotConfig,
     PilotStep, RayFace, RaycastOptions,
-    astar::{NavOptions, Navigator, Node, PathError},
+    astar::{MovementState, NavOptions, Navigator, Node, PathError},
     bridge::SourceView,
+    exec::{Executor, ExecutorConfig, Step},
     find_ranges_with_stats,
 };
 use mcagent_nav_client::ClientWorldSource;
@@ -315,6 +316,281 @@ impl AgentSession {
         Ok(update)
     }
 
+    /// Preview a physically verified route from the current authoritative pose.
+    ///
+    /// This is read-only: it sends no movement packets and does not replace the
+    /// active task. The returned raw path nodes can be used to build route
+    /// waypoints that share the planner's collision/loaded-world proof.
+    fn preview_navigation(&self, goal: Node, budget_ms: u64) -> Result<Value, AgentError> {
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+        if self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+
+        let kinematics = self.runtime.kinematics();
+        let movement = kinematics.movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            return Err(AgentError::FlyingUnsupported);
+        }
+
+        let position = [movement.x, movement.y, movement.z];
+        let velocity = [
+            movement.velocity_x,
+            kinematics.velocity_y,
+            movement.velocity_z,
+        ];
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        // Position corrections acknowledge with onGround=false even when the
+        // corrected feet are already supported by a loaded floor. Match Pilot's
+        // grounded-state normalization so previews and execution use the same
+        // initial physics state.
+        let on_ground =
+            movement.on_ground || Physics::new(&view, &self.block_table).supported(position);
+        let initial = MovementState::new(position, velocity, on_ground);
+        let options = NavOptions {
+            time_budget: Some(std::time::Duration::from_millis(budget_ms)),
+            smooth_paths: false,
+            ..NavOptions::default()
+        };
+        let mut navigator = Navigator::with_options(&view, &self.block_table, options);
+
+        match navigator.find_path_from_state(initial, goal) {
+            Ok(path) => Ok(json!({
+                "status": "reachable",
+                "goal": node_json(goal),
+                "nodes": path.nodes.iter().copied().map(node_json).collect::<Vec<_>>(),
+                "ticks": path.ticks,
+                "expanded": path.expanded,
+                "edge_count": path.edges.len(),
+                "horizontal_length": path.horizontal_length(),
+                "smoothed": false
+            })),
+            Err(PathError::TimedOut {
+                expanded,
+                elapsed_ms,
+            }) => Ok(json!({
+                "status": "planning",
+                "goal": node_json(goal),
+                "expanded": expanded,
+                "elapsed_ms": elapsed_ms,
+                "budget_ms": budget_ms
+            })),
+            Err(error) => Ok(json!({
+                "status": "unreachable",
+                "goal": node_json(goal),
+                "error": error.to_string()
+            })),
+        }
+    }
+
+    /// Preview a complete ordered route, carrying exact simulated kinematics
+    /// from each executor segment into the next planning query.
+    ///
+    /// Unlike previewing one A* path, this models the route runner's hand-off:
+    /// every waypoint gets a fresh state-aware search from the continuous
+    /// position/velocity produced by replaying the preceding segment.
+    fn preview_route(&self, waypoints: &[Node], budget_ms: u64) -> Result<Value, AgentError> {
+        if waypoints.is_empty() || waypoints.len() > MAX_ROUTE_WAYPOINTS {
+            return Err(AgentError::InvalidRouteWaypoints {
+                got: waypoints.len(),
+                max: MAX_ROUTE_WAYPOINTS,
+            });
+        }
+        if !self.runtime.has_authoritative_position() {
+            return Err(AgentError::PlayerPositionUnavailable);
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Err(AgentError::WorldUnavailable);
+        }
+        if self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
+        }
+
+        let kinematics = self.runtime.kinematics();
+        let movement = kinematics.movement;
+        if !movement.is_camera {
+            return Err(AgentError::NotCameraPlayer);
+        }
+        if movement.has_vehicle {
+            return Err(AgentError::MountedUnsupported);
+        }
+        if self
+            .runtime
+            .state()
+            .player()
+            .abilities()
+            .is_some_and(|abilities| abilities.flying)
+        {
+            return Err(AgentError::FlyingUnsupported);
+        }
+
+        let position = [movement.x, movement.y, movement.z];
+        let velocity = [
+            movement.velocity_x,
+            kinematics.velocity_y,
+            movement.velocity_z,
+        ];
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let on_ground =
+            movement.on_ground || Physics::new(&view, &self.block_table).supported(position);
+        let mut state = MovementState::new(position, velocity, on_ground);
+        let options = NavOptions {
+            time_budget: Some(std::time::Duration::from_millis(budget_ms)),
+            // Match Pilot::plan exactly: real route execution smooths verified
+            // prefixes, so the preview must carry the resulting endpoint and
+            // velocity into the next leg rather than replaying unsmoothed edges.
+            ..NavOptions::default()
+        };
+        let mut legs = Vec::with_capacity(waypoints.len());
+        let mut total_ticks = 0_u64;
+        let mut total_expanded = 0_usize;
+
+        for (index, goal) in waypoints.iter().copied().enumerate() {
+            // Match Pilot::plan: every route leg gets a fresh Navigator and
+            // cold standability/movement caches. Sharing one instance here would
+            // make later preview legs look cheaper than the real daemon, which
+            // constructs a new Navigator after each waypoint hand-off.
+            let mut navigator = Navigator::with_options(&view, &self.block_table, options.clone());
+            let path = match navigator.find_path_from_state(state, goal) {
+                Ok(path) => path,
+                Err(PathError::TimedOut {
+                    expanded,
+                    elapsed_ms,
+                }) => {
+                    return Ok(json!({
+                        "status": "planning",
+                        "failed_leg": index,
+                        "goal": node_json(goal),
+                        "expanded": expanded,
+                        "elapsed_ms": elapsed_ms,
+                        "budget_ms": budget_ms,
+                        "completed_legs": legs
+                    }));
+                }
+                Err(error) => {
+                    return Ok(json!({
+                        "status": "unreachable",
+                        "failed_leg": index,
+                        "goal": node_json(goal),
+                        "error": error.to_string(),
+                        "completed_legs": legs
+                    }));
+                }
+            };
+
+            let planned_ticks = path.ticks;
+            let expanded = path.expanded;
+            let duration = path
+                .edges
+                .iter()
+                .map(|edge| edge.duration)
+                .fold(0_u32, u32::saturating_add);
+            // Leave bounded slack for executor arrival/stall accounting, but do
+            // not allow a malformed path to turn this read-only preview into an
+            // unbounded simulation.
+            let tick_limit = duration.saturating_add(80).clamp(80, 2_000);
+            let mut executor = Executor::start(
+                ExecutorConfig::default(),
+                path,
+                state.position,
+                state.on_ground,
+            );
+            executor.sync_authoritative_state(state.position, state.velocity, state.on_ground);
+
+            let mut simulated_ticks = 0_u32;
+            loop {
+                match executor.step(&view, &self.block_table) {
+                    Step::Move(_) => {
+                        simulated_ticks = simulated_ticks.saturating_add(1);
+                        if simulated_ticks > tick_limit {
+                            return Ok(json!({
+                                "status": "simulation_timeout",
+                                "failed_leg": index,
+                                "goal": node_json(goal),
+                                "simulated_ticks": simulated_ticks,
+                                "tick_limit": tick_limit,
+                                "completed_legs": legs
+                            }));
+                        }
+                    }
+                    Step::EdgeDone { .. } => {}
+                    Step::Arrived { at } => {
+                        if at != goal {
+                            return Ok(json!({
+                                "status": "arrival_mismatch",
+                                "failed_leg": index,
+                                "goal": node_json(goal),
+                                "arrived": node_json(at),
+                                "completed_legs": legs
+                            }));
+                        }
+                        break;
+                    }
+                    Step::Stuck { at, edge, ticks } => {
+                        return Ok(json!({
+                            "status": "stuck",
+                            "failed_leg": index,
+                            "goal": node_json(goal),
+                            "at": node_json(at),
+                            "edge": edge,
+                            "ticks": ticks,
+                            "completed_legs": legs
+                        }));
+                    }
+                }
+            }
+
+            state = MovementState::new(
+                executor.position(),
+                executor.velocity(),
+                executor.on_ground(),
+            );
+            total_ticks = total_ticks.saturating_add(u64::from(simulated_ticks));
+            total_expanded = total_expanded.saturating_add(expanded);
+            legs.push(json!({
+                "goal": node_json(goal),
+                "planned_ticks": planned_ticks,
+                "simulated_ticks": simulated_ticks,
+                "expanded": expanded,
+                "end_position": state.position,
+                "end_velocity": state.velocity,
+                "on_ground": state.on_ground
+            }));
+        }
+
+        Ok(json!({
+            "status": "reachable",
+            "legs": legs,
+            "leg_count": waypoints.len(),
+            "total_ticks": total_ticks,
+            "total_expanded": total_expanded,
+            "final_state": {
+                "position": state.position,
+                "velocity": state.velocity,
+                "on_ground": state.on_ground
+            }
+        }))
+    }
+
     /// Start a route to a feet-block coordinate. The planner reads live loaded
     /// chunks from ClientWorld and treats unknown/unloaded terrain as blocked.
     pub fn start_navigation(&mut self, goal: Node) -> Result<(), AgentError> {
@@ -584,21 +860,26 @@ impl AgentSession {
             return Err(AgentError::FlyingUnsupported);
         }
 
+        let velocity = [
+            current.velocity_x,
+            kinematics.velocity_y,
+            current.velocity_z,
+        ];
         let step = {
             let task = self.navigation.as_mut().expect("checked above");
             let source = ClientWorldSource::new(self.runtime.state().world());
             let view = SourceView::new(&source);
-            task.pilot
-                .step(&view, &self.block_table, position, current.on_ground)
+            task.pilot.step_with_velocity(
+                &view,
+                &self.block_table,
+                position,
+                velocity,
+                current.on_ground,
+            )
         };
 
         match step {
             PilotStep::Move(move_tick) => {
-                let velocity = [
-                    current.velocity_x,
-                    kinematics.velocity_y,
-                    current.velocity_z,
-                ];
                 let simulated = {
                     let source = ClientWorldSource::new(self.runtime.state().world());
                     let view = SourceView::new(&source);
@@ -625,7 +906,9 @@ impl AgentSession {
                     is_camera: current.is_camera,
                     has_vehicle: current.has_vehicle,
                 };
-                self.runtime.update_movement(sample).await?;
+                self.runtime
+                    .update_movement_with_vertical_velocity(sample, simulated.velocity[1])
+                    .await?;
                 self.navigation_ticks = self.navigation_ticks.saturating_add(1);
                 let goal = self.navigation.as_ref().map(|task| node_json(task.goal));
                 Ok(json!({
@@ -2251,6 +2534,20 @@ impl AgentSession {
                 self.look_at_block(block).await
             }
             "raycast_target" => self.raycast_target(),
+            "preview_route" => {
+                let waypoints = required_route_waypoints(arguments)?;
+                let budget_ms = optional_preview_budget(arguments)?;
+                self.preview_route(&waypoints, budget_ms)
+            }
+            "preview_navigation" => {
+                let goal = Node::new(
+                    required_i32(arguments, "x")?,
+                    required_i32(arguments, "y")?,
+                    required_i32(arguments, "z")?,
+                );
+                let budget_ms = optional_preview_budget(arguments)?;
+                self.preview_navigation(goal, budget_ms)
+            }
             "navigate_to" => {
                 let x = required_i32(arguments, "x")?;
                 let y = required_i32(arguments, "y")?;
@@ -3266,6 +3563,20 @@ fn optional_course_leg(arguments: &Value) -> Result<Option<i32>, AgentError> {
     }
 }
 
+fn optional_preview_budget(arguments: &Value) -> Result<u64, AgentError> {
+    let budget_ms = match arguments.get("budget_ms") {
+        None => 1_500_u64,
+        Some(value) => value
+            .as_i64()
+            .and_then(|number| u64::try_from(number).ok())
+            .ok_or(AgentError::InvalidIntegerArgument("budget_ms"))?,
+    };
+    if !(250..=3_000).contains(&budget_ms) {
+        return Err(AgentError::InvalidIntegerArgument("budget_ms"));
+    }
+    Ok(budget_ms)
+}
+
 /// Parse `waypoints: [{x,y,z}, ...]` into feet-block nodes.
 ///
 /// Closed on purpose: an unknown key or a non-integer coordinate is an error, not
@@ -3443,6 +3754,65 @@ pub fn tool_definitions() -> Vec<Value> {
                         "limit": { "type": "integer", "minimum": 1, "maximum": 64, "default": 32 }
                     },
                     "required": ["blocks"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "preview_route",
+                "description": "Read-only sequential preview of an ordered waypoint route. Plans each leg from the continuous position, velocity and on-ground state produced by replaying the previous leg with the real executor. Use this to verify route hand-offs rather than assuming every waypoint in one static A* path remains easy to replan after arrival. Sends no movement packets.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "waypoints": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 512,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "x": { "type": "integer" },
+                                    "y": { "type": "integer" },
+                                    "z": { "type": "integer" }
+                                },
+                                "required": ["x", "y", "z"],
+                                "additionalProperties": false
+                            }
+                        },
+                        "budget_ms": {
+                            "type": "integer",
+                            "minimum": 250,
+                            "maximum": 3000,
+                            "default": 1500
+                        }
+                    },
+                    "required": ["waypoints"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "preview_navigation",
+                "description": "Read-only preview of a physically verified route from the current authoritative player position and velocity to a feet-block goal. Uses live loaded 1.21.1 collision geometry and returns raw path nodes; sends no movement and does not replace an active task. Unknown terrain is never treated as air. A bounded planning timeout is reported separately from an unreachable goal.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "x": { "type": "integer", "description": "Destination block X coordinate." },
+                        "y": { "type": "integer", "description": "Destination feet-block Y coordinate." },
+                        "z": { "type": "integer", "description": "Destination block Z coordinate." },
+                        "budget_ms": {
+                            "type": "integer",
+                            "minimum": 250,
+                            "maximum": 3000,
+                            "default": 1500,
+                            "description": "Bounded wall-clock planning budget in milliseconds."
+                        }
+                    },
+                    "required": ["x", "y", "z"],
                     "additionalProperties": false
                 }
             }
@@ -3971,6 +4341,47 @@ mod tests {
     }
 
     #[test]
+    fn preview_route_tool_schema_is_closed_and_bounded() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "preview_route")
+            .expect("sequential read-only route preview tool exists");
+        let parameters = &tool["function"]["parameters"];
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(parameters["required"], json!(["waypoints"]));
+        assert_eq!(parameters["properties"]["waypoints"]["minItems"], 1);
+        assert_eq!(
+            parameters["properties"]["waypoints"]["maxItems"],
+            super::MAX_ROUTE_WAYPOINTS as u64
+        );
+        assert_eq!(parameters["properties"]["budget_ms"]["minimum"], 250);
+        assert_eq!(parameters["properties"]["budget_ms"]["maximum"], 3_000);
+    }
+
+    #[test]
+    fn preview_navigation_tool_schema_is_read_only_and_budget_bounded() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "preview_navigation")
+            .expect("read-only navigation preview tool exists");
+        let parameters = &tool["function"]["parameters"];
+        assert_eq!(parameters["additionalProperties"], false);
+        assert_eq!(parameters["required"], json!(["x", "y", "z"]));
+        let budget = &parameters["properties"]["budget_ms"];
+        assert_eq!(budget["type"], "integer");
+        assert_eq!(budget["minimum"], 250);
+        assert_eq!(budget["maximum"], 3_000);
+        assert_eq!(budget["default"], 1_500);
+        assert!(
+            tool["function"]["description"]
+                .as_str()
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("read-only")
+        );
+    }
+
+    #[test]
     fn navigate_route_tool_schema_is_closed_and_bounded() {
         let tool = tool_definitions()
             .into_iter()
@@ -4259,7 +4670,7 @@ mod tests {
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 33);
+        assert_eq!(definitions.len(), 35);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");

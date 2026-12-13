@@ -258,6 +258,7 @@ async fn natural_terrain_navigation_moves_the_player() {
         let deadline = Instant::now() + Duration::from_secs(40);
         let mut last = Value::Null;
         let mut saw_moving = false;
+        let mut planning_retries = 0u32;
         loop {
             assert!(
                 Instant::now() < deadline,
@@ -268,6 +269,11 @@ async fn natural_terrain_navigation_moves_the_player() {
             match tick["status"].as_str().unwrap_or("") {
                 "moving" => saw_moving = true,
                 "edge_done" => {}
+                // The live first-state expansion may exceed its first 250 ms
+                // budget on a cold natural chunk view. Pilot retries with an
+                // exponentially larger, bounded budget; only the deadline or a
+                // terminal planner result ends this probe.
+                "planning" => planning_retries = planning_retries.saturating_add(1),
                 "arrived" => break,
                 "failed" => {
                     panic!("natural-terrain navigation failed with planner reason: {tick}")
@@ -282,7 +288,7 @@ async fn natural_terrain_navigation_moves_the_player() {
         let dz = movement.z - start[2];
         let moved = (dx * dx + dz * dz).sqrt();
         println!(
-            "moved {moved:.2} blocks; authoritative position now ({:.2},{:.2})",
+            "moved {moved:.2} blocks; authoritative position now ({:.2},{:.2}); planning retries={planning_retries}",
             movement.x, movement.z
         );
 
