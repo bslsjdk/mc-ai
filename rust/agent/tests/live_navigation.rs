@@ -457,6 +457,7 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
                 let tick = session.tick_navigation().await.expect("tick_navigation");
                 last_status = tick.clone();
                 match tick["status"].as_str().unwrap_or("") {
+                    "planning" => {}
                     "moving" => saw_moving = true,
                     "edge_done" => {}
                     "arrived" => break,
