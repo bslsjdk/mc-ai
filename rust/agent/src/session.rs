@@ -584,21 +584,26 @@ impl AgentSession {
             return Err(AgentError::FlyingUnsupported);
         }
 
+        let velocity = [
+            current.velocity_x,
+            kinematics.velocity_y,
+            current.velocity_z,
+        ];
         let step = {
             let task = self.navigation.as_mut().expect("checked above");
             let source = ClientWorldSource::new(self.runtime.state().world());
             let view = SourceView::new(&source);
-            task.pilot
-                .step(&view, &self.block_table, position, current.on_ground)
+            task.pilot.step_with_velocity(
+                &view,
+                &self.block_table,
+                position,
+                velocity,
+                current.on_ground,
+            )
         };
 
         match step {
             PilotStep::Move(move_tick) => {
-                let velocity = [
-                    current.velocity_x,
-                    kinematics.velocity_y,
-                    current.velocity_z,
-                ];
                 let simulated = {
                     let source = ClientWorldSource::new(self.runtime.state().world());
                     let view = SourceView::new(&source);
