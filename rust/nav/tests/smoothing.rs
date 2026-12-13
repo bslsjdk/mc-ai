@@ -464,7 +464,6 @@ fn smoothing_makes_a_long_straight_run_noticeably_faster() {
     );
 }
 
-
 #[test]
 fn an_oblique_open_route_uses_one_continuous_sprint_without_centre_seeking() {
     use mcagent_nav::Physics;
@@ -506,7 +505,10 @@ fn an_oblique_open_route_uses_one_continuous_sprint_without_centre_seeking() {
         let state = physics.tick(position, velocity, input);
         position = state.position;
         velocity = state.velocity;
-        assert!(state.on_ground, "the open-ground sprint must remain grounded");
+        assert!(
+            state.on_ground,
+            "the open-ground sprint must remain grounded"
+        );
         assert!(
             physics.free(position),
             "the continuous footprint must not intersect terrain: {position:?}"
