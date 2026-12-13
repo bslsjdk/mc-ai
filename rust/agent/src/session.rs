@@ -606,6 +606,11 @@ impl AgentSession {
             task.pilot
                 .step(&view, &self.block_table, position, current.on_ground)
         };
+        if let Some(task) = self.navigation.as_mut()
+            && let Some(goal) = task.pilot.resolved_goal()
+        {
+            task.goal = goal;
+        }
 
         match step {
             PilotStep::Planning => {
@@ -614,7 +619,7 @@ impl AgentSession {
                     .as_ref()
                     .map(|task| {
                         (
-                            node_json(task.goal),
+                            task.pilot.resolved_goal().map(node_json).unwrap_or(Value::Null),
                             task.pilot.planning_expanded().unwrap_or(0),
                         )
                     })
