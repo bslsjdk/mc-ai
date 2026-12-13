@@ -1,15 +1,17 @@
 # MC-AI handover checkpoint
 
-Updated: 2026-12-13 12:45 +05:00
-Current baseline: `e30c1055ffda02e20bf3ca96afb2a180748b603a` (PR #80 squash merge).
+Updated: 2026-12-13 12:46 +05:00
+Current main HEAD: `a2a2daa43dcd15eb2c874ec30d533f4d8ef61584` (handover checkpoint update).
+Code baseline: `e30c1055ffda02e20bf3ca96afb2a180748b603a` (PR #80 squash merge).
 
 This is the current recovery anchor. Always re-check the live repository, open PRs, Actions and parallel branches before continuing.
 
-## Latest verified checkpoint — 2026-12-13 12:45 +05:00
+## Latest verified checkpoint — 2026-12-13 12:46 +05:00
 
 ### Repository / merge state
 - Repository: `bslsjdk/mc-ai`; default branch is `mc-ai`. Do not switch to old `main`.
-- Main HEAD is `e30c1055ffda02e20bf3ca96afb2a180748b603a`, the squash merge of PR #80. The merge was performed with expected-head protection against exact PR head `4b030d20af2372ddda3307fd6f9d6682a68f6735`.
+- PR #80 squash merge commit is `e30c1055ffda02e20bf3ca96afb2a180748b603a`, merged with expected-head protection against exact PR head `4b030d20af2372ddda3307fd6f9d6682a68f6735`.
+- Current main HEAD is `a2a2daa43dcd15eb2c874ec30d533f4d8ef61584`; this follow-up commit only updates this handover checkpoint.
 - PR #80 (`feat(nav): model continuous player-footprint movement`) is closed/merged. It was marked ready only after every exact-head check passed.
 - Exact-head PR #80 checks on `4b030d20af2372ddda3307fd6f9d6682a68f6735` all passed:
   - Navigation Core run `49110683759`: fmt, Clippy and all navigation tests — success.
