@@ -159,11 +159,7 @@ pub fn search_jump<V: BlockView + ?Sized>(
     for attempt in 0..config.attempts {
         // Attempt 0 uses the full sampled fan; later attempts narrow around the
         // best yaw found so far, which is how a coarse pass becomes pixel-tight.
-        let span = if attempt == 0 {
-            180.0
-        } else {
-            config.yaw_span
-        };
+        let span = if attempt == 0 { 180.0 } else { config.yaw_span };
         let samples = if attempt == 0 {
             config.yaw_samples
         } else {
@@ -594,9 +590,16 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(4, 0, 0);
-        let solution =
-            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default())
-                .expect("a one-block gap is jumpable");
+        let solution = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        )
+        .expect("a one-block gap is jumpable");
         replay(&world, &table, start, &solution);
         println!(
             "one-block gap: {} input ticks, landed at {:?}",
@@ -618,9 +621,16 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(6, 0, 0);
-        let solution =
-            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default())
-                .expect("a two-block gap is jumpable with a run-up");
+        let solution = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        )
+        .expect("a two-block gap is jumpable with a run-up");
         replay(&world, &table, start, &solution);
         println!(
             "two-block gap: {} input ticks, landed at {:?}",
@@ -642,10 +652,20 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(13, 0, 0);
-        let result =
-            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default());
+        let result = search_jump(
+            &world,
+            &table,
+            start,
+            [0.0; 3],
+            true,
+            target,
+            JumpSearchConfig::default(),
+        );
         assert!(
-            matches!(result, Err(JumpFailure::Budget) | Err(JumpFailure::NeverLeftGround)),
+            matches!(
+                result,
+                Err(JumpFailure::Budget) | Err(JumpFailure::NeverLeftGround)
+            ),
             "a ten-block gap must not produce a solution, got {result:?}"
         );
     }
