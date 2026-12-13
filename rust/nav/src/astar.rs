@@ -879,7 +879,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut velocity = state.velocity;
         let mut on_ground = state.on_ground;
         let edge = *path.edges.get(index)?;
-        if edge.jump && !edge.exact {
+        if edge.jump && (!edge.exact || index != 0) {
             velocity[0] = 0.0;
             velocity[2] = 0.0;
         }
