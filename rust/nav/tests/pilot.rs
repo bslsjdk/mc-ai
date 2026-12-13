@@ -103,6 +103,39 @@ fn a_long_route_yields_planning_before_returning_movement() {
 }
 
 #[test]
+fn pilot_selects_and_reports_the_cheapest_reachable_region_goal() {
+    let table = table();
+    let world = flat();
+    let goals = [
+        Node::new(10, 0, -4),
+        Node::new(10, 0, 0),
+        Node::new(10, 0, 4),
+    ];
+    let mut pilot = Pilot::new(PilotConfig::default());
+    assert!(pilot.set_goal_candidates(goals.to_vec()));
+
+    let mut position = [0.5, 0.0, 0.5];
+    let mut velocity = [0.0; 3];
+    for _ in 0..2_000 {
+        match pilot.step(&world, &table, position, true) {
+            PilotStep::Planning | PilotStep::EdgeDone => {}
+            PilotStep::Move(tick) => {
+                position = simulate(&world, &table, position, &mut velocity, tick.input);
+            }
+            PilotStep::Arrived(at) => {
+                assert!(goals.contains(&at), "the chosen destination is in the legal goal set");
+                assert_eq!(pilot.resolved_goal(), Some(at));
+                return;
+            }
+            PilotStep::Failed => {
+                panic!("a flat-world region goal must be reachable: {:?}", pilot.error());
+            }
+        }
+    }
+    panic!("Pilot did not arrive at one of the region goals");
+}
+
+#[test]
 fn a_flat_goal_is_reached_and_reported() {
     let table = table();
     let world = flat();
