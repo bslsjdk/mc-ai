@@ -1,10 +1,74 @@
 # MC-AI handover checkpoint
 
-Updated: 2026-12-13 12:46 +05:00
-Current main HEAD: `a2a2daa43dcd15eb2c874ec30d533f4d8ef61584` (handover checkpoint update).
-Code baseline: `e30c1055ffda02e20bf3ca96afb2a180748b603a` (PR #80 squash merge).
+Updated: 2026-12-13 13:52 +05:00
+Current main HEAD: `209cba835cd512fddb72cd2cecadc132cee10f15` (PR #81 squash merge).
+Latest code baseline: PR #80 `e30c1055ffda02e20bf3ca96afb2a180748b603a` + PR #81 `209cba835cd512fddb72cd2cecadc132cee10f15`.
 
 This is the current recovery anchor. Always re-check the live repository, open PRs, Actions and parallel branches before continuing.
+
+## Latest verified checkpoint — 2026-12-13 13:52 +05:00
+
+### PR #81 merged — state-aware continuous initial kinematics
+- PR #81: `feat(nav): plan from continuous player kinematics`
+- PR URL: https://github.com/bslsjdk/mc-ai/pull/81
+- Exact PR head: `470cb375328e4a8f42f00a5ed1dcca96a0046fad`.
+- Squash merge commit: `209cba835cd512fddb72cd2cecadc132cee10f15`.
+- Current main HEAD is `209cba835cd512fddb72cd2cecadc132cee10f15`; verified through GitHub's `mc-ai` branch ref.
+- PR #81 was marked ready and merged only after all seven exact-head workflows passed:
+  - Navigation Core `49117267516`: fmt, Clippy and tests — success.
+  - Rust Core `49117267551`: tests and lint — success.
+  - Agent Tool Runtime `49117267485`: fmt, Clippy and tests — success.
+  - Navigation Client Adapter `49117267535`: fmt, Clippy and tests — success.
+  - Bot daemon `49117267538`: fmt, Clippy, build and tests — success.
+  - Live natural-terrain navigation `49117267536`: all steps — success, including sequential route preview and actual daemon HTTP survival route.
+  - Full disposable Minecraft 1.21.1 server `49117267500`: all 13 steps — success, including Rust protocol, raycast, live AgentSession navigation, natural terrain, daemon HTTP bridge and all 10 Vanilla reference-client probes.
+- Natural HTTP route evidence from exact-head run `49117267536`:
+  - First natural-world waypoint moved the authoritative player 1.72 blocks; the probe used a nearby, level goal and had zero planning retries.
+  - Read-only `preview_navigation` found a path from the current live kinematics.
+  - Read-only `preview_route` sequentially re-planned and executor-replayed 5 legs (30 simulated ticks) while preserving authoritative position.
+  - The real daemon `navigate_route` then advanced automatically through 4 waypoint hand-offs and arrived 0.99 blocks from the final target, inside the 2-block acceptance bound.
+  - Per-waypoint logs confirmed the actual player position/velocity and `route_legs_armed` progressed to 4.
+- PR #81 adds:
+  - Public `MovementState` containing exact player feet position, per-tick XYZ velocity and grounded state.
+  - `Navigator::find_path_from_state`: uses live continuous state for the first A* expansion, then returns to the existing bounded cell graph. State-dependent first edges bypass the Node-only movement cache.
+  - `Pilot::step_with_velocity` and AgentSession wiring from Runtime's current authoritative kinematics.
+  - Executor/smoothing replay carries actual position, velocity and grounded state. Exact first-edge jump inputs preserve their searched velocity; named and later-node jump edges retain their canonical horizontal-rest reset.
+  - Runtime `update_movement_with_vertical_velocity`, called by navigation after each locally simulated tick, to keep predicted vertical velocity synchronized with position and X/Z velocity. The legacy `update_movement` entry point remains compatible and preserves the prior Y velocity.
+  - Read-only AgentSession tools `preview_navigation` and `preview_route`. The latter re-plans each leg with a fresh Navigator (matching Pilot's cold cache lifecycle), uses Pilot-equivalent smoothing, and carries Executor-produced XYZ kinematics into the next leg.
+  - Regression tests for off-centre starts, initial momentum, first-command yaw, planner/Executor replay, supported position corrections, and exact-versus-named jump velocity hand-offs.
+- Important limit remains: A*'s reachable-state graph is still discrete `Node` cells. The actual continuous kinematic state is used for the first expansion and preserved across smoothing/execution; this is not yet full Hybrid A* or unrestricted continuous heading/velocity search.
+- The only remaining open PR is #79 (remote mining); it was not changed or merged by PR #81.
+
+### Post-merge mainline CI — re-query before claiming success
+The merge-triggered push workflows for main HEAD `209cba835cd512fddb72cd2cecadc132cee10f15` were all running at the last check:
+- Navigation Client Adapter `49117802886`
+- Navigation Core `49117802858`
+- Live parkour map / third-party world `49117802863`
+- Live natural-terrain navigation `49117802843`
+- Full Live Minecraft 1.21.1 server probes `49117802852`
+- Android aarch64 daemon cross-build `49117802912`
+- Agent Tool Runtime `49117802835`
+- Bot daemon `49117802857`
+Do not report post-merge CI complete until these exact runs finish.
+
+### Remaining open work — PR #79 remote mining
+- PR #79: `feat(agent): approach distant mining targets with incremental navigation`
+- URL: https://github.com/bslsjdk/mc-ai/pull/79
+- head `83b1cfd14abc9ca38d86d8887611f4c068919ea6`, base `1e854bc1a24cf2c3c7b192a753f375c735f1b3d2`.
+- It remains open, unmerged and `mergeable=false`. Preserve its unique remote-mining approach behavior; do not close or discard it.
+- Re-fetch its current patch, commits and checks against the new main HEAD. Rebase/reconcile it on top of `mc-ai`, resolving overlaps in `rust/nav/src/astar.rs`, `physics.rs`, executor and tests while retaining all unique mining changes.
+- Last verified failures before PR #80/#81 merges: Navigation Core run `49086886567` failed wall-route execution and long-sprint smoothing efficiency assertions; full Live server run `49086886568` failed live raycast parity. Natural terrain run `49086886605` had passed. These are historical; rerun on the rebased head before changing status.
+- Other navigation branches still exist (see branch inventory below). Inspect their current commits and unique diffs before cherry-pick; never overwrite other agents' work.
+
+### Next executable task
+1. Re-check main HEAD and all eight post-merge workflow runs above.
+2. Re-fetch PR #79's current head/base, patch and workflow results; identify the smallest non-overlapping mining changes.
+3. Rebase/reconcile PR #79 on the new main baseline `209cba835cd512fddb72cd2cecadc132cee10f15` in a separate branch, preserving every unique mining feature.
+4. Fix its live raycast parity and navigation execution failures with exact-head tests.
+5. Validate actual out-of-range mining approach in natural survival terrain: the bot must close distance itself, avoid walls/trees/slopes, then verify reach and line of sight before mining.
+6. Do not merge PR #79 until its full Navigation Core, Agent Runtime, live natural-world, daemon and full server checks all pass.
+
+---
 
 ## Latest verified checkpoint — 2026-12-13 12:46 +05:00
 
