@@ -700,3 +700,6 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 - PR comments were added with the precise CI failures and recommended next actions:
   - #82: natural route failure after second waypoint on an unpinned world; compare against the newly fixed seed.
   - #83: add `surface_kind` / `standable` to the unknown and lava-pit `Column` test fixtures, then rerun Agent Runtime.
+
+- Final post-merge verification for PR #85: Live natural-terrain navigation push run `49123213434` — success. The fixed-seed single-goal probe, auto-run route probe, daemon build and HTTP control bridge all passed again on merge SHA `870d08a...`.
+- Documentation update after the PR #85 result is recorded in mainline commit `249a15b458c0dbe26519027cce3ce10d8fcd46e5`.
