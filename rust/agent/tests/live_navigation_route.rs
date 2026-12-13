@@ -14,12 +14,12 @@
 use std::{env, time::Duration};
 
 use mcagent_agent::AgentSession;
-use mcagent_nav::{BlockTable, NavOptions, Navigator, Node, SourceView};
-use mcagent_nav_client::ClientWorldSource;
 use mcagent_core::{
     protocol::schema::ProtocolState,
     runtime::{ClientPacketUpdate, ClientRuntime},
 };
+use mcagent_nav::{BlockTable, NavOptions, Navigator, Node, SourceView};
+use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
