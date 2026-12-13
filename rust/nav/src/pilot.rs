@@ -371,14 +371,14 @@ impl Pilot {
             }
         }
 
-        let Some(search) = self.search.as_mut() else {
-            self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
-            return PlanStatus::Failed;
+        let progress = {
+            let Some(search) = self.search.as_mut() else {
+                self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+                return PlanStatus::Failed;
+            };
+            navigator.advance_path_search(search, self.config.planning_expansions_per_tick)
         };
-        match navigator.advance_path_search(
-            search,
-            self.config.planning_expansions_per_tick,
-        ) {
+        match progress {
             SearchProgress::Pending { .. } => PlanStatus::Pending,
             SearchProgress::Complete(path) => {
                 self.search = None;
