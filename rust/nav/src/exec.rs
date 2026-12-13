@@ -311,8 +311,7 @@ impl Executor {
         // Check an observed arrival before declaring the edge stalled. A player
         // can legitimately reach the target on the same sample that exhausts the
         // no-progress counter.
-        if active_ticks_now >= self.config.max_edge_ticks
-            || active_idle >= self.config.stuck_ticks
+        if active_ticks_now >= self.config.max_edge_ticks || active_idle >= self.config.stuck_ticks
         {
             let edge = self.edge_index;
             let ticks = active_ticks_now;
