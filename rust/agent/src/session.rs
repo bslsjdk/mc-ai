@@ -331,8 +331,32 @@ impl AgentSession {
         self.begin_navigation(goal, PilotConfig::default())
     }
 
-    /// Arm one leg. Shared by a single goal and by every leg of a route.
+    /// Arm one leg with a single exact destination.
     fn begin_navigation(&mut self, goal: Node, config: PilotConfig) -> Result<(), AgentError> {
+        self.begin_navigation_with_candidates(goal, None, config)
+    }
+
+    /// Arm one leg whose destination is any member of a legal standing set.
+    fn begin_navigation_to_any(
+        &mut self,
+        goals: Vec<Node>,
+        config: PilotConfig,
+    ) -> Result<(), AgentError> {
+        let Some(first) = goals.first().copied() else {
+            return Err(AgentError::MiningApproachUnavailable(
+                "no standable position is within mining reach".to_owned(),
+            ));
+        };
+        self.begin_navigation_with_candidates(first, Some(goals), config)
+    }
+
+    /// Shared validation and task construction for exact and region destinations.
+    fn begin_navigation_with_candidates(
+        &mut self,
+        goal: Node,
+        candidates: Option<Vec<Node>>,
+        config: PilotConfig,
+    ) -> Result<(), AgentError> {
         if self.mining.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
@@ -359,7 +383,15 @@ impl AgentSession {
             return Err(AgentError::FlyingUnsupported);
         }
         let mut pilot = Pilot::new(config);
-        pilot.set_goal(goal);
+        if let Some(candidates) = candidates {
+            if !pilot.set_goal_candidates(candidates) {
+                return Err(AgentError::MiningApproachUnavailable(
+                    "no standable position is within mining reach".to_owned(),
+                ));
+            }
+        } else {
+            pilot.set_goal(goal);
+        }
         self.navigation = Some(NavigationTask {
             pilot,
             goal,
