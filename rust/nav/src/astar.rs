@@ -718,6 +718,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         initial: Option<MovementState>,
     ) -> Result<Path, PathError> {
         let tolerance = self.options.goal_tolerance;
+        let can_arrive_at_initial_node = initial.is_none_or(|state| {
+            state.on_ground || self.physics.in_liquid(state.position)
+        });
         let reached = |node: Node| {
             if tolerance > 0.0 {
                 node.distance_to(goal) <= tolerance
@@ -726,7 +729,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             }
         };
 
-        if reached(start) {
+        if reached(start) && can_arrive_at_initial_node {
             return Ok(Path {
                 nodes: vec![start],
                 edges: Vec::new(),
@@ -755,7 +758,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             if entry.cost > *cost_so_far.get(&node).unwrap_or(&u32::MAX) {
                 continue;
             }
-            if reached(node) {
+            if reached(node) && (node != start || can_arrive_at_initial_node) {
                 return Ok(self.reconstruct(&came_from, start, node, entry.cost, expanded));
             }
             expanded += 1;
@@ -1139,7 +1142,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // Diagonals only walk: a diagonal *take-off* needs a 45-degree yaw
             // the executor cannot reproduce reliably. Curving in the air is a
             // different matter and is covered by `AIR_TURN_DEGREES` below.
-            let strategies: &[Strategy] = if diagonal || initial.is_some_and(|state| !state.on_ground) {
+            let airborne_dry = initial.is_some_and(|state| {
+                !state.on_ground && !self.physics.in_liquid(state.position)
+            });
+            let strategies: &[Strategy] = if diagonal || airborne_dry {
                 &STRATEGIES[..1]
             } else {
                 &STRATEGIES[..]
