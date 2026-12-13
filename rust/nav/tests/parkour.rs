@@ -68,7 +68,11 @@ fn drive(world: &GridWorld, table: &BlockTable, start: Node, goal: Node) -> (Nod
                 executor.sync_authoritative_state(position, velocity, on_ground);
             }
             Step::Arrived { at } => return (at, ticks),
-            Step::Stuck { at, edge, ticks: stuck } => {
+            Step::Stuck {
+                at,
+                edge,
+                ticks: stuck,
+            } => {
                 panic!("parkour edge {edge} got stuck at {at:?} after {stuck} ticks");
             }
         }
@@ -125,7 +129,11 @@ fn clears_a_two_block_gap_with_a_run_up() {
         }
     }
     let (at, ticks) = drive(&world, &table, Node::new(0, 0, 0), Node::new(8, 0, 0));
-    assert_eq!(at, Node::new(8, 0, 0), "did not land after the two-block gap");
+    assert_eq!(
+        at,
+        Node::new(8, 0, 0),
+        "did not land after the two-block gap"
+    );
     println!("two-block gap cleared in {ticks} ticks");
 }
 
@@ -220,8 +228,15 @@ fn a_straight_jump_is_still_preferred_when_it_works() {
     let path = navigator
         .find_path(Node::new(0, 0, 0), Node::new(4, 0, 0))
         .expect("a one-block gap is pathable");
-    let turning = path.edges.iter().filter(|edge| edge.air_turn != 0.0).count();
-    println!("straight gap route: {} edges, {turning} air-steered", path.edges.len());
+    let turning = path
+        .edges
+        .iter()
+        .filter(|edge| edge.air_turn != 0.0)
+        .count();
+    println!(
+        "straight gap route: {} edges, {turning} air-steered",
+        path.edges.len()
+    );
     assert_eq!(turning, 0, "a straight gap should not need air steering");
 }
 
@@ -297,7 +312,10 @@ mod exact_input {
             (dx * dx + dz * dz).sqrt() <= 1.0,
             "replay landed {position:?}, not on {target:?}"
         );
-        println!("{gap}-block gap cleared by {} input ticks", solution.ticks.len());
+        println!(
+            "{gap}-block gap cleared by {} input ticks",
+            solution.ticks.len()
+        );
     }
 
     #[test]
