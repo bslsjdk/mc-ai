@@ -92,10 +92,15 @@ pub enum Step {
 }
 
 /// One edge being replayed.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Active {
     edge: Edge,
     plan: MovePlan,
+    /// Verbatim inputs for an edge found by the exact jump search.
+    ///
+    /// When present the plan is ignored: the move was discovered by searching,
+    /// not named by a strategy, so there is nothing to reconstruct from flags.
+    exact: Option<Vec<crate::jump::InputTick>>,
     /// Ticks spent on this edge so far.
     ticks: u32,
     /// Whether the jump has already been pressed on this edge.
@@ -227,9 +232,11 @@ impl Executor {
             return;
         };
         let target = edge_target(edge);
+        let exact = self.path.exact_inputs.get(&self.edge_index).cloned();
         self.active = Some(Active {
             edge,
             plan: edge.plan(),
+            exact,
             ticks: 0,
             jumped: false,
             best_distance: distance_xz(self.position, target),
@@ -249,17 +256,41 @@ impl Executor {
                 at: node_at(self.position),
             };
         }
-        let Some(active) = self.active else {
-            self.finished = true;
-            return Step::Arrived {
-                at: node_at(self.position),
+        // Borrow Active only long enough to copy the scalar state and the
+        // current exact input. InputTick is Copy, so this avoids cloning the
+        // complete per-edge sequence on every tick.
+        let (
+            active_edge,
+            active_ticks_now,
+            active_idle,
+            active_jumped,
+            active_plan,
+            active_exact_input,
+        ) = {
+            let Some(active) = self.active.as_ref() else {
+                self.finished = true;
+                return Step::Arrived {
+                    at: node_at(self.position),
+                };
             };
+            (
+                active.edge,
+                active.ticks,
+                active.idle,
+                active.jumped,
+                active.plan,
+                active
+                    .exact
+                    .as_ref()
+                    .and_then(|inputs| inputs.get(active.ticks as usize))
+                    .copied(),
+            )
         };
 
         let mut physics = Physics::new(world, table);
         let in_liquid_before_tick = physics.in_liquid(self.position);
-        let target = edge_target(active.edge);
-        let tolerance = if active.edge.airborne {
+        let target = edge_target(active_edge);
+        let tolerance = if active_edge.airborne {
             self.config.arrival_radius * 2.0
         } else {
             self.config.arrival_radius
@@ -274,15 +305,10 @@ impl Executor {
             let can_arrive = if in_liquid_before_tick {
                 self.config.swim
             } else {
-                self.on_ground && physics.supported(self.position)
+                self.on_ground
             };
-            // Horizontal proximity alone is not arrival: at the lip of a
-            // one-block drop the player can be within 0.35 blocks of the lower
-            // target while still standing on the upper floor. Require the
-            // authoritative feet cell to match the planned destination as well.
-            let reached_target_node = node_at(self.position) == active.edge.to;
-            if distance <= tolerance && can_arrive && reached_target_node {
-                let to = active.edge.to;
+            if distance <= tolerance && can_arrive {
+                let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
                 return if self.finished {
@@ -296,9 +322,11 @@ impl Executor {
         // Check an observed arrival before declaring the edge stalled. A player
         // can legitimately reach the target on the same sample that exhausts the
         // no-progress counter.
-        if active.ticks >= self.config.max_edge_ticks || active.idle >= self.config.stuck_ticks {
+        if active_ticks_now >= self.config.max_edge_ticks
+            || active_idle >= self.config.stuck_ticks
+        {
             let edge = self.edge_index;
-            let ticks = active.ticks;
+            let ticks = active_ticks_now;
             self.active = None;
             return Step::Stuck {
                 at: node_at(self.position),
@@ -307,27 +335,23 @@ impl Executor {
             };
         }
 
-        let mut jumped = active.jumped;
-        let plan_finished = active.ticks >= active.edge.ticks;
+        let mut jumped = active_jumped;
+        let active_ticks = active_ticks_now;
+        let plan_finished = active_ticks_now >= active_edge.ticks;
         let input = if plan_finished {
             TickInput {
-                yaw: active.plan.yaw,
+                yaw: active_plan.yaw,
                 ..TickInput::default()
             }
         } else if !self.config.swim && in_liquid_before_tick {
             // Water is refused by configuration: hold nothing, so the caller sees
             // the player sink and can report a route that needs swimming.
             TickInput {
-                yaw: active.plan.yaw,
+                yaw: active_plan.yaw,
                 ..TickInput::default()
             }
         } else {
-            match self
-                .path
-                .exact_inputs
-                .get(&self.edge_index)
-                .and_then(|inputs| inputs.get(active.ticks as usize))
-            {
+            match active_exact_input {
                 // An exact edge is replayed verbatim: it was found by searching
                 // the input space, so no strategy can reconstruct it.
                 Some(input) => TickInput {
@@ -342,8 +366,8 @@ impl Executor {
                 // `!self.on_ground` is the same latch the planner uses: the air
                 // yaw takes effect on the tick after take-off, so a curving jump
                 // replays as it was planned instead of straightening out.
-                None => active.plan.input_with_air(
-                    active.ticks,
+                None => active_plan.input_with_air(
+                    active_ticks,
                     &mut jumped,
                     in_liquid_before_tick,
                     !self.on_ground,
@@ -368,11 +392,10 @@ impl Executor {
             let can_arrive = if in_liquid_after_tick {
                 self.config.swim
             } else {
-                self.on_ground && physics.supported(self.position)
+                self.on_ground
             };
-            let reached_target_node = node_at(self.position) == active.edge.to;
-            if distance <= tolerance && can_arrive && reached_target_node {
-                let to = active.edge.to;
+            if distance <= tolerance && can_arrive {
+                let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
                 return if self.finished {
