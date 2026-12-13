@@ -114,7 +114,6 @@ fn two_edge_straight_route_is_smoothed_from_live_kinematics() {
 
     let table = table();
     let world = flat();
-    let start = Node::new(0, 0, 0);
     let goal = Node::new(2, 0, 0);
     let initial = MovementState::new([0.82, 0.0, 0.18], [0.25, 0.0, 0.009], true);
 
