@@ -27,6 +27,16 @@ use crate::blocks::BlockTable;
 use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
 use crate::world::BlockView;
 
+use std::time::Duration;
+
+/// Hard ceiling for the adaptive planning budget.
+///
+/// A planning tick that retries doubles its wall clock so a slow machine still
+/// converges instead of livelocking on the same ceiling. The growth is capped
+/// because this runs inside the 50 ms tick loop: a single plan that takes longer
+/// than this stalls the client, which is worse than reporting a retry.
+const PLAN_TIMEOUT_CEILING: Duration = Duration::from_millis(2_000);
+
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
 pub struct PilotConfig {
@@ -123,6 +133,9 @@ pub struct Pilot {
     done: Option<Node>,
     error: Option<PilotError>,
     stats: PilotStats,
+    /// The planning budget the caller asked for, restored after a successful
+    /// plan so one hard moment does not make every later tick expensive.
+    base_time_budget: Option<Duration>,
     /// Last caller-supplied player position, used to estimate observed velocity
     /// when the host does not expose a velocity sample directly.
     last_position: Option<[f64; 3]>,
@@ -130,8 +143,10 @@ pub struct Pilot {
 
 impl Pilot {
     pub fn new(config: PilotConfig) -> Self {
+        let base_time_budget = config.nav.time_budget;
         Self {
             config,
+            base_time_budget,
             goal: None,
             executor: None,
             done: None,
@@ -343,14 +358,31 @@ impl Pilot {
                     on_ground,
                 ));
                 self.stats.plans += 1;
+                // Back to the caller's original budget: a single hard plan must
+                // not leave every later tick paying the grown ceiling.
+                self.config.nav.time_budget = self.base_time_budget;
                 true
             }
             Err(PathError::TimedOut { .. }) => {
                 // Running out of wall clock is not a verdict about the world. Keep
-                // the goal and try again next tick with a fresh budget; only a
-                // real NoPath/GoalNotStanding is terminal. Reporting a timeout as
+                // the goal and try again next tick; only a real
+                // NoPath/GoalNotStanding is terminal. Reporting a timeout as
                 // "unreachable" would be exactly the silent lie this project
                 // forbids.
+                //
+                // Retrying with the *same* budget would be a livelock on a slow
+                // machine: every attempt hits the ceiling at the same point and
+                // the route never starts. The budget therefore grows on each
+                // timeout, up to a ceiling that still keeps a single tick bounded.
+                // The first attempt stays cheap, which is what keeps a normal
+                // route responsive.
+                let current = self
+                    .config
+                    .nav
+                    .time_budget
+                    .unwrap_or(Duration::from_millis(250));
+                let grown = (current * 2).min(PLAN_TIMEOUT_CEILING);
+                self.config.nav.time_budget = Some(grown);
                 false
             }
             Err(error) => {

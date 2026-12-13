@@ -421,8 +421,7 @@ async fn drive(bot: &SharedBot, status: &SharedStatus) {
                     if let Some(nav) = value.get("navigation") {
                         let state = nav.get("status").and_then(Value::as_str).unwrap_or("");
                         if state == "waypoint" {
-                            published.route_legs_armed =
-                                published.route_legs_armed.wrapping_add(1);
+                            published.route_legs_armed = published.route_legs_armed.wrapping_add(1);
                         }
                         // `planning` is included on purpose: a tick that spent
                         // its budget planning sent nothing, and a reader that
