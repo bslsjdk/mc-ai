@@ -454,13 +454,11 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
                     }
                     let mut supported = false;
                     self.for_each_cell_box(x, cell_y, z, |piece| {
-                        let horizontal_overlap =
-                            piece.max_x > body.min_x + EPSILON
-                                && piece.min_x < body.max_x - EPSILON
-                                && piece.max_z > body.min_z + EPSILON
-                                && piece.min_z < body.max_z - EPSILON;
-                        let top_matches =
-                            (piece.max_y - feet_y).abs() <= GROUND_TOLERANCE;
+                        let horizontal_overlap = piece.max_x > body.min_x + EPSILON
+                            && piece.min_x < body.max_x - EPSILON
+                            && piece.max_z > body.min_z + EPSILON
+                            && piece.min_z < body.max_z - EPSILON;
+                        let top_matches = (piece.max_y - feet_y).abs() <= GROUND_TOLERANCE;
                         if horizontal_overlap && top_matches {
                             supported = true;
                             return true;
