@@ -395,8 +395,7 @@ impl Pilot {
                     match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
                         Some(snapped) => snapped,
                         None => {
-                            self.error =
-                                Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+                            self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
                             return PlanStatus::Failed;
                         }
                     }
