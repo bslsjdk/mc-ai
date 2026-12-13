@@ -1,12 +1,12 @@
 # MC-AI handover checkpoint
 
-Updated: 2026-12-13 13:53 +05:00
-Current main HEAD: `ca5a83b763d74e9be8c9beadb1dc542677ce082b` (handover-only follow-up after PR #81).
-Latest code baseline: PR #80 `e30c1055ffda02e20bf3ca96afb2a180748b603a` + PR #81 squash merge `209cba835cd512fddb72cd2cecadc132cee10f15`.
+Updated: 2026-12-13 13:54 +05:00
+Latest code-bearing baseline: PR #80 `e30c1055ffda02e20bf3ca96afb2a180748b603a` + PR #81 squash merge `209cba835cd512fddb72cd2cecadc132cee10f15`.
+The current `mc-ai` branch tip may include later handover-only commits; query GitHub's branch ref for the exact HEAD rather than treating a documentation checkpoint as a code change.
 
 This is the current recovery anchor. Always re-check the live repository, open PRs, Actions and parallel branches before continuing.
 
-## Latest verified checkpoint — 2026-12-13 13:53 +05:00
+## Latest verified checkpoint — 2026-12-13 13:54 +05:00
 
 ### PR #81 merged — state-aware continuous initial kinematics
 - PR #81: `feat(nav): plan from continuous player kinematics`
@@ -14,7 +14,7 @@ This is the current recovery anchor. Always re-check the live repository, open P
 - Exact PR head: `470cb375328e4a8f42f00a5ed1dcca96a0046fad`.
 - Squash merge commit: `209cba835cd512fddb72cd2cecadc132cee10f15`.
 - PR #81 code merge is `209cba835cd512fddb72cd2cecadc132cee10f15`.
-- Current main HEAD is `ca5a83b763d74e9be8c9beadb1dc542677ce082b`; this follow-up commit only updates `HANDOVER-current.md`.
+- Later mainline commits after `209cba835cd512fddb72cd2cecadc132cee10f15` are documentation-only handover checkpoint updates. Query the live `mc-ai` branch ref for the exact current tip.
 - PR #81 was marked ready and merged only after all seven exact-head workflows passed:
   - Navigation Core `49117267516`: fmt, Clippy and tests — success.
   - Rust Core `49117267551`: tests and lint — success.
