@@ -964,10 +964,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         (from.distance_to(to) * 3.5) as u32
     }
 
-    fn edges_from(
-        &mut self,
-        node: Node,
-    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+    fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
