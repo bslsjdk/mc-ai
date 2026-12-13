@@ -907,7 +907,9 @@ impl AgentSession {
                     is_camera: current.is_camera,
                     has_vehicle: current.has_vehicle,
                 };
-                self.runtime.update_movement(sample).await?;
+                self.runtime
+                    .update_movement_with_vertical_velocity(sample, simulated.velocity[1])
+                    .await?;
                 self.navigation_ticks = self.navigation_ticks.saturating_add(1);
                 let goal = self.navigation.as_ref().map(|task| node_json(task.goal));
                 Ok(json!({
