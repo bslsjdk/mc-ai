@@ -77,6 +77,30 @@ fn simulate(
 }
 
 #[test]
+fn a_long_route_yields_planning_before_returning_movement() {
+    let table = table();
+    let world = flat();
+    let mut pilot = Pilot::new(PilotConfig::default());
+    pilot.set_goal(Node::new(20, 0, 0));
+
+    assert_eq!(
+        pilot.step(&world, &table, [0.5, 0.0, 0.5], true),
+        PilotStep::Planning
+    );
+    assert_eq!(pilot.planning_expanded(), Some(4));
+
+    let next = pilot.step(&world, &table, [0.5, 0.0, 0.5], true);
+    assert!(
+        matches!(next, PilotStep::Planning | PilotStep::Move(_)),
+        "the next tick either advances planning or starts the route, got {next:?}"
+    );
+    assert!(
+        pilot.planning_expanded().is_none_or(|expanded| expanded <= 8),
+        "one call adds at most four more expansions"
+    );
+}
+
+#[test]
 fn a_flat_goal_is_reached_and_reported() {
     let table = table();
     let world = flat();
