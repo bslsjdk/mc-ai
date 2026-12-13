@@ -1505,24 +1505,20 @@ impl AgentSession {
             position,
         )?;
         if distance > reach {
-            let (goal, estimated_ticks, used_fallback) =
-                self.mining_approach_goal(position, reach)?;
-            self.start_navigation(goal)?;
+            let candidates = self.mining_approach_goals(position, reach)?;
+            let candidate_count = candidates.len();
+            self.begin_navigation_to_any(candidates, PilotConfig::default())?;
             self.pending_mining = Some(PendingMiningTask { position });
             return Ok(json!({
                 "status": "approaching",
                 "target": block_pos_json(position),
-                "approach_goal": node_json(goal),
+                "approach_goal": Value::Null,
+                "approach_goal_candidates": candidate_count,
                 "distance": distance,
                 "reach": reach,
-                "estimated_travel_ticks": estimated_ticks,
-                "estimated_travel_seconds_at_20_tps": f64::from(estimated_ticks) / 20.0,
-                "approach_goal_strategy": if used_fallback {
-                    "euclidean_fallback_after_bounded_astar"
-                } else {
-                    "multi_goal_astar"
-                },
-                "follow_up": "keep calling tick() and next_update() until mining_started; waiting_for_inventory or waiting_for_target means the approach is complete and the session is retrying the final interaction"
+                "estimated_travel_ticks": Value::Null,
+                "approach_goal_strategy": "incremental_multi_goal_astar",
+                "follow_up": "keep calling tick() and next_update() until mining_started; the planner chooses the cheapest reachable standable position within reach"
             }));
         }
 
@@ -1549,26 +1545,20 @@ impl AgentSession {
         }))
     }
 
-    /// Find a standable position safely inside Vanilla mining reach. A bounded
-    /// multi-goal A* pass chooses the cheapest reachable candidate; if its bounded
-    /// search cannot find a route, choose the closest geometric candidate and let the
-    /// incremental Pilot perform the full route search across ticks.
-    fn mining_approach_goal(
+    /// Enumerate legal standing positions inside Vanilla mining reach.
+    ///
+    /// The actual route search is deferred to Pilot's incremental multi-goal A*;
+    /// this synchronous preflight only checks the small candidate volume for
+    /// collision, support and interaction distance.
+    fn mining_approach_goals(
         &self,
         target: BlockPos,
         reach: f64,
-    ) -> Result<(Node, u32, bool), AgentError> {
+    ) -> Result<Vec<Node>, AgentError> {
         let movement = self.runtime.kinematics().movement;
-        let start = Node::new(
-            floor_to_i32(movement.x)?,
-            floor_to_i32(movement.y)?,
-            floor_to_i32(movement.z)?,
-        );
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
-        // This search runs inside start_mining_block (before the tick loop
-        // can yield), so it must share the same live budget as route/course legs.
-        let mut navigator = Navigator::with_options(&view, &self.block_table, live_nav_options());
+        let navigator = Navigator::with_options(&view, &self.block_table, live_nav_options());
 
         let radius = reach.ceil() as i32 + 1;
         let min_x = target.x.saturating_sub(radius);
@@ -1608,36 +1598,7 @@ impl AgentSession {
                 "no standable position is within mining reach".to_owned(),
             ));
         }
-        match navigator.find_path_to_any(start, &goals) {
-            Ok(path) => {
-                let goal = path.goal().ok_or_else(|| {
-                    AgentError::MiningApproachUnavailable(
-                        "planner returned an empty route".to_owned(),
-                    )
-                })?;
-                Ok((goal, path.ticks, false))
-            }
-            Err(_) => {
-                let score = |candidate: Node| {
-                    let dx = f64::from(candidate.x) - f64::from(start.x);
-                    let dy = (f64::from(candidate.y) - f64::from(start.y)).abs();
-                    let dz = f64::from(candidate.z) - f64::from(start.z);
-                    dx.hypot(dz) + dy * 1.5
-                };
-                let goal = goals
-                    .iter()
-                    .copied()
-                    .min_by(|left, right| score(*left).total_cmp(&score(*right)))
-                    .ok_or_else(|| {
-                        AgentError::MiningApproachUnavailable(
-                            "no standable position is within mining reach".to_owned(),
-                        )
-                    })?;
-                let estimated_ticks =
-                    (score(goal) * 4.0).ceil().clamp(1.0, f64::from(u32::MAX)) as u32;
-                Ok((goal, estimated_ticks, true))
-            }
-        }
+        Ok(goals)
     }
 
     /// Finish a queued mining action after reaching an interaction-range goal.
@@ -1674,25 +1635,22 @@ impl AgentSession {
         )?;
         if distance > reach - 0.15 {
             // A server correction can move the player after the planned sample.
-            // Replan from the current authoritative position, preserving the
-            // target so the tick loop continues the action after this new route.
-            let (goal, estimated_ticks, used_fallback) =
-                self.mining_approach_goal(pending.position, reach)?;
+            // Rebuild the legal goal set and let incremental multi-goal A* choose
+            // the cheapest reachable standing position from the new location.
+            let candidates = self.mining_approach_goals(pending.position, reach)?;
+            let candidate_count = candidates.len();
             self.pending_mining = None;
-            self.start_navigation(goal)?;
+            self.begin_navigation_to_any(candidates, PilotConfig::default())?;
             self.pending_mining = Some(pending);
             return Ok(json!({
                 "status": "approaching",
                 "target": block_pos_json(pending.position),
-                "approach_goal": node_json(goal),
+                "approach_goal": Value::Null,
+                "approach_goal_candidates": candidate_count,
                 "distance": distance,
                 "reach": reach,
-                "estimated_travel_ticks": estimated_ticks,
-                "approach_goal_strategy": if used_fallback {
-                    "euclidean_fallback_after_bounded_astar"
-                } else {
-                    "multi_goal_astar"
-                },
+                "estimated_travel_ticks": Value::Null,
+                "approach_goal_strategy": "incremental_multi_goal_astar",
                 "replanned_after_server_correction": true
             }));
         }
