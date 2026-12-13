@@ -952,6 +952,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             } else {
                 stall = 0;
             }
+            let remaining_dx = position[0] - tx;
+            let remaining_dz = position[2] - tz;
+            let distance = (remaining_dx * remaining_dx + remaining_dz * remaining_dz).sqrt();
+            if distance >= last_distance - 1.0e-4 {
+                stall += 1;
+            } else {
+                stall = 0;
+            }
             if stall > SHORTCUT_STALL_TICKS {
                 return None;
             }
