@@ -429,20 +429,51 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         Some([f64::from(x) + 0.5, surface, f64::from(z) + 0.5])
     }
 
-    /// True when solid geometry holds the feet up at `position`.
+    /// True when any part of the player's horizontal footprint is supported
+    /// at the current feet height.
     ///
-    /// This is "the surface under the feet is within a millimetre of the feet",
-    /// which is the question [`Physics::tick`] needs for friction and for the
-    /// `on_ground` flag. Standing on a fence counts; hovering 0.4 above a slab
-    /// does not, and the next tick will drop the player onto it.
+    /// Vanilla collision does not require the player's centre to sit over a
+    /// particular block: a small but non-zero overlap with a neighbouring floor
+    /// is enough to keep the box grounded. Sampling only the centre column made
+    /// the navigator reject legitimate edge-walking and diagonal movement.
+    /// Unknown cells are never accepted as support.
     pub fn supported(&self, position: [f64; 3]) -> bool {
-        let x = position[0].floor() as i32;
-        let z = position[2].floor() as i32;
-        let y = (position[1] + EPSILON).floor() as i32;
-        match self.surface_height(x, y, z) {
-            Some(surface) => (position[1] - surface).abs() <= GROUND_TOLERANCE,
-            None => false,
+        let body = self.box_at(position);
+        let x0 = body.min_x.floor() as i32;
+        let x1 = (body.max_x - EPSILON).floor() as i32;
+        let z0 = body.min_z.floor() as i32;
+        let z1 = (body.max_z - EPSILON).floor() as i32;
+        let feet_y = position[1];
+        let y = (feet_y + EPSILON).floor() as i32;
+
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                for cell_y in [y - 1, y] {
+                    if self.world.block_state(x, cell_y, z).is_none() {
+                        continue;
+                    }
+                    let mut supported = false;
+                    self.for_each_cell_box(x, cell_y, z, |piece| {
+                        let horizontal_overlap =
+                            piece.max_x > body.min_x + EPSILON
+                                && piece.min_x < body.max_x - EPSILON
+                                && piece.max_z > body.min_z + EPSILON
+                                && piece.min_z < body.max_z - EPSILON;
+                        let top_matches =
+                            (piece.max_y - feet_y).abs() <= GROUND_TOLERANCE;
+                        if horizontal_overlap && top_matches {
+                            supported = true;
+                            return true;
+                        }
+                        false
+                    });
+                    if supported {
+                        return true;
+                    }
+                }
+            }
         }
+        false
     }
 
     /// True when the player can stand in this cell: a floor under the feet, free
