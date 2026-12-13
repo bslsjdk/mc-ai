@@ -217,7 +217,7 @@ impl Executor {
         // verified jump trajectory. Exact-input jumps retain their searched
         // initial velocity and must not be reset here.
         if self.active.as_ref().is_some_and(|active| {
-            active.edge.jump && !active.edge.exact && active.ticks == 0
+            active.edge.jump && (!active.edge.exact || self.edge_index != 0) && active.ticks == 0
         }) {
             velocity[0] = 0.0;
             velocity[2] = 0.0;
@@ -247,7 +247,7 @@ impl Executor {
         // Carrying the previous edge's momentum into it made a chain of jumps
         // land off-target and report itself stuck, which looked like a planning
         // bug but was an initial-condition mismatch.
-        if edge.jump && !edge.exact {
+        if edge.jump && (!edge.exact || self.edge_index != 0) {
             self.velocity = [0.0, self.velocity[1], 0.0];
         }
         let target = edge_target(edge);
