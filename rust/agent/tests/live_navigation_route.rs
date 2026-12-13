@@ -327,8 +327,8 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         }
 
         let movement = session.runtime().kinematics().movement;
-        let dx = movement.x - f64::from(final_waypoint.0);
-        let dz = movement.z - f64::from(final_waypoint.2);
+        let dx = movement.x - f64::from(final_waypoint.x);
+        let dz = movement.z - f64::from(final_waypoint.z);
         let off = (dx * dx + dz * dz).sqrt();
         println!(
             "auto-run finished at ({:.2},{:.2}) with {} legs auto-armed, {off:.2} from the last waypoint",
