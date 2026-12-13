@@ -134,7 +134,7 @@ pub struct Pilot {
     goal_candidates: Option<Vec<Node>>,
     /// Actual destination selected by A* after a single- or multi-goal search.
     resolved_goal: Option<Node>,
-    executor: Option<Executor>
+    executor: Option<Executor>,
     /// A* frontier retained between ticks while the route is being planned.
     search: Option<PathSearch>,
     /// Set when the player is already standing on the goal, so there is no route to
