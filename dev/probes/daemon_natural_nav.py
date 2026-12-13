@@ -156,11 +156,11 @@ def main():
         # tick loop arms each leg. This is the path a parkour run actually uses,
         # so it has to work over HTTP too, not only in-process.
         survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 6}})
-        # Chain the course from the survey instead of taking the closest cells.
-        # Picking by distance alone produced waypoints one or two blocks apart,
-        # which the pilot kept replanning until it gave up. Each leg must be a
-        # real step (2..4 blocks) and climb or drop at most one block, which is
-        # exactly what the executor can walk.
+        # A floor survey is not a reachability proof. Ask AgentSession's
+        # read-only live-physics planner for a route from the *current*
+        # authoritative position/velocity, then use its raw path nodes as
+        # waypoints. This avoids sending the daemon behind a tree, wall or
+        # overhang just because a column happens to have a floor.
         cells = []
         for column in survey["columns"]:
             if not column.get("has_floor") or column.get("is_pit"):
@@ -174,30 +174,75 @@ def main():
                     column["position"]["z"],
                 )
             )
-        # Survey after the first route has arrived. The route must begin
-        # at the player's current authoritative cell, not the original spawn.
         current = (int(final[0] // 1), int(final[1] // 1), int(final[2] // 1))
-        route = []
-        while len(route) < 4:
-            best = None
-            for cell in cells:
-                if cell in route:
-                    continue
-                dx = cell[0] - current[0]
-                dz = cell[2] - current[2]
-                horizontal = (dx * dx + dz * dz) ** 0.5
-                if horizontal < 2.0 or horizontal > 4.0:
-                    continue
-                if abs(cell[1] - current[1]) > 1:
-                    continue
-                score = horizontal - abs(cell[1] - current[1]) * 2.0
-                if best is None or score > best[0]:
-                    best = (score, cell)
-            if best is None:
+        candidates = []
+        for cell in cells:
+            dx = cell[0] - current[0]
+            dz = cell[2] - current[2]
+            horizontal = (dx * dx + dz * dz) ** 0.5
+            if horizontal < 3.0 or horizontal > 6.0:
+                continue
+            if abs(cell[1] - current[1]) > 1:
+                continue
+            candidates.append((horizontal, cell))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+
+        route = None
+        preview_failures = []
+        for _, candidate in candidates[:12]:
+            preview = http(
+                "/call",
+                {
+                    "name": "preview_navigation",
+                    "arguments": {
+                        "x": candidate[0],
+                        "y": candidate[1],
+                        "z": candidate[2],
+                        "budget_ms": 1800,
+                    },
+                },
+                timeout=5,
+            )
+            print(
+                "route preview:",
+                candidate,
+                preview.get("status"),
+                "expanded:",
+                preview.get("expanded"),
+            )
+            if preview.get("status") != "reachable":
+                preview_failures.append((candidate, preview.get("status"), preview.get("error")))
+                continue
+
+            path_nodes = preview.get("nodes") or []
+            # The planner returns [current, ..., goal]. Every returned node is
+            # a standable cell on an edge simulated with Vanilla collision
+            # physics. Keep all raw nodes so subsequent route legs are short
+            # and each new plan has a nearby, exact target.
+            candidate_route = [
+                (int(node["x"]), int(node["y"]), int(node["z"]))
+                for node in path_nodes[1:]
+            ]
+            if len(candidate_route) >= 3:
+                route = candidate_route
+                print(
+                    "selected physically reachable route:",
+                    path_nodes,
+                    "ticks:",
+                    preview.get("ticks"),
+                    "expanded:",
+                    preview.get("expanded"),
+                )
                 break
-            route.append(best[1])
-            current = best[1]
-        assert len(route) >= 3, f"no multi-leg course on this terrain: {route}"
+            preview_failures.append(
+                (candidate, "too_short", len(candidate_route))
+            )
+
+        assert route is not None, (
+            "no 3-leg physically reachable route could be previewed from the "
+            f"current live kinematic state; candidates={candidates}; "
+            f"preview_failures={preview_failures}"
+        )
         final_goal = {"x": route[-1][0], "y": route[-1][1], "z": route[-1][2]}
         payload = [{"x": w[0], "y": w[1], "z": w[2]} for w in route]
         accepted = http("/call", {"name": "navigate_route", "arguments": {"waypoints": payload}})
