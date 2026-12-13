@@ -29,7 +29,7 @@
 
 use crate::astar::{Edge, MovePlan, Node, Path};
 use crate::blocks::BlockTable;
-use crate::physics::{Physics, Tick, TickInput};
+use crate::physics::{DRAG_GROUND_XZ, Physics, Tick, TickInput};
 use crate::world::BlockView;
 
 /// How the executor is configured. Defaults are what a 20 tps server expects.
@@ -96,8 +96,12 @@ pub enum Step {
 struct Active {
     edge: Edge,
     plan: MovePlan,
-    /// Ticks spent on this edge so far.
+    /// Ticks spent on this edge so far, including any turn braking.
     ticks: u32,
+    /// Neutral ticks needed to dissipate velocity from the previous edge.
+    brake_ticks: u32,
+    /// Ticks of the planned input sequence already replayed.
+    plan_ticks: u32,
     /// Whether the jump has already been pressed on this edge.
     jumped: bool,
     /// Best (smallest) distance to the target seen so far, for stall detection.
@@ -227,14 +231,50 @@ impl Executor {
             return;
         };
         let target = edge_target(edge);
+        let plan = edge.plan();
+        let brake_ticks = self.turn_brake_ticks(plan.yaw);
         self.active = Some(Active {
             edge,
-            plan: edge.plan(),
+            plan,
             ticks: 0,
+            brake_ticks,
+            plan_ticks: 0,
             jumped: false,
             best_distance: distance_xz(self.position, target),
             idle: 0,
         });
+    }
+
+    /// Estimate how many grounded neutral ticks are needed before a new edge.
+    ///
+    /// A* verifies each edge from rest. The executor carries real momentum across
+    /// edge boundaries, so a sharp turn must first dissipate lateral or reverse
+    /// velocity; otherwise the replay starts from a state the planner never saw.
+    fn turn_brake_ticks(&self, yaw: f64) -> u32 {
+        if !self.on_ground {
+            return 0;
+        }
+        let vx = self.velocity[0];
+        let vz = self.velocity[2];
+        let speed = vx.hypot(vz);
+        if speed <= 0.04 {
+            return 0;
+        }
+        let radians = yaw.to_radians();
+        let forward_x = -radians.sin();
+        let forward_z = radians.cos();
+        let forward = vx * forward_x + vz * forward_z;
+        let lateral = (vx * forward_z - vz * forward_x).abs();
+        if forward >= 0.0 && lateral <= 0.04 {
+            return 0;
+        }
+        let mut residual = speed;
+        let mut ticks = 0;
+        while residual > 0.025 && ticks < 6 {
+            residual *= DRAG_GROUND_XZ;
+            ticks += 1;
+        }
+        ticks
     }
 
     /// Produce the input for the next tick and advance the simulation.
@@ -303,7 +343,13 @@ impl Executor {
         }
 
         let mut jumped = active.jumped;
-        let input = if !self.config.swim && in_liquid_before_tick {
+        let braking = active.brake_ticks > 0 && !in_liquid_before_tick;
+        let input = if braking {
+            TickInput {
+                yaw: active.plan.yaw,
+                ..TickInput::default()
+            }
+        } else if !self.config.swim && in_liquid_before_tick {
             // Water is refused by configuration: hold nothing, so the caller sees
             // the player sink and can report a route that needs swimming.
             TickInput {
@@ -315,7 +361,7 @@ impl Executor {
                 .path
                 .exact_inputs
                 .get(&self.edge_index)
-                .and_then(|inputs| inputs.get(active.ticks as usize))
+                .and_then(|inputs| inputs.get(active.plan_ticks as usize))
             {
                 // An exact edge is replayed verbatim: it was found by searching
                 // the input space, so no strategy can reconstruct it.
@@ -332,7 +378,7 @@ impl Executor {
                 // yaw takes effect on the tick after take-off, so a curving jump
                 // replays as it was planned instead of straightening out.
                 None => active.plan.input_with_air(
-                    active.ticks,
+                    active.plan_ticks,
                     &mut jumped,
                     in_liquid_before_tick,
                     !self.on_ground,
@@ -345,6 +391,11 @@ impl Executor {
 
         if let Some(active) = self.active.as_mut() {
             active.ticks += 1;
+            if braking {
+                active.brake_ticks = active.brake_ticks.saturating_sub(1);
+            } else {
+                active.plan_ticks += 1;
+            }
             active.jumped = jumped;
         }
 
