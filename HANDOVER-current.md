@@ -1,19 +1,20 @@
 # MC-AI handover checkpoint
 
-Updated: 2026-12-13 13:52 +05:00
-Current main HEAD: `209cba835cd512fddb72cd2cecadc132cee10f15` (PR #81 squash merge).
-Latest code baseline: PR #80 `e30c1055ffda02e20bf3ca96afb2a180748b603a` + PR #81 `209cba835cd512fddb72cd2cecadc132cee10f15`.
+Updated: 2026-12-13 13:53 +05:00
+Current main HEAD: `ca5a83b763d74e9be8c9beadb1dc542677ce082b` (handover-only follow-up after PR #81).
+Latest code baseline: PR #80 `e30c1055ffda02e20bf3ca96afb2a180748b603a` + PR #81 squash merge `209cba835cd512fddb72cd2cecadc132cee10f15`.
 
 This is the current recovery anchor. Always re-check the live repository, open PRs, Actions and parallel branches before continuing.
 
-## Latest verified checkpoint — 2026-12-13 13:52 +05:00
+## Latest verified checkpoint — 2026-12-13 13:53 +05:00
 
 ### PR #81 merged — state-aware continuous initial kinematics
 - PR #81: `feat(nav): plan from continuous player kinematics`
 - PR URL: https://github.com/bslsjdk/mc-ai/pull/81
 - Exact PR head: `470cb375328e4a8f42f00a5ed1dcca96a0046fad`.
 - Squash merge commit: `209cba835cd512fddb72cd2cecadc132cee10f15`.
-- Current main HEAD is `209cba835cd512fddb72cd2cecadc132cee10f15`; verified through GitHub's `mc-ai` branch ref.
+- PR #81 code merge is `209cba835cd512fddb72cd2cecadc132cee10f15`.
+- Current main HEAD is `ca5a83b763d74e9be8c9beadb1dc542677ce082b`; this follow-up commit only updates `HANDOVER-current.md`.
 - PR #81 was marked ready and merged only after all seven exact-head workflows passed:
   - Navigation Core `49117267516`: fmt, Clippy and tests — success.
   - Rust Core `49117267551`: tests and lint — success.
@@ -40,16 +41,16 @@ This is the current recovery anchor. Always re-check the live repository, open P
 - The only remaining open PR is #79 (remote mining); it was not changed or merged by PR #81.
 
 ### Post-merge mainline CI — re-query before claiming success
-The merge-triggered push workflows for main HEAD `209cba835cd512fddb72cd2cecadc132cee10f15` were all running at the last check:
-- Navigation Client Adapter `49117802886`
-- Navigation Core `49117802858`
-- Live parkour map / third-party world `49117802863`
-- Live natural-terrain navigation `49117802843`
-- Full Live Minecraft 1.21.1 server probes `49117802852`
-- Android aarch64 daemon cross-build `49117802912`
-- Agent Tool Runtime `49117802835`
-- Bot daemon `49117802857`
-Do not report post-merge CI complete until these exact runs finish.
+The merge-triggered push workflows for PR #81 code commit `209cba835cd512fddb72cd2cecadc132cee10f15` were last checked as:
+- Navigation Client Adapter `49117802886` — success.
+- Agent Tool Runtime `49117802835` — success.
+- Bot daemon `49117802857` — success.
+- Navigation Core `49117802858` — in progress.
+- Live parkour map / third-party world `49117802863` — in progress.
+- Live natural-terrain navigation `49117802843` — in progress.
+- Full Live Minecraft 1.21.1 server probes `49117802852` — in progress.
+- Android aarch64 daemon cross-build `49117802912` — in progress.
+Re-query these exact runs before reporting post-merge CI complete.
 
 ### Remaining open work — PR #79 remote mining
 - PR #79: `feat(agent): approach distant mining targets with incremental navigation`
