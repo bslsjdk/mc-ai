@@ -195,6 +195,33 @@ impl ClientState {
                     data,
                     item_entity_type_id,
                 )?;
+                if name == "set_passengers"
+                    && let (Some(player_id), Some(vehicle_id)) = (
+                        self.player.entity_id(),
+                        data.get("entityId")
+                            .and_then(Value::as_i64)
+                            .and_then(|value| i32::try_from(value).ok()),
+                    )
+                {
+                    let passenger_ids = data
+                        .get("passengers")
+                        .and_then(Value::as_array)
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(|value| {
+                                    value.as_i64().and_then(|number| i32::try_from(number).ok())
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    if passenger_ids.contains(&player_id)
+                        || self.player.vehicle_id() == Some(vehicle_id)
+                    {
+                        self.player
+                            .apply_vehicle_passenger_list(vehicle_id, &passenger_ids);
+                    }
+                }
                 if name == "entity_destroy"
                     && let Some(entity_ids) = data.get("entityIds").and_then(Value::as_array)
                 {
@@ -202,6 +229,7 @@ impl ClientState {
                         value.as_i64().and_then(|number| i32::try_from(number).ok())
                     }) {
                         self.inventory.observe_item_entity_removed(entity_id);
+                        self.player.clear_vehicle_if(entity_id);
                     }
                 }
                 if entity_update != EntityUpdate::Ignored {
@@ -967,6 +995,95 @@ mod tests {
             ClientUpdate::Inventory(InventoryUpdate::PlayerInventorySynced { slots: 46 })
         );
         assert_eq!(state.inventory().hotbar_slot(0).unwrap().item_id, 5);
+    }
+
+    #[test]
+    fn local_player_passenger_is_tracked_without_a_phantom_entity() {
+        let mut state = ClientState::new();
+        state
+            .player_mut()
+            .apply_join(7, &json!({ "gamemode": "survival" }));
+        state
+            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", spawn_entity()))
+            .unwrap();
+
+        assert_eq!(
+            state
+                .apply_inbound(&packet(
+                    ProtocolState::Play,
+                    "set_passengers",
+                    json!({ "entityId": 99, "passengers": [7] }),
+                ))
+                .unwrap(),
+            ClientUpdate::Entity(EntityUpdate::PassengersChanged {
+                vehicle_id: 99,
+                passengers: 1
+            })
+        );
+        assert_eq!(state.player().vehicle_id(), Some(99));
+        assert_eq!(
+            state.entities().store().get(99).unwrap().passengers,
+            vec![7]
+        );
+        assert!(state.entities().store().get(7).is_none());
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 99, "passengers": [] }),
+            ))
+            .unwrap();
+        assert_eq!(state.player().vehicle_id(), None);
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 99, "passengers": [123] }),
+            ))
+            .unwrap();
+        assert_eq!(
+            state.entities().store().get(99).unwrap().passengers,
+            vec![123]
+        );
+        assert!(state.entities().store().get(123).is_none());
+
+        // A vehicle can be outside the local tracking range too; retain the
+        // player relationship without creating a vehicle entity.
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 404, "passengers": [7] }),
+            ))
+            .unwrap();
+        assert_eq!(state.player().vehicle_id(), Some(404));
+        assert!(state.entities().store().get(404).is_none());
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 404, "passengers": [] }),
+            ))
+            .unwrap();
+        assert_eq!(state.player().vehicle_id(), None);
+
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 99, "passengers": [7] }),
+            ))
+            .unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "entity_destroy",
+                json!({ "entityIds": [99] }),
+            ))
+            .unwrap();
+        assert_eq!(state.player().vehicle_id(), None);
     }
 
     #[test]
