@@ -311,8 +311,17 @@ impl Executor {
         // Check an observed arrival before declaring the edge stalled. A player
         // can legitimately reach the target on the same sample that exhausts the
         // no-progress counter.
-        if active_ticks_now >= self.config.max_edge_ticks || active_idle >= self.config.stuck_ticks
-        {
+        // The edge's own measured duration is the budget, not a fixed cap: an
+        // edge found by the exact search can be longer than any named strategy,
+        // and `max_edge_ticks` is a planner limit (how long one simulated move
+        // may run), not a statement about how long replaying it takes. Using it
+        // here made a legitimate long jump look stuck halfway.
+        let tick_budget = active_edge.duration.max(1).saturating_add(
+            // Slack for the arrival radius: the player may need a few ticks to
+            // settle onto the cell after the arc is spent.
+            8,
+        );
+        if active_ticks_now >= tick_budget || active_idle >= self.config.stuck_ticks {
             let edge = self.edge_index;
             let ticks = active_ticks_now;
             self.active = None;

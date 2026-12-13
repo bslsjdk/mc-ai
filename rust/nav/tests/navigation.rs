@@ -520,8 +520,12 @@ fn every_edge_yaw_points_at_its_destination() {
         let from = path.nodes[index];
         let dx = f64::from(edge.to.x - from.x);
         let dz = f64::from(edge.to.z - from.z);
-        // Facing is (-sin yaw, cos yaw); normalise and compare.
-        let rad = edge.yaw.to_radians();
+        // Facing is (-sin yaw, cos yaw); normalise and compare. For an
+        // air-steered edge the take-off yaw deliberately does not point at the
+        // destination - the curve does the work - so compare the heading the
+        // player is actually holding when the edge ends.
+        let heading = edge.turned_yaw().unwrap_or(edge.yaw);
+        let rad = heading.to_radians();
         let facing = (-rad.sin(), rad.cos());
         let length = (dx * dx + dz * dz).sqrt();
         if length < 1e-9 {
@@ -530,8 +534,7 @@ fn every_edge_yaw_points_at_its_destination() {
         let dot = (facing.0 * dx + facing.1 * dz) / length;
         assert!(
             dot > 0.9,
-            "edge {index} yaw {} does not point from {from:?} to {:?} (dot {dot})",
-            edge.yaw,
+            "edge {index} heading {heading} does not point from {from:?} to {:?} (dot {dot})",
             edge.to
         );
     }

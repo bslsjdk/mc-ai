@@ -104,7 +104,11 @@ impl Default for JumpSearchConfig {
     fn default() -> Self {
         Self {
             max_ticks: 60,
-            beam: 48,
+            // 48 was too narrow to hold a long run-up, a rising arc and a descent
+            // at the same time; the run-up states lost every pruning round and a
+            // two-block gap came back as `Budget`. This search is cached per jump,
+            // so a wider beam costs one slower query, not a slower tick loop.
+            beam: 192,
             yaw_samples: 32,
             yaw_span: 12.0,
             attempts: 3,
@@ -118,6 +122,21 @@ struct State {
     position: [f64; 3],
     velocity: [f64; 3],
     on_ground: bool,
+    /// True once this state has left the ground on purpose.
+    ///
+    /// This is what separates "landed" from "still running". A player does not
+    /// take off from a fixed spot: they run up and jump whenever the arc works
+    /// out, which is why a two-block gap needs a longer run-up than a one-block
+    /// gap. Without this flag every grounded state looked like a landing, so the
+    /// search could only ever jump on its very first tick and the take-off tick
+    /// was a fixed prefix instead of something it could choose.
+    jumped: bool,
+    /// The heading this state is currently facing, in degrees.
+    ///
+    /// Stored rather than read back from `ticks.last()`, because the standing
+    /// seed has no inputs yet and would otherwise default to yaw 0 - a run-up in
+    /// a direction unrelated to the target.
+    heading: f64,
     ticks: Vec<InputTick>,
     peak_y: f64,
     /// Squared horizontal distance to the target, for ranking.
@@ -159,7 +178,11 @@ pub fn search_jump<V: BlockView + ?Sized>(
     for attempt in 0..config.attempts {
         // Attempt 0 uses the full sampled fan; later attempts narrow around the
         // best yaw found so far, which is how a coarse pass becomes pixel-tight.
-        let span = if attempt == 0 { 180.0 } else { config.yaw_span };
+        let span = if attempt == 0 {
+            180.0
+        } else {
+            config.yaw_span
+        };
         let samples = if attempt == 0 {
             config.yaw_samples
         } else {
@@ -167,6 +190,24 @@ pub fn search_jump<V: BlockView + ?Sized>(
         };
 
         let mut beam: Vec<State> = Vec::with_capacity(config.beam * 2);
+        // A player does not have to jump on the first tick. One standing seed
+        // that has not jumped lets the beam keep running and choose its own
+        // take-off tick, which is the only way a gap that needs a longer run-up
+        // than `RUN_UP_SAMPLES` can be found. It is seeded once, not per yaw
+        // sample: the state has no heading of its own yet, and duplicating it
+        // would fill the beam with identical copies.
+        if start_on_ground {
+            beam.push(State {
+                position: start,
+                velocity: start_velocity,
+                on_ground: true,
+                jumped: false,
+                heading: aim,
+                ticks: Vec::new(),
+                peak_y: start[1],
+                distance: squared_distance(start, target),
+            });
+        }
         for index in 0..samples {
             let offset = if samples == 1 {
                 0.0
@@ -184,6 +225,7 @@ pub fn search_jump<V: BlockView + ?Sized>(
                     start,
                     start_velocity,
                     start_on_ground,
+                    target,
                     yaw,
                     run_up,
                 ) {
@@ -199,9 +241,10 @@ pub fn search_jump<V: BlockView + ?Sized>(
         for _tick in 0..config.max_ticks {
             let mut next: Vec<State> = Vec::with_capacity(beam.len() * BRANCHES);
             for state in &beam {
-                if state.on_ground && !state.ticks.is_empty() {
+                if state.on_ground && state.jumped {
                     // Landed. Only a landing on the target counts; anything else
-                    // is a dead end for this attempt.
+                    // is a dead end for this attempt. A grounded state that has
+                    // *not* jumped is still running up and keeps branching below.
                     if landed_on(state, target) {
                         return Ok(JumpSolution {
                             ticks: state.ticks.clone(),
@@ -234,6 +277,8 @@ pub fn search_jump<V: BlockView + ?Sized>(
                         position: tick.position,
                         velocity: tick.velocity,
                         on_ground: tick.on_ground,
+                        jumped: state.jumped || input.jump,
+                        heading: input.yaw,
                         ticks,
                         peak_y,
                         distance,
@@ -243,10 +288,21 @@ pub fn search_jump<V: BlockView + ?Sized>(
             if next.is_empty() {
                 break;
             }
-            // Keep the states closest to the target. Sorting by distance alone
-            // would keep only states that are already near, so a tenth of the
-            // beam is reserved for states that are still rising: a jump has to
-            // go up before it comes down on the far side.
+            // Pruning has to keep three kinds of state, because a jump needs all
+            // three and distance alone destroys two of them:
+            //
+            //   * states still rising - a jump has to go up before it comes down
+            //     on the far side;
+            //   * states still running up on the ground - a two-block gap needs a
+            //     longer run-up than a one-block gap, and a grounded state is
+            //     *further* from the target than the jump that already left, so
+            //     sorting by distance deletes the run-up first;
+            //   * states in the air on their way down.
+            //
+            // Each class gets its own quota, then the remainder goes to whoever
+            // is closest. Without the per-class quotas a beam can be entirely
+            // filled by grounded states that are two ticks from taking off, and
+            // every jump in it fails for lack of speed.
             next.sort_by(|a, b| {
                 a.distance
                     .partial_cmp(&b.distance)
@@ -254,12 +310,20 @@ pub fn search_jump<V: BlockView + ?Sized>(
             });
             let keep = config.beam;
             if next.len() > keep {
-                let rising = next.iter().filter(|state| state.velocity[1] > 0.0).count();
-                let reserved = (keep / 10).min(rising);
+                let quota = (keep / 4).max(1);
                 let mut kept: Vec<State> = Vec::with_capacity(keep);
+                let mut taken_running = 0usize;
                 let mut taken_rising = 0usize;
                 for state in next.iter() {
-                    if taken_rising < reserved && state.velocity[1] > 0.0 {
+                    if kept.len() >= keep {
+                        break;
+                    }
+                    let running = state.on_ground && !state.jumped;
+                    let rising = !state.on_ground && state.velocity[1] > 0.0;
+                    if running && taken_running < quota {
+                        kept.push(state.clone());
+                        taken_running += 1;
+                    } else if rising && taken_rising < quota {
                         kept.push(state.clone());
                         taken_rising += 1;
                     }
@@ -268,7 +332,9 @@ pub fn search_jump<V: BlockView + ?Sized>(
                     if kept.len() >= keep {
                         break;
                     }
-                    if taken_rising > 0 && state.velocity[1] > 0.0 {
+                    let running = state.on_ground && !state.jumped;
+                    let rising = !state.on_ground && state.velocity[1] > 0.0;
+                    if (running && taken_running > 0) || (rising && taken_rising > 0) {
                         // Already represented by the reserved slots.
                         continue;
                     }
@@ -289,9 +355,11 @@ pub fn search_jump<V: BlockView + ?Sized>(
 
 /// Run-up lengths sampled before take-off, in ticks.
 ///
-/// Zero is a standstill jump; four is enough to reach sprint speed from rest, so
-/// the range covers "no run-up" through "fully sprinting".
-const RUN_UP_SAMPLES: u32 = 4;
+/// Zero is a standstill jump. Four ticks reaches the sprint threshold but not
+/// full speed, and a two-block gap needs the extra speed, so the range runs to
+/// eight. These are only seeds: a standing state is also seeded, so the beam can
+/// keep running past this list and pick its own take-off tick.
+const RUN_UP_SAMPLES: u32 = 8;
 
 /// Inputs tried per state per tick.
 ///
@@ -305,6 +373,7 @@ fn run_up_state<V: BlockView + ?Sized>(
     start: [f64; 3],
     start_velocity: [f64; 3],
     start_on_ground: bool,
+    target: [f64; 3],
     yaw: f64,
     run_up: u32,
 ) -> Option<State> {
@@ -354,15 +423,16 @@ fn run_up_state<V: BlockView + ?Sized>(
         return None;
     }
     ticks.push(press);
-    let ddx = tick.position[0] - start[0];
-    let ddz = tick.position[2] - start[2];
     Some(State {
         position: tick.position,
         velocity: tick.velocity,
         on_ground: tick.on_ground,
+        jumped: true,
+        heading: yaw,
         ticks,
         peak_y: peak_y.max(tick.position[1]),
-        distance: ddx * ddx + ddz * ddz,
+        // Ranked against the target, like every other state in the beam.
+        distance: squared_distance(tick.position, target),
     })
 }
 
@@ -373,7 +443,7 @@ fn run_up_state<V: BlockView + ?Sized>(
 /// player start the run-up at an angle. Jump is not re-pressed in the air: a
 /// vanilla jump is a single press and pressing again does nothing.
 fn branch_inputs(state: &State) -> [InputTick; BRANCHES] {
-    let last_yaw = state.ticks.last().map_or(0.0, |tick| tick.yaw);
+    let last_yaw = state.heading;
     if state.on_ground {
         [
             InputTick {
@@ -461,11 +531,21 @@ fn branch_inputs(state: &State) -> [InputTick; BRANCHES] {
 /// One block of horizontal tolerance, matching the executor's arrival radius: the
 /// player is a 0.6 box and the target is a cell, so demanding the exact centre
 /// would reject every real landing.
+fn squared_distance(position: [f64; 3], target: [f64; 3]) -> f64 {
+    let dx = position[0] - target[0];
+    let dz = position[2] - target[2];
+    dx * dx + dz * dz
+}
+
 fn landed_on(state: &State, target: [f64; 3]) -> bool {
     let dx = state.position[0] - target[0];
     let dz = state.position[2] - target[2];
     let dy = state.position[1] - target[1];
-    (dx * dx + dz * dz).sqrt() <= 1.0 && dy.abs() <= 1.0
+    // A per-axis box, not a radius. The player lands where the arc ends, which is
+    // routinely a whole block away from the cell centre on the far platform; a
+    // radius would reject that landing and turn a jump the bot can clearly make
+    // into a false "impossible".
+    dx.abs() <= 1.0 && dz.abs() <= 1.0 && dy.abs() <= 1.0
 }
 
 /// Cache key for a jump query, so a planner does not search the same jump twice.
@@ -593,16 +673,9 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(4, 0, 0);
-        let solution = search_jump(
-            &world,
-            &table,
-            start,
-            [0.0; 3],
-            true,
-            target,
-            JumpSearchConfig::default(),
-        )
-        .expect("a one-block gap is jumpable");
+        let solution =
+            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default())
+                .expect("a one-block gap is jumpable");
         replay(&world, &table, start, &solution);
         println!(
             "one-block gap: {} input ticks, landed at {:?}",
@@ -624,16 +697,9 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(6, 0, 0);
-        let solution = search_jump(
-            &world,
-            &table,
-            start,
-            [0.0; 3],
-            true,
-            target,
-            JumpSearchConfig::default(),
-        )
-        .expect("a two-block gap is jumpable with a run-up");
+        let solution =
+            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default())
+                .expect("a two-block gap is jumpable with a run-up");
         replay(&world, &table, start, &solution);
         println!(
             "two-block gap: {} input ticks, landed at {:?}",
@@ -655,20 +721,10 @@ mod tests {
         }
         let start = feet(0, 0, 0);
         let target = feet(13, 0, 0);
-        let result = search_jump(
-            &world,
-            &table,
-            start,
-            [0.0; 3],
-            true,
-            target,
-            JumpSearchConfig::default(),
-        );
+        let result =
+            search_jump(&world, &table, start, [0.0; 3], true, target, JumpSearchConfig::default());
         assert!(
-            matches!(
-                result,
-                Err(JumpFailure::Budget) | Err(JumpFailure::NeverLeftGround)
-            ),
+            matches!(result, Err(JumpFailure::Budget) | Err(JumpFailure::NeverLeftGround)),
             "a ten-block gap must not produce a solution, got {result:?}"
         );
     }

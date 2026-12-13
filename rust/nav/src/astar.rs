@@ -111,7 +111,7 @@ pub struct Edge {
 
 impl Edge {
     /// The yaw held after take-off, or `None` when the jump is straight.
-    fn turned_yaw(self) -> Option<f64> {
+    pub fn turned_yaw(self) -> Option<f64> {
         if self.air_turn == 0.0 {
             None
         } else {
@@ -415,6 +415,13 @@ pub struct Navigator<'a, V: BlockView + ?Sized> {
     move_cache: HashMap<(Node, u8, u8, u8), Option<Edge>>,
 }
 
+/// Largest heading change a shortcut may make, in degrees.
+///
+/// A shortcut is verified from rest at a cell centre while the executor arrives
+/// carrying momentum, so the two paths agree only while the run stays straight.
+/// Half a 45-degree diagonal step is the natural cut-off.
+const SHORTCUT_MAX_TURN_DEGREES: f64 = 22.5;
+
 const DIRECTIONS: [(i32, i32); 8] = [
     (1, 0),
     (-1, 0),
@@ -685,11 +692,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     budget: self.options.node_budget,
                 });
             }
-            // Checked on a coarse stride: `Instant::now` on every expansion
-            // costs more than the expansion itself once the search is warm.
-            if expanded.is_multiple_of(256)
-                && let Some(budget) = self.options.time_budget
-                && started.elapsed() > budget
+            // Checked every expansion. A stride was wrong here: a short query
+            // could finish before the first check, so a zero budget reported
+            // success and the timeout looked like it worked when it never ran.
+            // `Instant::now` is tens of nanoseconds against a physics tick of
+            // microseconds, so the check is not what costs time.
+            // `>=`, not `>`: a zero budget has to mean "no time at all", and
+            // `elapsed() > 0ns` can be false on a fast machine, which would let a
+            // zero-budget search run to completion and look like it succeeded.
+            if let Some(budget) = self.options.time_budget
+                && started.elapsed() >= budget
             {
                 return Err(PathError::TimedOut {
                     expanded,
@@ -838,6 +850,23 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return None;
         }
 
+        // A shortcut is verified with zero velocity from the cell centre, but the
+        // executor arrives with the previous edge's momentum. Those two agree
+        // when the run continues straight and diverge at a corner, which is how
+        // a smoothed route could be "verified" and then walk into a wall. Only
+        // straight-on shortcuts are trusted; a turn keeps its planned edges.
+        if i > 0 {
+            let incoming = path.edges[i - 1].turned_yaw().unwrap_or(path.edges[i - 1].yaw);
+            let outgoing = yaw_towards((to.x - from.x, to.z - from.z));
+            let mut delta = (outgoing - incoming).abs() % 360.0;
+            if delta > 180.0 {
+                delta = 360.0 - delta;
+            }
+            if delta > SHORTCUT_MAX_TURN_DEGREES {
+                return None;
+            }
+        }
+
         let (fx, fz) = from.block_center();
         let (tx, tz) = to.block_center();
         let dx = tx - fx;
@@ -915,7 +944,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         (from.distance_to(to) * 3.5) as u32
     }
 
-    fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+    fn edges_from(
+        &mut self,
+        node: Node,
+    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
@@ -1016,15 +1048,25 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             ) else {
                 continue;
             };
+            // The cost is the whole sequence, run-up included. The sequence is
+            // replayed verbatim by the executor, so every tick of it is a tick
+            // the player spends moving.
             let ticks = solution.ticks.len() as u32;
             edges.push(Edge {
                 to: candidate,
+                // The take-off heading is the heading the first tick held. For a
+                // searched jump the sequence itself is authoritative, but the
+                // field still has to be a real yaw so a fallback replay is sane.
                 yaw: solution.ticks.first().map_or(0.0, |input| input.yaw),
                 jump: solution.ticks.iter().any(|input| input.jump),
                 sprint: solution.ticks.iter().any(|input| input.sprint),
                 ticks,
                 duration: ticks,
-                airborne: true,
+                // A searched jump can start with a run-up on the ground, but it
+                // does leave the ground, so the arrival tolerance is the airborne
+                // one. The executor still decides "arrived" from the real player
+                // state, not from this flag.
+                airborne: solution.ticks.iter().any(|input| input.jump),
                 air_turn: 0.0,
                 exact: true,
             });
