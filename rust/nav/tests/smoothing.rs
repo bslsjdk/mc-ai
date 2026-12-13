@@ -109,6 +109,92 @@ fn state_aware_path_uses_off_center_position_and_live_forward_velocity() {
 }
 
 #[test]
+fn two_edge_straight_route_is_smoothed_from_live_kinematics() {
+    use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
+
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(2, 0, 0);
+    let initial = MovementState::new([0.82, 0.0, 0.18], [0.25, 0.0, 0.009], true);
+
+    // The cell graph needs two adjacent moves to cover this distance. With
+    // smoothing disabled, those are separate edges and would cause an
+    // unnecessary stop at the intermediate cell.
+    let raw_options = NavOptions {
+        smooth_paths: false,
+        ..NavOptions::default()
+    };
+    let mut raw_nav = Navigator::with_options(&world, &table, raw_options);
+    let raw_path = raw_nav
+        .find_path_from_state(initial, goal)
+        .expect("the two-cell route is reachable");
+    assert!(
+        raw_path.edges.len() >= 2,
+        "the raw cell route should have multiple edges: {:?}",
+        raw_path.edges
+    );
+
+    // The optimized path must use the real off-centre pose and current
+    // momentum, not restart from the centre of the first block.
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path_from_state(initial, goal)
+        .expect("the continuous shortcut is physically reachable");
+    assert_eq!(
+        path.edges.len(),
+        1,
+        "two adjacent straight edges should become one continuous move: {:?}",
+        path.edges
+    );
+    let edge = path.edges[0];
+    assert_eq!(edge.to, goal);
+    assert!(
+        edge.sprint && !edge.jump,
+        "the direct route should remain a grounded sprint: {edge:?}"
+    );
+
+    let dx = f64::from(goal.x) + 0.5 - initial.position[0];
+    let dz = f64::from(goal.z) + 0.5 - initial.position[2];
+    let expected_yaw = (-dx).atan2(dz).to_degrees();
+    assert!(
+        (edge.yaw - expected_yaw).abs() < 1.0e-6,
+        "the shortcut must aim from the player's live position: {} vs {expected_yaw}",
+        edge.yaw
+    );
+
+    let mut executor = Executor::start(
+        ExecutorConfig::default(),
+        path,
+        initial.position,
+        initial.on_ground,
+    );
+    executor.sync_authoritative_state(initial.position, initial.velocity, initial.on_ground);
+    let mut final_position = None;
+    for _ in 0..80 {
+        match executor.step(&world, &table) {
+            Step::Move(_) | Step::EdgeDone { .. } => {}
+            Step::Arrived { at } => {
+                assert_eq!(at, goal);
+                final_position = Some(executor.position());
+                break;
+            }
+            Step::Stuck { edge, ticks, .. } => {
+                panic!("short continuous route stuck at edge {edge} after {ticks} ticks")
+            }
+        }
+    }
+
+    let final_position = final_position.expect("the executor must finish the short route");
+    assert_eq!(final_position[0].floor() as i32, goal.x);
+    assert_eq!(final_position[2].floor() as i32, goal.z);
+    assert!(
+        (final_position[0] - (f64::from(goal.x) + 0.5)).abs() > 0.05,
+        "the player should enter the goal cell without seeking its centre: {final_position:?}"
+    );
+}
+
+#[test]
 fn a_sprint_shortcut_finishes_on_entering_the_goal_cell_not_at_its_centre() {
     use mcagent_nav::Physics;
 
