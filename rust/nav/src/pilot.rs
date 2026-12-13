@@ -239,7 +239,8 @@ impl Pilot {
         let current_node = node_at(position);
         let moved_while_planning = self.search.as_ref().is_some_and(|search| {
             let start = search.start();
-            let changed_cell = on_ground && (current_node.x != start.x || current_node.z != start.z);
+            let changed_cell =
+                on_ground && (current_node.x != start.x || current_node.z != start.z);
             let moved_between_ticks = previous_position.is_some_and(|previous| {
                 let dx = position[0] - previous[0];
                 let dz = position[2] - previous[2];
@@ -421,9 +422,7 @@ fn node_at(position: [f64; 3]) -> Node {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DEFAULT_PILOT_EXPANSIONS_PER_TICK, DEFAULT_PILOT_NODE_BUDGET, PilotConfig,
-    };
+    use super::{DEFAULT_PILOT_EXPANSIONS_PER_TICK, DEFAULT_PILOT_NODE_BUDGET, PilotConfig};
 
     #[test]
     fn pilot_search_has_a_total_budget_and_a_small_per_tick_batch() {
