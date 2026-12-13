@@ -433,6 +433,65 @@ fn the_node_budget_is_enforced_and_reported() {
     }
 }
 
+/// A wall-clock budget must never be reported as "no path".
+///
+/// The distinction is the whole point: `node_budget` is a *work* limit and its
+/// exhaustion is a real verdict, while the clock is a property of the machine.
+/// A planner that folded the two together would tell the caller a reachable
+/// goal is unreachable whenever the phone was busy, and the caller would have no
+/// way to tell that apart from the truth.
+#[test]
+fn a_wall_clock_budget_is_reported_as_a_timeout_not_as_no_path() {
+    let table = table();
+    let world = flat();
+    let options = NavOptions {
+        // Zero means the very first budget check fires. The goal is reachable,
+        // so the only honest outcome is a timeout.
+        time_budget: Some(std::time::Duration::from_millis(0)),
+        ..NavOptions::default()
+    };
+    let mut navigator = Navigator::with_options(&world, &table, options);
+    let error = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(60, 0, 60))
+        .expect_err("a zero-millisecond budget cannot finish this search");
+    match error {
+        PathError::TimedOut { expanded, .. } => {
+            assert!(expanded > 0, "the search must have expanded something");
+        }
+        other => panic!("expected TimedOut, got {other:?}"),
+    }
+}
+
+/// The same query that timed out must still succeed with no clock attached.
+///
+/// This is what makes the timeout honest rather than a disguised failure: it
+/// proves the goal was reachable all along and only the clock stopped it.
+#[test]
+fn a_timed_out_search_still_reaches_the_same_goal_when_given_time() {
+    let table = table();
+    let world = flat();
+    let reachable = Node::new(60, 0, 60);
+
+    let tight = NavOptions {
+        time_budget: Some(std::time::Duration::from_millis(0)),
+        ..NavOptions::default()
+    };
+    let mut impatient = Navigator::with_options(&world, &table, tight);
+    let timed_out = impatient
+        .find_path(Node::new(0, 0, 0), reachable)
+        .expect_err("a zero-millisecond budget must time out");
+    assert!(
+        matches!(timed_out, PathError::TimedOut { .. }),
+        "expected TimedOut, got {timed_out:?}"
+    );
+
+    let mut patient = Navigator::with_options(&world, &table, NavOptions::default());
+    let path = patient
+        .find_path(Node::new(0, 0, 0), reachable)
+        .expect("the same goal is reachable without a clock");
+    assert_eq!(path.goal(), Some(reachable));
+}
+
 #[test]
 fn planning_is_deterministic() {
     let table = table();

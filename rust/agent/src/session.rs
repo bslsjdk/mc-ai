@@ -20,13 +20,27 @@ use mcagent_core::{
 use mcagent_nav::{
     BlockTable, BlockView, Bounds, Column, ColumnKind, OutlineTable, Physics, Pilot, PilotConfig,
     PilotStep, RayFace, RaycastOptions,
-    astar::{NavOptions, Navigator, Node},
+    astar::{NavOptions, Navigator, Node, PathError},
     bridge::SourceView,
     find_ranges_with_stats,
 };
 use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
 use thiserror::Error;
+
+/// Why one course leg could not produce a next node.
+///
+/// The distinction matters: `OutOfTime` is a statement about this attempt only,
+/// while `Unreachable` is a statement about the world. Collapsing them would let
+/// a slow planner masquerade as an impassable course, which is the class of
+/// silent lie this project refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LegError {
+    /// The wall-clock budget ran out. Retry; nothing is known about reachability.
+    OutOfTime,
+    /// The planner finished and there is genuinely no route (or no standing aim).
+    Unreachable(String),
+}
 
 /// Errors at the agent/runtime boundary.
 #[derive(Debug, Error)]
@@ -309,6 +323,19 @@ impl AgentSession {
 
     /// Arm one leg. Shared by a single goal and by every leg of a route.
     fn begin_navigation(&mut self, goal: Node, config: PilotConfig) -> Result<(), AgentError> {
+        // Whatever the caller asked for, a plan that runs inline in the tick loop
+        // must not hold the session for an unbounded time. Keep an explicit
+        // caller budget, otherwise impose the tick-safe one.
+        let config = PilotConfig {
+            nav: NavOptions {
+                time_budget: config
+                    .nav
+                    .time_budget
+                    .or(Some(std::time::Duration::from_millis(250))),
+                ..config.nav
+            },
+            ..config
+        };
         if self.mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
@@ -436,7 +463,7 @@ impl AgentSession {
         from: Node,
         final_goal: Node,
         leg_blocks: i32,
-    ) -> Result<Option<Node>, String> {
+    ) -> Result<Option<Node>, LegError> {
         if from == final_goal {
             return Ok(None);
         }
@@ -447,6 +474,10 @@ impl AgentSession {
             match self.try_course_leg(&view, from, final_goal, attempt) {
                 Ok(Some(next)) => return Ok(Some(next)),
                 Ok(None) => return Ok(None),
+                // Running out of wall clock says nothing about reachability, so
+                // it must never be turned into "the course is blocked". Report
+                // it as a retry and let the tick loop plan again.
+                Err(LegError::OutOfTime) => return Err(LegError::OutOfTime),
                 // Below two blocks there is nothing left to try: report the
                 // smallest leg's reason, which is the most informative one.
                 Err(reason) if attempt <= 2 => return Err(reason),
@@ -463,12 +494,18 @@ impl AgentSession {
         from: Node,
         final_goal: Node,
         leg_blocks: i32,
-    ) -> Result<Option<Node>, String> {
+    ) -> Result<Option<Node>, LegError> {
         // A leg is a step, not the whole journey: keep the node budget small so
         // one bad leg cannot stall the tick loop for seconds.
         let base = NavOptions::default();
         let options = NavOptions {
             node_budget: base.node_budget.min(6_000),
+            // A course leg runs inside the tick loop. On a phone 6 000
+            // expansions of real physics is seconds, and every one of those
+            // seconds is a second the client is not ticking. Cap the wall clock
+            // so a leg that cannot be planned cheaply reports `TimedOut` and the
+            // caller retries with a shorter leg instead of freezing the bot.
+            time_budget: Some(std::time::Duration::from_millis(120)),
             ..base
         };
         let mut navigator = Navigator::with_options(view, &self.block_table, options);
@@ -490,11 +527,21 @@ impl AgentSession {
             navigator
                 .snap_to_standing(at_goal_height, 3)
                 .or_else(|| navigator.snap_to_standing(at_own_height, 3))
-                .ok_or_else(|| format!("no standable cell near aim ({aim_x},{aim_z})"))?
+                .ok_or_else(|| {
+                    LegError::Unreachable(format!(
+                        "no standable cell near aim ({aim_x},{aim_z})"
+                    ))
+                })?;
         };
         match navigator.find_path(from, leg_goal) {
             Ok(path) => Ok(path.nodes.last().copied().filter(|node| *node != from)),
-            Err(error) => Err(format!("course leg to {leg_goal:?} failed: {error}")),
+            // A wall-clock timeout is not a statement about the terrain. Keep it
+            // separate so the retry loop can shorten the leg or wait instead of
+            // declaring the whole course impassable.
+            Err(PathError::TimedOut { .. }) => Err(LegError::OutOfTime),
+            Err(error) => Err(LegError::Unreachable(format!(
+                "course leg to {leg_goal:?} failed: {error}"
+            ))),
         }
     }
 
@@ -598,6 +645,14 @@ impl AgentSession {
                     "tick": self.navigation_ticks
                 }))
             }
+            // The planner spent its wall-clock budget this tick. Nothing is sent
+            // and the task stays alive, so the next tick plans again. This is
+            // reported as `planning`, not `failed`: a timeout is not a verdict.
+            PilotStep::Retrying => Ok(json!({
+                "status": "planning",
+                "goal": self.navigation.as_ref().map(|task| node_json(task.goal)),
+                "tick": self.navigation_ticks
+            })),
             PilotStep::Arrived(at) => {
                 // A route drives itself: the next leg is armed on the very tick
                 // the previous one lands, so the brain hands over a whole course
@@ -675,7 +730,19 @@ impl AgentSession {
                                 "final_goal": node_json(final_goal)
                             }));
                         }
-                        Err(reason) => {
+                        // Out of wall clock on this leg. The course is still
+                        // open: keep the task and let the next tick try again.
+                        // Tearing navigation down here would report a live
+                        // course as blocked purely because a plan was slow.
+                        Err(LegError::OutOfTime) => {
+                            return Ok(json!({
+                                "status": "planning",
+                                "at": node_json(at),
+                                "final_goal": node_json(final_goal),
+                                "tick": self.navigation_ticks
+                            }));
+                        }
+                        Err(LegError::Unreachable(reason)) => {
                             self.navigation = None;
                             return Ok(json!({
                                 "status": "failed",

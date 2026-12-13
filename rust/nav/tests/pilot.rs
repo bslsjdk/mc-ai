@@ -48,7 +48,11 @@ fn drive(
                 // actually produces, not an assumption.
                 position = simulate(world, table, position, &mut velocity, tick_move.input);
             }
-            PilotStep::EdgeDone => {}
+            // A `Retrying` tick means the planner spent its wall-clock budget
+            // and sent nothing. The loop must just tick again, not treat it as a
+            // verdict. Counting it as an attempt would let a slow machine fail a
+            // route that is perfectly walkable.
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
             PilotStep::Arrived(_) => return Ok((position, tick)),
             PilotStep::Failed => {
                 return Err(match pilot.error() {
@@ -109,7 +113,7 @@ fn a_goal_inside_a_wall_is_snapped_to_the_floor_beside_it() {
             PilotStep::Move(tick) => {
                 position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
-            PilotStep::EdgeDone => {}
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
             PilotStep::Arrived(at) => {
                 arrived = Some(at);
                 break;
@@ -176,6 +180,52 @@ fn an_unreachable_goal_fails_with_the_planners_reason() {
     );
 }
 
+/// A planner that runs out of wall clock must not end the navigation.
+///
+/// The tick loop calls the pilot on a 50 ms cadence. If a planning tick overruns
+/// its budget, the only correct response is "nothing this tick, try again" -
+/// because the alternative is telling the caller a reachable goal is
+/// unreachable, and a phone under load would do that constantly. This test
+/// pins the difference: `Retrying` (still alive) versus `Failed` (a verdict).
+#[test]
+fn an_out_of_time_plan_retries_instead_of_failing_the_route() {
+    let table = table();
+    let world = flat();
+    let config = PilotConfig {
+        nav: mcagent_nav::astar::NavOptions {
+            // Zero milliseconds: every plan attempt exhausts the budget on its
+            // first check, so the pilot cannot possibly have a route yet.
+            time_budget: Some(std::time::Duration::from_millis(0)),
+            ..mcagent_nav::astar::NavOptions::default()
+        },
+        ..PilotConfig::default()
+    };
+    let mut pilot = Pilot::new(config);
+    pilot.set_goal(Node::new(20, 0, 0));
+
+    for attempt in 0..5 {
+        let step = pilot.step(&world, &table, [0.5, 0.0, 0.5], true);
+        assert_eq!(
+            step,
+            PilotStep::Retrying,
+            "attempt {attempt} must retry, not fail: a timeout is not a verdict"
+        );
+        assert!(
+            !pilot.is_failed(),
+            "attempt {attempt} must leave the pilot alive for the next tick"
+        );
+    }
+
+    // And the goal survives: the same pilot still works once it has time.
+    let mut patient = Pilot::new(PilotConfig::default());
+    patient.set_goal(Node::new(20, 0, 0));
+    let step = patient.step(&world, &table, [0.5, 0.0, 0.5], true);
+    assert!(
+        matches!(step, PilotStep::Move(_) | PilotStep::EdgeDone),
+        "an unconstrained pilot must plan immediately, got {step:?}"
+    );
+}
+
 #[test]
 fn a_goal_reached_after_the_world_changes_mid_route() {
     // The case the whole pilot exists for. The route is planned on clear ground;
@@ -211,7 +261,7 @@ fn a_goal_reached_after_the_world_changes_mid_route() {
             PilotStep::Move(tick) => {
                 position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
-            PilotStep::EdgeDone => {}
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
             PilotStep::Arrived(at) => {
                 arrived = Some(at);
                 break;
@@ -273,7 +323,7 @@ fn an_invalidated_route_is_replanned_from_the_new_position() {
                 break;
             }
             PilotStep::Failed => break,
-            PilotStep::EdgeDone => {}
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
         }
     }
     assert!(arrived, "the pilot recovered from the correction");
@@ -321,7 +371,7 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
                 break;
             }
             PilotStep::Arrived(_) => panic!("the wall must prevent arrival"),
-            PilotStep::EdgeDone => {}
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
         }
     }
     match failed {
@@ -358,7 +408,7 @@ fn a_frozen_authoritative_player_is_never_predicted_to_the_goal() {
     let position = [0.5, 0.0, 0.5];
     for _ in 0..500 {
         match pilot.step(&world, &table, position, true) {
-            PilotStep::Move(_) | PilotStep::EdgeDone => {}
+            PilotStep::Move(_) | PilotStep::EdgeDone | PilotStep::Retrying => {}
             PilotStep::Arrived(at) => {
                 panic!("a frozen player cannot arrive at {at:?}");
             }

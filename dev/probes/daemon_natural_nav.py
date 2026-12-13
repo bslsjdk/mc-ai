@@ -186,13 +186,24 @@ def main():
         assert accepted.get("waypoints") == len(payload), f"route lost waypoints: {accepted}"
         print("navigate_route accepted:", len(payload), "waypoints ->", final_goal)
 
-        # Count hand-overs from the daemon's own counter: nav_diag keeps only the
-        # latest frame, and a `moving` tick overwrites a `waypoint` one long
-        # before this loop can poll it.
+        # `armed` counts hand-overs from the daemon's own counter: nav_diag keeps
+        # only the latest frame, and a `moving` tick overwrites a `waypoint` one
+        # long before this loop can poll it.
+        #
+        # A single slow or refused poll must not be reported as "the route
+        # failed": the loop retries until the deadline and only then reports.
+        # Failing fast here would blame the bot for a probe-side hiccup.
         armed = 0
-        deadline = time.time() + 90
+        health = {}
+        last_error = None
+        deadline = time.time() + 180
         while time.time() < deadline:
-            health = http("/health", timeout=3)
+            try:
+                health = http("/health", timeout=5)
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last_error = exc
+                time.sleep(0.2)
+                continue
             armed = int(health.get("route_legs_armed", 0))
             diag = health.get("nav_diag") or {}
             status = diag.get("status")
@@ -202,9 +213,19 @@ def main():
                 break
             time.sleep(0.2)
         else:
-            raise SystemExit(f"auto-run route never finished: {health.get('nav_diag')}")
+            raise SystemExit(
+                "auto-run route never finished: "
+                f"nav_diag={health.get('nav_diag')} last_error={last_error!r}"
+            )
 
-        pos = http("/observe", timeout=3)["player"]["position"]
+        pos = None
+        for _ in range(30):
+            try:
+                pos = http("/observe", timeout=10)["player"]["position"]
+                break
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                time.sleep(0.5)
+        assert pos is not None, "daemon never answered /observe after the route finished"
         dx = pos[0] - final_goal["x"]
         dz = pos[2] - final_goal["z"]
         off = (dx * dx + dz * dz) ** 0.5

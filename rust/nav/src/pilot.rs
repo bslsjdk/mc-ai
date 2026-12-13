@@ -88,6 +88,14 @@ pub enum PilotStep {
     EdgeDone,
     /// The goal was reached.
     Arrived(Node),
+    /// No plan this tick, but the pilot is still working on it.
+    ///
+    /// A planner that runs inside the tick loop has a wall-clock budget, so it
+    /// can run out of time before it finishes. That is not a verdict about the
+    /// world: the caller must send nothing this tick and try again, *not* tear
+    /// the navigation down. Distinct from `Failed` precisely so a transient
+    /// timeout cannot be reported as "unreachable".
+    Retrying,
     /// The pilot stopped. It will not resume; drop it and report.
     Failed,
 }
@@ -217,7 +225,11 @@ impl Pilot {
         self.last_position = Some(position);
 
         if self.executor.is_none() && !self.plan(world, table, position, goal, on_ground) {
-            return PilotStep::Failed;
+            return if self.error.is_some() {
+                PilotStep::Failed
+            } else {
+                PilotStep::Retrying
+            };
         }
         if let Some(at) = self.done {
             return PilotStep::Arrived(at);
@@ -262,7 +274,11 @@ impl Pilot {
                         return PilotStep::Failed;
                     }
                     if !self.plan(world, table, position, goal, on_ground) {
-                        return PilotStep::Failed;
+                        return if self.error.is_some() {
+                            PilotStep::Failed
+                        } else {
+                            PilotStep::Retrying
+                        };
                     }
                     if let Some(at) = self.done {
                         return PilotStep::Arrived(at);
@@ -328,6 +344,14 @@ impl Pilot {
                 ));
                 self.stats.plans += 1;
                 true
+            }
+            Err(PathError::TimedOut { .. }) => {
+                // Running out of wall clock is not a verdict about the world. Keep
+                // the goal and try again next tick with a fresh budget; only a
+                // real NoPath/GoalNotStanding is terminal. Reporting a timeout as
+                // "unreachable" would be exactly the silent lie this project
+                // forbids.
+                false
             }
             Err(error) => {
                 self.error = Some(PilotError::NoPath(error));

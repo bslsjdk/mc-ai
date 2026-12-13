@@ -42,9 +42,28 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-/// One bot session shared between the packet/tick loop and the HTTP handlers.
+/// The single owner of the game connection.
+///
+/// Only the drive loop and the endpoints that actually need the session (`/call`,
+/// `/observe`) touch this, because a tick can hold it for as long as a path
+/// search takes.
 struct Bot {
     session: AgentSession,
+    /// Server text messages/titles/commands seen so far (bounded ring buffer).
+    /// The brain reads these to see login instructions and other prompts.
+    messages: Vec<Value>,
+}
+
+/// Everything a reader wants that is *not* worth waiting on a planning tick for.
+///
+/// This lives behind its own lock on purpose. A `/health` probe that queues
+/// behind the tick it is probing reports "dead" exactly when the tick is doing
+/// the most work, which is the opposite of what liveness means. The drive loop
+/// publishes a snapshot after every tick; readers never block on the session.
+struct Status {
+    /// Protocol version negotiated at login. Copied here so `/health` never has
+    /// to touch the session lock, not even for a constant.
+    protocol_version: i32,
     /// Set true once login has reached a playable state (authoritative position).
     ready: bool,
     /// Last tick result, useful for the brain to confirm the loop is alive.
@@ -53,9 +72,6 @@ struct Bot {
     perception: Value,
     /// Compact threat alert derived from the latest perception snapshot.
     threats: Value,
-    /// Server text messages/titles/commands seen so far (bounded ring buffer).
-    /// The brain reads these to see login instructions and other prompts.
-    messages: Vec<Value>,
     /// Persistent navigation diagnostic. PilotStep::Failed only survives one
     /// 50ms tick, so the reason must outlive the tick that produced it.
     nav_diag: Value,
@@ -77,6 +93,7 @@ const THREAT_RADIUS: f64 = 16.0;
 const MAX_SERVER_MESSAGES: usize = 200;
 
 type SharedBot = Arc<Mutex<Bot>>;
+type SharedStatus = Arc<Mutex<Status>>;
 
 /// Flatten a Minecraft text component (decoded anonymousNBT as JSON) to plain
 /// text. Handles strings, numeric scalars, lists, `text`, `translate` + `with`,
@@ -300,10 +317,13 @@ fn threat_alert(perception: &Value) -> Value {
 /// Refresh the passive perception snapshot from the read-only observe_entities
 /// tool. This never sends packets or touches navigation/mining, so it is safe to
 /// run inline with the drive loop between ticks.
-async fn refresh_perception(bot: &SharedBot) {
+async fn refresh_perception(bot: &SharedBot, status: &SharedStatus) {
+    if !status.lock().await.ready {
+        return;
+    }
     let snapshot = {
         let guard = bot.lock().await;
-        if !guard.ready || !guard.session.runtime().has_authoritative_position() {
+        if !guard.session.runtime().has_authoritative_position() {
             return;
         }
         match guard.session.observe_entities(THREAT_RADIUS * 2.0, false) {
@@ -312,15 +332,15 @@ async fn refresh_perception(bot: &SharedBot) {
         }
     };
     let threats = threat_alert(&snapshot);
-    let mut guard = bot.lock().await;
-    guard.perception = snapshot;
-    guard.threats = threats;
+    let mut published = status.lock().await;
+    published.perception = snapshot;
+    published.threats = threats;
 }
 
 /// Drive one loop: consume whatever the server sends within a tick window,
 /// then advance the agent by one player tick. Keeping this as a single task
 /// means packets and ticks are ordered through one `AgentSession` owner.
-async fn drive(bot: &SharedBot) {
+async fn drive(bot: &SharedBot, status: &SharedStatus) {
     // Login phase: drain packets back-to-back with a long deadline. Chunks and
     // the spawn position arrive as a burst; a short tick window here would let
     // only one packet through per window, delaying keep-alive replies until the
@@ -348,8 +368,7 @@ async fn drive(bot: &SharedBot) {
         answer_control(&guard.session, state, &name, &data).await;
         if guard.session.runtime().has_authoritative_position() {
             drop(guard);
-            let mut ready = bot.lock().await;
-            ready.ready = true;
+            status.lock().await.ready = true;
             break;
         }
     }
@@ -382,47 +401,56 @@ async fn drive(bot: &SharedBot) {
             answer_control(&guard.session, state, &name, &data).await;
         }
 
-        // Advance one agent tick (navigation + mining) at ~20 tps.
+        // Advance one agent tick (navigation + mining) at ~20 tps. The session
+        // lock is held for exactly this call and released before anything is
+        // published, so a slow planning tick delays ticks but never a reader.
         let tick = {
             let mut guard = bot.lock().await;
             if guard.session.runtime().has_authoritative_position() {
-                guard.ready = true;
+                status.lock().await.ready = true;
             }
             guard.session.tick().await
         };
-        match tick {
-            Ok(value) => {
-                let mut guard = bot.lock().await;
-                // Persist the navigation outcome so a one-tick failure is still
-                // readable later instead of vanishing before the brain polls.
-                if let Some(nav) = value.get("navigation") {
-                    let status = nav.get("status").and_then(Value::as_str).unwrap_or("");
-                    if status == "waypoint" {
-                        guard.route_legs_armed = guard.route_legs_armed.wrapping_add(1);
+        {
+            let mut published = status.lock().await;
+            match tick {
+                Ok(value) => {
+                    // Persist the navigation outcome so a one-tick failure is
+                    // still readable later instead of vanishing before the
+                    // brain polls.
+                    if let Some(nav) = value.get("navigation") {
+                        let state = nav.get("status").and_then(Value::as_str).unwrap_or("");
+                        if state == "waypoint" {
+                            published.route_legs_armed =
+                                published.route_legs_armed.wrapping_add(1);
+                        }
+                        // `planning` is included on purpose: a tick that spent
+                        // its budget planning sent nothing, and a reader that
+                        // only ever saw `moving` would have no way to tell a
+                        // slow plan from a stopped loop.
+                        if matches!(
+                            state,
+                            "failed" | "arrived" | "waypoint" | "edge_done" | "moving" | "planning"
+                        ) {
+                            published.nav_diag = nav.clone();
+                        }
                     }
-                    if matches!(
-                        status,
-                        "failed" | "arrived" | "waypoint" | "edge_done" | "moving"
-                    ) {
-                        guard.nav_diag = nav.clone();
-                    }
+                    published.last_tick = value;
                 }
-                guard.tick_count = guard.tick_count.wrapping_add(1);
-                guard.last_tick = value;
+                Err(error) => {
+                    published.nav_diag =
+                        json!({ "status": "tick_error", "error": error.to_string() });
+                    published.last_tick = json!({ "status": "error", "error": error.to_string() });
+                }
             }
-            Err(error) => {
-                let mut guard = bot.lock().await;
-                guard.nav_diag = json!({ "status": "tick_error", "error": error.to_string() });
-                guard.tick_count = guard.tick_count.wrapping_add(1);
-                guard.last_tick = json!({ "status": "error", "error": error.to_string() });
-            }
+            published.tick_count = published.tick_count.wrapping_add(1);
         }
 
         // Passive perception: refresh the surroundings snapshot in the
         // background. Read-only, so it never interrupts the tick we just ran.
         ticks = ticks.wrapping_add(1);
         if ticks.is_multiple_of(PERCEPTION_REFRESH_TICKS) {
-            refresh_perception(bot).await;
+            refresh_perception(bot, status).await;
         }
     }
 }
@@ -492,7 +520,13 @@ async fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
 }
 
 /// Handle one HTTP request and return (status, body).
-async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (String, String) {
+async fn handle(
+    bot: &SharedBot,
+    status: &SharedStatus,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (String, String) {
     let path = path.split('?').next().unwrap_or(path);
     match (method, path) {
         ("GET", "/messages") => {
@@ -507,17 +541,20 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
                 .to_string(),
             )
         }
+        // Reads only the published snapshot: a liveness probe must answer even
+        // while a tick is busy planning, otherwise "health" measures the queue
+        // in front of it rather than the loop behind it.
         ("GET", "/health") => {
-            let guard = bot.lock().await;
+            let published = status.lock().await;
             let response = json!({
                 "status": "ok",
-                "protocol_version": guard.session.runtime().protocol_version(),
-                "position_ready": guard.ready,
-                "last_tick": guard.last_tick,
-                "threat_level": guard.threats["level"],
-                "tick_count": guard.tick_count,
-                "route_legs_armed": guard.route_legs_armed,
-                "nav_diag": guard.nav_diag,
+                "protocol_version": published.protocol_version,
+                "position_ready": published.ready,
+                "last_tick": published.last_tick,
+                "threat_level": published.threats["level"],
+                "tick_count": published.tick_count,
+                "route_legs_armed": published.route_legs_armed,
+                "nav_diag": published.nav_diag,
             });
             ("200 OK".to_owned(), response.to_string())
         }
@@ -530,20 +567,20 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
             ("200 OK".to_owned(), guard.session.observe().to_string())
         }
         ("GET", "/perception") => {
-            let guard = bot.lock().await;
+            let published = status.lock().await;
             (
                 "200 OK".to_owned(),
                 json!({
-                    "status": guard.perception["status"],
-                    "perception": guard.perception,
-                    "threats": guard.threats,
+                    "status": published.perception["status"],
+                    "perception": published.perception,
+                    "threats": published.threats,
                 })
                 .to_string(),
             )
         }
         ("GET", "/threats") => {
-            let guard = bot.lock().await;
-            ("200 OK".to_owned(), guard.threats.to_string())
+            let published = status.lock().await;
+            ("200 OK".to_owned(), published.threats.to_string())
         }
         ("POST", "/call") => {
             let request: Value = match serde_json::from_str(body) {
@@ -582,17 +619,18 @@ async fn handle(bot: &SharedBot, method: &str, path: &str, body: &str) -> (Strin
     }
 }
 
-async fn serve_http(bot: SharedBot, http_port: u16) {
+async fn serve_http(bot: SharedBot, status: SharedStatus, http_port: u16) {
     let listener = TcpListener::bind(("0.0.0.0", http_port))
         .await
         .expect("bind HTTP bridge");
     loop {
         let (mut stream, _) = listener.accept().await.expect("accept HTTP connection");
         let bot = bot.clone();
+        let status = status.clone();
         tokio::spawn(async move {
             if let Some((method, path, body)) = read_request(&mut stream).await {
-                let (status, response) = handle(&bot, &method, &path, &body).await;
-                write_response(&mut stream, &status, &response).await;
+                let (code, response) = handle(&bot, &status, &method, &path, &body).await;
+                write_response(&mut stream, &code, &response).await;
             }
         });
     }
@@ -626,16 +664,24 @@ async fn main() {
 
     let bot = Arc::new(Mutex::new(Bot {
         session,
+        messages: Vec::new(),
+    }));
+    let protocol_version = bot.lock().await.session.runtime().protocol_version();
+    let status = Arc::new(Mutex::new(Status {
+        protocol_version,
         ready: false,
         last_tick: json!({ "status": "starting" }),
         perception: json!({ "status": "unavailable" }),
         threats: json!({ "status": "unavailable", "level": "unknown", "nearby": [] }),
-        messages: Vec::new(),
         nav_diag: json!({ "status": "none" }),
         tick_count: 0,
         route_legs_armed: 0,
     }));
 
     let http_bot = bot.clone();
-    tokio::join!(drive(&bot), serve_http(http_bot, http_port));
+    let http_status = status.clone();
+    tokio::join!(
+        drive(&bot, &status),
+        serve_http(http_bot, http_status, http_port)
+    );
 }

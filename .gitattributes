@@ -12,6 +12,16 @@
 *.yml   text eol=lf
 *.toml  text eol=lf
 
+# A committed file whose blob still holds CRLF can never settle under the
+# `text eol=lf` rules above: every checkout writes LF, git compares that against
+# the CRLF blob, and the file is permanently "modified". `git reset --hard` does
+# not help because the diff is regenerated on the next read, and any rebase in a
+# CI job then dies with "You have unstaged changes" over line endings instead of
+# over real work. These two are the only such files; `-text` keeps the bytes
+# exactly as committed so the working tree stays clean.
+mcagent/data/pc/1.21.1/recipes.json -text
+rust/nav/data/shapes.json           -text
+
 # Never touch these: they are binary, and a line-ending conversion would corrupt
 # them.
 *.jar   binary

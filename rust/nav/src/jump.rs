@@ -312,9 +312,13 @@ fn run_up_state<V: BlockView + ?Sized>(
     yaw: f64,
     run_up: u32,
 ) -> Option<State> {
+    // A run-up is acceleration on the ground. Starting in the air there is
+    // nothing to accelerate against, so only the zero-tick run-up is valid.
+    if !start_on_ground && run_up > 0 {
+        return None;
+    }
     let mut position = start;
     let mut velocity = start_velocity;
-    let mut on_ground = start_on_ground;
     let mut ticks = Vec::with_capacity(run_up as usize + 1);
     let mut peak_y = start[1];
     for _ in 0..run_up {
@@ -331,12 +335,11 @@ fn run_up_state<V: BlockView + ?Sized>(
         }
         position = tick.position;
         velocity = tick.velocity;
-        on_ground = tick.on_ground;
         ticks.push(input);
         if position[1] > peak_y {
             peak_y = position[1];
         }
-        if !on_ground {
+        if !tick.on_ground {
             // Running off a ledge is not a run-up; this attempt is already in
             // the air and the jump press would do nothing.
             return None;

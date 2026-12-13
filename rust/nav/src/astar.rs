@@ -24,6 +24,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+use std::time::{Duration, Instant};
 
 use crate::blocks::BlockTable;
 use crate::physics::{Physics, TickInput};
@@ -285,6 +286,9 @@ pub enum PathError {
     GoalNotStanding(Node),
     /// No route exists within the search budget.
     NoPath { expanded: usize, budget: usize },
+    /// The wall-clock budget ran out before the search finished. This is *not* a
+    /// proof that no route exists: the same query may succeed with more time.
+    TimedOut { expanded: usize, elapsed_ms: u128 },
 }
 
 impl std::fmt::Display for PathError {
@@ -306,6 +310,14 @@ impl std::fmt::Display for PathError {
                     "no path found after {expanded} of {budget} nodes"
                 )
             }
+            Self::TimedOut {
+                expanded,
+                elapsed_ms,
+            } => write!(
+                formatter,
+                "search timed out after {elapsed_ms} ms and {expanded} nodes; \
+                 no conclusion about reachability"
+            ),
         }
     }
 }
@@ -353,6 +365,18 @@ pub struct NavOptions {
     /// this range are tried, so one unreachable cell cannot trigger a search for
     /// every cell in the map.
     pub exact_jump_radius: i32,
+    /// Wall-clock cap on one `find_path` call, checked every few hundred
+    /// expansions.
+    ///
+    /// `node_budget` bounds *work*, which is the right knob for a batch planner:
+    /// the same query always takes the same time. It is the wrong knob for a
+    /// caller that runs inside a 50 ms tick. On a phone, 40 000 expansions of
+    /// real physics take seconds, and a tick loop that plans inline stalls the
+    /// whole client for that long. A time budget lets the planner give up and
+    /// report `TimedOut` honestly instead of freezing the caller.
+    ///
+    /// `None` means unbounded, which is what tests and batch tools want.
+    pub time_budget: Option<Duration>,
     /// Collapse runs of level, same-direction walk edges into one physically
     /// verified sprint edge. On by default: without it the executor stops at
     /// every cell centre and a diagonal route zigzags, which is exactly the
@@ -375,6 +399,7 @@ impl Default for NavOptions {
             max_fall: 3,
             exact_jump_fallback: false,
             exact_jump_radius: 5,
+            time_budget: None,
             smooth_paths: true,
         }
     }
@@ -644,6 +669,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             node: start,
         });
 
+        let started = Instant::now();
         while let Some(entry) = open.pop() {
             let node = entry.node;
             if entry.cost > *cost_so_far.get(&node).unwrap_or(&u32::MAX) {
@@ -657,6 +683,17 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 return Err(PathError::NoPath {
                     expanded,
                     budget: self.options.node_budget,
+                });
+            }
+            // Checked on a coarse stride: `Instant::now` on every expansion
+            // costs more than the expansion itself once the search is warm.
+            if expanded.is_multiple_of(256)
+                && let Some(budget) = self.options.time_budget
+                && started.elapsed() > budget
+            {
+                return Err(PathError::TimedOut {
+                    expanded,
+                    elapsed_ms: started.elapsed().as_millis(),
                 });
             }
 

@@ -91,16 +91,23 @@ jobs:
           Formatting is rustfmt's decision, so the workflow applies it rather than
           failing the build over line breaking."
           # The formatting is already committed above, so anything left in the
-          # working tree is noise - typically a data file whose CRLF line endings
-          # show up as a modification every time git touches it. That noise made
-          # `git rebase` refuse to start, which failed the job over line endings
-          # instead of over formatting. Drop it, and turn the conversion off so it
-          # does not come back.
+          # working tree is noise: a file whose blob holds CRLF under a
+          # `text eol=lf` rule can never settle, because every checkout rewrites
+          # it and git then reports it as modified forever. `git reset --hard`
+          # does not clear that - the diff is regenerated on the next read - so
+          # this step used to die with "cannot rebase: You have unstaged
+          # changes" over line endings rather than over formatting.
+          #
+          # Two fixes, both needed:
+          #   * `-text` in .gitattributes for the offending data files, so their
+          #     bytes are taken as committed and the tree stays clean;
+          #   * autostash here, so any remaining noise is stashed for the rebase
+          #     instead of aborting it. A formatting commit is a convenience and
+          #     must never fail the job over unrelated working-tree state.
           git config core.autocrlf false
-          git reset --hard HEAD
           target_branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
           git fetch origin "$target_branch"
-          git rebase "origin/$target_branch"
+          git rebase --autostash "origin/$target_branch"
           git push origin HEAD:"$target_branch"
 
       - name: Clippy
