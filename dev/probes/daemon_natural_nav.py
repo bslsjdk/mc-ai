@@ -337,6 +337,8 @@ def main():
         armed = 0
         health = {}
         last_error = None
+        last_progress_key = None
+        last_observation = None
         deadline = time.time() + 180
         while time.time() < deadline:
             try:
@@ -348,15 +350,43 @@ def main():
             armed = int(health.get("route_legs_armed", 0))
             diag = health.get("nav_diag") or {}
             status = diag.get("status")
+            progress_key = (status, json.dumps(diag.get("goal"), sort_keys=True))
+            if progress_key != last_progress_key:
+                try:
+                    last_observation = http("/observe", timeout=5)
+                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                    last_error = exc
+                print(
+                    "route execution progress:",
+                    diag,
+                    "route_legs_armed:",
+                    armed,
+                    "tick_count:",
+                    health.get("tick_count"),
+                    "player:",
+                    (last_observation or {}).get("player"),
+                )
+                last_progress_key = progress_key
             if status == "failed":
-                raise SystemExit(f"auto-run route failed: {diag}")
+                raise SystemExit(
+                    f"auto-run route failed: nav_diag={diag}; health={health}; "
+                    f"player={(last_observation or {}).get('player')}"
+                )
             if status == "arrived":
                 break
             time.sleep(0.2)
         else:
+            try:
+                last_observation = http("/observe", timeout=5)
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last_error = exc
             raise SystemExit(
                 "auto-run route never finished: "
-                f"nav_diag={health.get('nav_diag')} last_error={last_error!r}"
+                f"nav_diag={health.get('nav_diag')} "
+                f"route_legs_armed={armed} tick_count={health.get('tick_count')} "
+                f"player={(last_observation or {}).get('player')} "
+                f"navigation={(last_observation or {}).get('navigation')} "
+                f"last_error={last_error!r}"
             )
 
         pos = None
