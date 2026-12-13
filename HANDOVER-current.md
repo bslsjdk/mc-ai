@@ -1,5 +1,78 @@
 # MC-AI handover checkpoint
 
+Updated: 2026-12-13 12:45 +05:00
+Current baseline: `e30c1055ffda02e20bf3ca96afb2a180748b603a` (PR #80 squash merge).
+
+This is the current recovery anchor. Always re-check the live repository, open PRs, Actions and parallel branches before continuing.
+
+## Latest verified checkpoint — 2026-12-13 12:45 +05:00
+
+### Repository / merge state
+- Repository: `bslsjdk/mc-ai`; default branch is `mc-ai`. Do not switch to old `main`.
+- Main HEAD is `e30c1055ffda02e20bf3ca96afb2a180748b603a`, the squash merge of PR #80. The merge was performed with expected-head protection against exact PR head `4b030d20af2372ddda3307fd6f9d6682a68f6735`.
+- PR #80 (`feat(nav): model continuous player-footprint movement`) is closed/merged. It was marked ready only after every exact-head check passed.
+- Exact-head PR #80 checks on `4b030d20af2372ddda3307fd6f9d6682a68f6735` all passed:
+  - Navigation Core run `49110683759`: fmt, Clippy and all navigation tests — success.
+  - Rust Core run `49110683691`: tests and lint — success.
+  - Agent Tool Runtime run `49110683702`: fmt, Clippy and tests — success.
+  - Navigation Client Adapter run `49110683892`: fmt, Clippy and tests — success.
+  - Bot daemon run `49110683701`: fmt, Clippy and build — success.
+  - Live natural-terrain navigation run `49110683699`: all steps — success.
+  - Full disposable Minecraft 1.21.1 server run `49110683726`: all 13 steps — success, including Rust live protocol, raycast, AgentSession navigation, natural-terrain probes, daemon HTTP bridge and all live reference-client probes.
+- PR #80 added continuous player-footprint support, including one-cell owner search for overhanging collision geometry; non-centred grounded sprint shortcut arrival; executor-faithful prefix replay with continuous position/velocity hand-off between smoothed segments; exact-input preservation for uncollapsed route edges; natural-world route candidate validation using live physics; corrected daemon navigation-acceptance status publication; and PR-triggered natural-world tests for daemon changes.
+- PR #80's A* reachability graph remains cell-based. This is a first-stage continuous movement improvement, not full Hybrid A* or arbitrary continuous-space planning.
+- After merge, push-triggered mainline runs were in progress at the last check:
+  - Bot daemon `49111107813`
+  - Navigation Client Adapter `49111107764`
+  - Live natural terrain `49111107811`
+  - Android aarch64 daemon cross-build `49111107804`
+  - Navigation Core `49111107846`
+  - Live parkour map `49111107787`
+  - Full Live Minecraft server probes `49111107809`
+  - Agent Tool Runtime `49111107803`
+  Re-query these exact runs before reporting post-merge CI complete.
+- The only open PR at this checkpoint is PR #79. It remains open, unmerged, and `mergeable=false`:
+  - PR #79: `feat(agent): approach distant mining targets with incremental navigation`
+  - head `83b1cfd14abc9ca38d86d8887611f4c068919ea6`, base `1e854bc1a24cf2c3c7b192a753f375c735f1b3d2`.
+  - Last verified failures before PR #80 merge: Navigation Core (`49086886567`) had `a_route_around_a_wall_is_walked_without_touching_it` and `smoothing_makes_a_long_straight_run_noticeably_faster` failures; full Live server (`49086886568`) failed `agent_raycast_target_matches_live_vanilla_outline_hit_and_miss`. Natural-terrain workflow `49086886605` had passed.
+  - Do not merge PR #79 as-is. It is based on an old mainline and overlaps PR #80 in `rust/nav/src/astar.rs`, `physics.rs`, execution and tests. Rebase/reconcile on top of current `mc-ai` after re-inspecting its changes. Preserve all unique mining-approach work.
+- Other historical parallel branches such as `feat/nav-live-world-executor`, `feat/nav-executor-live-world-updates`, `fix/nav-pilot-test-harness`, `fix/nav-overhanging-colliders-current`, `fix/nav-pilot-authoritative-state-current`, and `feat/agent-player-movement-state` must be inspected by current commit and unique diff before cherry-pick. Do not infer their state from old names or prior chat summaries.
+
+### Merged navigation behavior and boundaries
+- `Physics::supported(position)` now evaluates the player's horizontal AABB footprint, not only the centre column. It accepts positive-area overlap with a floor at the current feet height and rejects unsupported/unloaded terrain.
+- Support lookup first checks cells covered by the footprint and then a surrounding ring to account for collision boxes protruding outside their owner cell (e.g. piston-head geometry). A regression test covers the overhanging piston collision case.
+- Sprint shortcuts now finish when the feet enter their target node while grounded, footprint-supported and collision-free; the player is not forced to walk to each target block centre.
+- Smoothing replays the original prefix using executor-style inputs and carries continuous position, velocity and ground state. Subsequent shortcuts start from the actual simulated endpoint of the smoothed prefix. Uncollapsed exact-input edges retain their input sequences.
+- Live natural-world route candidates are checked with `Navigator::find_path` against the synchronized `ClientWorld`; a floor survey alone is not treated as proof of reachability.
+- Daemon `/call` publishes a fresh `accepted` navigation diagnostic and resets route-leg count when a new task is accepted, so `/health` cannot report a stale previous task's `arrived` result.
+- The natural-terrain probe waits until the first navigation task really arrives before submitting the auto-run route; the route is based on the resulting current player position rather than the original spawn.
+- Evidence from the exact-head natural-world run:
+  - In-process natural route: four physically reachable waypoints, three automatic leg hand-offs, terminal position within the probe's 2-block bound.
+  - Daemon HTTP natural survival route: first waypoint reached; auto-run route then armed three legs and finished 0.88 blocks from the final goal.
+  - Full disposable server workflow passed all reference-client probes as well.
+- Important remaining limitation: search is still A* over discrete `Node` cells. `simulate_move` starts from the cell-derived position with zero velocity. `Pilot` knows the current authoritative continuous position and estimates velocity, but `Navigator::find_path(start: Node, goal: Node)` does not yet receive that initial kinematic state. The first simulated/smoothed edge can therefore still differ from a player's real position and velocity at route start.
+
+### Next executable task — state-aware continuous initial movement
+1. Inspect the live merged `mc-ai` HEAD, post-merge Actions, PR #79 and all navigation branches first.
+2. Add a state-aware planning entry point that accepts actual initial position, velocity and on-ground state alongside start/goal nodes. Route `Pilot::plan` through it rather than reducing the initial state to `node_at(position)`.
+3. Use the same `MovementState` model for the first edge simulation and smoothing prefix; preserve the executor's jump momentum-reset rules and exact input sequences. Do not merely add tolerance to hide plan/replay divergence.
+4. Add regression tests starting off-centre with non-zero horizontal velocity, both with and without sprint, comparing planner simulation and executor replay tick by tick.
+5. Measure route ticks, path length, replans and CPU time against the existing centre-start planner. Keep search bounded; report theoretical state-space growth before introducing heading/velocity bins.
+6. Only after state-aware starts are exact, proceed to a bounded Hybrid-A*/kinodynamic planner with motion primitives, collision-checked AABB trajectories, heading and velocity state. Preserve cell A* as a fallback/reference until natural-world parity is proven.
+7. Reconcile PR #79 only after its current head and unique changes are re-fetched against the new baseline. Preserve mining approach functionality while addressing its navigation/core and live raycast failures.
+8. Validate in natural survival terrain and real mining scenarios (obstacles, slopes, trees, edge routes, out-of-reach mining). Flat-ground unit tests are necessary but not sufficient.
+
+### Engineering discipline
+- GitHub is the source of truth, not chat memory. At every session start inspect current branch/HEAD, open PRs, workflow checks and concurrent branch commits.
+- Before editing a file, fetch its current blob SHA. Never overwrite another agent's updates.
+- Separate evidence levels: unit tests, Clippy, Rust Core, Agent Runtime, Navigation Client Adapter, natural survival server probes, daemon HTTP probes and the complete disposable server suite.
+- A successful packet send is not server acknowledgement. Keep authoritative server/client observations separate from issued actions.
+- Record exact commit SHA, test evidence, unresolved issues and the next executable task at each milestone. Never claim a task complete based only on compilation.
+
+---
+
+# MC-AI handover checkpoint
+
 Updated: 2026-12-11
 Current baseline: `3e3b0aad6d9b9d0c1ac16c5c4f962697c46877a4` (PR #47 squash merge).
 
