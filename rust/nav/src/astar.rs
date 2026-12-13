@@ -490,6 +490,9 @@ const EXACT_JUMP_CANDIDATES: usize = 12;
 /// Longest run of edges a shortcut may replace. Bounded so smoothing a long
 /// route stays linear instead of becoming a quadratic scan.
 const SMOOTH_MAX_SPAN: usize = 12;
+
+/// Continuous player state carried between simulated movement edges.
+type MovementState = ([f64; 3], [f64; 3], bool);
 /// Consecutive non-improving ticks before a shortcut replay is rejected.
 const SHORTCUT_STALL_TICKS: u32 = 4;
 
@@ -786,7 +789,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         mut position: [f64; 3],
         mut velocity: [f64; 3],
         mut on_ground: bool,
-    ) -> Option<([f64; 3], [f64; 3], bool)> {
+    ) -> Option<MovementState> {
         let edge = *path.edges.get(index)?;
         if edge.jump {
             velocity[0] = 0.0;
@@ -916,7 +919,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         i: usize,
         j: usize,
         start_state: ([f64; 3], [f64; 3], bool),
-    ) -> Option<(Edge, ([f64; 3], [f64; 3], bool))> {
+    ) -> Option<(Edge, MovementState)> {
         let from = path.nodes[i];
         let to = path.nodes[j];
         if from.y != to.y || from.horizontal_gap(to) < 2 {
