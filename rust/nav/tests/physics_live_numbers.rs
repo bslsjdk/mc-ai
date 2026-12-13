@@ -660,3 +660,23 @@ fn ground_drag_constant_is_vanillas_0_6_times_0_91() {
     // Pinned so a well-meaning "simplification" to 0.6 or 0.546 is caught.
     assert!((DRAG_GROUND_XZ - 0.546).abs() < 1e-12);
 }
+
+#[test]
+fn an_overhanging_piston_head_can_support_a_neighbouring_footprint() {
+    // Piston-head state 2025 has a collision box extending 8/32 blocks
+    // beyond its owning cell in +Z. The player's centre and entire footprint
+    // are in z=1, but the protruding top at y=0.625 still overlaps the feet.
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.set(0, 0, 0, 2_025);
+    let physics = Physics::new(&world, &table);
+
+    assert!(
+        physics.supported([0.5, 0.625, 1.4]),
+        "the overhanging collision box must support the overlapping player AABB"
+    );
+    assert!(
+        !physics.supported([0.5, 0.625, 1.56]),
+        "support must disappear once the full player footprint clears the 1.25 boundary"
+    );
+}
