@@ -250,6 +250,7 @@ impl Executor {
     /// A* verifies each edge from rest. The executor carries real momentum across
     /// edge boundaries, so a sharp turn must first dissipate lateral or reverse
     /// velocity; otherwise the replay starts from a state the planner never saw.
+    // The current A* state is position-only; this is a conservative edge-boundary fallback.
     fn turn_brake_ticks(&self, yaw: f64) -> u32 {
         if !self.on_ground {
             return 0;
