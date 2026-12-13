@@ -1644,7 +1644,8 @@ impl AgentSession {
             // A server correction can move the player after the planned sample.
             // Replan from the current authoritative position, preserving the
             // target so the tick loop continues the action after this new route.
-            let (goal, estimated_ticks, used_fallback) = self.mining_approach_goal(pending.position, reach)?;
+            let (goal, estimated_ticks, used_fallback) =
+                self.mining_approach_goal(pending.position, reach)?;
             self.pending_mining = None;
             self.start_navigation(goal)?;
             self.pending_mining = Some(pending);
@@ -1655,7 +1656,11 @@ impl AgentSession {
                 "distance": distance,
                 "reach": reach,
                 "estimated_travel_ticks": estimated_ticks,
-                "approach_goal_strategy": if used_fallback { "euclidean_fallback_after_bounded_astar" } else { "multi_goal_astar" },
+                "approach_goal_strategy": if used_fallback {
+                    "euclidean_fallback_after_bounded_astar"
+                } else {
+                    "multi_goal_astar"
+                },
                 "replanned_after_server_correction": true
             }));
         }
