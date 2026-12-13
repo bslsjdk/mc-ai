@@ -4123,6 +4123,7 @@ mod tests {
             tool["function"]["description"]
                 .as_str()
                 .unwrap()
+                .to_ascii_lowercase()
                 .contains("read-only")
         );
     }
