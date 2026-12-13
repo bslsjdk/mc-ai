@@ -239,9 +239,8 @@ impl Pilot {
         let moved_while_planning = self.search.is_some()
             && previous_position.is_some_and(|previous| {
                 let dx = position[0] - previous[0];
-                let dy = position[1] - previous[1];
                 let dz = position[2] - previous[2];
-                dx.mul_add(dx, dy.mul_add(dy, dz * dz)) > 0.01
+                dx.mul_add(dx, dz * dz) > 0.0625
             });
         if moved_while_planning {
             // A knockback or correction invalidates the frontier's start node.
