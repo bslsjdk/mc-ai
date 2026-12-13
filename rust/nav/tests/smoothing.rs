@@ -24,7 +24,6 @@ fn state_aware_path_uses_off_center_position_and_live_forward_velocity() {
 
     let table = table();
     let world = flat();
-    let start = Node::new(0, 0, 0);
     let goal = Node::new(10, 0, 0);
     let initial = MovementState::new([0.82, 0.0, 0.18], [0.25, 0.0, 0.009], true);
 
