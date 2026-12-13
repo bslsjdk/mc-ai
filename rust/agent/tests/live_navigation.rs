@@ -415,6 +415,7 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
         let deadline = Instant::now() + Duration::from_secs(150);
         let mut current_z = START[2].floor() as i32;
         let mut saw_moving = false;
+        let mut planning_retries = 0u32;
         let mut segments = 0;
 
         while current_z < GOAL_Z {
@@ -459,6 +460,10 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
                 match tick["status"].as_str().unwrap_or("") {
                     "moving" => saw_moving = true,
                     "edge_done" => {}
+                    // A bounded planning timeout is not a failed route. Pilot
+                    // doubles its planning budget up to the 2 s ceiling and
+                    // retries on the next server tick without emitting movement.
+                    "planning" => planning_retries = planning_retries.saturating_add(1),
                     "arrived" => break,
                     "failed" => panic!("navigation to waypoint z={next_z} failed: {tick}"),
                     other => panic!("unexpected navigation status {other:?}: {tick}"),
@@ -480,6 +485,9 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             drain_updates(&mut session, Duration::from_millis(200)).await;
         }
 
+        eprintln!(
+            "live navigation planning retries before/through movement: {planning_retries}"
+        );
         assert!(
             saw_moving,
             "pilot never emitted a movement tick; route was not driven on the live world"
