@@ -468,7 +468,10 @@ impl AgentSession {
         for (index, goal) in waypoints.iter().copied().enumerate() {
             let path = match navigator.find_path_from_state(state, goal) {
                 Ok(path) => path,
-                Err(PathError::TimedOut { expanded, elapsed_ms }) => {
+                Err(PathError::TimedOut {
+                    expanded,
+                    elapsed_ms,
+                }) => {
                     return Ok(json!({
                         "status": "planning",
                         "failed_leg": index,
