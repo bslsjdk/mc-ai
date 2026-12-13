@@ -166,7 +166,8 @@ pub fn search_jump<V: BlockView + ?Sized>(
             config.yaw_samples * 2
         };
 
-        let mut beam: Vec<State> = Vec::with_capacity(config.beam * 2);
+        let mut beam: Vec<State> =
+            Vec::with_capacity(samples * (RUN_UP_SAMPLES as usize + 1));
         for index in 0..samples {
             let offset = if samples == 1 {
                 0.0
@@ -289,9 +290,9 @@ pub fn search_jump<V: BlockView + ?Sized>(
 
 /// Run-up lengths sampled before take-off, in ticks.
 ///
-/// Zero is a standstill jump; four is enough to reach sprint speed from rest, so
-/// the range covers "no run-up" through "fully sprinting".
-const RUN_UP_SAMPLES: u32 = 4;
+/// Zero is a standstill jump; ten ticks gives a full runway from rest before
+/// take-off. The bound is finite and the search still prunes to `config.beam`.
+const RUN_UP_SAMPLES: u32 = 10;
 
 /// Inputs tried per state per tick.
 ///
