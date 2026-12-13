@@ -1484,7 +1484,11 @@ impl AgentSession {
                 "reach": reach,
                 "estimated_travel_ticks": estimated_ticks,
                 "estimated_travel_seconds_at_20_tps": f64::from(estimated_ticks) / 20.0,
-                "approach_goal_strategy": if used_fallback { "euclidean_fallback_after_bounded_astar" } else { "multi_goal_astar" }, 
+                "approach_goal_strategy": if used_fallback {
+                    "euclidean_fallback_after_bounded_astar"
+                } else {
+                    "multi_goal_astar"
+                },
                 "follow_up": "keep calling tick() and next_update() until mining_started; waiting_for_inventory or waiting_for_target means the approach is complete and the session is retrying the final interaction"
             }));
         }
@@ -1513,8 +1517,8 @@ impl AgentSession {
     }
 
     /// Find a standable position safely inside Vanilla mining reach. A bounded
-    /// multi-goal A* pass chooses the cheapest reachable candidate; if its live
-    /// budget is exhausted, choose the closest geometric candidate and let the
+    /// multi-goal A* pass chooses the cheapest reachable candidate; if its bounded
+    /// search cannot find a route, choose the closest geometric candidate and let the
     /// incremental Pilot perform the full route search across ticks.
     fn mining_approach_goal(
         &self,
@@ -1574,15 +1578,17 @@ impl AgentSession {
         match navigator.find_path_to_any(start, &goals) {
             Ok(path) => {
                 let goal = path.goal().ok_or_else(|| {
-                    AgentError::MiningApproachUnavailable("planner returned an empty route".to_owned())
+                    AgentError::MiningApproachUnavailable(
+                        "planner returned an empty route".to_owned(),
+                    )
                 })?;
                 Ok((goal, path.ticks, false))
             }
             Err(_) => {
                 let score = |candidate: Node| {
-                    let dx = f64::from(candidate.x - start.x);
-                    let dy = f64::from(candidate.y - start.y).abs();
-                    let dz = f64::from(candidate.z - start.z);
+                    let dx = f64::from(candidate.x) - f64::from(start.x);
+                    let dy = (f64::from(candidate.y) - f64::from(start.y)).abs();
+                    let dz = f64::from(candidate.z) - f64::from(start.z);
                     dx.hypot(dz) + dy * 1.5
                 };
                 let goal = goals
@@ -1594,7 +1600,9 @@ impl AgentSession {
                             "no standable position is within mining reach".to_owned(),
                         )
                     })?;
-                let estimated_ticks = (score(goal) * 4.0).ceil() as u32;
+                let estimated_ticks = (score(goal) * 4.0)
+                    .ceil()
+                    .clamp(1.0, f64::from(u32::MAX)) as u32;
                 Ok((goal, estimated_ticks, true))
             }
         }
