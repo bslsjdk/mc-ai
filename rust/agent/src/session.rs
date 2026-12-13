@@ -528,10 +528,8 @@ impl AgentSession {
                 .snap_to_standing(at_goal_height, 3)
                 .or_else(|| navigator.snap_to_standing(at_own_height, 3))
                 .ok_or_else(|| {
-                    LegError::Unreachable(format!(
-                        "no standable cell near aim ({aim_x},{aim_z})"
-                    ))
-                })?;
+                    LegError::Unreachable(format!("no standable cell near aim ({aim_x},{aim_z})"))
+                })?
         };
         match navigator.find_path(from, leg_goal) {
             Ok(path) => Ok(path.nodes.last().copied().filter(|node| *node != from)),
