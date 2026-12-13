@@ -1142,10 +1142,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // Diagonals only walk: a diagonal *take-off* needs a 45-degree yaw
             // the executor cannot reproduce reliably. Curving in the air is a
             // different matter and is covered by `AIR_TURN_DEGREES` below.
-            let airborne_dry = initial.is_some_and(|state| {
-                !state.on_ground && !self.physics.in_liquid(state.position)
-            });
-            let strategies: &[Strategy] = if diagonal || airborne_dry {
+            let initial_in_liquid =
+                initial.is_some_and(|state| self.physics.in_liquid(state.position));
+            let airborne_dry = initial.is_some_and(|state| !state.on_ground && !initial_in_liquid);
+            let strategies: &[Strategy] = if diagonal || airborne_dry || initial_in_liquid {
                 &STRATEGIES[..1]
             } else {
                 &STRATEGIES[..]
