@@ -167,6 +167,11 @@ fn a_route_around_a_wall_is_walked_without_touching_it() {
         .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
         .expect("there is a way around the wall");
 
+    println!(
+        "wall route nodes={:?} edges={:?}",
+        path.nodes,
+        path.edges
+    );
     let (position, _) = drive(&world, &table, path, [0.5, 0.0, 0.5]).expect("route is walkable");
     assert!(
         position[0] > 6.0,
