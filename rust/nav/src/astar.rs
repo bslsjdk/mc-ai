@@ -324,6 +324,8 @@ pub struct PathSearch {
     open: BinaryHeap<OpenEntry>,
     cost_so_far: HashMap<Node, u32>,
     came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)>,
+    goals: Option<HashSet<Node>>,
+    goal_bounds: Option<(i32, i32, i32, i32)>,
     expanded: usize,
     completed: Option<Path>,
 }
@@ -680,6 +682,92 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             open,
             cost_so_far,
             came_from,
+            goals: None,
+            goal_bounds: None,
+            expanded: 0,
+            completed,
+        })
+    }
+
+    /// Start an incremental search to the cheapest reachable member of a goal set.
+    ///
+    /// The goals are filtered through the current world view. The returned frontier
+    /// owns the goal set and can be advanced on later ticks with fresh world views.
+    pub fn begin_path_search_to_any(
+        &mut self,
+        start: Node,
+        goals: &[Node],
+    ) -> Result<PathSearch, PathError> {
+        let first_goal = goals.first().copied().ok_or(PathError::NoPath {
+            expanded: 0,
+            budget: self.options.node_budget,
+        })?;
+
+        let mut start = start;
+        if !self.is_standable(start) {
+            let from = self.start_position(start);
+            let (settled, _) = {
+                let physics = &mut self.physics;
+                physics.settle(from, 40)
+            };
+            let node = Node::new(
+                settled[0].floor() as i32,
+                settled[1].floor() as i32,
+                settled[2].floor() as i32,
+            );
+            if self.is_standable(node) {
+                start = node;
+            } else {
+                return Err(PathError::StartNotStanding(start));
+            }
+        }
+
+        let valid_goals: Vec<Node> = goals
+            .iter()
+            .copied()
+            .filter(|goal| self.is_standable(*goal))
+            .collect();
+        let Some(first_valid) = valid_goals.first().copied() else {
+            return Err(PathError::GoalNotStanding(first_goal));
+        };
+        let goal_set: HashSet<Node> = valid_goals.iter().copied().collect();
+        let min_x = valid_goals.iter().map(|goal| goal.x).min().unwrap_or(start.x);
+        let max_x = valid_goals.iter().map(|goal| goal.x).max().unwrap_or(start.x);
+        let min_z = valid_goals.iter().map(|goal| goal.z).min().unwrap_or(start.z);
+        let max_z = valid_goals.iter().map(|goal| goal.z).max().unwrap_or(start.z);
+        let bounds = (min_x, max_x, min_z, max_z);
+        let completed = if goal_set.contains(&start) {
+            Some(Path {
+                nodes: vec![start],
+                edges: Vec::new(),
+                exact_inputs: HashMap::new(),
+                ticks: 0,
+                expanded: 1,
+            })
+        } else {
+            None
+        };
+        let mut open = BinaryHeap::new();
+        let mut cost_so_far = HashMap::new();
+        if completed.is_none() {
+            cost_so_far.insert(start, 0);
+            open.push(OpenEntry {
+                estimated_total: self.heuristic_to_bounds(start, min_x, max_x, min_z, max_z),
+                cost: 0,
+                node: start,
+            });
+        }
+
+        Ok(PathSearch {
+            start,
+            goal: first_valid,
+            tolerance: 0.0,
+            budget: self.options.node_budget,
+            open,
+            cost_so_far,
+            came_from: HashMap::new(),
+            goals: Some(goal_set),
+            goal_bounds: Some(bounds),
             expanded: 0,
             completed,
         })
@@ -710,7 +798,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             if entry.cost > *search.cost_so_far.get(&node).unwrap_or(&u32::MAX) {
                 continue;
             }
-            let reached = if search.tolerance > 0.0 {
+            let reached = if let Some(goals) = search.goals.as_ref() {
+                goals.contains(&node)
+            } else if search.tolerance > 0.0 {
                 node.distance_to(search.goal) <= search.tolerance
             } else {
                 node == search.goal
@@ -750,8 +840,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     .map(|(_, inputs)| inputs.clone());
                 search.cost_so_far.insert(edge.to, next_cost);
                 search.came_from.insert(edge.to, (node, edge, sequence));
+                let heuristic = if let Some((min_x, max_x, min_z, max_z)) = search.goal_bounds {
+                    self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z)
+                } else {
+                    self.heuristic(edge.to, search.goal)
+                };
                 search.open.push(OpenEntry {
-                    estimated_total: next_cost.saturating_add(self.heuristic(edge.to, search.goal)),
+                    estimated_total: next_cost.saturating_add(heuristic),
                     cost: next_cost,
                     node: edge.to,
                 });
@@ -783,125 +878,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// and stops at the first goal removed from the A* frontier, so the returned
     /// path minimizes the same measured tick cost used by ordinary navigation.
     pub fn find_path_to_any(&mut self, start: Node, goals: &[Node]) -> Result<Path, PathError> {
-        let Some(first_goal) = goals.first().copied() else {
-            return Err(PathError::NoPath {
-                expanded: 0,
-                budget: self.options.node_budget,
-            });
-        };
-
-        let mut start = start;
-        if !self.is_standable(start) {
-            let from = self.start_position(start);
-            let (settled, _) = {
-                let physics = &mut self.physics;
-                physics.settle(from, 40)
-            };
-            let node = Node::new(
-                settled[0].floor() as i32,
-                settled[1].floor() as i32,
-                settled[2].floor() as i32,
-            );
-            if self.is_standable(node) {
-                start = node;
-            } else {
-                return Err(PathError::StartNotStanding(start));
-            }
+        let mut search = self.begin_path_search_to_any(start, goals)?;
+        match self.advance_path_search(&mut search, usize::MAX) {
+            SearchProgress::Complete(path) => Ok(path),
+            SearchProgress::Failed(error) => Err(error),
+            SearchProgress::Pending { .. } => unreachable!("unbounded multi-goal A* batch cannot pend"),
         }
-
-        let valid_goals: Vec<Node> = goals
-            .iter()
-            .copied()
-            .filter(|goal| self.is_standable(*goal))
-            .collect();
-        if valid_goals.is_empty() {
-            return Err(PathError::GoalNotStanding(first_goal));
-        }
-
-        let path = self.search_any(start, &valid_goals)?;
-        Ok(self.smooth_path(path))
-    }
-
-    fn search_any(&mut self, start: Node, goals: &[Node]) -> Result<Path, PathError> {
-        let goal_set: HashSet<Node> = goals.iter().copied().collect();
-        if goal_set.contains(&start) {
-            return Ok(Path {
-                nodes: vec![start],
-                edges: Vec::new(),
-                exact_inputs: HashMap::new(),
-                ticks: 0,
-                expanded: 1,
-            });
-        }
-
-        // Every accepted goal lies inside this horizontal bounding box.
-        // Distance to the box is therefore a lower bound on distance to every
-        // goal, and can be evaluated in O(1) per expanded node instead of
-        // scanning the entire candidate set (which can contain >1,000 cells).
-        let min_x = goals.iter().map(|goal| goal.x).min().unwrap_or(start.x);
-        let max_x = goals.iter().map(|goal| goal.x).max().unwrap_or(start.x);
-        let min_z = goals.iter().map(|goal| goal.z).min().unwrap_or(start.z);
-        let max_z = goals.iter().map(|goal| goal.z).max().unwrap_or(start.z);
-
-        let mut open: BinaryHeap<OpenEntry> = BinaryHeap::new();
-        let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
-        let mut came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)> =
-            HashMap::new();
-        let mut expanded = 0usize;
-
-        cost_so_far.insert(start, 0);
-        open.push(OpenEntry {
-            estimated_total: self.heuristic_to_bounds(start, min_x, max_x, min_z, max_z),
-            cost: 0,
-            node: start,
-        });
-
-        while let Some(entry) = open.pop() {
-            let node = entry.node;
-            if entry.cost > *cost_so_far.get(&node).unwrap_or(&u32::MAX) {
-                continue;
-            }
-            if goal_set.contains(&node) {
-                return Ok(self.reconstruct(&came_from, start, node, entry.cost, expanded));
-            }
-            expanded += 1;
-            if expanded > self.options.node_budget {
-                return Err(PathError::NoPath {
-                    expanded,
-                    budget: self.options.node_budget,
-                });
-            }
-
-            let (edges, exact) = self.edges_from(node);
-            for edge in edges {
-                let next_cost = entry.cost.saturating_add(edge.ticks);
-                let better = match cost_so_far.get(&edge.to) {
-                    Some(existing) => next_cost < *existing,
-                    None => true,
-                };
-                if !better {
-                    continue;
-                }
-                let sequence = exact
-                    .iter()
-                    .find(|(to, _)| *to == edge.to)
-                    .map(|(_, inputs)| inputs.clone());
-                cost_so_far.insert(edge.to, next_cost);
-                came_from.insert(edge.to, (node, edge, sequence));
-                open.push(OpenEntry {
-                    estimated_total: next_cost.saturating_add(
-                        self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z),
-                    ),
-                    cost: next_cost,
-                    node: edge.to,
-                });
-            }
-        }
-
-        Err(PathError::NoPath {
-            expanded,
-            budget: self.options.node_budget,
-        })
     }
 
     fn heuristic_to_bounds(
