@@ -415,13 +415,6 @@ pub struct Navigator<'a, V: BlockView + ?Sized> {
     move_cache: HashMap<(Node, u8, u8, u8), Option<Edge>>,
 }
 
-/// Largest heading change a shortcut may make, in degrees.
-///
-/// A shortcut is verified from rest at a cell centre while the executor arrives
-/// carrying momentum, so the two paths agree only while the run stays straight.
-/// Half a 45-degree diagonal step is the natural cut-off.
-const SHORTCUT_MAX_TURN_DEGREES: f64 = 22.5;
-
 const DIRECTIONS: [(i32, i32); 8] = [
     (1, 0),
     (-1, 0),
@@ -850,32 +843,54 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return None;
         }
 
-        // A shortcut is verified with zero velocity from the cell centre, but the
-        // executor arrives with the previous edge's momentum. Those two agree
-        // when the run continues straight and diverge at a corner, which is how
-        // a smoothed route could be "verified" and then walk into a wall. Only
-        // straight-on shortcuts are trusted; a turn keeps its planned edges.
-        if i > 0 {
-            let incoming = path.edges[i - 1]
-                .turned_yaw()
-                .unwrap_or(path.edges[i - 1].yaw);
-            let outgoing = yaw_towards((to.x - from.x, to.z - from.z));
-            let mut delta = (outgoing - incoming).abs() % 360.0;
-            if delta > 180.0 {
-                delta = 360.0 - delta;
-            }
-            if delta > SHORTCUT_MAX_TURN_DEGREES {
-                return None;
-            }
-        }
-
         let (fx, fz) = from.block_center();
         let (tx, tz) = to.block_center();
         let dx = tx - fx;
         let dz = tz - fz;
         let yaw = (-dx).atan2(dz).to_degrees();
-        let start = self.start_position(from);
-        if !self.physics.free(start) {
+
+        // Start from the state the executor will really be in: replay the edge
+        // that precedes this shortcut, carrying the velocity it leaves behind.
+        // Verifying from rest at a cell centre was a different problem, and the
+        // difference is exactly a corner: the run then arrives with sideways
+        // momentum and the "verified" line is not the walked one.
+        let (mut position, mut velocity, mut on_ground) = if i == 0 {
+            (self.start_position(from), [0.0, 0.0, 0.0], true)
+        } else if path.edges[i - 1].exact {
+            // An exact edge is replayed from its own sequence, which is not
+            // re-derivable here. Skip the shortcut rather than verify it against
+            // a state the executor will never be in.
+            return None;
+        } else {
+            let incoming = path.edges[i - 1];
+            let mut plan = incoming.plan();
+            // A shortcut follows a planned edge, so the heading is the planned
+            // one; an exact sequence cannot be re-derived here and its edge is
+            // never a shortcut candidate (it is airborne).
+            plan.air_yaw = None;
+            let mut cursor = self.start_position(path.nodes[i - 1]);
+            let mut v = [0.0, 0.0, 0.0];
+            let mut jumped = false;
+            let mut airborne = false;
+            let mut grounded = true;
+            for tick_index in 0..incoming.duration.max(1) {
+                let input = plan.input_with_air(tick_index, &mut jumped, false, airborne);
+                let tick = self.physics.tick(cursor, v, input);
+                cursor = tick.position;
+                v = tick.velocity;
+                grounded = tick.on_ground;
+                if !tick.on_ground {
+                    airborne = true;
+                }
+            }
+            (cursor, v, grounded)
+        };
+        if !on_ground {
+            // The shortcut is a ground move; starting it mid-air would be a
+            // different move than the one being verified.
+            return None;
+        }
+        if !self.physics.free(position) {
             return None;
         }
 
@@ -886,8 +901,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             run_up: 0,
             air_yaw: None,
         };
-        let mut position = start;
-        let mut velocity = [0.0, 0.0, 0.0];
         let mut jumped = false;
         let mut ticks = 0u32;
         let budget = ((j - i) * 8 + 24) as u32;
@@ -902,7 +915,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             let tick = self.physics.tick(position, velocity, input);
             position = tick.position;
             velocity = tick.velocity;
-            if !tick.on_ground {
+            on_ground = tick.on_ground;
+            if !on_ground {
                 return None;
             }
             if self.touches_hazard(node_at(position)) {
@@ -946,7 +960,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         (from.distance_to(to) * 3.5) as u32
     }
 
-    fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+    fn edges_from(
+        &mut self,
+        node: Node,
+    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
