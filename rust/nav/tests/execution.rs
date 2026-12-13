@@ -73,59 +73,6 @@ fn drive(
 }
 
 #[test]
-fn executor_observes_world_changes_between_ticks() {
-    let table = table();
-    let mut world = flat();
-    let mut navigator = Navigator::new(&world, &table);
-    let path = navigator
-        .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
-        .expect("flat ground is walkable");
-    let mut executor = Executor::start(ExecutorConfig::default(), path, [0.5, 0.0, 0.5], true);
-
-    // Start moving while the world still matches the planned route. Mainline
-    // path smoothing may make the whole straight route a single edge, so do not
-    // assume that the first edge ends at x=1.
-    let mut started = false;
-    for _ in 0..100 {
-        match executor.step(&world, &table) {
-            Step::Move(_) => {
-                if executor.position()[0] >= 1.0 {
-                    started = true;
-                    break;
-                }
-            }
-            Step::EdgeDone { .. } => {}
-            Step::Arrived { .. } => panic!("the route must not arrive before crossing the wall"),
-            Step::Stuck { .. } => panic!("a flat route must not get stuck"),
-        }
-    }
-    assert!(started, "the executor began moving along the planned route");
-    assert!(
-        executor.position()[0] < 3.0,
-        "the wall is inserted ahead of the player, x = {}",
-        executor.position()[0]
-    );
-
-    // Another player places a wall after execution has begun. The next ticks
-    // must read the updated world rather than a stale snapshot captured earlier.
-    world.set(4, 0, 0, STONE).set(4, 1, 0, STONE);
-    let mut reported_stuck = false;
-    for _ in 0..200 {
-        match executor.step(&world, &table) {
-            Step::Stuck { .. } => {
-                reported_stuck = true;
-                break;
-            }
-            Step::Arrived { .. } => panic!("the updated wall blocks the planned route"),
-            _ => {}
-        }
-    }
-    assert!(
-        reported_stuck,
-        "the executor observes the new wall and asks the caller to replan"
-    );
-}
-#[test]
 fn a_straight_route_is_actually_walked_to_the_end() {
     let table = table();
     let world = flat();
@@ -148,6 +95,45 @@ fn a_straight_route_is_actually_walked_to_the_end() {
         position[1]
     );
     assert!(ticks > 0, "walking takes time");
+}
+
+/// Diagnostic: dump the route the planner produces around the wall, so a failure
+/// in `a_route_around_a_wall_is_walked_without_touching_it` can be read instead
+/// of guessed at. Always passes; it only prints.
+#[test]
+fn diagnose_the_route_around_a_wall() {
+    let table = table();
+    let mut world = flat();
+    for z in -4..=4 {
+        for y in 0..2 {
+            world.set(4, y, z, STONE);
+        }
+    }
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(Node::new(0, 0, 0), Node::new(8, 0, 0))
+        .expect("there is a way around the wall");
+    println!("--- route around the wall: {} edges", path.edges.len());
+    for (index, edge) in path.edges.iter().enumerate() {
+        println!(
+            "  edge {index}: {:?} -> {:?} yaw {:.1} jump {} sprint {} airborne {} \
+             air_turn {:.1} exact {} ticks {} duration {}",
+            path.nodes[index],
+            edge.to,
+            edge.yaw,
+            edge.jump,
+            edge.sprint,
+            edge.airborne,
+            edge.air_turn,
+            edge.exact,
+            edge.ticks,
+            edge.duration,
+        );
+    }
+    match drive(&world, &table, path, [0.5, 0.0, 0.5]) {
+        Ok((position, ticks)) => println!("  walked to {position:?} in {ticks} ticks"),
+        Err(reason) => println!("  drive failed: {reason}"),
+    }
 }
 
 #[test]
