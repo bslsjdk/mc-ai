@@ -236,12 +236,17 @@ impl Pilot {
         // before it predicts the next input. The executor can therefore notice a
         // server/client that did not move, rather than reaching its goal on paper.
         let previous_position = self.last_position;
-        let moved_while_planning = self.search.is_some()
-            && previous_position.is_some_and(|previous| {
+        let current_node = node_at(position);
+        let moved_while_planning = self.search.as_ref().is_some_and(|search| {
+            let start = search.start();
+            let changed_cell = current_node.x != start.x || current_node.z != start.z;
+            let moved_between_ticks = previous_position.is_some_and(|previous| {
                 let dx = position[0] - previous[0];
                 let dz = position[2] - previous[2];
                 dx.mul_add(dx, dz * dz) > 0.0625
             });
+            changed_cell || moved_between_ticks
+        });
         if moved_while_planning {
             // A knockback or correction invalidates the frontier's start node.
             self.search = None;
