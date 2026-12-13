@@ -1473,7 +1473,8 @@ impl AgentSession {
             position,
         )?;
         if distance > reach {
-            let (goal, estimated_ticks, used_fallback) = self.mining_approach_goal(position, reach)?;
+            let (goal, estimated_ticks, used_fallback) =
+                self.mining_approach_goal(position, reach)?;
             self.start_navigation(goal)?;
             self.pending_mining = Some(PendingMiningTask { position });
             return Ok(json!({
@@ -1600,9 +1601,8 @@ impl AgentSession {
                             "no standable position is within mining reach".to_owned(),
                         )
                     })?;
-                let estimated_ticks = (score(goal) * 4.0)
-                    .ceil()
-                    .clamp(1.0, f64::from(u32::MAX)) as u32;
+                let estimated_ticks =
+                    (score(goal) * 4.0).ceil().clamp(1.0, f64::from(u32::MAX)) as u32;
                 Ok((goal, estimated_ticks, true))
             }
         }
