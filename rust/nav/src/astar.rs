@@ -820,7 +820,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 },
                 None => {
                     plan.input_with_air(tick_index, &mut jumped, in_liquid_before_tick, !on_ground)
-                },
+                }
             };
 
             let tick = self.physics.tick(position, velocity, input);
