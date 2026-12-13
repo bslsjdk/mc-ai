@@ -1520,10 +1520,6 @@ fn node_at(position: [f64; 3]) -> Node {
     )
 }
 
-fn yaw_towards(direction: (i32, i32)) -> f64 {
-    yaw_towards_delta(f64::from(direction.0), f64::from(direction.1))
-}
-
 fn yaw_towards_delta(dx: f64, dz: f64) -> f64 {
     // Facing is (-sin(yaw), cos(yaw)), so sin = -dx and cos = dz.
     (-dx).atan2(dz).to_degrees()
