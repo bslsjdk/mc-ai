@@ -337,7 +337,6 @@ impl Pilot {
         goal: Node,
     ) -> bool {
         let position = initial.position;
-        let start = node_at(position);
         let mut navigator = Navigator::with_options(world, table, self.config.nav.clone());
 
         // Snap the goal before planning, but never canonicalize the start. The
