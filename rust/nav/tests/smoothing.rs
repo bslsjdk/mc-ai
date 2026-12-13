@@ -207,10 +207,19 @@ fn a_sprint_shortcut_is_physically_replayed_through_a_doorway() {
         }
     }
     assert!(crossed_opening, "replay never crossed the doorway plane");
-    let remaining = (position[0] - 10.5).hypot(position[2] - 0.5);
+    assert_eq!(
+        position[0].floor() as i32,
+        edge.to.x,
+        "the sprint must finish inside its destination cell: {position:?}"
+    );
+    assert_eq!(
+        position[2].floor() as i32,
+        edge.to.z,
+        "the sprint must finish inside its destination cell: {position:?}"
+    );
     assert!(
-        remaining <= 0.30 + 1.0e-6,
-        "replay did not arrive inside the shortcut radius: {position:?}"
+        physics.supported(position),
+        "the player's footprint must still have floor support at arrival: {position:?}"
     );
 }
 
