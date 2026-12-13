@@ -519,6 +519,9 @@ impl MovementState {
 }
 /// Consecutive non-improving ticks before a shortcut replay is rejected.
 const SHORTCUT_STALL_TICKS: u32 = 4;
+/// Consecutive non-improving grounded ticks before a first-edge simulation is
+/// considered blocked. The longer window permits braking/reversing live inertia.
+const INITIAL_MOVE_STALL_TICKS: u32 = 8;
 
 impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     pub fn new(view: &'a V, table: &'a BlockTable) -> Self {
@@ -1321,6 +1324,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut in_water = false;
         let mut saw_air = !on_ground;
         let mut grounded_ticks = 0u32;
+        let mut best_distance = {
+            let dx = target_x - position[0];
+            let dz = target_z - position[2];
+            (dx * dx + dz * dz).sqrt()
+        };
+        let mut stall_ticks = 0u32;
         let mut jumped = false;
         // The same plan object the executor replays. See `MovePlan`. A non-zero
         // `air_turn` is a curving jump: take off along `yaw`, then hold the
@@ -1346,6 +1355,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             }
             ticks += 1;
 
+            let remaining_x = target_x - position[0];
+            let remaining_z = target_z - position[2];
+            let distance = (remaining_x * remaining_x + remaining_z * remaining_z).sqrt();
+            if distance < best_distance - 1.0e-4 {
+                best_distance = distance;
+                stall_ticks = 0;
+            } else {
+                stall_ticks = stall_ticks.saturating_add(1);
+            }
+
             if on_ground {
                 let landed = node_at(position);
                 if landed != from {
@@ -1357,8 +1376,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     }
                     break;
                 }
-                // Walking on the spot: the move is blocked.
-                if grounded_ticks >= 4 && !strategy.jumps() {
+                // A new live initial position can carry momentum opposite to
+                // the requested heading. Do not confuse the first braking ticks
+                // with a wall collision; require sustained lack of progress.
+                if grounded_ticks >= 4
+                    && stall_ticks >= INITIAL_MOVE_STALL_TICKS
+                    && !strategy.jumps()
+                {
                     return None;
                 }
                 // A dry jump that left the ground and came back down on the
