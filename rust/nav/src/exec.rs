@@ -231,6 +231,13 @@ impl Executor {
             self.finished = true;
             return;
         };
+        // A planned jump was verified from rest, so it must start from rest.
+        // Carrying the previous edge's momentum into it made a chain of jumps
+        // land off-target and report itself stuck, which looked like a planning
+        // bug but was an initial-condition mismatch.
+        if edge.jump {
+            self.velocity = [0.0, self.velocity[1], 0.0];
+        }
         let target = edge_target(edge);
         let exact = self.path.exact_inputs.get(&self.edge_index).cloned();
         self.active = Some(Active {

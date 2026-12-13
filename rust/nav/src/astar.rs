@@ -854,6 +854,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // Verifying from rest at a cell centre was a different problem, and the
         // difference is exactly a corner: the run then arrives with sideways
         // momentum and the "verified" line is not the walked one.
+        // A shortcut is a ground sprint and ground edges chain their momentum,
+        // so the incoming state is exactly what the executor will have. Jump
+        // edges do not chain: the executor zeroes horizontal velocity before a
+        // planned jump, because that jump was verified from rest.
         let (mut position, mut velocity, mut on_ground) = if i == 0 {
             (self.start_position(from), [0.0, 0.0, 0.0], true)
         } else if path.edges[i - 1].exact {
@@ -960,7 +964,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         (from.distance_to(to) * 3.5) as u32
     }
 
-    fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+    fn edges_from(
+        &mut self,
+        node: Node,
+    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
