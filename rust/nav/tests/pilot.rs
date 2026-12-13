@@ -452,7 +452,10 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
         "Pilot's first command must aim from the observed continuous position: {} vs {expected_yaw}",
         movement.input.yaw
     );
-    assert!(movement.input.sprint, "the open route should use a sprint shortcut");
+    assert!(
+        movement.input.sprint,
+        "the open route should use a sprint shortcut"
+    );
 }
 
 #[test]
