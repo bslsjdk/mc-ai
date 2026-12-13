@@ -718,9 +718,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         initial: Option<MovementState>,
     ) -> Result<Path, PathError> {
         let tolerance = self.options.goal_tolerance;
-        let can_arrive_at_initial_node = initial.is_none_or(|state| {
-            state.on_ground || self.physics.in_liquid(state.position)
-        });
+        let can_arrive_at_initial_node =
+            initial.is_none_or(|state| state.on_ground || self.physics.in_liquid(state.position));
         let reached = |node: Node| {
             if tolerance > 0.0 {
                 node.distance_to(goal) <= tolerance
@@ -1178,8 +1177,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         match self.move_cache.get(&key).copied() {
                             Some(value) => value,
                             None => {
-                                let value =
-                                    self.simulate_move(node, *direction, *strategy, *turn);
+                                let value = self.simulate_move(node, *direction, *strategy, *turn);
                                 self.move_cache.insert(key, value);
                                 value
                             }
