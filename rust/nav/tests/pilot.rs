@@ -210,6 +210,7 @@ fn a_goal_reached_after_the_world_changes_mid_route() {
             built = true;
         }
         match pilot.step(&world, &table, position, true) {
+            PilotStep::Planning => {}
             PilotStep::Move(tick) => {
                 position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
