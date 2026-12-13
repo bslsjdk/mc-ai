@@ -302,11 +302,13 @@ impl Executor {
         // server accepted the movement.
         if self.authoritative_state {
             let distance = distance_xz(self.position, target);
-            let can_arrive = if in_liquid_before_tick {
-                self.config.swim
-            } else {
-                self.on_ground
-            };
+            let at_target_node = node_at(self.position) == active_edge.to;
+            let can_arrive = at_target_node
+                && if in_liquid_before_tick {
+                    self.config.swim
+                } else {
+                    self.on_ground && physics.supported(self.position)
+                };
             if distance <= tolerance && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
@@ -336,7 +338,9 @@ impl Executor {
 
         let mut jumped = active_jumped;
         let active_ticks = active_ticks_now;
-        let plan_finished = active_ticks_now >= active_edge.ticks;
+        // The edge cost includes route penalties; only measured simulation
+        // duration is a valid per-edge replay boundary.
+        let plan_finished = active_ticks_now >= active_edge.duration;
         let input = if plan_finished {
             TickInput {
                 yaw: active_plan.yaw,
@@ -388,11 +392,13 @@ impl Executor {
         if !self.authoritative_state {
             let in_liquid_after_tick = physics.in_liquid(self.position);
             let distance = distance_xz(self.position, target);
-            let can_arrive = if in_liquid_after_tick {
-                self.config.swim
-            } else {
-                self.on_ground
-            };
+            let at_target_node = node_at(self.position) == active_edge.to;
+            let can_arrive = at_target_node
+                && if in_liquid_after_tick {
+                    self.config.swim
+                } else {
+                    self.on_ground && physics.supported(self.position)
+                };
             if distance <= tolerance && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
