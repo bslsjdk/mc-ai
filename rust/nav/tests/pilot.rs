@@ -459,6 +459,27 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
 }
 
 #[test]
+fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction() {
+    let table = table();
+    let world = flat();
+    let mut pilot = Pilot::new(PilotConfig::default());
+    let goal = Node::new(10, 0, 0);
+    pilot.set_goal(goal);
+
+    // Vanilla's absolute Player Position And Look acknowledgement reports
+    // onGround=false. The synced feet are nevertheless exactly on the flat floor.
+    let position = [0.5, 0.0, 0.5];
+    let first = pilot.step_with_velocity(&world, &table, position, [0.0; 3], false);
+    let PilotStep::Move(movement) = first else {
+        panic!("a supported corrected spawn should move immediately, got {first:?}");
+    };
+    assert!(
+        movement.input.sprint,
+        "the collision-supported spawn must use the grounded sprint shortcut"
+    );
+}
+
+#[test]
 fn already_standing_on_the_goal_arrives_without_moving() {
     let table = table();
     let world = flat();
