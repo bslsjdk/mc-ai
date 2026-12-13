@@ -455,7 +455,9 @@ impl AgentSession {
         let mut state = MovementState::new(position, velocity, on_ground);
         let options = NavOptions {
             time_budget: Some(std::time::Duration::from_millis(budget_ms)),
-            smooth_paths: false,
+            // Match Pilot::plan exactly: real route execution smooths verified
+            // prefixes, so the preview must carry the resulting endpoint and
+            // velocity into the next leg rather than replaying unsmoothed edges.
             ..NavOptions::default()
         };
         // Keep one Navigator so its world/standability caches are shared across
