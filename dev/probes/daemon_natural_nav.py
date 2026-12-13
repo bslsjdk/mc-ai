@@ -88,9 +88,20 @@ def main():
             if c.get("has_floor")
             and not c.get("is_pit")
             and not c.get("is_step_up")
-            and abs(c["offset"]["x"]) + abs(c["offset"]["z"]) >= 2
+            and 2 <= abs(c["offset"]["x"]) + abs(c["offset"]["z"]) <= 5
+            and c.get("surface_y") is not None
+            and abs(float(c["surface_y"]) - float(start[1])) <= 1.0
         ]
-        assert candidates, f"no standable goal in survey: {survey['columns'][:4]}"
+        candidates.sort(
+            key=lambda c: (
+                abs(c["offset"]["x"]) + abs(c["offset"]["z"]),
+                abs(float(c["surface_y"]) - float(start[1])),
+            )
+        )
+        assert candidates, (
+            "no nearby level standable goal in survey; "
+            f"spawn={start}; columns={survey['columns'][:8]}"
+        )
         target = candidates[0]
         goal = {
             "x": target["position"]["x"],
