@@ -818,12 +818,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     sprint: input.sprint,
                     flying: false,
                 },
-                None => plan.input_with_air(
-                    tick_index,
-                    &mut jumped,
-                    in_liquid_before_tick,
-                    !on_ground,
-                ),
+                None => {
+                    plan.input_with_air(tick_index, &mut jumped, in_liquid_before_tick, !on_ground)
+                },
             };
 
             let tick = self.physics.tick(position, velocity, input);
@@ -861,11 +858,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut nodes = vec![path.nodes[0]];
         let mut edges = Vec::with_capacity(path.edges.len());
         let mut exact_inputs = HashMap::new();
-        let mut state = Some((
-            self.start_position(path.nodes[0]),
-            [0.0, 0.0, 0.0],
-            true,
-        ));
+        let mut state = Some((self.start_position(path.nodes[0]), [0.0, 0.0, 0.0], true));
         let mut i = 0;
         while i < path.edges.len() {
             let last = (i + SMOOTH_MAX_SPAN).min(path.edges.len());
@@ -876,9 +869,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // retains its momentum.
             if let Some(start_state) = state {
                 for j in (i + 1..=last).rev() {
-                    if let Some((edge, end_state)) =
-                        self.try_shortcut(&path, i, j, start_state)
-                    {
+                    if let Some((edge, end_state)) = self.try_shortcut(&path, i, j, start_state) {
                         best = Some((j, edge, end_state));
                         break;
                     }
