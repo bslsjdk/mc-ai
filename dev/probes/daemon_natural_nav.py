@@ -243,16 +243,63 @@ def main():
                 for node in path_nodes[1:]
             ]
             if len(candidate_route) >= 3:
-                route = candidate_route
-                print(
-                    "selected physically reachable route:",
-                    path_nodes,
-                    "ticks:",
-                    preview.get("ticks"),
-                    "expanded:",
-                    preview.get("expanded"),
+                before_route_preview = http("/observe", timeout=5)["player"]["position"]
+                route_preview = http(
+                    "/call",
+                    {
+                        "name": "preview_route",
+                        "arguments": {
+                            "waypoints": [
+                                {"x": node[0], "y": node[1], "z": node[2]}
+                                for node in candidate_route
+                            ],
+                            "budget_ms": 1800,
+                        },
+                    },
+                    timeout=20,
                 )
-                break
+                after_route_preview = http("/observe", timeout=5)["player"]["position"]
+                route_preview_drift = sum(
+                    (after_route_preview[axis] - before_route_preview[axis]) ** 2
+                    for axis in range(3)
+                ) ** 0.5
+                assert route_preview_drift < 0.05, (
+                    "sequential route preview changed the authoritative player "
+                    f"position: {before_route_preview} -> {after_route_preview}"
+                )
+                print(
+                    "sequential route preview:",
+                    route_preview.get("status"),
+                    "legs:",
+                    route_preview.get("leg_count"),
+                    "total_ticks:",
+                    route_preview.get("total_ticks"),
+                    "diagnostic:",
+                    route_preview.get("failed_leg"),
+                )
+                if route_preview.get("status") == "reachable":
+                    route = candidate_route
+                    print(
+                        "selected sequentially executable route:",
+                        path_nodes,
+                        "path_ticks:",
+                        preview.get("ticks"),
+                        "path_expanded:",
+                        preview.get("expanded"),
+                        "leg_results:",
+                        route_preview.get("legs"),
+                    )
+                    break
+                preview_failures.append(
+                    (
+                        candidate,
+                        "sequential_" + str(route_preview.get("status")),
+                        route_preview.get("failed_leg"),
+                        route_preview.get("error"),
+                        route_preview.get("completed_legs"),
+                    )
+                )
+                continue
             preview_failures.append(
                 (candidate, "too_short", len(candidate_route))
             )
