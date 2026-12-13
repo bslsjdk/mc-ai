@@ -863,7 +863,36 @@ mod tests {
                     "passengers": [43]
                 }),
             )
-            .unwrap_err(); // Unknown passenger IDs must not create phantom entities.
+            .unwrap();
+        assert_eq!(runtime.store().get(42).unwrap().passengers, vec![43]);
+        assert!(runtime.store().get(43).is_none());
+    }
+
+    #[test]
+    fn set_passengers_keeps_untracked_ids_without_creating_entities() {
+        let mut runtime = EntityRuntime::new();
+        runtime
+            .apply_packet("spawn_entity", &spawn_packet())
+            .unwrap();
+
+        assert_eq!(
+            runtime
+                .apply_packet(
+                    "set_passengers",
+                    &json!({ "entityId": 42, "passengers": [7, 8] }),
+                )
+                .unwrap(),
+            EntityUpdate::PassengersChanged {
+                vehicle_id: 42,
+                passengers: 2
+            }
+        );
+        assert_eq!(runtime.store().get(42).unwrap().passengers, vec![7, 8]);
+        assert!(runtime.store().get(7).is_none());
+        assert!(runtime.store().get(8).is_none());
+
+        // Missing vehicle IDs also do not abort the packet stream; known riders
+        // still learn their vehicle ID from the authoritative passenger list.
     }
 
     #[test]
