@@ -669,3 +669,16 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 3. Coordinate with the #83 author to add the missing `Column` fixture fields, then rerun all exact-head checks. Its vehicle tracking must remain server-authoritative and must not create phantom entities.
 4. Rebase/port #79 onto current main only after the above work is reconciled. Preserve incremental planning across ticks and make mining approach observability truthful while planning.
 5. Keep the merge gate: exact-head Navigation Core, Rust Core, Agent Runtime, adapter, required live natural-terrain and full Live Server/reference-client checks; verify merge-SHA push workflows independently.
+
+
+### Final post-merge verification — PR #84 merge SHA
+- All seven push-triggered workflows for merge SHA `f1a775a2fb31f120dc67eb2dd788e23abe364afd` completed successfully:
+  - Agent Tool Runtime `49122392844` — success.
+  - Navigation Client Adapter `49122392839` — success.
+  - Navigation Core `49122392826` — success.
+  - Android aarch64 daemon build `49122392837` — success.
+  - Live natural-terrain navigation `49122392845` — success; includes single-goal movement, multi-waypoint auto-run (three next-leg handoffs), daemon build and daemon HTTP bridge.
+  - Live parkour map navigation `49122392847` — success.
+  - Full Live Minecraft Server probes `49122392833` — success; includes Rust live protocol, outline raycast, AgentSession navigation, natural-terrain movement, daemon build, HTTP bridge and reference-client probes.
+- The subsequent documentation-only handover commit is `72a57d02727447795dd6efb78bfb0e46112081cb`; path filters did not start additional workflows for that docs-only change.
+- PR #84 is closed/merged. Main was verified at merge SHA `f1a775a...` before the handover documentation commit, and then at `72a57d0...` after the checkpoint update.
