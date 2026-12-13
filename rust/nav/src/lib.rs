@@ -46,7 +46,7 @@ pub mod scan;
 pub mod survey;
 pub mod world;
 
-pub use astar::{Edge, MovePlan, NavOptions, Navigator, Node, Path, PathError};
+pub use astar::{Edge, MovePlan, MovementState, NavOptions, Navigator, Node, Path, PathError};
 pub use blocks::{BlockInfo, BlockTable, ShapeBox};
 pub use bridge::{BlockSource, Snapshot, SourceView};
 pub use exec::{Executor, ExecutorConfig, MoveTick, Step};
