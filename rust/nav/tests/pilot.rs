@@ -430,6 +430,32 @@ fn a_frozen_authoritative_player_is_never_predicted_to_the_goal() {
 }
 
 #[test]
+fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
+    let table = table();
+    let world = flat();
+    let mut pilot = Pilot::new(PilotConfig::default());
+    let goal = Node::new(10, 0, 0);
+    pilot.set_goal(goal);
+
+    let position = [0.82, 0.0, 0.18];
+    let velocity = [0.25, 0.0, 0.009];
+    let first = pilot.step_with_velocity(&world, &table, position, velocity, true);
+    let PilotStep::Move(movement) = first else {
+        panic!("a clear flat route must begin moving, got {first:?}");
+    };
+
+    let dx = f64::from(goal.x) + 0.5 - position[0];
+    let dz = f64::from(goal.z) + 0.5 - position[2];
+    let expected_yaw = (-dx).atan2(dz).to_degrees();
+    assert!(
+        (movement.input.yaw - expected_yaw).abs() < 1.0e-6,
+        "Pilot's first command must aim from the observed continuous position: {} vs {expected_yaw}",
+        movement.input.yaw
+    );
+    assert!(movement.input.sprint, "the open route should use a sprint shortcut");
+}
+
+#[test]
 fn already_standing_on_the_goal_arrives_without_moving() {
     let table = table();
     let world = flat();
