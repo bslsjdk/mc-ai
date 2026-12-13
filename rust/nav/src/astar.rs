@@ -312,6 +312,40 @@ impl std::fmt::Display for PathError {
 
 impl std::error::Error for PathError {}
 
+/// Persistent frontier for a single-goal A* search.
+///
+/// The state contains no world borrow, so a live client can advance a bounded
+/// number of expansions per tick while applying chunk/block updates between calls.
+pub struct PathSearch {
+    start: Node,
+    goal: Node,
+    tolerance: f64,
+    budget: usize,
+    open: BinaryHeap<OpenEntry>,
+    cost_so_far: HashMap<Node, u32>,
+    came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)>,
+    expanded: usize,
+    completed: Option<Path>,
+}
+
+impl PathSearch {
+    pub fn expanded(&self) -> usize {
+        self.expanded
+    }
+
+    pub fn goal(&self) -> Node {
+        self.goal
+    }
+}
+
+/// Result of advancing a persistent path search by a bounded batch.
+#[derive(Debug)]
+pub enum SearchProgress {
+    Pending { expanded: usize },
+    Complete(Path),
+    Failed(PathError),
+}
+
 /// Tunables. Defaults are deliberately conservative: a slower path that exists
 /// beats a fast one that walks into lava.
 #[derive(Debug, Clone)]
@@ -582,19 +616,20 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     }
 
     /// Plan a route. `start` should be the player's current standing node.
-    pub fn find_path(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
+    /// Start a single-goal A* search. The returned state can be advanced across
+    /// multiple client ticks without retaining a borrow of the world.
+    pub fn begin_path_search(
+        &mut self,
+        start: Node,
+        goal: Node,
+    ) -> Result<PathSearch, PathError> {
         let mut start = start;
         if !self.is_standable(start) {
-            // A player can legitimately be mid-air (falling). Settle first and
-            // plan from wherever they come to rest. `settle` needs `&mut self` on
-            // the physics, so it runs before any `&mut self` navigator borrow.
             let from = self.start_position(start);
             let (settled, _) = {
                 let physics = &mut self.physics;
                 physics.settle(from, 40)
             };
-            // `floor`, not `round`: the feet of a player on a slab are at y+0.5
-            // and rounding that would invent the node above the slab.
             let node = Node::new(
                 settled[0].floor() as i32,
                 settled[1].floor() as i32,
@@ -609,8 +644,137 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if !self.is_standable(goal) {
             return Err(PathError::GoalNotStanding(goal));
         }
-        let path = self.search(start, goal)?;
-        Ok(self.smooth_path(path))
+
+        let tolerance = self.options.goal_tolerance;
+        let reached = if tolerance > 0.0 {
+            start.distance_to(goal) <= tolerance
+        } else {
+            start == goal
+        };
+        let mut open = BinaryHeap::new();
+        let mut cost_so_far = HashMap::new();
+        let came_from = HashMap::new();
+        let completed = if reached {
+            Some(Path {
+                nodes: vec![start],
+                edges: Vec::new(),
+                exact_inputs: HashMap::new(),
+                ticks: 0,
+                expanded: 1,
+            })
+        } else {
+            cost_so_far.insert(start, 0);
+            open.push(OpenEntry {
+                estimated_total: self.heuristic(start, goal),
+                cost: 0,
+                node: start,
+            });
+            None
+        };
+
+        Ok(PathSearch {
+            start,
+            goal,
+            tolerance,
+            budget: self.options.node_budget,
+            open,
+            cost_so_far,
+            came_from,
+            expanded: 0,
+            completed,
+        })
+    }
+
+    /// Expand at most max_expansions fresh nodes. Construct a new Navigator
+    /// against the latest world view on each call; the A* frontier remains owned
+    /// by PathSearch, not by the temporary world borrow.
+    pub fn advance_path_search(
+        &mut self,
+        search: &mut PathSearch,
+        max_expansions: usize,
+    ) -> SearchProgress {
+        if let Some(path) = search.completed.take() {
+            return SearchProgress::Complete(self.smooth_path(path));
+        }
+        let max_expansions = max_expansions.max(1);
+        let mut expanded_this_call = 0usize;
+
+        loop {
+            let Some(entry) = search.open.pop() else {
+                return SearchProgress::Failed(PathError::NoPath {
+                    expanded: search.expanded,
+                    budget: search.budget,
+                });
+            };
+            let node = entry.node;
+            if entry.cost > *search.cost_so_far.get(&node).unwrap_or(&u32::MAX) {
+                continue;
+            }
+            let reached = if search.tolerance > 0.0 {
+                node.distance_to(search.goal) <= search.tolerance
+            } else {
+                node == search.goal
+            };
+            if reached {
+                let path = self.reconstruct(
+                    &search.came_from,
+                    search.start,
+                    node,
+                    entry.cost,
+                    search.expanded,
+                );
+                return SearchProgress::Complete(self.smooth_path(path));
+            }
+            if search.expanded >= search.budget {
+                return SearchProgress::Failed(PathError::NoPath {
+                    expanded: search.expanded.saturating_add(1),
+                    budget: search.budget,
+                });
+            }
+
+            search.expanded += 1;
+            expanded_this_call += 1;
+            let (edges, exact) = self.edges_from(node);
+            for edge in edges {
+                let next_cost = entry.cost.saturating_add(edge.ticks);
+                let better = match search.cost_so_far.get(&edge.to) {
+                    Some(existing) => next_cost < *existing,
+                    None => true,
+                };
+                if !better {
+                    continue;
+                }
+                let sequence = exact
+                    .iter()
+                    .find(|(to, _)| *to == edge.to)
+                    .map(|(_, inputs)| inputs.clone());
+                search.cost_so_far.insert(edge.to, next_cost);
+                search
+                    .came_from
+                    .insert(edge.to, (node, edge, sequence));
+                search.open.push(OpenEntry {
+                    estimated_total: next_cost.saturating_add(self.heuristic(edge.to, search.goal)),
+                    cost: next_cost,
+                    node: edge.to,
+                });
+            }
+
+            if expanded_this_call >= max_expansions {
+                return SearchProgress::Pending {
+                    expanded: search.expanded,
+                };
+            }
+        }
+    }
+
+    /// Synchronous convenience wrapper over the incremental search API.
+    pub fn find_path(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
+        let mut search = self.begin_path_search(start, goal)?;
+        match self.advance_path_search(&mut search, usize::MAX) {
+            SearchProgress::Complete(path) => Ok(path),
+            SearchProgress::Failed(error) => Err(error),
+            SearchProgress::Pending { .. } => unreachable!("unbounded A* batch cannot pend"),
+        }
     }
 
     /// Plan to the cheapest reachable member of a set of valid standing goals.
@@ -767,87 +931,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             0.0
         };
         ((dx.mul_add(dx, dz * dz).sqrt()) * 3.5) as u32
-    }
-
-    fn search(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
-        let tolerance = self.options.goal_tolerance;
-        let reached = |node: Node| {
-            if tolerance > 0.0 {
-                node.distance_to(goal) <= tolerance
-            } else {
-                node == goal
-            }
-        };
-
-        if reached(start) {
-            return Ok(Path {
-                nodes: vec![start],
-                edges: Vec::new(),
-                exact_inputs: HashMap::new(),
-                ticks: 0,
-                expanded: 1,
-            });
-        }
-
-        let mut open: BinaryHeap<OpenEntry> = BinaryHeap::new();
-        let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
-        let mut came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)> =
-            HashMap::new();
-        let mut expanded = 0usize;
-
-        cost_so_far.insert(start, 0);
-        open.push(OpenEntry {
-            estimated_total: self.heuristic(start, goal),
-            cost: 0,
-            node: start,
-        });
-
-        while let Some(entry) = open.pop() {
-            let node = entry.node;
-            if entry.cost > *cost_so_far.get(&node).unwrap_or(&u32::MAX) {
-                continue;
-            }
-            if reached(node) {
-                return Ok(self.reconstruct(&came_from, start, node, entry.cost, expanded));
-            }
-            expanded += 1;
-            if expanded > self.options.node_budget {
-                return Err(PathError::NoPath {
-                    expanded,
-                    budget: self.options.node_budget,
-                });
-            }
-
-            let (edges, exact) = self.edges_from(node);
-            for edge in edges {
-                let next_cost = entry.cost.saturating_add(edge.ticks);
-                let better = match cost_so_far.get(&edge.to) {
-                    Some(existing) => next_cost < *existing,
-                    None => true,
-                };
-                if !better {
-                    continue;
-                }
-                // A found input sequence must travel with its edge, or the
-                // reconstruct step has no way to replay it.
-                let sequence = exact
-                    .iter()
-                    .find(|(to, _)| *to == edge.to)
-                    .map(|(_, inputs)| inputs.clone());
-                cost_so_far.insert(edge.to, next_cost);
-                came_from.insert(edge.to, (node, edge, sequence));
-                open.push(OpenEntry {
-                    estimated_total: next_cost.saturating_add(self.heuristic(edge.to, goal)),
-                    cost: next_cost,
-                    node: edge.to,
-                });
-            }
-        }
-
-        Err(PathError::NoPath {
-            expanded,
-            budget: self.options.node_budget,
-        })
     }
 
     fn reconstruct(
