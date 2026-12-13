@@ -489,7 +489,7 @@ const EXACT_JUMP_CANDIDATES: usize = 12;
 
 /// Longest run of edges a shortcut may replace. Bounded so smoothing a long
 /// route stays linear instead of becoming a quadratic scan.
-const SMOOTH_MAX_SPAN: usize = 12;
+const SMOOTH_MAX_SPAN: usize = 24;
 
 /// Continuous kinematic state at the instant navigation begins.
 #[derive(Debug, Clone, Copy, PartialEq)]

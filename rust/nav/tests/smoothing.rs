@@ -463,3 +463,71 @@ fn smoothing_makes_a_long_straight_run_noticeably_faster() {
         "the gain should be substantial: smoothed {smooth_ticks} vs raw {raw_ticks} ticks"
     );
 }
+
+#[test]
+fn an_oblique_open_route_uses_one_continuous_sprint_without_centre_seeking() {
+    use mcagent_nav::Physics;
+
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(16, 0, 24);
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(start, goal)
+        .expect("the long oblique route is physically reachable");
+
+    assert_eq!(
+        path.edges.len(),
+        1,
+        "an unobstructed 24-edge route should be one verified continuous movement: {:?}",
+        path.edges
+    );
+    let edge = path.edges[0];
+    assert!(
+        edge.sprint && !edge.jump,
+        "the level route should run, not stop for block-by-block walking: {edge:?}"
+    );
+    let nearest_45_degrees = (edge.yaw / 45.0).round() * 45.0;
+    assert!(
+        (edge.yaw - nearest_45_degrees).abs() > 5.0,
+        "the heading should follow the actual oblique target, not snap to an 8-way grid: {}",
+        edge.yaw
+    );
+
+    let mut physics = Physics::new(&world, &table);
+    let mut position = navigator.start_position(start);
+    let mut velocity = [0.0; 3];
+    let mut jumped = false;
+    let plan = edge.plan();
+    for tick in 0..edge.duration {
+        let input = plan.input(tick, &mut jumped, physics.in_liquid(position));
+        let state = physics.tick(position, velocity, input);
+        position = state.position;
+        velocity = state.velocity;
+        assert!(
+            state.on_ground,
+            "the open-ground sprint must remain grounded"
+        );
+        assert!(
+            physics.free(position),
+            "the continuous footprint must not intersect terrain: {position:?}"
+        );
+    }
+
+    assert_eq!(
+        (position[0].floor() as i32, position[2].floor() as i32),
+        (goal.x, goal.z),
+        "the edge must finish inside the requested destination cell: {position:?}"
+    );
+    assert!(
+        physics.supported(position),
+        "the player's actual footprint must still overlap a supporting floor: {position:?}"
+    );
+    let centre_dx = position[0] - (f64::from(goal.x) + 0.5);
+    let centre_dz = position[2] - (f64::from(goal.z) + 0.5);
+    assert!(
+        centre_dx.hypot(centre_dz) > 0.05,
+        "arrival must not require the player's feet to reach the block centre: {position:?}"
+    );
+}
