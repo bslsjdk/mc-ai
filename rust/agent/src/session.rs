@@ -361,7 +361,8 @@ impl AgentSession {
         // corrected feet are already supported by a loaded floor. Match Pilot's
         // grounded-state normalization so previews and execution use the same
         // initial physics state.
-        let on_ground = movement.on_ground || Physics::new(&view, &self.block_table).supported(position);
+        let on_ground =
+            movement.on_ground || Physics::new(&view, &self.block_table).supported(position);
         let initial = MovementState::new(position, velocity, on_ground);
         let options = NavOptions {
             time_budget: Some(std::time::Duration::from_millis(budget_ms)),
@@ -381,7 +382,10 @@ impl AgentSession {
                 "horizontal_length": path.horizontal_length(),
                 "smoothed": false
             })),
-            Err(PathError::TimedOut { expanded, elapsed_ms }) => Ok(json!({
+            Err(PathError::TimedOut {
+                expanded,
+                elapsed_ms,
+            }) => Ok(json!({
                 "status": "planning",
                 "goal": node_json(goal),
                 "expanded": expanded,
@@ -2346,7 +2350,8 @@ impl AgentSession {
                 let budget_ms = match arguments.get("budget_ms") {
                     None => 1_500_u64,
                     Some(value) => {
-                        let raw = value.as_i64()
+                        let raw = value
+                            .as_i64()
                             .and_then(|number| u64::try_from(number).ok())
                             .ok_or(AgentError::InvalidIntegerArgument("budget_ms"))?;
                         if !(250..=3_000).contains(&raw) {
