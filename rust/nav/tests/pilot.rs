@@ -123,12 +123,18 @@ fn pilot_selects_and_reports_the_cheapest_reachable_region_goal() {
                 position = simulate(&world, &table, position, &mut velocity, tick.input);
             }
             PilotStep::Arrived(at) => {
-                assert!(goals.contains(&at), "the chosen destination is in the legal goal set");
+                assert!(
+                    goals.contains(&at),
+                    "the chosen destination is in the legal goal set"
+                );
                 assert_eq!(pilot.resolved_goal(), Some(at));
                 return;
             }
             PilotStep::Failed => {
-                panic!("a flat-world region goal must be reachable: {:?}", pilot.error());
+                panic!(
+                    "a flat-world region goal must be reachable: {:?}",
+                    pilot.error()
+                );
             }
         }
     }
