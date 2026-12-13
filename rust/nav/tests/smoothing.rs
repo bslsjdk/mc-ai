@@ -170,7 +170,8 @@ fn a_smoothed_edge_still_points_at_its_destination() {
         let from = path.nodes[index];
         let dx = f64::from(edge.to.x - from.x);
         let dz = f64::from(edge.to.z - from.z);
-        let rad = edge.yaw.to_radians();
+        let effective_yaw = edge.yaw + if edge.airborne { edge.air_turn } else { 0.0 };
+        let rad = effective_yaw.to_radians();
         let facing = (-rad.sin(), rad.cos());
         let length = (dx * dx + dz * dz).sqrt();
         if length < 1e-9 {
@@ -179,8 +180,9 @@ fn a_smoothed_edge_still_points_at_its_destination() {
         let dot = (facing.0 * dx + facing.1 * dz) / length;
         assert!(
             dot > 0.9,
-            "edge {index} yaw {} does not point from {from:?} to {:?} (dot {dot})",
+            "edge {index} yaw {} + air_turn {} does not point from {from:?} to {:?} (dot {dot})",
             edge.yaw,
+            edge.air_turn,
             edge.to
         );
     }
