@@ -731,10 +731,26 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return Err(PathError::GoalNotStanding(first_goal));
         };
         let goal_set: HashSet<Node> = valid_goals.iter().copied().collect();
-        let min_x = valid_goals.iter().map(|goal| goal.x).min().unwrap_or(start.x);
-        let max_x = valid_goals.iter().map(|goal| goal.x).max().unwrap_or(start.x);
-        let min_z = valid_goals.iter().map(|goal| goal.z).min().unwrap_or(start.z);
-        let max_z = valid_goals.iter().map(|goal| goal.z).max().unwrap_or(start.z);
+        let min_x = valid_goals
+            .iter()
+            .map(|goal| goal.x)
+            .min()
+            .unwrap_or(start.x);
+        let max_x = valid_goals
+            .iter()
+            .map(|goal| goal.x)
+            .max()
+            .unwrap_or(start.x);
+        let min_z = valid_goals
+            .iter()
+            .map(|goal| goal.z)
+            .min()
+            .unwrap_or(start.z);
+        let max_z = valid_goals
+            .iter()
+            .map(|goal| goal.z)
+            .max()
+            .unwrap_or(start.z);
         let bounds = (min_x, max_x, min_z, max_z);
         let completed = if goal_set.contains(&start) {
             Some(Path {
@@ -882,7 +898,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         match self.advance_path_search(&mut search, usize::MAX) {
             SearchProgress::Complete(path) => Ok(path),
             SearchProgress::Failed(error) => Err(error),
-            SearchProgress::Pending { .. } => unreachable!("unbounded multi-goal A* batch cannot pend"),
+            SearchProgress::Pending { .. } => {
+                unreachable!("unbounded multi-goal A* batch cannot pend")
+            }
         }
     }
 
