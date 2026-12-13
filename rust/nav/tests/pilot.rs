@@ -95,7 +95,9 @@ fn a_long_route_yields_planning_before_returning_movement() {
         "the next tick either advances planning or starts the route, got {next:?}"
     );
     assert!(
-        pilot.planning_expanded().is_none_or(|expanded| expanded <= 8),
+        pilot
+            .planning_expanded()
+            .is_none_or(|expanded| expanded <= 8),
         "one call adds at most four more expansions"
     );
 }
