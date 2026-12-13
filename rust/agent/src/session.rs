@@ -1562,7 +1562,7 @@ impl AgentSession {
         let movement = self.runtime.kinematics().movement;
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
-        let navigator = Navigator::with_options(&view, &self.block_table, live_nav_options());
+        let mut navigator = Navigator::with_options(&view, &self.block_table, live_nav_options());
 
         let radius = reach.ceil() as i32 + 1;
         let min_x = target.x.saturating_sub(radius);
