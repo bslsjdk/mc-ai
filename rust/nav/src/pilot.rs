@@ -130,7 +130,11 @@ pub struct PilotStats {
 pub struct Pilot {
     config: PilotConfig,
     goal: Option<Node>,
-    executor: Option<Executor>,
+    /// Alternative legal destinations for region goals such as mining reach.
+    goal_candidates: Option<Vec<Node>>,
+    /// Actual destination selected by A* after a single- or multi-goal search.
+    resolved_goal: Option<Node>,
+    executor: Option<Executor>
     /// A* frontier retained between ticks while the route is being planned.
     search: Option<PathSearch>,
     /// Set when the player is already standing on the goal, so there is no route to
@@ -148,6 +152,8 @@ impl Pilot {
         Self {
             config,
             goal: None,
+            goal_candidates: None,
+            resolved_goal: None,
             executor: None,
             search: None,
             done: None,
@@ -164,6 +170,8 @@ impl Pilot {
     /// a goal that is unreachable from here may be reachable from a nearby cell.
     pub fn set_goal(&mut self, goal: Node) {
         self.goal = Some(goal);
+        self.goal_candidates = None;
+        self.resolved_goal = None;
         self.executor = None;
         self.search = None;
         self.done = None;
@@ -172,8 +180,31 @@ impl Pilot {
         self.last_position = None;
     }
 
+    /// Request the cheapest reachable member of a goal set.
+    /// Returns false for an empty set and leaves the current task unchanged.
+    pub fn set_goal_candidates(&mut self, goals: Vec<Node>) -> bool {
+        let Some(first) = goals.first().copied() else {
+            return false;
+        };
+        self.goal = Some(first);
+        self.goal_candidates = Some(goals);
+        self.resolved_goal = None;
+        self.executor = None;
+        self.search = None;
+        self.done = None;
+        self.error = None;
+        self.stats = PilotStats::default();
+        self.last_position = None;
+        true
+    }
+
     pub fn goal(&self) -> Option<Node> {
-        self.goal
+        self.resolved_goal.or(self.goal)
+    }
+
+    /// The destination selected by a completed A* search, if one is available.
+    pub fn resolved_goal(&self) -> Option<Node> {
+        self.resolved_goal
     }
 
     pub fn stats(&self) -> PilotStats {
@@ -203,6 +234,7 @@ impl Pilot {
     pub fn invalidate(&mut self) {
         self.executor = None;
         self.search = None;
+        self.resolved_goal = None;
         self.done = None;
         // A teleport/correction is not player velocity. Start a new observation
         // window so the next sample cannot turn a position jump into a velocity.
@@ -353,22 +385,27 @@ impl Pilot {
         let mut navigator = Navigator::with_options(world, table, self.config.nav.clone());
 
         if self.search.is_none() {
-            // Snap the goal before planning, and not the start: a goal that is one
-            // block off is the caller's convenience to ask for, while a start that
-            // is not a legal node is a real problem and must be reported.
-            let resolved_goal = if self.config.goal_snap_radius > 0 {
-                match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
-                    Some(snapped) => snapped,
-                    None => {
-                        self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
-                        return PlanStatus::Failed;
-                    }
-                }
+            let search_result = if let Some(candidates) = self.goal_candidates.as_ref() {
+                navigator.begin_path_search_to_any(start, candidates)
             } else {
-                goal
+                // Snap a single goal before planning, and not the start: a goal
+                // one block off is a caller convenience, while an invalid start
+                // is a real problem and must be reported by the planner.
+                let resolved_goal = if self.config.goal_snap_radius > 0 {
+                    match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
+                        Some(snapped) => snapped,
+                        None => {
+                            self.error =
+                                Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+                            return PlanStatus::Failed;
+                        }
+                    }
+                } else {
+                    goal
+                };
+                navigator.begin_path_search(start, resolved_goal)
             };
-
-            match navigator.begin_path_search(start, resolved_goal) {
+            match search_result {
                 Ok(search) => self.search = Some(search),
                 Err(error) => {
                     self.error = Some(PilotError::NoPath(error));
@@ -388,7 +425,8 @@ impl Pilot {
             SearchProgress::Pending { .. } => PlanStatus::Pending,
             SearchProgress::Complete(path) => {
                 self.search = None;
-                let reached = path.nodes.last().copied().unwrap_or(goal);
+                let reached = path.goal().unwrap_or(goal);
+                self.resolved_goal = Some(reached);
                 if path.edges.is_empty() {
                     self.done = Some(reached);
                     self.executor = None;
