@@ -18,6 +18,46 @@ fn flat() -> GridWorld {
 }
 
 #[test]
+fn a_sprint_shortcut_finishes_on_entering_the_goal_cell_not_at_its_centre() {
+    use mcagent_nav::Physics;
+
+    let table = table();
+    let world = flat();
+    let mut navigator = Navigator::new(&world, &table);
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(12, 0, 0);
+    let path = navigator
+        .find_path(start, goal)
+        .expect("flat ground is reachable");
+    assert_eq!(
+        path.edges.len(),
+        1,
+        "open ground should be one continuous sprint"
+    );
+    let edge = path.edges[0];
+    let mut physics = Physics::new(&world, &table);
+    let mut position = navigator.start_position(start);
+    let mut velocity = [0.0; 3];
+    let mut jumped = false;
+    let plan = edge.plan();
+    for tick in 0..edge.duration {
+        let input = plan.input(tick, &mut jumped, physics.in_liquid(position));
+        let state = physics.tick(position, velocity, input);
+        position = state.position;
+        velocity = state.velocity;
+    }
+    assert_eq!(position[0].floor() as i32, goal.x);
+    assert!(
+        (position[0] - (f64::from(goal.x) + 0.5)).abs() > 0.05,
+        "the sprint should not add an artificial centre-seeking stop: {position:?}"
+    );
+    assert!(
+        physics.supported(position),
+        "the edge arrival must retain footprint support"
+    );
+}
+
+#[test]
 fn a_long_straight_line_becomes_few_sprinted_edges() {
     let table = table();
     let world = flat();
@@ -44,6 +84,22 @@ fn a_long_straight_line_becomes_few_sprinted_edges() {
         "shortcut edges must be grounded and take real ticks: {:?}",
         path.edges
     );
+}
+
+#[test]
+fn footprint_overlap_keeps_a_player_grounded_at_a_block_edge() {
+    use mcagent_nav::Physics;
+
+    let table = table();
+    let mut world = GridWorld::new(-64, 384);
+    world.set(0, 0, 0, STONE);
+    let physics = Physics::new(&world, &table);
+
+    // The centre is already over the empty neighbouring cell, but 0.05 blocks
+    // of the player's 0.6-wide footprint still overlaps the supporting block.
+    assert!(physics.supported([1.25, 1.0, 0.5]));
+    // Move the whole footprint clear of the block: support must disappear.
+    assert!(!physics.supported([1.31, 1.0, 0.5]));
 }
 
 #[test]
@@ -151,10 +207,19 @@ fn a_sprint_shortcut_is_physically_replayed_through_a_doorway() {
         }
     }
     assert!(crossed_opening, "replay never crossed the doorway plane");
-    let remaining = (position[0] - 10.5).hypot(position[2] - 0.5);
+    assert_eq!(
+        position[0].floor() as i32,
+        edge.to.x,
+        "the sprint must finish inside its destination cell: {position:?}"
+    );
+    assert_eq!(
+        position[2].floor() as i32,
+        edge.to.z,
+        "the sprint must finish inside its destination cell: {position:?}"
+    );
     assert!(
-        remaining <= 0.30 + 1.0e-6,
-        "replay did not arrive inside the shortcut radius: {position:?}"
+        physics.supported(position),
+        "the player's footprint must still have floor support at arrival: {position:?}"
     );
 }
 

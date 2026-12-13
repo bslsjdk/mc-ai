@@ -18,6 +18,8 @@ use mcagent_core::{
     protocol::schema::ProtocolState,
     runtime::{ClientPacketUpdate, ClientRuntime},
 };
+use mcagent_nav::{BlockTable, NavOptions, Navigator, Node, SourceView};
+use mcagent_nav_client::ClientWorldSource;
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
 
@@ -205,45 +207,76 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
             ));
         }
 
-        let mut current = (
+        // A surface observation proves only that a column has a floor. It
+        // does not prove that the player can physically reach it through the
+        // intervening collision geometry. Build each leg with the same live
+        // ClientWorld + vanilla physics planner that the route executor uses.
+        let table = BlockTable::builtin().expect("compile the vanilla block table");
+        let source = ClientWorldSource::new(session.runtime().state().world());
+        let view = SourceView::new(&source);
+        let options = NavOptions {
+            time_budget: Some(Duration::from_millis(250)),
+            ..NavOptions::default()
+        };
+
+        let mut current = Node::new(
             start[0].floor() as i32,
             start[1].floor() as i32,
             start[2].floor() as i32,
         );
-        let mut waypoints: Vec<(i32, i32, i32)> = Vec::new();
+        let mut waypoints: Vec<Node> = Vec::new();
         while waypoints.len() < 4 {
-            let mut best: Option<(f64, (i32, i32, i32))> = None;
-            for cell in &cells {
-                let dx = f64::from(cell.0 - current.0);
-                let dz = f64::from(cell.2 - current.2);
-                let horizontal = (dx * dx + dz * dz).sqrt();
-                if horizontal < 1.5 || horizontal > 4.0 {
-                    continue;
-                }
-                if (cell.1 - current.1).abs() > 1 {
-                    continue;
-                }
-                if waypoints.contains(cell) {
-                    continue;
-                }
-                // Prefer the leg that gains the most ground while staying level.
-                let score = horizontal - f64::from((cell.1 - current.1).abs()) * 2.0;
-                if best.is_none_or(|(best_score, _)| score > best_score) {
-                    best = Some((score, *cell));
+            let mut candidates = cells
+                .iter()
+                .copied()
+                .filter_map(|(x, y, z)| {
+                    let candidate = Node::new(x, y, z);
+                    if candidate == current || waypoints.contains(&candidate) {
+                        return None;
+                    }
+                    let dx = f64::from(x - current.x);
+                    let dz = f64::from(z - current.z);
+                    let horizontal = (dx * dx + dz * dz).sqrt();
+                    if !(1.5..=4.0).contains(&horizontal)
+                        || (y - current.y).abs() > 1
+                    {
+                        return None;
+                    }
+                    // Prefer longer legs, but never treat a floor observation
+                    // as evidence that a wall, tree or overhang can be crossed.
+                    let score = horizontal - f64::from((y - current.y).abs()) * 2.0;
+                    Some((score, candidate))
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+            let mut next = None;
+            for (_, candidate) in candidates {
+                let mut navigator = Navigator::with_options(&view, &table, options.clone());
+                match navigator.find_path(current, candidate) {
+                    Ok(path) if path.nodes.last() == Some(&candidate) => {
+                        next = Some(candidate);
+                        break;
+                    }
+                    // A candidate that is merely supported but blocked by
+                    // real geometry is skipped. The next candidate is tested
+                    // from the same live position and same bounded budget.
+                    Ok(_) | Err(_) => continue,
                 }
             }
-            match best {
-                Some((_, next)) => {
+
+            match next {
+                Some(next) => {
                     waypoints.push(next);
                     current = next;
                 }
                 None => break,
             }
         }
-        let final_waypoint = waypoints.last().copied().unwrap_or((0, 0, 0));
+        let final_waypoint = waypoints.last().copied().unwrap_or(current);
         assert!(
             waypoints.len() >= 3,
-            "need at least three walkable cells to build a route, got {} from {} survey              columns; spawn at {start:?}; first columns: {:?}",
+            "need at least three physically reachable waypoints, got {} from {} survey columns; spawn at {start:?}; first columns: {:?}",
             waypoints.len(),
             columns.len(),
             &columns[..columns.len().min(6)]
@@ -252,7 +285,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
 
         let payload = waypoints
             .iter()
-            .map(|(x, y, z)| json!({ "x": x, "y": y, "z": z }))
+            .map(|node| json!({ "x": node.x, "y": node.y, "z": node.z }))
             .collect::<Vec<_>>();
         let accepted = session
             .call_tool("navigate_route", &json!({ "waypoints": payload }))
@@ -294,8 +327,8 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
         }
 
         let movement = session.runtime().kinematics().movement;
-        let dx = movement.x - f64::from(final_waypoint.0);
-        let dz = movement.z - f64::from(final_waypoint.2);
+        let dx = movement.x - f64::from(final_waypoint.x);
+        let dz = movement.z - f64::from(final_waypoint.z);
         let off = (dx * dx + dz * dz).sqrt();
         println!(
             "auto-run finished at ({:.2},{:.2}) with {} legs auto-armed, {off:.2} from the last waypoint",

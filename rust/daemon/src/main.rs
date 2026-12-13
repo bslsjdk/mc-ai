@@ -77,10 +77,11 @@ struct Status {
     nav_diag: Value,
     /// Monotonic count of completed drive-loop ticks (liveness proof).
     tick_count: u64,
-    /// How many times a route armed its own next leg since the last tool call.
-    /// `nav_diag` keeps only the latest frame and a `moving` tick overwrites a
-    /// `waypoint` one within milliseconds, so this counter is the only honest
-    /// proof that the tick loop, not the caller, advanced the course.
+    /// How many times the active route armed its own next leg since the
+    /// most recent navigation task was accepted. `nav_diag` keeps only the
+    /// latest frame and a `moving` tick overwrites a `waypoint` one within
+    /// milliseconds, so this counter proves that the tick loop, not the caller,
+    /// advanced the course.
     route_legs_armed: u64,
 }
 
@@ -604,7 +605,25 @@ async fn handle(
                 .unwrap_or_else(|| json!({}));
             let mut guard = bot.lock().await;
             match guard.session.call_tool(name, &arguments).await {
-                Ok(value) => ("200 OK".to_owned(), value.to_string()),
+                Ok(value) => {
+                    // Publish task acceptance synchronously with the tool
+                    // response. Otherwise /health can keep reporting the
+                    // previous task's terminal "arrived" after a new route has
+                    // already been accepted, and a brain cannot distinguish the
+                    // stale terminal sample from the new task's first tick.
+                    if matches!(name, "navigate_to" | "navigate_route" | "navigate_course")
+                        && value["status"] == "accepted"
+                    {
+                        let mut published = status.lock().await;
+                        published.nav_diag = json!({
+                            "status": "accepted",
+                            "tool": name,
+                            "result": value,
+                        });
+                        published.route_legs_armed = 0;
+                    }
+                    ("200 OK".to_owned(), value.to_string())
+                }
                 Err(error) => (
                     "400 Bad Request".to_owned(),
                     json!({ "error": error.to_string() }).to_string(),

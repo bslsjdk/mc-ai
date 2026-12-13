@@ -9,6 +9,17 @@ on:
       - "rust/agent/tests/live_navigation_route.rs"
       - "dev/probes/daemon_natural_nav.py"
       - "rust/agent/src/**"
+      - "rust/daemon/src/**"
+      - "rust/nav/src/**"
+      - "rust/src/**"
+      - ".github/workflows/live-natural-nav.yml"
+  pull_request:
+    paths:
+      - "rust/agent/tests/live_navigation_natural.rs"
+      - "rust/agent/tests/live_navigation_route.rs"
+      - "dev/probes/daemon_natural_nav.py"
+      - "rust/agent/src/**"
+      - "rust/daemon/src/**"
       - "rust/nav/src/**"
       - "rust/src/**"
       - ".github/workflows/live-natural-nav.yml"

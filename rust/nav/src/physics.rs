@@ -429,20 +429,80 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         Some([f64::from(x) + 0.5, surface, f64::from(z) + 0.5])
     }
 
-    /// True when solid geometry holds the feet up at `position`.
-    ///
-    /// This is "the surface under the feet is within a millimetre of the feet",
-    /// which is the question [`Physics::tick`] needs for friction and for the
-    /// `on_ground` flag. Standing on a fence counts; hovering 0.4 above a slab
-    /// does not, and the next tick will drop the player onto it.
-    pub fn supported(&self, position: [f64; 3]) -> bool {
-        let x = position[0].floor() as i32;
-        let z = position[2].floor() as i32;
-        let y = (position[1] + EPSILON).floor() as i32;
-        match self.surface_height(x, y, z) {
-            Some(surface) => (position[1] - surface).abs() <= GROUND_TOLERANCE,
-            None => false,
+    /// True when one collision box owned by this block supports the player's
+    /// horizontal footprint at the current feet height.
+    #[inline]
+    fn cell_supports_footprint(&self, x: i32, z: i32, y: i32, body: Aabb, feet_y: f64) -> bool {
+        // Unloaded cells are walls, not known geometry that can support feet.
+        if self.world.block_state(x, y, z).is_none() {
+            return false;
         }
+
+        let mut supported = false;
+        self.for_each_cell_box(x, y, z, |piece| {
+            let horizontal_overlap = piece.max_x > body.min_x + EPSILON
+                && piece.min_x < body.max_x - EPSILON
+                && piece.max_z > body.min_z + EPSILON
+                && piece.min_z < body.max_z - EPSILON;
+            let top_matches = (piece.max_y - feet_y).abs() <= GROUND_TOLERANCE;
+            if horizontal_overlap && top_matches {
+                supported = true;
+                return true;
+            }
+            false
+        });
+        supported
+    }
+
+    /// True when any part of the player's horizontal footprint is supported
+    /// at the current feet height.
+    ///
+    /// Vanilla collision does not require the player's centre to sit over a
+    /// particular block: a small but non-zero overlap with a neighbouring floor
+    /// is enough to keep the box grounded. Collision shapes may also extend
+    /// outside the cell that owns them (for example, a piston head). Search the
+    /// cells under the footprint first, then one surrounding ring only if needed.
+    /// Unknown cells are never accepted as support.
+    pub fn supported(&self, position: [f64; 3]) -> bool {
+        let body = self.box_at(position);
+        let x0 = body.min_x.floor() as i32;
+        let x1 = (body.max_x - EPSILON).floor() as i32;
+        let z0 = body.min_z.floor() as i32;
+        let z1 = (body.max_z - EPSILON).floor() as i32;
+        let feet_y = position[1];
+        let y = (feet_y + EPSILON).floor() as i32;
+
+        // Fast path: most grounded positions overlap their supporting block
+        // directly, so do not pay for the overhang search on ordinary terrain.
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                if [y - 1, y]
+                    .into_iter()
+                    .any(|cell_y| self.cell_supports_footprint(x, z, cell_y, body, feet_y))
+                {
+                    return true;
+                }
+            }
+        }
+
+        // Shape coordinates are stored in 1/32-block units and the pinned
+        // 1.21.1 table permits boxes to protrude up to one cell from their owner.
+        // Exact AABB overlap below filters this conservative one-cell candidate
+        // ring; cells already checked by the fast path are skipped.
+        for x in (x0 - 1)..=(x1 + 1) {
+            for z in (z0 - 1)..=(z1 + 1) {
+                if (x0..=x1).contains(&x) && (z0..=z1).contains(&z) {
+                    continue;
+                }
+                if [y - 1, y]
+                    .into_iter()
+                    .any(|cell_y| self.cell_supports_footprint(x, z, cell_y, body, feet_y))
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// True when the player can stand in this cell: a floor under the feet, free

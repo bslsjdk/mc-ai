@@ -103,8 +103,9 @@ def main():
         print("navigate_to accepted:", goal)
 
         moved = False
+        arrived = False
         last = None
-        deadline = time.time() + 45
+        deadline = time.time() + 90
         while time.time() < deadline:
             state = http("/observe", timeout=3)
             last = state
@@ -119,9 +120,14 @@ def main():
             if pos:
                 dx = pos[0] - start[0]
                 dz = pos[2] - start[2]
-                if (dx * dx + dz * dz) ** 0.5 > 0.8:
-                    moved = True
-                    break
+                moved |= (dx * dx + dz * dz) ** 0.5 > 0.8
+            # Do not replace a still-running task with the route probe. The
+            # old probe stopped as soon as the bot moved 0.8 blocks, then sent
+            # navigate_route while navigate_to was still active. That measured
+            # task cancellation and a stale start position, not route execution.
+            if diag and diag.get("status") == "arrived":
+                arrived = True
+                break
             time.sleep(0.25)
 
         health = http("/health", timeout=3)
@@ -131,9 +137,20 @@ def main():
             f"terrain; last observe: {last}; nav_diag: {health.get('nav_diag')}; "
             f"tick_count: {health.get('tick_count')}"
         )
+        assert arrived, (
+            "single-goal navigation did not finish before the route phase; "
+            f"last observe: {last}; nav_diag: {health.get('nav_diag')}; "
+            f"tick_count: {health.get('tick_count')}"
+        )
         final = http("/observe", timeout=3)["player"]["position"]
-        print("moved on natural terrain:", start, "->", final,
-              "tick_count:", health.get("tick_count"))
+        print(
+            "reached natural-terrain waypoint:",
+            start,
+            "->",
+            final,
+            "tick_count:",
+            health.get("tick_count"),
+        )
 
         # Auto-run route: one call hands over every waypoint and the daemon's own
         # tick loop arms each leg. This is the path a parkour run actually uses,
@@ -157,7 +174,9 @@ def main():
                     column["position"]["z"],
                 )
             )
-        current = (int(start[0] // 1), int(start[1] // 1), int(start[2] // 1))
+        # Survey after the first route has arrived. The route must begin
+        # at the player's current authoritative cell, not the original spawn.
+        current = (int(final[0] // 1), int(final[1] // 1), int(final[2] // 1))
         route = []
         while len(route) < 4:
             best = None
