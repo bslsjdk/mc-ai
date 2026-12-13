@@ -1,7 +1,7 @@
 //! Path smoothing: the executor must get long, sprinted, physically verified
 //! edges on open ground, without inventing shortcuts through walls.
 
-use mcagent_nav::astar::{NavOptions, Navigator, Node};
+use mcagent_nav::astar::{MovementState, NavOptions, Navigator, Node};
 use mcagent_nav::blocks::BlockTable;
 use mcagent_nav::world::GridWorld;
 
@@ -15,6 +15,109 @@ fn flat() -> GridWorld {
     let mut world = GridWorld::new(-64, 384);
     world.flat(0, STONE);
     world
+}
+
+#[test]
+fn state_aware_path_uses_off_center_position_and_live_forward_velocity() {
+    use mcagent_nav::exec::{Executor, ExecutorConfig, Step};
+    use mcagent_nav::Physics;
+
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(10, 0, 0);
+    let initial = MovementState::new(
+        [0.82, 0.0, 0.18],
+        [0.25, 0.0, 0.009],
+        true,
+    );
+
+    let mut moving_nav = Navigator::new(&world, &table);
+    let moving_path = moving_nav
+        .find_path_from_state(initial, goal)
+        .expect("an off-centre, supported start is valid");
+    assert_eq!(
+        moving_path.edges.len(),
+        1,
+        "open ground should be one continuous sprint from the live pose"
+    );
+    let edge = moving_path.edges[0];
+    assert!(edge.sprint, "the state-aware shortcut should sprint");
+
+    // The heading must be aimed from the actual feet position, not the start
+    // cell centre. The non-zero z offset makes the expected yaw measurably
+    // different from a canonical +X edge.
+    let dx = f64::from(goal.x) + 0.5 - initial.position[0];
+    let dz = f64::from(goal.z) + 0.5 - initial.position[2];
+    let expected_yaw = (-dx).atan2(dz).to_degrees();
+    assert!(
+        (edge.yaw - expected_yaw).abs() < 1.0e-6,
+        "edge yaw {} must target the destination from the actual pose ({expected_yaw})",
+        edge.yaw
+    );
+    assert!(
+        (edge.yaw + 90.0).abs() > 1.0,
+        "the off-centre start should not be rounded back to a cardinal heading"
+    );
+
+    let mut rest_nav = Navigator::new(&world, &table);
+    let rest_path = rest_nav
+        .find_path_from_state(
+            MovementState::new(initial.position, [0.0; 3], true),
+            goal,
+        )
+        .expect("the same pose with zero velocity is also valid");
+    assert!(
+        moving_path.ticks < rest_path.ticks,
+        "forward initial velocity should reduce the physically simulated route cost: moving {} vs rest {}",
+        moving_path.ticks,
+        rest_path.ticks
+    );
+
+    // Replay the exact planned edge from the same observed state. The
+    // executor and an independent physics instance must agree every tick.
+    let mut executor = Executor::start(
+        ExecutorConfig::default(),
+        moving_path,
+        initial.position,
+        initial.on_ground,
+    );
+    executor.sync_authoritative_state(
+        initial.position,
+        initial.velocity,
+        initial.on_ground,
+    );
+    let mut physics = Physics::new(&world, &table);
+    let mut position = initial.position;
+    let mut velocity = initial.velocity;
+    let mut arrived = false;
+    for _ in 0..200 {
+        match executor.step(&world, &table) {
+            Step::Move(movement) => {
+                let tick = physics.tick(position, velocity, movement.input);
+                position = tick.position;
+                velocity = tick.velocity;
+                assert_eq!(
+                    executor.position(),
+                    position,
+                    "planner/executor initial-state replay diverged"
+                );
+                executor.sync_authoritative_state(position, velocity, tick.on_ground);
+            }
+            Step::EdgeDone { .. } => {
+                executor.sync_authoritative_state(position, velocity, true);
+            }
+            Step::Arrived { at } => {
+                assert_eq!(at, goal);
+                arrived = true;
+                break;
+            }
+            Step::Stuck { edge, ticks, .. } => {
+                panic!("state-aware edge got stuck at {edge} after {ticks} ticks");
+            }
+        }
+    }
+    assert!(arrived, "the state-aware edge must be executable");
 }
 
 #[test]
