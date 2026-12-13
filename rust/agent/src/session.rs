@@ -469,8 +469,7 @@ impl AgentSession {
             // cold standability/movement caches. Sharing one instance here would
             // make later preview legs look cheaper than the real daemon, which
             // constructs a new Navigator after each waypoint hand-off.
-            let mut navigator =
-                Navigator::with_options(&view, &self.block_table, options.clone());
+            let mut navigator = Navigator::with_options(&view, &self.block_table, options.clone());
             let path = match navigator.find_path_from_state(state, goal) {
                 Ok(path) => path,
                 Err(PathError::TimedOut {
