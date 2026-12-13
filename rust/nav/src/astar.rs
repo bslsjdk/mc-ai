@@ -491,8 +491,32 @@ const EXACT_JUMP_CANDIDATES: usize = 12;
 /// route stays linear instead of becoming a quadratic scan.
 const SMOOTH_MAX_SPAN: usize = 12;
 
-/// Continuous player state carried between simulated movement edges.
-type MovementState = ([f64; 3], [f64; 3], bool);
+/// Continuous kinematic state at the instant navigation begins.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MovementState {
+    /// Player feet position in world coordinates.
+    pub position: [f64; 3],
+    /// Per-tick velocity in world coordinates.
+    pub velocity: [f64; 3],
+    /// Whether Vanilla currently considers the player grounded.
+    pub on_ground: bool,
+}
+
+impl MovementState {
+    /// Construct a state sampled from the live player.
+    pub const fn new(position: [f64; 3], velocity: [f64; 3], on_ground: bool) -> Self {
+        Self {
+            position,
+            velocity,
+            on_ground,
+        }
+    }
+
+    fn is_finite(self) -> bool {
+        self.position.iter().all(|value| value.is_finite())
+            && self.velocity.iter().all(|value| value.is_finite())
+    }
+}
 /// Consecutive non-improving ticks before a shortcut replay is rejected.
 const SHORTCUT_STALL_TICKS: u32 = 4;
 
@@ -604,20 +628,56 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         best.map(|(_, node)| node)
     }
 
-    /// Plan a route. `start` should be the player's current standing node.
+    /// Plan a route from a cell-derived start position.
+    ///
+    /// This compatibility entry point retains the canonical-centre initial
+    /// condition used by offline callers and deterministic reference tests.
     pub fn find_path(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
-        let mut start = start;
-        if !self.is_standable(start) {
-            // A player can legitimately be mid-air (falling). Settle first and
-            // plan from wherever they come to rest. `settle` needs `&mut self` on
-            // the physics, so it runs before any `&mut self` navigator borrow.
+        self.find_path_internal(start, goal, None)
+    }
+
+    /// Plan from the player's actual continuous position and velocity.
+    ///
+    /// The initial state is used only for the first A* expansion, then the
+    /// search returns to the bounded cell graph. The first edge and the path
+    /// smoother therefore verify the same initial condition the executor will
+    /// receive, without making the entire search state space continuous.
+    pub fn find_path_from_state(
+        &mut self,
+        initial: MovementState,
+        goal: Node,
+    ) -> Result<Path, PathError> {
+        let start = node_at(initial.position);
+        if !initial.is_finite()
+            || !self.physics.free(initial.position)
+            || (initial.on_ground && !self.physics.supported(initial.position))
+            || (self.options.forbid_hazard && self.touches_hazard(start))
+        {
+            return Err(PathError::StartNotStanding(start));
+        }
+        if !initial.on_ground && !self.physics.in_liquid(initial.position) && start == goal {
+            // Being airborne inside the goal cell is not an arrival. There is
+            // no distinct cell state for A* to expand until landing, so fail
+            // closed rather than reporting a false zero-edge success.
+            return Err(PathError::StartNotStanding(start));
+        }
+        self.find_path_internal(start, goal, Some(initial))
+    }
+
+    fn find_path_internal(
+        &mut self,
+        mut start: Node,
+        goal: Node,
+        initial: Option<MovementState>,
+    ) -> Result<Path, PathError> {
+        if initial.is_none() && !self.is_standable(start) {
+            // Legacy callers may provide a node while the player is falling.
+            // Settle that canonical start before searching.
             let from = self.start_position(start);
             let (settled, _) = {
                 let physics = &mut self.physics;
                 physics.settle(from, 40)
             };
-            // `floor`, not `round`: the feet of a player on a slab are at y+0.5
-            // and rounding that would invent the node above the slab.
             let node = Node::new(
                 settled[0].floor() as i32,
                 settled[1].floor() as i32,
@@ -629,14 +689,31 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 return Err(PathError::StartNotStanding(start));
             }
         }
+        if let Some(state) = initial
+            && (state.on_ground || self.physics.in_liquid(state.position))
+            && start == goal
+        {
+            return Ok(Path {
+                nodes: vec![start],
+                edges: Vec::new(),
+                exact_inputs: HashMap::new(),
+                ticks: 0,
+                expanded: 1,
+            });
+        }
         if !self.is_standable(goal) {
             return Err(PathError::GoalNotStanding(goal));
         }
-        let path = self.search(start, goal)?;
-        Ok(self.smooth_path(path))
+        let path = self.search(start, goal, initial)?;
+        Ok(self.smooth_path(path, initial))
     }
 
-    fn search(&mut self, start: Node, goal: Node) -> Result<Path, PathError> {
+    fn search(
+        &mut self,
+        start: Node,
+        goal: Node,
+        initial: Option<MovementState>,
+    ) -> Result<Path, PathError> {
         let tolerance = self.options.goal_tolerance;
         let reached = |node: Node| {
             if tolerance > 0.0 {
@@ -702,7 +779,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 });
             }
 
-            let (edges, exact) = self.edges_from(node);
+            let (edges, exact) = if node == start && entry.cost == 0 {
+                self.edges_from_with_state(node, initial)
+            } else {
+                self.edges_from(node)
+            };
             for edge in edges {
                 let next_cost = entry.cost.saturating_add(edge.ticks);
                 let better = match cost_so_far.get(&edge.to) {
@@ -786,10 +867,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         &mut self,
         path: &Path,
         index: usize,
-        mut position: [f64; 3],
-        mut velocity: [f64; 3],
-        mut on_ground: bool,
+        state: MovementState,
     ) -> Option<MovementState> {
+        let mut position = state.position;
+        let mut velocity = state.velocity;
+        let mut on_ground = state.on_ground;
         let edge = *path.edges.get(index)?;
         if edge.jump {
             velocity[0] = 0.0;
@@ -837,7 +919,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             let dz = position[2] - target_z;
             let distance = (dx * dx + dz * dz).sqrt();
             if (distance <= tolerance || node_at(position) == edge.to) && can_arrive {
-                return Some((position, velocity, on_ground));
+                return Some(MovementState::new(position, velocity, on_ground));
             }
 
             if distance < best_distance - 1.0e-4 {
@@ -854,14 +936,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         None
     }
 
-    fn smooth_path(&mut self, path: Path) -> Path {
+    fn smooth_path(&mut self, path: Path, initial: Option<MovementState>) -> Path {
         if !self.options.smooth_paths || path.edges.len() < 3 {
             return path;
         }
         let mut nodes = vec![path.nodes[0]];
         let mut edges = Vec::with_capacity(path.edges.len());
         let mut exact_inputs = HashMap::new();
-        let mut state = Some((self.start_position(path.nodes[0]), [0.0, 0.0, 0.0], true));
+        let mut state = Some(initial.unwrap_or_else(|| {
+            MovementState::new(self.start_position(path.nodes[0]), [0.0, 0.0, 0.0], true)
+        }));
         let mut i = 0;
         while i < path.edges.len() {
             let last = (i + SMOOTH_MAX_SPAN).min(path.edges.len());
@@ -888,8 +972,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 None => {
                     nodes.push(path.nodes[i + 1]);
                     edges.push(path.edges[i]);
-                    if let Some((position, velocity, on_ground)) = state {
-                        state = self.replay_edge_state(&path, i, position, velocity, on_ground);
+                    if let Some(current_state) = state {
+                        state = self.replay_edge_state(&path, i, current_state);
                     }
                     if let Some(inputs) = path.exact_inputs.get(&i) {
                         exact_inputs.insert(edges.len() - 1, inputs.clone());
@@ -918,7 +1002,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         path: &Path,
         i: usize,
         j: usize,
-        start_state: ([f64; 3], [f64; 3], bool),
+        start_state: MovementState,
     ) -> Option<(Edge, MovementState)> {
         let from = path.nodes[i];
         let to = path.nodes[j];
@@ -938,7 +1022,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // Aim from the actual continuous position, not the geometric centre
         // of the source cell. The state comes from replaying the selected prefix
         // with the executor's edge hand-offs and velocity rules.
-        let (mut position, mut velocity, mut on_ground) = start_state;
+        let mut position = start_state.position;
+        let mut velocity = start_state.velocity;
+        let mut on_ground = start_state.on_ground;
         let (tx, tz) = to.block_center();
         let dx = tx - position[0];
         let dz = tz - position[2];
@@ -1007,7 +1093,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         air_turn: 0.0,
                         exact: false,
                     },
-                    (position, velocity, on_ground),
+                    MovementState::new(position, velocity, on_ground),
                 ));
             }
             let remaining_dx = position[0] - tx;
@@ -1035,6 +1121,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     }
 
     fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+        self.edges_from_with_state(node, None)
+    }
+
+    fn edges_from_with_state(
+        &mut self,
+        node: Node,
+        initial: Option<MovementState>,
+    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
@@ -1042,7 +1136,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // Diagonals only walk: a diagonal *take-off* needs a 45-degree yaw
             // the executor cannot reproduce reliably. Curving in the air is a
             // different matter and is covered by `AIR_TURN_DEGREES` below.
-            let strategies: &[Strategy] = if diagonal {
+            let strategies: &[Strategy] = if diagonal || initial.is_some_and(|state| !state.on_ground) {
                 &STRATEGIES[..1]
             } else {
                 &STRATEGIES[..]
@@ -1061,12 +1155,25 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         strategy.index(),
                         turn_index as u8,
                     );
-                    let resolved = match self.move_cache.get(&key).copied() {
-                        Some(value) => value,
-                        None => {
-                            let value = self.simulate_move(node, *direction, *strategy, *turn);
-                            self.move_cache.insert(key, value);
-                            value
+                    let resolved = if let Some(initial_state) = initial {
+                        // Initial-state edges are not cacheable by Node alone:
+                        // position and velocity change the simulated trajectory.
+                        self.simulate_move_from_state(
+                            node,
+                            *direction,
+                            *strategy,
+                            *turn,
+                            initial_state,
+                        )
+                    } else {
+                        match self.move_cache.get(&key).copied() {
+                            Some(value) => value,
+                            None => {
+                                let value =
+                                    self.simulate_move(node, *direction, *strategy, *turn);
+                                self.move_cache.insert(key, value);
+                                value
+                            }
                         }
                     };
                     if let Some(edge) = resolved {
@@ -1076,7 +1183,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             }
         }
         if self.options.exact_jump_fallback {
-            self.exact_edges(node, &mut edges, &mut exact);
+            self.exact_edges(node, initial, &mut edges, &mut exact);
         }
         (edges, exact)
     }
@@ -1092,11 +1199,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     fn exact_edges(
         &mut self,
         node: Node,
+        initial: Option<MovementState>,
         edges: &mut Vec<Edge>,
         exact: &mut Vec<(Node, Vec<crate::jump::InputTick>)>,
     ) {
         let radius = self.options.exact_jump_radius;
-        let start = self.start_position(node);
+        let initial = initial.unwrap_or_else(|| {
+            MovementState::new(self.start_position(node), [0.0, 0.0, 0.0], true)
+        });
         let reached: std::collections::HashSet<Node> = edges.iter().map(|edge| edge.to).collect();
         let mut candidates: Vec<Node> = Vec::new();
         for dx in -radius..=radius {
@@ -1127,9 +1237,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             let Ok(solution) = crate::jump::search_jump(
                 self.view,
                 self.table,
-                start,
-                [0.0, 0.0, 0.0],
-                true,
+                initial.position,
+                initial.velocity,
+                initial.on_ground,
                 target,
                 crate::jump::JumpSearchConfig::default(),
             ) else {
@@ -1161,7 +1271,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
     }
 
-    /// Run the physics and read off where the player ends up standing.
+    /// Run a canonical cell-centre move for ordinary A* expansions.
     fn simulate_move(
         &mut self,
         from: Node,
@@ -1169,11 +1279,26 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         strategy: Strategy,
         air_turn: f64,
     ) -> Option<Edge> {
-        let start = self.start_position(from);
+        let state = MovementState::new(self.start_position(from), [0.0, 0.0, 0.0], true);
+        self.simulate_move_from_state(from, direction, strategy, air_turn, state)
+    }
+
+    /// Run one move from a supplied continuous kinematic state.
+    fn simulate_move_from_state(
+        &mut self,
+        from: Node,
+        direction: (i32, i32),
+        strategy: Strategy,
+        air_turn: f64,
+        initial: MovementState,
+    ) -> Option<Edge> {
+        let start = initial.position;
         if !self.physics.free(start) {
             return None;
         }
-        let yaw = yaw_towards(direction);
+        let target_x = f64::from(from.x + direction.0) + 0.5;
+        let target_z = f64::from(from.z + direction.1) + 0.5;
+        let yaw = yaw_towards_delta(target_x - start[0], target_z - start[2]);
         // A move that touches liquid needs room to sink, swim and climb out;
         // a dry move is a walk or a jump and is bounded much tighter.
         let starts_wet = self.physics.in_liquid(start);
@@ -1184,11 +1309,18 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         };
 
         let mut position = start;
-        let mut velocity = [0.0, 0.0, 0.0];
-        let mut on_ground = true;
+        let mut velocity = initial.velocity;
+        let mut on_ground = initial.on_ground;
+        if strategy.jumps() {
+            // Named jump edges are verified from a horizontal rest state and
+            // the executor applies the same reset at edge hand-off.
+            velocity[0] = 0.0;
+            velocity[2] = 0.0;
+        }
         let mut ticks = 0u32;
         let mut in_water = false;
-        let mut saw_air = false;
+        let mut saw_air = !on_ground;
+        let mut grounded_ticks = 0u32;
         let mut jumped = false;
         // The same plan object the executor replays. See `MovePlan`. A non-zero
         // `air_turn` is a curving jump: take off along `yaw`, then hold the
@@ -1208,6 +1340,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             in_water |= tick.in_liquid;
             if !on_ground {
                 saw_air = true;
+                grounded_ticks = 0;
+            } else {
+                grounded_ticks += 1;
             }
             ticks += 1;
 
@@ -1223,7 +1358,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     break;
                 }
                 // Walking on the spot: the move is blocked.
-                if ticks >= 4 && !strategy.jumps() {
+                if grounded_ticks >= 4 && !strategy.jumps() {
                     return None;
                 }
                 // A dry jump that left the ground and came back down on the
@@ -1234,7 +1369,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 // 40 ticks each adds up to tens of seconds. Liquid is exempt: a
                 // swimmer bobs vertically and briefly re-enters its own cell
                 // while crossing a channel.
-                if saw_air && landed == from && !in_water {
+                if saw_air && landed == from && !in_water && initial.on_ground {
                     return None;
                 }
             }
@@ -1358,8 +1493,10 @@ fn node_at(position: [f64; 3]) -> Node {
 }
 
 fn yaw_towards(direction: (i32, i32)) -> f64 {
-    let dx = f64::from(direction.0);
-    let dz = f64::from(direction.1);
+    yaw_towards_delta(f64::from(direction.0), f64::from(direction.1))
+}
+
+fn yaw_towards_delta(dx: f64, dz: f64) -> f64 {
     // Facing is (-sin(yaw), cos(yaw)), so sin = -dx and cos = dz.
     (-dx).atan2(dz).to_degrees()
 }
