@@ -482,6 +482,50 @@ fn the_node_budget_is_enforced_and_reported() {
 }
 
 #[test]
+fn incremental_search_matches_synchronous_search_across_world_views() {
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(20, 0, 0);
+    let expected = Navigator::new(&world, &table)
+        .find_path(start, goal)
+        .expect("the flat route is reachable");
+
+    let mut initial = Navigator::new(&world, &table);
+    let mut search = initial
+        .begin_path_search(start, goal)
+        .expect("the incremental search starts");
+    let mut previous_expanded = 0;
+    let mut batches = 0;
+    loop {
+        // A fresh Navigator models the live session rebuilding its short-lived
+        // world view each tick. The frontier itself must not borrow that view.
+        let mut navigator = Navigator::new(&world, &table);
+        match navigator.advance_path_search(&mut search, 2) {
+            mcagent_nav::astar::SearchProgress::Pending { expanded } => {
+                assert!(
+                    expanded - previous_expanded <= 2,
+                    "one tick expanded at most two nodes"
+                );
+                previous_expanded = expanded;
+                batches += 1;
+            }
+            mcagent_nav::astar::SearchProgress::Complete(actual) => {
+                assert_eq!(actual.nodes, expected.nodes);
+                assert_eq!(actual.edges, expected.edges);
+                assert_eq!(actual.exact_inputs, expected.exact_inputs);
+                assert_eq!(actual.ticks, expected.ticks);
+                assert!(batches >= 2, "the route spans multiple bounded batches");
+                break;
+            }
+            mcagent_nav::astar::SearchProgress::Failed(error) => {
+                panic!("incremental search failed unexpectedly: {error}");
+            }
+        }
+    }
+}
+
+#[test]
 fn planning_is_deterministic() {
     let table = table();
     let world = flat();
