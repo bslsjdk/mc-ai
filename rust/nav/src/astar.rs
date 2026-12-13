@@ -856,7 +856,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // a smoothed route could be "verified" and then walk into a wall. Only
         // straight-on shortcuts are trusted; a turn keeps its planned edges.
         if i > 0 {
-            let incoming = path.edges[i - 1].turned_yaw().unwrap_or(path.edges[i - 1].yaw);
+            let incoming = path.edges[i - 1]
+                .turned_yaw()
+                .unwrap_or(path.edges[i - 1].yaw);
             let outgoing = yaw_towards((to.x - from.x, to.z - from.z));
             let mut delta = (outgoing - incoming).abs() % 360.0;
             if delta > 180.0 {
@@ -944,10 +946,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         (from.distance_to(to) * 3.5) as u32
     }
 
-    fn edges_from(
-        &mut self,
-        node: Node,
-    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+    fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
