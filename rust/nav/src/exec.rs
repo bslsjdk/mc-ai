@@ -96,11 +96,6 @@ pub enum Step {
 struct Active {
     edge: Edge,
     plan: MovePlan,
-    /// Verbatim inputs for an edge found by the exact jump search.
-    ///
-    /// When present the plan is ignored: the move was discovered by searching,
-    /// not named by a strategy, so there is nothing to reconstruct from flags.
-    exact: Option<Vec<crate::jump::InputTick>>,
     /// Ticks spent on this edge so far.
     ticks: u32,
     /// Whether the jump has already been pressed on this edge.
@@ -232,11 +227,9 @@ impl Executor {
             return;
         };
         let target = edge_target(edge);
-        let exact = self.path.exact_inputs.get(&self.edge_index).cloned();
         self.active = Some(Active {
             edge,
             plan: edge.plan(),
-            exact,
             ticks: 0,
             jumped: false,
             best_distance: distance_xz(self.position, target),
@@ -318,7 +311,7 @@ impl Executor {
                 ..TickInput::default()
             }
         } else {
-            match active.exact.as_ref().and_then(|inputs| inputs.get(active.ticks as usize)) {
+            match self.path.exact_inputs.get(&self.edge_index).and_then(|inputs| inputs.get(active.ticks as usize)) {
                 // An exact edge is replayed verbatim: it was found by searching
                 // the input space, so no strategy can reconstruct it.
                 Some(input) => TickInput {
