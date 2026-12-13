@@ -619,7 +619,10 @@ impl AgentSession {
                     .as_ref()
                     .map(|task| {
                         (
-                            task.pilot.resolved_goal().map(node_json).unwrap_or(Value::Null),
+                            task.pilot
+                                .resolved_goal()
+                                .map(node_json)
+                                .unwrap_or(Value::Null),
                             task.pilot.planning_expanded().unwrap_or(0),
                         )
                     })
@@ -1555,11 +1558,7 @@ impl AgentSession {
     /// The actual route search is deferred to Pilot's incremental multi-goal A*;
     /// this synchronous preflight only checks the small candidate volume for
     /// collision, support and interaction distance.
-    fn mining_approach_goals(
-        &self,
-        target: BlockPos,
-        reach: f64,
-    ) -> Result<Vec<Node>, AgentError> {
+    fn mining_approach_goals(&self, target: BlockPos, reach: f64) -> Result<Vec<Node>, AgentError> {
         let movement = self.runtime.kinematics().movement;
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
