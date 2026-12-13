@@ -776,21 +776,128 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// ten-block straight line becomes ten starts and stops. A shortcut is kept
     /// only if the *same physics the planner uses* walks it without leaving the
     /// ground, touching liquid or hazard, or stalling against a wall.
+    /// Replay the unsmoothed path with the executor's state transitions and
+    /// capture the kinematic state at the start of every edge.
+    ///
+    /// A shortcut after a jump or a turn must start where the previous edges
+    /// actually leave the player, not at a canonical block centre with zero
+    /// velocity. Otherwise the planner verifies a different trajectory from the
+    /// one the executor will drive.
+    fn replay_path_states(
+        &mut self,
+        path: &Path,
+    ) -> Vec<Option<([f64; 3], [f64; 3], bool)>> {
+        let mut states = vec![None; path.edges.len()];
+        let Some(start) = path.nodes.first().copied() else {
+            return states;
+        };
+
+        let mut position = self.start_position(start);
+        let mut velocity = [0.0, 0.0, 0.0];
+        let mut on_ground = true;
+
+        for (index, edge) in path.edges.iter().copied().enumerate() {
+            states[index] = Some((position, velocity, on_ground));
+
+            // Executor::begin_edge deliberately clears horizontal momentum before
+            // a planned jump; ordinary ground edges preserve it.
+            if edge.jump {
+                velocity[0] = 0.0;
+                velocity[2] = 0.0;
+            }
+
+            let plan = edge.plan();
+            let mut jumped = false;
+            let mut best_distance = {
+                let dx = position[0] - (f64::from(edge.to.x) + 0.5);
+                let dz = position[2] - (f64::from(edge.to.z) + 0.5);
+                (dx * dx + dz * dz).sqrt()
+            };
+            let mut idle = 0u32;
+            let tick_budget = edge.duration.max(24).saturating_add(16);
+            let tolerance = if edge.airborne { 0.70 } else { 0.35 };
+            let exact = path.exact_inputs.get(&index);
+            let mut arrived = false;
+
+            for tick_index in 0..tick_budget {
+                let in_liquid_before_tick = self.physics.in_liquid(position);
+                let input = match exact.and_then(|inputs| inputs.get(tick_index as usize)) {
+                    Some(input) => TickInput {
+                        forward: input.forward,
+                        strafe: input.strafe,
+                        yaw: input.yaw,
+                        jump: input.jump,
+                        sneak: false,
+                        sprint: input.sprint,
+                        flying: false,
+                    },
+                    None => plan.input_with_air(
+                        tick_index,
+                        &mut jumped,
+                        in_liquid_before_tick,
+                        !on_ground,
+                    ),
+                };
+
+                let tick = self.physics.tick(position, velocity, input);
+                position = tick.position;
+                velocity = tick.velocity;
+                on_ground = tick.on_ground;
+
+                let in_liquid_after_tick = self.physics.in_liquid(position);
+                let can_arrive = in_liquid_after_tick || on_ground;
+                let dx = position[0] - (f64::from(edge.to.x) + 0.5);
+                let dz = position[2] - (f64::from(edge.to.z) + 0.5);
+                let distance = (dx * dx + dz * dz).sqrt();
+                if (distance <= tolerance || node_at(position) == edge.to) && can_arrive {
+                    arrived = true;
+                    break;
+                }
+
+                if distance < best_distance - 1.0e-4 {
+                    best_distance = distance;
+                    idle = 0;
+                } else {
+                    idle = idle.saturating_add(1);
+                }
+                if idle >= 20 {
+                    break;
+                }
+            }
+
+            // Once the original route itself cannot be replayed, later
+            // checkpoints are unknown. Keep the remaining edges unsmoothed.
+            if !arrived {
+                break;
+            }
+        }
+
+        states
+    }
+
     fn smooth_path(&mut self, path: Path) -> Path {
         if !self.options.smooth_paths || path.edges.len() < 3 {
             return path;
         }
+        let replay_states = self.replay_path_states(&path);
         let mut nodes = vec![path.nodes[0]];
         let mut edges = Vec::with_capacity(path.edges.len());
         let mut i = 0;
         while i < path.edges.len() {
             let last = (i + SMOOTH_MAX_SPAN).min(path.edges.len());
             let mut best = None;
+            let start_state = replay_states.get(i).copied().flatten();
             // Longest first: one long verified edge beats several short ones.
-            for j in (i + 1..=last).rev() {
-                if let Some(edge) = self.try_shortcut(&path, i, j) {
-                    best = Some((j, edge));
-                    break;
+            // A shortcut is only considered when the executor-faithful replay
+            // reached this edge's actual start state.
+            if let Some((position, velocity, on_ground)) = start_state {
+                for j in (i + 1..=last).rev() {
+                    if let Some(edge) =
+                        self.try_shortcut(&path, i, j, position, velocity, on_ground)
+                    {
+                        best = Some((j, edge));
+                        break;
+                    }
                 }
             }
             match best {
@@ -824,7 +931,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// walk on the same height; the straight line is then replayed with the real
     /// physics and rejected the moment it leaves the ground, enters liquid,
     /// touches a hazard or stops making progress.
-    fn try_shortcut(&mut self, path: &Path, i: usize, j: usize) -> Option<Edge> {
+    fn try_shortcut(
+        &mut self,
+        path: &Path,
+        i: usize,
+        j: usize,
+        mut position: [f64; 3],
+        mut velocity: [f64; 3],
+        on_ground: bool,
+    ) -> Option<Edge> {
         let from = path.nodes[i];
         let to = path.nodes[j];
         if from.y != to.y || from.horizontal_gap(to) < 2 {
@@ -840,52 +955,16 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return None;
         }
 
-        let (fx, fz) = from.block_center();
+        // Aim from the actual continuous position, not the geometric centre
+        // of the source cell. The state comes from replaying the complete prefix
+        // with the executor's edge hand-offs and velocity rules.
         let (tx, tz) = to.block_center();
-        let dx = tx - fx;
-        let dz = tz - fz;
-        let yaw = (-dx).atan2(dz).to_degrees();
-
-        // Start from the state the executor will really be in: replay the edge
-        // that precedes this shortcut, carrying the velocity it leaves behind.
-        // Verifying from rest at a cell centre was a different problem, and the
-        // difference is exactly a corner: the run then arrives with sideways
-        // momentum and the "verified" line is not the walked one.
-        // A shortcut is a ground sprint and ground edges chain their momentum,
-        // so the incoming state is exactly what the executor will have. Jump
-        // edges do not chain: the executor zeroes horizontal velocity before a
-        // planned jump, because that jump was verified from rest.
-        let (mut position, mut velocity, mut on_ground) = if i == 0 {
-            (self.start_position(from), [0.0, 0.0, 0.0], true)
-        } else if path.edges[i - 1].exact {
-            // An exact edge is replayed from its own sequence, which is not
-            // re-derivable here. Skip the shortcut rather than verify it against
-            // a state the executor will never be in.
+        let dx = tx - position[0];
+        let dz = tz - position[2];
+        if dx * dx + dz * dz <= 1.0e-8 {
             return None;
-        } else {
-            let incoming = path.edges[i - 1];
-            let mut plan = incoming.plan();
-            // A shortcut follows a planned edge, so the heading is the planned
-            // one; an exact sequence cannot be re-derived here and its edge is
-            // never a shortcut candidate (it is airborne).
-            plan.air_yaw = None;
-            let mut cursor = self.start_position(path.nodes[i - 1]);
-            let mut v = [0.0, 0.0, 0.0];
-            let mut jumped = false;
-            let mut airborne = false;
-            let mut grounded = true;
-            for tick_index in 0..incoming.duration.max(1) {
-                let input = plan.input_with_air(tick_index, &mut jumped, false, airborne);
-                let tick = self.physics.tick(cursor, v, input);
-                cursor = tick.position;
-                v = tick.velocity;
-                grounded = tick.on_ground;
-                if !tick.on_ground {
-                    airborne = true;
-                }
-            }
-            (cursor, v, grounded)
-        };
+        }
+        let yaw = (-dx).atan2(dz).to_degrees();
         if !on_ground {
             // The shortcut is a ground move; starting it mid-air would be a
             // different move than the one being verified.
