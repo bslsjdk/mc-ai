@@ -367,7 +367,7 @@ impl Pilot {
                     self.config.exec.clone(),
                     path,
                     position,
-                    on_ground,
+                    initial.on_ground,
                 ));
                 self.stats.plans += 1;
                 // Back to the caller's original budget: a single hard plan must
