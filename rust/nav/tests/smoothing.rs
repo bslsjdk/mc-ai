@@ -26,11 +26,7 @@ fn state_aware_path_uses_off_center_position_and_live_forward_velocity() {
     let world = flat();
     let start = Node::new(0, 0, 0);
     let goal = Node::new(10, 0, 0);
-    let initial = MovementState::new(
-        [0.82, 0.0, 0.18],
-        [0.25, 0.0, 0.009],
-        true,
-    );
+    let initial = MovementState::new([0.82, 0.0, 0.18], [0.25, 0.0, 0.009], true);
 
     let mut moving_nav = Navigator::new(&world, &table);
     let moving_path = moving_nav
@@ -62,10 +58,7 @@ fn state_aware_path_uses_off_center_position_and_live_forward_velocity() {
 
     let mut rest_nav = Navigator::new(&world, &table);
     let rest_path = rest_nav
-        .find_path_from_state(
-            MovementState::new(initial.position, [0.0; 3], true),
-            goal,
-        )
+        .find_path_from_state(MovementState::new(initial.position, [0.0; 3], true), goal)
         .expect("the same pose with zero velocity is also valid");
     assert!(
         moving_path.ticks < rest_path.ticks,
@@ -82,11 +75,7 @@ fn state_aware_path_uses_off_center_position_and_live_forward_velocity() {
         initial.position,
         initial.on_ground,
     );
-    executor.sync_authoritative_state(
-        initial.position,
-        initial.velocity,
-        initial.on_ground,
-    );
+    executor.sync_authoritative_state(initial.position, initial.velocity, initial.on_ground);
     let mut physics = Physics::new(&world, &table);
     let mut position = initial.position;
     let mut velocity = initial.velocity;
