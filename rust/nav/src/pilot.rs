@@ -25,6 +25,7 @@
 use crate::astar::{MovementState, NavOptions, Navigator, Node, PathError};
 use crate::blocks::BlockTable;
 use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
+use crate::physics::Physics;
 use crate::world::BlockView;
 
 use std::time::Duration;
@@ -249,7 +250,14 @@ impl Pilot {
         };
 
         self.last_position = Some(position);
-        let initial = MovementState::new(position, velocity, on_ground);
+
+        // A server position correction acknowledges the corrected position with
+        // onGround=false. That flag alone is not proof that the player is falling:
+        // the feet may already be exactly supported by a loaded floor. Resolve
+        // this boundary case from the same collision geometry used by movement
+        // physics, so the planner and executor agree about the first grounded tick.
+        let grounded = on_ground || Physics::new(world, table).supported(position);
+        let initial = MovementState::new(position, velocity, grounded);
 
         if self.executor.is_none() && !self.plan(world, table, initial, goal) {
             return if self.error.is_some() {
@@ -265,7 +273,7 @@ impl Pilot {
         let Some(executor) = self.executor.as_mut() else {
             return PilotStep::Failed;
         };
-        executor.sync_authoritative_state(position, velocity, on_ground);
+        executor.sync_authoritative_state(position, velocity, grounded);
 
         // A newly replanned route may itself be immediately blocked (for example,
         // the start cell became invalid while a packet was in flight). Process
@@ -313,7 +321,7 @@ impl Pilot {
                     let Some(executor) = self.executor.as_mut() else {
                         return PilotStep::Failed;
                     };
-                    executor.sync_authoritative_state(position, velocity, on_ground);
+                    executor.sync_authoritative_state(position, velocity, grounded);
                 }
             }
         }
