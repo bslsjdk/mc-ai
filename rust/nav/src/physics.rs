@@ -476,9 +476,10 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
         // directly, so do not pay for the overhang search on ordinary terrain.
         for x in x0..=x1 {
             for z in z0..=z1 {
-                if [y - 1, y].into_iter().any(|cell_y| {
-                    self.cell_supports_footprint(x, z, cell_y, body, feet_y)
-                }) {
+                if [y - 1, y]
+                    .into_iter()
+                    .any(|cell_y| self.cell_supports_footprint(x, z, cell_y, body, feet_y))
+                {
                     return true;
                 }
             }
@@ -493,9 +494,10 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
                 if (x0..=x1).contains(&x) && (z0..=z1).contains(&z) {
                     continue;
                 }
-                if [y - 1, y].into_iter().any(|cell_y| {
-                    self.cell_supports_footprint(x, z, cell_y, body, feet_y)
-                }) {
+                if [y - 1, y]
+                    .into_iter()
+                    .any(|cell_y| self.cell_supports_footprint(x, z, cell_y, body, feet_y))
+                {
                     return true;
                 }
             }
