@@ -308,7 +308,13 @@ impl Executor {
         }
 
         let mut jumped = active.jumped;
-        let input = if !self.config.swim && in_liquid_before_tick {
+        let plan_finished = active.ticks >= active.edge.ticks;
+        let input = if plan_finished {
+            TickInput {
+                yaw: active.plan.yaw,
+                ..TickInput::default()
+            }
+        } else if !self.config.swim && in_liquid_before_tick {
             // Water is refused by configuration: hold nothing, so the caller sees
             // the player sink and can report a route that needs swimming.
             TickInput {
