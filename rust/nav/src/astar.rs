@@ -490,9 +490,6 @@ const EXACT_JUMP_CANDIDATES: usize = 12;
 /// Longest run of edges a shortcut may replace. Bounded so smoothing a long
 /// route stays linear instead of becoming a quadratic scan.
 const SMOOTH_MAX_SPAN: usize = 12;
-/// Sprint shortcuts are only accepted once the replay is this close to the
-/// target centre, matching the executor's arrival radius for grounded edges.
-const SHORTCUT_ARRIVAL_RADIUS: f64 = 0.30;
 /// Consecutive non-improving ticks before a shortcut replay is rejected.
 const SHORTCUT_STALL_TICKS: u32 = 4;
 
