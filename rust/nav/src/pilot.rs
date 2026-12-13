@@ -52,7 +52,7 @@ pub struct PilotConfig {
     pub goal_snap_radius: i32,
     /// Forwarded to the planner.
     pub nav: NavOptions,
-    /// Maximum A* expansions performed by one call to Pilot::step.
+    /// Maximum fresh A* nodes expanded by one call to Pilot::step.
     pub planning_expansions_per_tick: usize,
     /// Forwarded to the executor.
     pub exec: ExecutorConfig,
