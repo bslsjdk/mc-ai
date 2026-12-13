@@ -926,10 +926,17 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             if self.touches_hazard(node_at(position)) {
                 return None;
             }
-            let remaining_dx = position[0] - tx;
-            let remaining_dz = position[2] - tz;
-            let distance = (remaining_dx * remaining_dx + remaining_dz * remaining_dz).sqrt();
-            if distance <= SHORTCUT_ARRIVAL_RADIUS {
+            // A player does not stop at the centre of every block. The route
+            // graph uses cells for reachability, but a continuous sprint edge
+            // ends as soon as the feet enter the destination cell while the
+            // player is grounded and the actual footprint still has support.
+            // This preserves the cell-level A* proof without imposing an
+            // artificial centre-seeking gait on the executor.
+            if node_at(position) == to
+                && on_ground
+                && self.physics.supported(position)
+                && self.physics.free(position)
+            {
                 let measured = ticks + 1;
                 return Some(Edge {
                     to,
