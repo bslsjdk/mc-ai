@@ -81,9 +81,23 @@ jobs:
             -e DIFFICULTY=peaceful \
             -e VIEW_DISTANCE=8 \
             -e SIMULATION_DISTANCE=6 \
+          # The course's repeating command block runs parkour:reset for
+          # headless players. Vanilla defaults this property to disabled.
+          docker run -d --name mc-parkour \
+            -p 25570:25565 \
+            -v "$PWD/server-data:/seed" \
+            -e EULA=TRUE \
+            -e VERSION=1.21.1 \
+            -e TYPE=VANILLA \
+            -e ONLINE_MODE=FALSE \
+            -e ENFORCE_SECURE_PROFILE=FALSE \
+            -e LEVEL=world \
+            -e LEVEL_TYPE=DEFAULT \
+            -e MODE=adventure \
+            -e DIFFICULTY=peaceful \
+            -e VIEW_DISTANCE=8 \
+            -e SIMULATION_DISTANCE=6 \
             -e SPAWN_PROTECTION=0 \
-            # The course's repeating command block runs parkour:reset for
-            # headless players. Vanilla defaults this property to disabled.
             -e ENABLE_COMMAND_BLOCK=TRUE \
             -e NETWORK_COMPRESSION_THRESHOLD=256 \
             -e MAX_PLAYERS=8 \
