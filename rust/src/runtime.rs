@@ -83,11 +83,7 @@ fn sync_vehicle_kinematics(
 
 /// Make the wire-facing movement sample agree with the authoritative mount
 /// relation and its tracked vehicle velocity.
-fn sync_movement_sample(
-    sample: &mut MovementSample,
-    kinematics: &PlayerKinematics,
-    mounted: bool,
-) {
+fn sync_movement_sample(sample: &mut MovementSample, kinematics: &PlayerKinematics, mounted: bool) {
     sample.has_vehicle = mounted;
     if mounted {
         sample.velocity_x = kinematics.movement.velocity_x;
@@ -1392,9 +1388,7 @@ impl ClientRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        active_window_to_close, sync_movement_sample, sync_vehicle_kinematics,
-    };
+    use super::{active_window_to_close, sync_movement_sample, sync_vehicle_kinematics};
     use bytes::Bytes;
     use serde_json::{Value, json};
     use tokio::{
@@ -1648,7 +1642,10 @@ mod tests {
 
         let passenger_data = json!({ "entityId": 99, "passengers": [42] });
         state
-            .apply_inbound(&inbound_play_packet("set_passengers", passenger_data.clone()))
+            .apply_inbound(&inbound_play_packet(
+                "set_passengers",
+                passenger_data.clone(),
+            ))
             .unwrap();
         let mut kinematics = PlayerKinematics::default();
         sync_vehicle_kinematics(
@@ -1667,7 +1664,10 @@ mod tests {
             "velocity": { "x": 8000, "y": 0, "z": 4000 }
         });
         state
-            .apply_inbound(&inbound_play_packet("entity_velocity", velocity_data.clone()))
+            .apply_inbound(&inbound_play_packet(
+                "entity_velocity",
+                velocity_data.clone(),
+            ))
             .unwrap();
         sync_vehicle_kinematics(
             &state,
@@ -1699,7 +1699,10 @@ mod tests {
 
         let dismount_data = json!({ "entityId": 99, "passengers": [] });
         state
-            .apply_inbound(&inbound_play_packet("set_passengers", dismount_data.clone()))
+            .apply_inbound(&inbound_play_packet(
+                "set_passengers",
+                dismount_data.clone(),
+            ))
             .unwrap();
         sync_vehicle_kinematics(
             &state,
