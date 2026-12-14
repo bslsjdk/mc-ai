@@ -659,10 +659,18 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return Err(PathError::StartNotStanding(start));
         }
         if !initial.on_ground && !self.physics.in_liquid(initial.position) && start == goal {
-            // Being airborne inside the goal cell is not an arrival. There is
-            // no distinct cell state for A* to expand until landing, so fail
-            // closed rather than reporting a false zero-edge success.
-            return Err(PathError::StartNotStanding(start));
+            // Being airborne inside the goal cell is not an arrival: the player
+            // is still falling through it. There is no cell state to expand until
+            // landing, so this must not be reported as a zero-edge success.
+            //
+            // It is *not* a planning failure either. The caller is airborne over
+            // its own waypoint, which happens on every descending jump, and the
+            // correct answer is "nothing to plan yet - ask again next tick".
+            // `TimedOut` carries exactly that meaning: no conclusion, retry.
+            return Err(PathError::TimedOut {
+                expanded: 0,
+                elapsed_ms: 0,
+            });
         }
         self.find_path_internal(start, goal, Some(initial))
     }
