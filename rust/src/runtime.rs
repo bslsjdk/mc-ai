@@ -1715,8 +1715,10 @@ mod tests {
         assert_eq!(kinematics.movement.velocity_x, 0.0);
         assert_eq!(kinematics.movement.velocity_z, 0.0);
 
-        let mut walking_sample = MovementSample::default();
-        walking_sample.has_vehicle = true;
+        let mut walking_sample = MovementSample {
+            has_vehicle: true,
+            ..MovementSample::default()
+        };
         sync_movement_sample(&mut walking_sample, &kinematics, false);
         assert!(!walking_sample.has_vehicle);
     }
