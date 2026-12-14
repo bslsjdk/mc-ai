@@ -878,17 +878,16 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             .iter()
             .filter_map(|row| row["entity_id"].as_i64())
             .collect::<Vec<_>>();
-        let summoned = rcon_command(
+        let _summon_response = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "summon minecraft:villager 0.5 64 1.5 {NoAI:1b,PersistenceRequired:1b,VillagerData:{type:\"minecraft:plains\",profession:\"minecraft:farmer\",level:2}}",
+            "summon minecraft:villager 0.5 64 1.5 {NoAI:1b,PersistenceRequired:1b,VillagerData:{type:\\"minecraft:plains\\",profession:\\"minecraft:farmer\\",level:2}}",
         )
         .await;
-        assert!(
-            summoned.to_ascii_lowercase().contains("summoned"),
-            "RCON failed to summon the interaction-probe villager: {summoned:?}"
-        );
+        // Vanilla RCON can execute a command successfully while returning an
+        // empty response body. The authoritative proof is the synchronized
+        // entity spawn/state observed below, not localized response text.
 
         // This probes the vanilla entity-interact packet and authoritative
         // merchant response. Entity camera-ray selection is supplied by the host
