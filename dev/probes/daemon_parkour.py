@@ -25,6 +25,7 @@ it landed there. A bot that cannot do this cannot play parkour at all.
 """
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -178,41 +179,96 @@ def main():
         # Each leg is a separate exact route waypoint. This prevents the
         # default single-goal snap radius from silently moving a parkour target
         # back onto the previous pad.
+        # Expected platform columns and the supporting map-block Y read
+        # from the world. Do not convert these to feet Y by adding one:
+        # slabs/steps can put the actual surface at block_y + 0.5.
         course = [
-            ("first", FIRST_JUMP_FEET),
-            ("second", (2, -40, 10)),
-            ("third", (0, -39, 13)),
+            ("first", (0, 3), -42),
+            ("second", (2, 10), -41),
+            ("third", (0, 13), -40),
         ]
         completed = []
 
-        for index, (label, feet) in enumerate(course):
-            goal = {"x": feet[0], "y": feet[1], "z": feet[2]}
+        for index, (label, target_xz, support_block_y) in enumerate(course):
+            target_x, target_z = target_xz
 
-            # Every course segment is planned against loaded geometry. The
-            # later pads are still in the same nearby region, but re-check
-            # rather than relying on chunks loaded for the previous jump.
+            # Survey a full 17x17 region: the next known platform is at most
+            # eight blocks from the current landing. Select the exact column
+            # from live collision geometry rather than guessing feet_y.
             survey = None
-            unknown = None
+            target_column = None
             survey_deadline = time.time() + 30
             while time.time() < survey_deadline:
                 survey = http(
                     "/call",
-                    {"name": "survey_terrain", "arguments": {"radius": 4}},
+                    {"name": "survey_terrain", "arguments": {"radius": 8}},
+                    timeout=5,
                 )
-                unknown = [
-                    column for column in survey["columns"]
-                    if column["kind"] == "unknown"
-                ]
-                if not unknown:
+                target_column = next(
+                    (
+                        column for column in survey["columns"]
+                        if column["position"]["x"] == target_x
+                        and column["position"]["z"] == target_z
+                    ),
+                    None,
+                )
+                if (
+                    target_column is not None
+                    and target_column.get("standable") is True
+                    and isinstance(target_column.get("surface_y"), (int, float))
+                ):
                     break
                 time.sleep(0.5)
-            assert not unknown, (
-                f"{label} course region never fully loaded: {unknown[:4]}"
-            )
+
             floors = [column for column in survey["columns"] if column.get("has_floor")]
+            region = [
+                column for column in survey["columns"]
+                if abs(column["position"]["x"] - target_x) <= 3
+                and abs(column["position"]["z"] - target_z) <= 3
+                and column.get("has_floor")
+            ]
             print(
-                f"{label} preflight survey: {len(survey['columns'])} columns, "
-                f"{len(floors)} with floor, {len(unknown)} unknown"
+                f"{label} radius-8 survey: {len(survey['columns'])} columns, "
+                f"{len(floors)} with floor; nearby surfaces: "
+                + json.dumps([
+                    {
+                        "x": column["position"]["x"],
+                        "z": column["position"]["z"],
+                        "surface_y": column.get("surface_y"),
+                        "surface_kind": column.get("surface_kind"),
+                        "standable": column.get("standable"),
+                        "drop": column.get("drop"),
+                    }
+                    for column in sorted(
+                        region,
+                        key=lambda item: (
+                            (item["position"]["x"] - target_x) ** 2
+                            + (item["position"]["z"] - target_z) ** 2,
+                            -float(item.get("surface_y") or -1e9),
+                        ),
+                    )
+                ], sort_keys=True)
+            )
+
+            assert target_column is not None, (
+                f"{label} target column ({target_x},{target_z}) is not loaded; "
+                f"nearby={region[:12]}"
+            )
+            assert target_column.get("standable") is True, (
+                f"{label} target column ({target_x},{target_z}) has no safe "
+                f"standing surface: {target_column}; nearby={region[:12]}"
+            )
+            surface_y = float(target_column["surface_y"])
+            assert support_block_y - 0.05 <= surface_y <= support_block_y + 1.05, (
+                f"{label} platform surface {surface_y} is not on/above expected "
+                f"support block y={support_block_y}: {target_column}"
+            )
+            feet = (target_x, math.floor(surface_y), target_z)
+            goal = {"x": feet[0], "y": feet[1], "z": feet[2]}
+            print(
+                f"{label} geometry-derived target: feet_cell={goal}, "
+                f"surface_y={surface_y:.3f}, "
+                f"support_block_y={support_block_y}"
             )
 
             # Read-only A* preview is diagnostic only. A bounded preview that
@@ -256,7 +312,7 @@ def main():
             last_diag = None
             trace = []
             last_sample_key = None
-            goal_centre = (goal["x"] + 0.5, float(goal["y"]), goal["z"] + 0.5)
+            goal_centre = (goal["x"] + 0.5, surface_y, goal["z"] + 0.5)
             deadline = time.time() + 90
             while time.time() < deadline:
                 health = http("/health", timeout=3)
