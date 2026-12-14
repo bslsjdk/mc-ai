@@ -67,22 +67,7 @@ jobs:
           # The world is bind-mounted read-only from the checkout, but the
           # server must write session.lock and level data. Copy it in with
           # docker cp instead of mounting, so ownership is the container user.
-          docker run -d --name mc-parkour \
-            -p 25570:25565 \
-            -v "$PWD/server-data:/seed" \
-            -e EULA=TRUE \
-            -e VERSION=1.21.1 \
-            -e TYPE=VANILLA \
-            -e ONLINE_MODE=FALSE \
-            -e ENFORCE_SECURE_PROFILE=FALSE \
-            -e LEVEL=world \
-            -e LEVEL_TYPE=DEFAULT \
-            -e MODE=adventure \
-            -e DIFFICULTY=peaceful \
-            -e VIEW_DISTANCE=8 \
-            -e SIMULATION_DISTANCE=6 \
-          # The course's repeating command block runs parkour:reset for
-          # headless players. Vanilla defaults this property to disabled.
+          # The map's repeating command block runs parkour:reset for the headless bot.
           docker run -d --name mc-parkour \
             -p 25570:25565 \
             -v "$PWD/server-data:/seed" \
@@ -144,7 +129,7 @@ jobs:
         run: |
           docker ps -a
           docker logs --tail 40 mc-parkour
-          docker exec mc-parkour grep -E '^enable-command-block=true
+          docker exec mc-parkour grep -Fx 'enable-command-block=true' /data/server.properties
 
       - name: Build headless bot daemon
         run: cargo build --manifest-path rust/daemon/Cargo.toml
@@ -160,21 +145,6 @@ jobs:
       - name: Show server log after parkour probe failure
         if: failure()
         run: docker logs mc-parkour || true
-
-      - name: Stop the server
-        if: always()
-        run: docker rm -f mc-parkour || true /data/server.properties
-
-      - name: Build headless bot daemon
-        run: cargo build --manifest-path rust/daemon/Cargo.toml
-
-      - name: Drive the daemon on the real parkour map
-        env:
-          MCAI_LIVE_SERVER_HOST: 127.0.0.1
-          MCAI_LIVE_SERVER_PORT: "25570"
-          MCAI_DAEMON_BIN: rust/daemon/target/debug/mcagent-daemon
-          MCAI_DAEMON_HTTP_PORT: "25592"
-        run: python dev/probes/daemon_parkour.py
 
       - name: Stop the server
         if: always()
