@@ -616,7 +616,11 @@ fn pilot_requests_neutral_ticks_until_an_airborne_goal_cell_lands() {
         }
     }
 
-    assert_eq!(arrived, Some(goal), "the same waypoint completes after landing");
+    assert_eq!(
+        arrived,
+        Some(goal),
+        "the same waypoint completes after landing"
+    );
     assert!(on_ground, "arrival must be backed by the landing sample");
 }
 
