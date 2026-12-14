@@ -1211,7 +1211,10 @@ impl AgentSession {
     /// changes only yaw/pitch; it does not raycast an outline shape or claim a
     /// line-of-sight hit, face, or interaction acknowledgement.
     pub async fn look_at_block(&mut self, block: BlockPos) -> Result<Value, AgentError> {
-        if self.navigation.is_some() || self.mining.is_some() || self.pending_mining.is_some() {
+        // This helper is also used by finish_pending_mining after navigation
+        // has arrived. A pending mining intent is not an independent conflict:
+        // it is the reason the look update is being issued.
+        if self.navigation.is_some() || self.mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
         if !self.runtime.has_authoritative_position() {
