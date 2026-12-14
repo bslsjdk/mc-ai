@@ -480,6 +480,30 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
 }
 
 #[test]
+fn pilot_waits_for_landing_before_completing_airborne_goal_cell() {
+    let table = table();
+    let world = flat();
+    let mut pilot = Pilot::new(PilotConfig::default());
+    let goal = Node::new(3, 1, 3);
+    pilot.set_goal(goal);
+
+    // The player's feet are inside the goal cell but not yet supported.
+    let airborne = pilot.step_with_velocity(&world, &table, [3.5, 1.5, 3.5], [0.0; 3], false);
+    assert_eq!(
+        airborne,
+        PilotStep::Retrying,
+        "an airborne waypoint should wait for the landing sample, not arrive or fail"
+    );
+
+    let landed = pilot.step_with_velocity(&world, &table, [3.5, 1.0, 3.5], [0.0; 3], true);
+    assert_eq!(
+        landed,
+        PilotStep::Arrived(goal),
+        "the same waypoint completes after the authoritative landing"
+    );
+}
+
+#[test]
 fn already_standing_on_the_goal_arrives_without_moving() {
     let table = table();
     let world = flat();
