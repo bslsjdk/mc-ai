@@ -358,12 +358,11 @@ mod tests {
         let mut world = world();
         world.set(1, 1, 0, STONE);
         let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
-        let blocked = at(&columns, 1, 0);
-        assert!(blocked.has_floor());
-        assert!(
-            !blocked.standable,
-            "the reported landing cell is not standable"
-        );
+        let overhang_column = at(&columns, 1, 0);
+        assert!(overhang_column.has_floor());
+        // The column reports the highest surface (the top of the overhang),
+        // which is itself standable. The lower floor beneath it is not.
+        assert!(overhang_column.standable);
         assert!(!Physics::new(&world, &table).standable(1, 0, 0));
     }
 
