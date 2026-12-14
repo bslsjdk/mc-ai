@@ -19,7 +19,7 @@ use mcagent_core::{
 };
 use mcagent_nav::{
     BlockTable, BlockView, Bounds, Column, ColumnKind, OutlineTable, Physics, Pilot, PilotConfig,
-    PilotStep, RayFace, RaycastOptions,
+    PilotStep, RayFace, RaycastOptions, TickInput,
     astar::{MovementState, NavOptions, Navigator, Node, PathError},
     bridge::SourceView,
     exec::{Executor, ExecutorConfig, Step},
@@ -914,17 +914,18 @@ impl AgentSession {
             kinematics.velocity_y,
             current.velocity_z,
         ];
-        let step = {
+        let (step, settling) = {
             let task = self.navigation.as_mut().expect("checked above");
             let source = ClientWorldSource::new(self.runtime.state().world());
             let view = SourceView::new(&source);
-            task.pilot.step_with_velocity(
+            let step = task.pilot.step_with_velocity(
                 &view,
                 &self.block_table,
                 position,
                 velocity,
                 current.on_ground,
-            )
+            );
+            (step, task.pilot.needs_settling_tick())
         };
         // Multi-goal A* resolves its true terminal cell only after popping the
         // minimum tick-cost goal. Keep diagnostics and tool results aligned with
@@ -980,6 +981,57 @@ impl AgentSession {
                 Ok(json!({
                     "status": "edge_done",
                     "goal": goal,
+                    "tick": self.navigation_ticks
+                }))
+            }
+            // The player is inside its goal cell but still airborne. Unlike
+            // ordinary planning retries, this state must emit a neutral packet:
+            // Vanilla's client-authoritative player position only advances when
+            // a movement sample is submitted, so waiting silently would deadlock
+            // forever before the landing confirmation.
+            PilotStep::Retrying if settling => {
+                let input = TickInput {
+                    sneak: current.sneaking,
+                    ..TickInput::default()
+                };
+                let simulated = {
+                    let source = ClientWorldSource::new(self.runtime.state().world());
+                    let view = SourceView::new(&source);
+                    Physics::new(&view, &self.block_table).tick(position, velocity, input)
+                };
+                if !simulated.position.iter().all(|value| value.is_finite())
+                    || !simulated.velocity.iter().all(|value| value.is_finite())
+                {
+                    self.navigation = None;
+                    return Err(AgentError::InvalidPhysicsState);
+                }
+
+                let sample = MovementSample {
+                    x: simulated.position[0],
+                    y: simulated.position[1],
+                    z: simulated.position[2],
+                    // Settling changes only the player position. Preserve the
+                    // camera's yaw/pitch rather than snapping the view to zero.
+                    yaw: current.yaw,
+                    pitch: current.pitch,
+                    on_ground: simulated.on_ground,
+                    velocity_x: simulated.velocity[0],
+                    velocity_z: simulated.velocity[2],
+                    sprinting: false,
+                    sneaking: current.sneaking,
+                    is_camera: current.is_camera,
+                    has_vehicle: current.has_vehicle,
+                };
+                self.runtime
+                    .update_movement_with_vertical_velocity(sample, simulated.velocity[1])
+                    .await?;
+                self.navigation_ticks = self.navigation_ticks.saturating_add(1);
+                let goal = self.navigation.as_ref().map(|task| node_json(task.goal));
+                Ok(json!({
+                    "status": "settling",
+                    "goal": goal,
+                    "position": simulated.position,
+                    "on_ground": simulated.on_ground,
                     "tick": self.navigation_ticks
                 }))
             }
