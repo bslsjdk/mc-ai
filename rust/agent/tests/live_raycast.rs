@@ -882,7 +882,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            "summon minecraft:villager 0.5 64 1.5 {NoAI:1b,PersistenceRequired:1b,VillagerData:{type:\\"minecraft:plains\\",profession:\\"minecraft:farmer\\",level:2}}",
+            "summon minecraft:villager 0.5 64 1.5 {NoAI:1b,PersistenceRequired:1b,VillagerData:{type:\"minecraft:plains\",profession:\"minecraft:farmer\",level:2}}",
         )
         .await;
         // Vanilla RCON can execute a command successfully while returning an
