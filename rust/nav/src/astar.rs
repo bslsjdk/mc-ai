@@ -23,7 +23,7 @@
 //!   edge goes, which is why a jump edge is allowed to span several blocks.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::blocks::BlockTable;
@@ -323,6 +323,49 @@ impl std::fmt::Display for PathError {
 }
 
 impl std::error::Error for PathError {}
+
+/// Persistent A* frontier. It owns no world borrow, so a caller can advance
+/// bounded work each client tick while the live world continues to update.
+pub struct PathSearch {
+    start: Node,
+    goal: Node,
+    tolerance: f64,
+    budget: usize,
+    open: BinaryHeap<OpenEntry>,
+    cost_so_far: HashMap<Node, u32>,
+    came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)>,
+    goals: Option<HashSet<Node>>,
+    goal_bounds: Option<(i32, i32, i32, i32)>,
+    initial: Option<MovementState>,
+    expanded: usize,
+    completed: Option<Path>,
+}
+
+impl PathSearch {
+    pub fn expanded(&self) -> usize {
+        self.expanded
+    }
+
+    pub fn start(&self) -> Node {
+        self.start
+    }
+
+    pub fn goal(&self) -> Node {
+        self.goal
+    }
+
+    pub fn initial_state(&self) -> Option<MovementState> {
+        self.initial
+    }
+}
+
+/// Result of one bounded A* slice.
+#[derive(Debug)]
+pub enum SearchProgress {
+    Pending { expanded: usize },
+    Complete(Path),
+    Failed(PathError),
+}
 
 /// Tunables. Defaults are deliberately conservative: a slower path that exists
 /// beats a fast one that walks into lava.
@@ -673,6 +716,242 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             });
         }
         self.find_path_internal(start, goal, Some(initial))
+    }
+
+    /// Begin a persistent search from the exact live player state.
+    ///
+    /// The frontier can be advanced across client ticks; the first expansion
+    /// retains the exact position and velocity used by the physics proof.
+    pub fn begin_path_search_from_state(
+        &mut self,
+        initial: MovementState,
+        goal: Node,
+    ) -> Result<PathSearch, PathError> {
+        let start = node_at(initial.position);
+        self.validate_initial_state(initial, start)?;
+        if !initial.on_ground && !self.physics.in_liquid(initial.position) && start == goal {
+            return Err(PathError::TimedOut {
+                expanded: 0,
+                elapsed_ms: 0,
+            });
+        }
+        if !self.is_standable(goal) {
+            return Err(PathError::GoalNotStanding(goal));
+        }
+        Ok(self.new_path_search(start, goal, Some(initial), None))
+    }
+
+    /// Begin a persistent search to the cheapest reachable member of a set of
+    /// legal standing positions. Invalidated/unloaded goals are filtered against
+    /// the current world snapshot before the frontier is created.
+    pub fn begin_path_search_to_any_from_state(
+        &mut self,
+        initial: MovementState,
+        goals: &[Node],
+    ) -> Result<PathSearch, PathError> {
+        let Some(first_goal) = goals.first().copied() else {
+            return Err(PathError::NoPath {
+                expanded: 0,
+                budget: self.options.node_budget,
+            });
+        };
+        let start = node_at(initial.position);
+        self.validate_initial_state(initial, start)?;
+        let valid_goals = goals
+            .iter()
+            .copied()
+            .filter(|goal| self.is_standable(*goal))
+            .collect::<HashSet<_>>();
+        if valid_goals.is_empty() {
+            return Err(PathError::GoalNotStanding(first_goal));
+        }
+        if !initial.on_ground
+            && !self.physics.in_liquid(initial.position)
+            && valid_goals.contains(&start)
+        {
+            return Err(PathError::TimedOut {
+                expanded: 0,
+                elapsed_ms: 0,
+            });
+        }
+        let goal = *valid_goals.iter().next().expect("non-empty goal set");
+        Ok(self.new_path_search(start, goal, Some(initial), Some(valid_goals)))
+    }
+
+    fn validate_initial_state(&self, initial: MovementState, start: Node) -> Result<(), PathError> {
+        if !initial.is_finite()
+            || !self.physics.free(initial.position)
+            || (initial.on_ground && !self.physics.supported(initial.position))
+            || (self.options.forbid_hazard && self.touches_hazard(start))
+        {
+            return Err(PathError::StartNotStanding(start));
+        }
+        Ok(())
+    }
+
+    fn new_path_search(
+        &self,
+        start: Node,
+        goal: Node,
+        initial: Option<MovementState>,
+        goals: Option<HashSet<Node>>,
+    ) -> PathSearch {
+        let goal_bounds = goals.as_ref().map(|set| {
+            let min_x = set.iter().map(|node| node.x).min().unwrap_or(start.x);
+            let max_x = set.iter().map(|node| node.x).max().unwrap_or(start.x);
+            let min_z = set.iter().map(|node| node.z).min().unwrap_or(start.z);
+            let max_z = set.iter().map(|node| node.z).max().unwrap_or(start.z);
+            (min_x, max_x, min_z, max_z)
+        });
+        let can_arrive =
+            initial.is_none_or(|state| state.on_ground || self.physics.in_liquid(state.position));
+        let already_arrived = if let Some(set) = goals.as_ref() {
+            set.contains(&start) && can_arrive
+        } else {
+            (self.options.goal_tolerance > 0.0
+                && start.distance_to(goal) <= self.options.goal_tolerance
+                || start == goal)
+                && can_arrive
+        };
+        let mut open = BinaryHeap::new();
+        let mut cost_so_far = HashMap::new();
+        let completed = if already_arrived {
+            Some(Path {
+                nodes: vec![start],
+                edges: Vec::new(),
+                exact_inputs: HashMap::new(),
+                ticks: 0,
+                expanded: 1,
+            })
+        } else {
+            cost_so_far.insert(start, 0);
+            let heuristic = if let Some((min_x, max_x, min_z, max_z)) = goal_bounds {
+                self.heuristic_to_bounds(start, min_x, max_x, min_z, max_z)
+            } else {
+                self.heuristic(start, goal)
+            };
+            open.push(OpenEntry {
+                estimated_total: heuristic,
+                cost: 0,
+                node: start,
+            });
+            None
+        };
+        PathSearch {
+            start,
+            goal,
+            tolerance: self.options.goal_tolerance,
+            budget: self.options.node_budget,
+            open,
+            cost_so_far,
+            came_from: HashMap::new(),
+            goals,
+            goal_bounds,
+            initial,
+            expanded: 0,
+            completed,
+        }
+    }
+
+    /// Advance at most the requested number of fresh A* nodes. A new Navigator
+    /// can be constructed by the caller each tick, so collision queries see
+    /// current chunks and block updates while the frontier remains persistent.
+    pub fn advance_path_search(
+        &mut self,
+        search: &mut PathSearch,
+        max_expansions: usize,
+    ) -> SearchProgress {
+        if let Some(path) = search.completed.take() {
+            return SearchProgress::Complete(self.smooth_path(path, search.initial));
+        }
+        let max_expansions = max_expansions.max(1);
+        let mut expanded_this_call = 0usize;
+        let started = Instant::now();
+
+        loop {
+            if self
+                .options
+                .time_budget
+                .is_some_and(|budget| started.elapsed() >= budget)
+            {
+                return SearchProgress::Pending {
+                    expanded: search.expanded,
+                };
+            }
+            let Some(entry) = search.open.pop() else {
+                return SearchProgress::Failed(PathError::NoPath {
+                    expanded: search.expanded,
+                    budget: search.budget,
+                });
+            };
+            let node = entry.node;
+            if entry.cost > *search.cost_so_far.get(&node).unwrap_or(&u32::MAX) {
+                continue;
+            }
+            let reached = if let Some(goals) = search.goals.as_ref() {
+                goals.contains(&node)
+            } else if search.tolerance > 0.0 {
+                node.distance_to(search.goal) <= search.tolerance
+            } else {
+                node == search.goal
+            };
+            if reached {
+                let path = self.reconstruct(
+                    &search.came_from,
+                    search.start,
+                    node,
+                    entry.cost,
+                    search.expanded,
+                );
+                return SearchProgress::Complete(self.smooth_path(path, search.initial));
+            }
+            if search.expanded >= search.budget {
+                return SearchProgress::Failed(PathError::NoPath {
+                    expanded: search.expanded.saturating_add(1),
+                    budget: search.budget,
+                });
+            }
+
+            search.expanded += 1;
+            expanded_this_call += 1;
+            let (edges, exact) = if node == search.start && entry.cost == 0 {
+                self.edges_from_with_state(node, search.initial)
+            } else {
+                self.edges_from(node)
+            };
+            for edge in edges {
+                let next_cost = entry.cost.saturating_add(edge.ticks);
+                let better = match search.cost_so_far.get(&edge.to) {
+                    Some(existing) => next_cost < *existing,
+                    None => true,
+                };
+                if !better {
+                    continue;
+                }
+                let sequence = exact
+                    .iter()
+                    .find(|(to, _)| *to == edge.to)
+                    .map(|(_, inputs)| inputs.clone());
+                search.cost_so_far.insert(edge.to, next_cost);
+                search.came_from.insert(edge.to, (node, edge, sequence));
+                let heuristic = if let Some((min_x, max_x, min_z, max_z)) = search.goal_bounds {
+                    self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z)
+                } else {
+                    self.heuristic(edge.to, search.goal)
+                };
+                search.open.push(OpenEntry {
+                    estimated_total: next_cost.saturating_add(heuristic),
+                    cost: next_cost,
+                    node: edge.to,
+                });
+            }
+
+            if expanded_this_call >= max_expansions {
+                return SearchProgress::Pending {
+                    expanded: search.expanded,
+                };
+            }
+        }
     }
 
     fn find_path_internal(
@@ -1124,6 +1403,33 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             ticks += 1;
         }
         None
+    }
+
+    /// Admissible horizontal estimate to a rectangular set of goals.
+    /// Vertical distance is omitted, which weakens but cannot overestimate it.
+    fn heuristic_to_bounds(
+        &self,
+        from: Node,
+        min_x: i32,
+        max_x: i32,
+        min_z: i32,
+        max_z: i32,
+    ) -> u32 {
+        let dx = if from.x < min_x {
+            min_x - from.x
+        } else if from.x > max_x {
+            from.x - max_x
+        } else {
+            0
+        };
+        let dz = if from.z < min_z {
+            min_z - from.z
+        } else if from.z > max_z {
+            from.z - max_z
+        } else {
+            0
+        };
+        ((f64::from(dx).powi(2) + f64::from(dz).powi(2)).sqrt() * 3.5) as u32
     }
 
     /// Admissible estimate in ticks. The fastest vanilla horizontal travel is a
