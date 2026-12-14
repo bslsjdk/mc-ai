@@ -646,7 +646,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         assert_eq!(no_window_close["status"], "unchanged");
         assert_eq!(no_window_close["reason"], "no_active_window");
 
-        let teleport = rcon_command(
+        let _teleport = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
@@ -706,7 +706,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         // A south-facing piston head's rod extends 0.25 blocks through
         // the -Z boundary. Start in that adjacent cell and look south, so
         // the live query must find the protruding rod owned by z=4.
-        let piston = rcon_command(
+        let _piston = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
@@ -716,7 +716,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         // The piston-state wait below verifies the actual world update; do
         // not depend on the RCON response text being non-empty.
         let piston_state = wait_for_piston_head_state(&mut session).await;
-        let piston_teleport = rcon_command(
+        let _piston_teleport = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
@@ -759,7 +759,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
 
         // Replace the piston head with a north-facing Shulker Box and wait until
         // both its block state and its authoritative block-entity snapshot arrive.
-        let shulker = rcon_command(
+        let _shulker = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
@@ -771,7 +771,7 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
         const NORTH_SHULKER_STATE: i32 = 12_562;
         wait_for_shulker_context(&mut session, NORTH_SHULKER_STATE).await;
 
-        let shulker_teleport = rcon_command(
+        let _shulker_teleport = rcon_command(
             &rcon_host,
             rcon_port,
             &rcon_password,
