@@ -972,34 +972,35 @@ impl AgentSession {
 
         match step {
             PilotStep::Move(move_tick) => {
-                let simulated = {
-                    let source = ClientWorldSource::new(self.runtime.state().world());
-                    let view = SourceView::new(&source);
-                    Physics::new(&view, &self.block_table).tick(position, velocity, move_tick.input)
-                };
-                if !simulated.position.iter().all(|value| value.is_finite())
-                    || !simulated.velocity.iter().all(|value| value.is_finite())
+                // Executor already simulated this exact tick, including edge
+                // hand-off rules such as starting a named jump from horizontal
+                // rest. Re-simulating from the unsanitized runtime velocity here
+                // made the packet state diverge from the trajectory Pilot checked.
+                let next_position = move_tick.position;
+                let next_velocity = move_tick.velocity;
+                if !next_position.iter().all(|value| value.is_finite())
+                    || !next_velocity.iter().all(|value| value.is_finite())
                 {
                     self.navigation = None;
                     return Err(AgentError::InvalidPhysicsState);
                 }
 
                 let sample = MovementSample {
-                    x: simulated.position[0],
-                    y: simulated.position[1],
-                    z: simulated.position[2],
+                    x: next_position[0],
+                    y: next_position[1],
+                    z: next_position[2],
                     yaw: move_tick.input.yaw as f32,
                     pitch: current.pitch,
-                    on_ground: simulated.on_ground,
-                    velocity_x: simulated.velocity[0],
-                    velocity_z: simulated.velocity[2],
+                    on_ground: move_tick.on_ground,
+                    velocity_x: next_velocity[0],
+                    velocity_z: next_velocity[2],
                     sprinting: move_tick.input.sprint,
                     sneaking: move_tick.input.sneak,
                     is_camera: current.is_camera,
                     has_vehicle: current.has_vehicle,
                 };
                 self.runtime
-                    .update_movement_with_vertical_velocity(sample, simulated.velocity[1])
+                    .update_movement_with_vertical_velocity(sample, next_velocity[1])
                     .await?;
                 self.navigation_ticks = self.navigation_ticks.saturating_add(1);
                 let goal = self.navigation.as_ref().map(|task| node_json(task.goal));
