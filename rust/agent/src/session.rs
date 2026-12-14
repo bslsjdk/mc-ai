@@ -1742,7 +1742,7 @@ impl AgentSession {
         position: BlockPos,
         face: Face,
     ) -> Result<Value, AgentError> {
-        if self.navigation.is_some() {
+        if self.navigation.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
         if self.mining.is_some_and(|task| task.position == position) {
@@ -1751,6 +1751,9 @@ impl AgentSession {
                 "position": block_pos_json(position),
                 "progress": self.mining.map(|task| task.progress).unwrap_or(0.0)
             }));
+        }
+        if self.mining.is_some() {
+            return Err(AgentError::ConflictingWorldTasks);
         }
         if !self.runtime.has_authoritative_position() {
             return Err(AgentError::PlayerPositionUnavailable);
@@ -1774,9 +1777,6 @@ impl AgentSession {
             movement.sneaking,
             position,
         )?;
-        if distance > reach {
-            return Err(AgentError::MiningTargetOutOfReach { distance, reach });
-        }
 
         let world_position = WorldBlockPosition::new(position.x, position.y, position.z);
         let target_state = self
@@ -1794,6 +1794,24 @@ impl AgentSession {
         }
         if self.block_table.info(target_state).hardness().is_none() {
             return Err(AgentError::MiningTargetUnbreakable);
+        }
+
+        if distance > reach {
+            let goals = self.mining_approach_goals(position, reach)?;
+            let candidate_count = goals.len();
+            self.begin_navigation_to_any(goals, PilotConfig::default())?;
+            self.pending_mining = Some(PendingMiningTask { position });
+            return Ok(json!({
+                "status": "approaching",
+                "target": block_pos_json(position),
+                "approach_goal": Value::Null,
+                "approach_goal_candidates": candidate_count,
+                "distance": distance,
+                "reach": reach,
+                "estimated_travel_ticks": Value::Null,
+                "approach_goal_strategy": "incremental_multi_goal_astar",
+                "follow_up": "keep calling tick() and next_update() until mining_started; the planner chooses the cheapest reachable standable position within reach"
+            }));
         }
 
         let submerged = self.player_eye_is_submerged()?;
@@ -1816,6 +1834,182 @@ impl AgentSession {
             "face": face_name(face),
             "submerged": submerged,
             "update": mining_update_json(&update)
+        }))
+    }
+
+    /// Enumerate safe standing positions from which the selected block is within
+    /// Vanilla's interaction reach. A* later selects the cheapest reachable one.
+    fn mining_approach_goals(
+        &self,
+        target: BlockPos,
+        reach: f64,
+    ) -> Result<Vec<Node>, AgentError> {
+        let movement = self.runtime.kinematics().movement;
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let navigator = Navigator::with_options(
+            &view,
+            &self.block_table,
+            NavOptions {
+                time_budget: Some(std::time::Duration::from_millis(100)),
+                ..NavOptions::default()
+            },
+        );
+
+        // The volume is bounded by interaction reach horizontally and four
+        // blocks vertically. Every candidate must pass the same collision and
+        // support checks the movement planner uses.
+        let radius = reach.ceil() as i32 + 1;
+        let min_x = target.x.saturating_sub(radius);
+        let max_x = target.x.saturating_add(radius);
+        let min_z = target.z.saturating_sub(radius);
+        let max_z = target.z.saturating_add(radius);
+        let min_y = target.y.saturating_sub(4);
+        let max_y = target.y.saturating_add(2);
+        let mut goals = Vec::new();
+
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                for z in min_z..=max_z {
+                    let candidate = Node::new(x, y, z);
+                    if !navigator.is_standable(candidate) {
+                        continue;
+                    }
+                    let Some(feet) = navigator.feet_position(candidate) else {
+                        continue;
+                    };
+                    let distance = mining_target_distance(
+                        feet[0],
+                        feet[1],
+                        feet[2],
+                        movement.sneaking,
+                        target,
+                    )?;
+                    // Keep a small margin for player pose and collision offsets;
+                    // the final live check and vanilla raycast remain authoritative.
+                    if distance <= reach - 0.15 {
+                        goals.push(candidate);
+                    }
+                }
+            }
+        }
+
+        if goals.is_empty() {
+            return Err(AgentError::MiningApproachUnavailable(
+                "no loaded, standable position is within mining reach".to_owned(),
+            ));
+        }
+        goals.sort_unstable();
+        goals.dedup();
+        Ok(goals)
+    }
+
+    /// Complete a queued mining action once navigation reaches a candidate
+    /// position. This rechecks actual reach, aims at the target, then requires
+    /// the Vanilla outline raycast to hit the exact requested block.
+    async fn finish_pending_mining(&mut self) -> Result<Value, AgentError> {
+        let Some(pending) = self.pending_mining else {
+            return Ok(json!({ "status": "idle" }));
+        };
+        if !self.runtime.has_authoritative_position() {
+            return Ok(json!({
+                "status": "waiting_for_player_state",
+                "target": block_pos_json(pending.position)
+            }));
+        }
+        if self.runtime.state().world().world().is_none() {
+            return Ok(json!({
+                "status": "waiting_for_world",
+                "target": block_pos_json(pending.position)
+            }));
+        }
+
+        let movement = self.runtime.kinematics().movement;
+        let mode = self.mining_mode()?;
+        let reach = mining_interaction_reach(mode);
+        let distance = mining_target_distance(
+            movement.x,
+            movement.y,
+            movement.z,
+            movement.sneaking,
+            pending.position,
+        )?;
+        if distance > reach - 0.15 {
+            // Position corrections may invalidate the original destination.
+            // Recompute all safe candidates and resume from the new live state.
+            let goals = self.mining_approach_goals(pending.position, reach)?;
+            let candidate_count = goals.len();
+            self.pending_mining = None;
+            let result = self.begin_navigation_to_any(goals, PilotConfig::default());
+            self.pending_mining = Some(pending);
+            result?;
+            return Ok(json!({
+                "status": "approaching",
+                "target": block_pos_json(pending.position),
+                "approach_goal": Value::Null,
+                "approach_goal_candidates": candidate_count,
+                "distance": distance,
+                "reach": reach,
+                "estimated_travel_ticks": Value::Null,
+                "approach_goal_strategy": "incremental_multi_goal_astar",
+                "replanned_after_server_correction": true
+            }));
+        }
+
+        let look = match self.look_at_block(pending.position).await {
+            Ok(value) => value,
+            Err(AgentError::LookTargetUnavailable) => {
+                return Ok(json!({
+                    "status": "waiting_for_target",
+                    "target": block_pos_json(pending.position)
+                }));
+            }
+            Err(AgentError::LookTargetIsAir) => {
+                self.pending_mining = None;
+                return Ok(json!({
+                    "status": "target_changed",
+                    "reason": "target_is_air",
+                    "target": block_pos_json(pending.position)
+                }));
+            }
+            Err(error) => return Err(error),
+        };
+
+        let hit = match self.raycast_target() {
+            Ok(value) => value,
+            Err(AgentError::RaycastInventoryUnavailable) => {
+                return Ok(json!({
+                    "status": "waiting_for_inventory",
+                    "target": block_pos_json(pending.position),
+                    "look": look
+                }));
+            }
+            Err(error) => return Err(error),
+        };
+        let matches_target = hit["status"] == "hit"
+            && hit["block"]["x"].as_i64() == Some(i64::from(pending.position.x))
+            && hit["block"]["y"].as_i64() == Some(i64::from(pending.position.y))
+            && hit["block"]["z"].as_i64() == Some(i64::from(pending.position.z));
+        if !matches_target {
+            self.pending_mining = None;
+            return Ok(json!({
+                "status": "approach_failed",
+                "reason": "target_not_in_line_of_sight",
+                "target": block_pos_json(pending.position),
+                "look": look,
+                "raycast": hit
+            }));
+        }
+
+        let face = parse_face(&hit["face"])?;
+        self.pending_mining = None;
+        let mining = self.start_mining_block(pending.position, face).await?;
+        Ok(json!({
+            "status": "mining_started",
+            "target": block_pos_json(pending.position),
+            "mining": mining,
+            "look": look,
+            "raycast": hit
         }))
     }
 
