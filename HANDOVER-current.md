@@ -2,63 +2,79 @@
 
 Updated: 2026-12-14 +05:00
 Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
-Latest verified HEAD: `f843749543448bf3c61412582ee9ab803bb878bd` (`docs(daemon): describe both MCP protocol eras`).
-This section supersedes conflicting earlier MCP/daemon notes. Always refresh branch, PR and Actions state before continuing.
+Latest verified HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
+This section supersedes conflicting earlier MCP/chat/daemon notes. Always refresh branch, PR, and Actions state before continuing.
 
-## Latest verified checkpoint — modern + legacy MCP transport, end-to-end green
+## Latest verified checkpoint — modern MCP + bidirectional chat + full live-server green
 
-### Implemented protocol surfaces
+### Modern and legacy MCP
 
-- Modern stateless Streamable HTTP `2026-07-28` is implemented at `POST /mcp`: `server/discover`, `tools/list`, `tools/call`.
-- A modern request is self-contained. It has no `initialize` handshake, `Mcp-Session-Id`, DELETE lifecycle, GET event stream or legacy `ping`.
-- Modern HTTP requests validate `Accept` and `Content-Type`, JSON-RPC 2.0 request shape, `params._meta` protocol version and client capabilities, and the `MCP-Protocol-Version` / `Mcp-Method` headers. `Mcp-Name` is checked against `params.name` for `tools/call`. Header/body mismatches fail before dispatch with HTTP 400 and JSON-RPC `-32020`; unsupported protocol versions report `-32022`.
-- Modern success results include `resultType: "complete"`. `server/discover` and `tools/list` include `ttlMs: 0` and `cacheScope: "private"`; responses carry server identity in `_meta.io.modelcontextprotocol/serverInfo`. The MCP tool catalog is sorted by name for deterministic output.
-- The modern daemon deliberately advertises only the capabilities actually implemented: discovery and tool operations. Resources, prompts, completions, subscriptions/listen, trace propagation, and multi-round-trip input flows are not implemented over MCP yet. No `x-mcp-header` parameter annotations exist in the current Agent tool catalog, so no `Mcp-Param-*` mirroring is needed for the existing tools.
-- Legacy session-based Streamable HTTP remains available for `2025-06-18` and `2025-03-26`: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. It retains independent UUIDv4 sessions, per-session version pinning, and a 64-session cap. Do not advertise `2024-11-05`; this daemon does not implement the old HTTP+SSE transport.
+- Modern stateless MCP Streamable HTTP `2026-07-28` is implemented at `POST /mcp`: `server/discover`, `tools/list`, `tools/call`. Requests are self-contained; no initialize handshake, session ID, DELETE lifecycle, GET stream, or legacy ping.
+- Modern requests validate Accept/Content-Type, JSON-RPC 2.0 request shape, `params._meta` protocol version and client capabilities, plus the `MCP-Protocol-Version` and `Mcp-Method` headers. `Mcp-Name` is validated against `params.name` for `tools/call`. Inconsistent metadata fails before dispatch with HTTP 400 / JSON-RPC `-32020`; unsupported version reports `-32022`.
+- Modern success results include `resultType: "complete"`; discovery and tool-list responses include `ttlMs: 0` and `cacheScope: "private"`; server identity is returned in `_meta.io.modelcontextprotocol/serverInfo`. Tools are sorted by name deterministically.
+- Modern capability claims are deliberately limited to discovery and tools. Resources, prompts, completions, subscriptions/listen, trace propagation, and multi-round input flows are not implemented over MCP.
+- Legacy session-based Streamable HTTP remains available for `2025-06-18` and `2025-03-26`: initialize, notifications/initialized, ping, tools/list, tools/call. It retains UUIDv4 per-client sessions, version pinning, and a 64-session cap. Do not advertise `2024-11-05` because the old HTTP+SSE transport is not implemented.
 
-### Security hardening retained
+### HTTP and MCP security invariants
 
-- Legacy session IDs use OS-backed UUIDv4 values; the 2025-era session map prevents a second client from replacing the first client's session.
-- Every legacy post-initialize request requires its exact `Mcp-Session-Id` and negotiated `MCP-Protocol-Version`; DELETE only removes the addressed matching session.
-- Exact loopback Origin validation replaced unsafe prefix matching. The unauthenticated HTTP control bridge binds to `127.0.0.1` by default. `MCAI_HTTP_BIND` accepts an explicit IP literal for operator-controlled remote binding. The bridge has no built-in authentication: never expose it to an untrusted network; use a private network or authenticated reverse proxy. Origin validation is not authentication for native clients.
-- Modern requests and legacy requests share the same AgentSession dispatcher and global Origin check; neither protocol path bypasses the loopback default.
+- Legacy session IDs are OS-backed UUIDv4 values; each client gets an independent map entry and cannot replace another client's session.
+- Each legacy post-initialize request requires its exact session ID and negotiated protocol version; DELETE only removes the addressed matching session.
+- Exact loopback Origin checks replace unsafe string-prefix matching. The unauthenticated HTTP bridge binds to `127.0.0.1` by default. `MCAI_HTTP_BIND` is an explicit IP-literal opt-in for operator-controlled remote binding.
+- There is no built-in HTTP authentication. Never expose the bridge to an untrusted network; use a private network or authenticated reverse proxy. Origin validation is not authentication for native clients.
+
+### Bidirectional chat — protocol fix and regression evidence
+
+- `AgentSession::send_chat` now follows the actual 1.21.1 packet split. Plain text sends an unsigned `chat_message` with message, millisecond timestamp, unique increasing process salt, null signature, offset 0, and the required three-byte acknowledgement buffer. Slash-prefixed input sends `chat_command` with the leading slash removed.
+- The result contains only route metadata and character count; it never echoes the message or command text, so credentials are not returned by the tool response. Successful socket write is explicitly not reported as server acknowledgement.
+- Added unit coverage for packet selection, blank and slash-only rejection, 256-character bounds, exact unsigned payload fields, and timestamp/salt monotonicity.
+- Added live daemon-bridge coverage that sends a synthetic unique plain-text marker, waits for the server's own chat echo via `GET /messages`, and checks that `/help` follows `chat_command`.
+- The first live probe caught a receive-side bug: 1.21.1 `player_chat` can contain `unsignedChatContent: null` while `plainMessage` contains the rendered content. The daemon previously selected the null field merely because it existed. Fixed with a non-null fallback chain: unsignedChatContent → plainMessage → content. Added unit tests for null fallback and non-null unsigned-content precedence.
+- Exact live-server logs from the failing pre-fix run proved the server had received and broadcast the synthetic message (`[Not Secure] <mcai_daemon> ...`); the failed assertion was only because the daemon exposed an empty `text`. The fixed exact-head live run then passed the complete daemon bridge step and all subsequent reference-client probes.
 
 ### Key commits in this increment
 
-- `10bb6ee8111bc46251911b5bde793ffadfa9f82d`: add UUIDv4 generation for legacy MCP sessions.
-- `41a9c5988ac95060a457894f1a800751f9cd03d7`: harden multi-session lifecycle, Origin validation and loopback binding.
-- `f13e04718e9f632eac3eb054db02e8acfc706324`: add live legacy MCP session and hostile-Origin probes.
-- `0926be58bd490309163ec031567cdc28bb1056e7`: cap active legacy sessions.
-- `005e9ef5d52c9756899f194176c6995f1cc4d8a7`: add the stateless `2026-07-28` modern transport path.
-- `4b3face51056860a39efd073731f69c466c4d313`: add live modern MCP probe and preserve legacy tests.
-- `9b102109fe8b53710bad131ae9f69aa7ce9c0f48`: document modern and legacy MCP modes plus safe HTTP binding.
-- `f843749543448bf3c61412582ee9ab803bb878bd`: update daemon module docs; latest verified HEAD.
+- `005e9ef5d52c9756899f194176c6995f1cc4d8a7`: implement stateless MCP `2026-07-28`.
+- `4b3face51056860a39efd073731f69c466c4d313`: add modern MCP live probe and retain legacy probes.
+- `9b102109fe8b53710bad131ae9f69aa7ce9c0f48`: document both MCP protocol eras.
+- `f843749543448bf3c61412582ee9ab803bb878bd`: finalize daemon module docs; all four exact-head workflows passed.
+- `18ab113ccaf5937deab2bc67bad79823a4dd3af9`: route ordinary chat and slash commands through their separate vanilla packets.
+- `4cfdbccf545e48802812baf7867294c9094eb040`: add live chat echo and command routing probe.
+- `07cb91d3701733be033ad8046033f005a3e0aa37`: format chat test imports.
+- `7df5c708786c0ab4c37fa3c93e9a98022ac9e0e9`: correct actual whitespace unit-test input; Agent format/Clippy/tests passed.
+- `ba046d78e74064542e11de9ff343f9c86960570d`: fix null `unsignedChatContent` fallback to `plainMessage`; latest verified HEAD.
 
 ### Exact-head CI evidence
 
-All four workflows ran on exact latest HEAD `f843749543448bf3c61412582ee9ab803bb878bd` and passed:
+All currently relevant workflows passed on the exact product HEAD `ba046d78e74064542e11de9ff343f9c86960570d`:
 
-- Daemon `49333268332`, job `151808011024`: Format, Clippy, Build and Tests — success.
-- Android static aarch64 musl `49333268367`, job `151808011170`: build, static/aarch64 verification and artifact upload — success.
-- Natural terrain `49333268368`, job `151808140039`: natural-terrain route, auto-run, daemon build and survival-world HTTP drive — success.
-- Full live Minecraft 1.21.1 `49333268305`, job `151808011431`: Rust protocol integration, outline raycast, AgentSession navigation, natural terrain, daemon build, HTTP bridge, and final live reference-client probes — all success.
-- Separate full live run `49332976390` on code/probe commit `4b3face51056860a39efd073731f69c466c4d313` also completed successfully. Its daemon HTTP bridge step includes both `modern_mcp_probe()` and `mcp_probe()`: the stateless discover/list/call path, header/version negative tests, legacy dual-session lifecycle, and Origin checks.
-- The modern live probe asserts that discovery returns no session ID, reports the 2026 version and tool capability; the modern client can list tools and call `observe` with no prior handshake; malformed or inconsistent method/name/version metadata is rejected; old `initialize` is absent on the modern path. The legacy probe separately checks the 2025 session handshake and per-session version/delete isolation.
-- Earlier independent parkour proofs remain valid: live parkour workflow `49326635870` attempt 1 and attempt 2 both passed on `f4c72c2`, requiring the player to be grounded at the landing target for two consecutive samples.
+- Daemon workflow `49338243190`, job `151825933136`: Format, Clippy, Build, Tests — success.
+- Android static aarch64 musl workflow `49338243203`, job `151825932497`: build, ELF static/aarch64 verification, and artifact upload — success.
+- Natural terrain workflow `49338243185`, job `151826140902`: natural-terrain navigation, auto-run, daemon build, survival-world HTTP drive — success.
+- Full live Minecraft 1.21.1 workflow `49338243350`, job `151825934711`: Rust protocol integration, outline raycast, AgentSession navigation, natural terrain, daemon build, HTTP bridge, and final reference-client suite — all steps success.
+- The Agent tool runtime workflow on the same chat implementation and whitespace-test correction (`7df5c708`) passed Format, Clippy and all Tests: workflow `49337932994`, job `151824802569`. No Agent Rust source changed after that check; the following `ba046d7` change was daemon-only, and daemon + full live workflows passed at `ba046d7`.
+- The modern+legacy MCP-only full-live run `49332976390` on `4b3face` also passed before chat was added. The final live run at `ba046d7` retained those probes and passed its whole bridge step.
 
-### PRs and parallel-agent state
+### Open login/mobile issues — do not overclaim
 
-- No open PRs were found at the latest survey.
-- The original MCP/daemon feature is now integrated into main; do not recreate an MCP branch or merge stale MCP changes.
-- Historical Qoder, vehicle-context, mining-context and crafter branches remain preserved. Compare each with current main before using; do not cherry-pick entire stale branches.
-- Earlier PR #100 parkour diagnostics was closed unmerged after its superior mainline implementation was integrated; preserve its branch for traceability.
+- Issues #58/#63/#59 remain open. The generic 1.21.1 disposable server now proves chat packet routing and server echo, and the daemon exposes chat/title/subtitle/action-bar/disconnect messages through `GET /messages`.
+- This does **not** prove successful registration/login on `2b2t.xin`. That external server's AuthMe-like command behavior, account state, timeout, and possible authentication restrictions still require a controlled real-server attempt.
+- Issue #62 remains: CI artifacts are not the same as a phone-side run. Android aarch64 static binary compilation and artifact upload pass, but install/run from an executable phone path and live 2b2t login have not been verified in this checkpoint. Preserve the /storage FUSE `noexec` finding; use a private executable location such as `/tmp` only as a temporary test path.
+- Never commit, print or store real account passwords. Do not include credentials in chat probe output; only synthetic markers are permitted.
+
+### Parallel-agent branch audit
+
+- No open PRs were found in the last survey.
+- `qoder/general-session-oqp6b7` is fully behind current main and has no unique commits.
+- `qoder/records` preserves historical handover/protocol notes already copied into main under `docs/records`; keep the branch as archive, do not merge it wholesale.
+- Vehicle branches' client/entity/player-state files match main; their older survey implementation is a strict subset of current main. Stale crafter/mining branches have no missing functions that justify wholesale integration; main has since added newer synchronized crafter-state/prediction tests.
+- Preserve branches for traceability. Do not merge stale branches wholesale or resurrect old implementations.
 
 ### Next executable tasks
 
-1. Inspect `qoder/general-session-oqp6b7` and `qoder/records` against current main, identify any genuinely unique tested work, and leave stale or redundant deltas untouched.
-2. Review the remaining vehicle/crafter/mining branches by changed-file overlap and exact-head CI evidence before deciding whether any missing work merits a narrow cherry-pick/PR.
-3. Continue the normal Minecraft agent backlog only after consolidating actionable parallel-agent work. Keep the confirmed one-source movement physics fix and grounded/two-sample parkour regression intact.
-4. Keep MCP scope honest: do not advertise resources, prompts, subscriptions, MRTR or legacy HTTP+SSE until implemented and tested.
+1. Resolve the remaining 2b2t authentication and mobile-side verification issues using a user-authorized test account/server. First read the current `/messages` titles and server responses; never assume registration succeeded from a packet write.
+2. Confirm whether the 2b2t server accepts unsigned `chat_message` and plain `chat_command` in its AuthMe login state. If server replies distinguish wrong command, already-registered, password policy, rate limit, or auth-required rejection, record each case without credentials.
+3. For mobile acceptance, download the exact-head Android artifact, run it from an executable private path, verify `/health`, `/messages`, plain chat, command routing, and normal live control. CI alone does not close issue #62.
+4. Continue general MC-AI backlog only after the login/mobile acceptance path is recorded. Keep the modern/legacy MCP split, loopback default, one-source movement physics, and grounded/two-sample parkour regression intact.
 
 
 ---
