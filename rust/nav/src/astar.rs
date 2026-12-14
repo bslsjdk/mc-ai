@@ -866,8 +866,18 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
         let max_expansions = max_expansions.max(1);
         let mut expanded_this_call = 0usize;
+        let started = Instant::now();
 
         loop {
+            if self
+                .options
+                .time_budget
+                .is_some_and(|budget| started.elapsed() >= budget)
+            {
+                return SearchProgress::Pending {
+                    expanded: search.expanded,
+                };
+            }
             let Some(entry) = search.open.pop() else {
                 return SearchProgress::Failed(PathError::NoPath {
                     expanded: search.expanded,
