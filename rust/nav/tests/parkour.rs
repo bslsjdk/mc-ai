@@ -14,10 +14,11 @@
 //! i.e. a 2x2 pad, one air column, then the next pad. Everything is relative to
 //! a local origin here; the live probe records the same course in-world.
 
-use mcagent_nav::astar::{Navigator, Node};
+use mcagent_nav::astar::{MovementState, NavOptions, Navigator, Node, SearchProgress};
 use mcagent_nav::blocks::BlockTable;
 use mcagent_nav::exec::{Executor, Step};
 use mcagent_nav::physics::Physics;
+use mcagent_nav::pilot::{Pilot, PilotConfig, PilotStep};
 use mcagent_nav::world::GridWorld;
 
 const STONE: i32 = 1;
@@ -115,6 +116,76 @@ fn the_first_jump_of_the_real_course_is_a_jump_edge() {
         path.edges.len(),
         path.edges.iter().filter(|e| e.jump).count()
     );
+}
+
+#[test]
+fn real_course_platform_matches_batch_incremental_and_pilot_planning() {
+    // Exact shape measured from the 1.21.1 InfiniteParkour map:
+    // four take-off blocks, one empty z=2 column, one landing block at z=3.
+    // Unlike flat(), remove the surrounding floor so a route cannot go around
+    // the gap and accidentally make this a walking test.
+    let table = table();
+    let mut world = flat();
+    for x in -16..=16 {
+        for z in -16..=16 {
+            world.set(x, -1, z, 0);
+        }
+    }
+    for (x, z) in [(0, 0), (1, 0), (0, 1), (1, 1), (0, 3)] {
+        world.set(x, -1, z, STONE);
+    }
+
+    let position = [0.5, 0.0, 0.5];
+    let supported = Physics::new(&world, &table).supported(position);
+    assert!(supported, "the teleported feet position overlaps the 2x2 start pad");
+    let initial = MovementState::new(position, [0.0; 3], supported);
+    let goal = Node::new(0, 0, 3);
+    let options = NavOptions {
+        smooth_paths: false,
+        ..NavOptions::default()
+    };
+
+    let mut batch = Navigator::with_options(&world, &table, options.clone());
+    let batch_path = batch
+        .find_path_from_state(initial, goal)
+        .expect("batch preview must find the first real-map jump");
+    assert_eq!(batch_path.goal(), Some(goal));
+
+    let mut incremental = Navigator::with_options(&world, &table, options.clone());
+    let mut search = incremental
+        .begin_path_search_from_state(initial, goal)
+        .expect("persistent search must accept the same initial state");
+    let incremental_path = loop {
+        match incremental.advance_path_search(&mut search, 4) {
+            SearchProgress::Pending { .. } => {}
+            SearchProgress::Complete(path) => break path,
+            SearchProgress::Failed(error) => {
+                panic!("incremental search diverged from batch preview: {error}")
+            }
+        }
+    };
+    assert_eq!(incremental_path.nodes, batch_path.nodes);
+    assert_eq!(incremental_path.ticks, batch_path.ticks);
+
+    // The live protocol reports on_ground=false immediately after the map's
+    // teleport. Pilot must normalize that flag from the same loaded collision
+    // footprint before it starts the first-edge search.
+    let mut pilot = Pilot::new(PilotConfig {
+        nav: NavOptions {
+            time_budget: Some(std::time::Duration::from_millis(250)),
+            smooth_paths: false,
+            ..NavOptions::default()
+        },
+        ..PilotConfig::default()
+    });
+    pilot.set_goal(goal);
+    let first_tick = pilot.step_with_velocity(&world, &table, position, [0.0; 3], false);
+    assert_ne!(
+        first_tick,
+        PilotStep::Failed,
+        "Pilot must preserve the reachable first-edge frontier from a supported teleport"
+    );
+    assert!(pilot.error().is_none());
 }
 
 #[test]
