@@ -708,9 +708,7 @@ async fn handle_mcp_message(
     // Notifications carry no id and must not get a response. The only one
     // MCP defines for a server is `notifications/initialized`; we have
     // nothing to do for it, and nothing to do for cancels either.
-    let Some(id) = id else {
-        return None;
-    };
+    let id = id?;
 
     match method {
         "initialize" => {
