@@ -48,7 +48,8 @@ back what the server actually did.
 | `death_respawn.py` | the auto-respawn chain with event timings: death detected, respawn sent 1.5 s later, back to full health |
 | `nbt_query.py` | `query_block_nbt` on a plain block (no reply NBT) and on a chest (`Items`), plus `query_entity_nbt` |
 | `inventory.py` | slot stream decoding straight off the wire |
-| `chat.py` | chat component flattening and the signed-chat packet layout |
+| `chat.py` | reference-client chat component flattening and the signed-chat packet layout |
+| `daemon_bridge.py` | Rust daemon HTTP drive, modern stateless and legacy MCP transports, server-side plain-chat echo, slash-command packet routing, passive perception |
 | `command_tree.py` | `declare_commands`: root literals live in `extraNodeData.name`, and the tree a non-op receives is filtered by permission |
 
 ## Running
