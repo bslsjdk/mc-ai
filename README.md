@@ -49,8 +49,13 @@ to exact loopback origins, but that is not authentication for native clients.
 
 Endpoints: `GET /health`, `GET /tools` (the current AgentSession tool
 catalog), `GET /observe` (authoritative player/inventory/navigation state),
+`GET /messages` (bounded recent chat/title/action-bar/disconnect observations),
 `POST /call` with
 `{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`, and `POST /mcp`.
+The `send_chat` tool routes ordinary text through Vanilla 1.21.1
+`chat_message` and slash-prefixed commands through `chat_command`. Its
+response reports only packet metadata, never the submitted text; a successful
+socket write is not represented as a server acknowledgement.
 The MCP endpoint supports two distinct protocol eras:
 
 - **Modern stateless Streamable HTTP, `2026-07-28`:** every POST carries
