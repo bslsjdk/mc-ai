@@ -2,7 +2,8 @@
 
 Updated: 2026-12-14 +05:00
 Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
-Latest verified HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
+Latest verified product-code HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
+Latest documentation HEAD before this checkpoint edit: `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96` (`docs(probes): document live daemon MCP and chat coverage`); follow-up docs commits `c58285b27057452cb26edb36d72b19c47af4e8ee` and `64321393` changed README/probe documentation only, not product code.
 This section supersedes conflicting earlier MCP/chat/daemon notes. Always refresh branch, PR, and Actions state before continuing.
 
 ## Latest verified checkpoint — modern MCP + bidirectional chat + full live-server green
@@ -53,6 +54,13 @@ All currently relevant workflows passed on the exact product HEAD `ba046d78e7406
 - Full live Minecraft 1.21.1 workflow `49338243350`, job `151825934711`: Rust protocol integration, outline raycast, AgentSession navigation, natural terrain, daemon build, HTTP bridge, and final reference-client suite — all steps success.
 - The Agent tool runtime workflow on the same chat implementation and whitespace-test correction (`7df5c708`) passed Format, Clippy and all Tests: workflow `49337932994`, job `151824802569`. No Agent Rust source changed after that check; the following `ba046d7` change was daemon-only, and daemon + full live workflows passed at `ba046d7`.
 - The modern+legacy MCP-only full-live run `49332976390` on `4b3face` also passed before chat was added. The final live run at `ba046d7` retained those probes and passed its whole bridge step.
+
+### Issue tracker state
+
+- Issues #58 and #63 were updated with the implemented packet split, message-capture fallback, exact CI evidence, and the remaining unverified acceptance. Both remain open.
+- #58/#63 are not complete until a user-authorized 2b2t.xin test proves AuthMe registration/login reaches the main world. Do not use or log real credentials in generic tests.
+- #61/#62 remain open for phone-side executable deployment and live control; the successful Android workflow proves the artifact is buildable, not that it has been installed and run on the user's phone.
+- #59/#60/#64 continue to document the external server's login and limbo context.
 
 ### Open login/mobile issues — do not overclaim
 
