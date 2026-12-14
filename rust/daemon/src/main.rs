@@ -593,7 +593,340 @@ async fn write_response(
 // metadata contract is implemented separately.
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const MCP_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
+const MCP_MODERN_PROTOCOL_VERSION: &str = "2026-07-28";
 const MAX_MCP_SESSIONS: usize = 64;
+const MODERN_SERVER_NAME: &str = "mcagent-daemon";
+
+fn modern_server_info_meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/serverInfo": {
+            "name": MODERN_SERVER_NAME,
+            "version": env!("CARGO_PKG_VERSION")
+        }
+    })
+}
+
+fn modern_rpc_error(id: &Value, code: i64, message: &str, data: Option<Value>) -> Value {
+    let mut error = json!({ "code": code, "message": message });
+    if let Some(data) = data {
+        error["data"] = data;
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "error": error })
+}
+
+fn accepts_media_type(header: &str, media_type: &str) -> bool {
+    header.split(',').any(|item| {
+        item.split(';')
+            .next()
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case(media_type))
+    })
+}
+
+fn modern_mcp_name_source<'a>(method: &str, message: &'a Value) -> Option<&'a str> {
+    match method {
+        "tools/call" | "prompts/get" => message.pointer("/params/name").and_then(Value::as_str),
+        "resources/read" => message.pointer("/params/uri").and_then(Value::as_str),
+        _ => None,
+    }
+}
+
+/// Stateless 2026-07-28 Streamable HTTP endpoint. The daemon currently advertises
+/// only tools, so the modern RPC surface is discovery, tools/list and tools/call.
+async fn handle_mcp_modern(
+    bot: &SharedBot,
+    status: &SharedStatus,
+    request: &HttpRequest,
+) -> HttpResponse {
+    if request.method != "POST" {
+        return HttpResponse::text(
+            "405 Method Not Allowed",
+            json!({ "error": "modern MCP Streamable HTTP accepts POST only" }).to_string(),
+        );
+    }
+
+    let accept = request.header("accept").unwrap_or("");
+    if !accepts_media_type(accept, "application/json")
+        || !accepts_media_type(accept, "text/event-stream")
+    {
+        return HttpResponse::text(
+            "406 Not Acceptable",
+            json!({ "error": "Accept must include application/json and text/event-stream" }).to_string(),
+        );
+    }
+    let content_type = request
+        .header("content-type")
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if !content_type.eq_ignore_ascii_case("application/json") {
+        return HttpResponse::text(
+            "415 Unsupported Media Type",
+            json!({ "error": "Content-Type must be application/json" }).to_string(),
+        );
+    }
+
+    let message: Value = match serde_json::from_str(&request.body) {
+        Ok(value) => value,
+        Err(error) => {
+            return HttpResponse::text(
+                "400 Bad Request",
+                modern_rpc_error(
+                    &Value::Null,
+                    -32700,
+                    &format!("parse error: {error}"),
+                    None,
+                )
+                .to_string(),
+            );
+        }
+    };
+    let id = message.get("id").cloned().unwrap_or(Value::Null);
+    let Some(method) = message.get("method").and_then(Value::as_str) else {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(&id, -32600, "invalid request: missing method", None).to_string(),
+        );
+    };
+    if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || id.is_null()
+        || !matches!(&id, Value::String(_) | Value::Number(_))
+    {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(
+                &id,
+                -32600,
+                "invalid request: expected JSON-RPC 2.0 request with an id",
+                None,
+            )
+            .to_string(),
+        );
+    }
+
+    // Standard metadata headers are routing hints and must agree with the
+    // body. Reject disagreement before dispatch so intermediaries and the
+    // application cannot act on different operation/tool identities.
+    let Some(protocol_header) = request.header("mcp-protocol-version") else {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(&id, -32020, "Header mismatch: missing MCP-Protocol-Version", None)
+                .to_string(),
+        );
+    };
+    let Some(method_header) = request.header("mcp-method") else {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(&id, -32020, "Header mismatch: missing Mcp-Method", None)
+                .to_string(),
+        );
+    };
+    if method_header != method {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(
+                &id,
+                -32020,
+                "Header mismatch: Mcp-Method does not match the JSON-RPC method",
+                None,
+            )
+            .to_string(),
+        );
+    }
+
+    let Some(params) = message.get("params").and_then(Value::as_object) else {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(&id, -32600, "invalid request: params must be an object", None)
+                .to_string(),
+        );
+    };
+    let Some(meta) = params.get("_meta").and_then(Value::as_object) else {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(&id, -32020, "Header mismatch: missing params._meta", None)
+                .to_string(),
+        );
+    };
+    let Some(body_protocol) = meta
+        .get("io.modelcontextprotocol/protocolVersion")
+        .and_then(Value::as_str)
+    else {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(
+                &id,
+                -32020,
+                "Header mismatch: missing protocolVersion in params._meta",
+                None,
+            )
+            .to_string(),
+        );
+    };
+    if protocol_header != body_protocol {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(
+                &id,
+                -32020,
+                "Header mismatch: MCP-Protocol-Version does not match params._meta",
+                None,
+            )
+            .to_string(),
+        );
+    }
+    if protocol_header != MCP_MODERN_PROTOCOL_VERSION {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(
+                &id,
+                -32022,
+                "unsupported protocol version",
+                Some(json!({
+                    "requested": protocol_header,
+                    "supported": [MCP_MODERN_PROTOCOL_VERSION]
+                })),
+            )
+            .to_string(),
+        );
+    }
+    if !meta
+        .get("io.modelcontextprotocol/clientCapabilities")
+        .is_some_and(Value::is_object)
+    {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(
+                &id,
+                -32600,
+                "invalid request: params._meta.clientCapabilities must be an object",
+                None,
+            )
+            .to_string(),
+        );
+    }
+
+    if let Some(expected_name) = modern_mcp_name_source(method, &message) {
+        let Some(name_header) = request.header("mcp-name") else {
+            return HttpResponse::text(
+                "400 Bad Request",
+                modern_rpc_error(&id, -32020, "Header mismatch: missing Mcp-Name", None)
+                    .to_string(),
+            );
+        };
+        if name_header != expected_name {
+            return HttpResponse::text(
+                "400 Bad Request",
+                modern_rpc_error(
+                    &id,
+                    -32020,
+                    "Header mismatch: Mcp-Name does not match the request parameters",
+                    None,
+                )
+                .to_string(),
+            );
+        }
+    } else if request.header("mcp-name").is_some() {
+        return HttpResponse::text(
+            "400 Bad Request",
+            modern_rpc_error(
+                &id,
+                -32020,
+                "Header mismatch: unexpected Mcp-Name for this method",
+                None,
+            )
+            .to_string(),
+        );
+    }
+
+    let server_meta = modern_server_info_meta();
+    let result = match method {
+        "server/discover" => {
+            rpc_result(
+                &id,
+                json!({
+                    "resultType": "complete",
+                    "supportedVersions": [MCP_MODERN_PROTOCOL_VERSION],
+                    "capabilities": {
+                        "tools": { "listChanged": false }
+                    },
+                    "_meta": server_meta,
+                    "instructions": "A headless Minecraft Java 1.21.1 bot. Use observe, survey_terrain and observe_entities to inspect the world; use navigate_to, interact_block and start_mining_block to act. The server is authoritative: a sent packet is not a server acknowledgement.",
+                    "ttlMs": 0,
+                    "cacheScope": "private"
+                }),
+            )
+        }
+        "tools/list" => {
+            rpc_result(
+                &id,
+                json!({
+                    "resultType": "complete",
+                    "tools": mcp_tools(),
+                    "_meta": server_meta,
+                    "ttlMs": 0,
+                    "cacheScope": "private"
+                }),
+            )
+        }
+        "tools/call" => {
+            let name = message
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if name.is_empty() {
+                return HttpResponse::text(
+                    "400 Bad Request",
+                    modern_rpc_error(&id, -32602, "invalid params: missing tool name", None)
+                        .to_string(),
+                );
+            }
+            let arguments = message
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match dispatch_tool(bot, status, name, &arguments).await {
+                Ok(value) => {
+                    let text = value.to_string();
+                    rpc_result(
+                        &id,
+                        json!({
+                            "resultType": "complete",
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": value,
+                            "isError": false,
+                            "_meta": server_meta
+                        }),
+                    )
+                }
+                Err(error) => rpc_result(
+                    &id,
+                    json!({
+                        "resultType": "complete",
+                        "content": [{ "type": "text", "text": error }],
+                        "isError": true,
+                        "_meta": server_meta
+                    }),
+                ),
+            }
+        }
+        other => {
+            return HttpResponse::text(
+                "404 Not Found",
+                modern_rpc_error(
+                    &id,
+                    -32601,
+                    &format!("method not found: {other}"),
+                    None,
+                )
+                .to_string(),
+            );
+        }
+    };
+
+    HttpResponse::json(result.to_string())
+}
 
 /// One HTTP response. The MCP endpoint needs extra headers
 /// (`Mcp-Session-Id`), which is why this is a struct and not a tuple.
@@ -676,7 +1009,7 @@ async fn dispatch_tool(
 /// `{"type":"function","function":{...}}` wrapper rewritten to MCP's
 /// `{name, description, inputSchema}` shape.
 fn mcp_tools() -> Vec<Value> {
-    tool_definitions()
+    let mut tools: Vec<Value> = tool_definitions()
         .into_iter()
         .filter_map(|tool| {
             let function = tool.get("function")?;
@@ -689,7 +1022,9 @@ fn mcp_tools() -> Vec<Value> {
                     .unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
             }))
         })
-        .collect()
+        .collect();
+    tools.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+    tools
 }
 
 /// Handle one MCP JSON-RPC message. Returns the JSON-RPC response body, or
@@ -796,6 +1131,23 @@ async fn handle_mcp_message(
 /// stream here (GET returns 405), which the spec allows; every response is a
 /// single `application/json` object.
 async fn handle_mcp(bot: &SharedBot, status: &SharedStatus, request: &HttpRequest) -> HttpResponse {
+    let modern_request = request.header("mcp-protocol-version")
+        == Some(MCP_MODERN_PROTOCOL_VERSION)
+        || request.header("mcp-method").is_some()
+        || serde_json::from_str::<Value>(&request.body)
+            .ok()
+            .and_then(|message| {
+                message
+                    .pointer("/params/_meta/io.modelcontextprotocol~1protocolVersion")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .as_deref()
+            == Some(MCP_MODERN_PROTOCOL_VERSION);
+    if modern_request {
+        return handle_mcp_modern(bot, status, request).await;
+    }
+
     match request.method.as_str() {
         "POST" => {}
         "GET" => {
