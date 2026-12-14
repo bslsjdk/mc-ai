@@ -778,11 +778,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         Ok(self.new_path_search(start, goal, Some(initial), Some(valid_goals)))
     }
 
-    fn validate_initial_state(
-        &self,
-        initial: MovementState,
-        start: Node,
-    ) -> Result<(), PathError> {
+    fn validate_initial_state(&self, initial: MovementState, start: Node) -> Result<(), PathError> {
         if !initial.is_finite()
             || !self.physics.free(initial.position)
             || (initial.on_ground && !self.physics.supported(initial.position))
@@ -807,9 +803,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             let max_z = set.iter().map(|node| node.z).max().unwrap_or(start.z);
             (min_x, max_x, min_z, max_z)
         });
-        let can_arrive = initial.is_none_or(|state| {
-            state.on_ground || self.physics.in_liquid(state.position)
-        });
+        let can_arrive =
+            initial.is_none_or(|state| state.on_ground || self.physics.in_liquid(state.position));
         let already_arrived = if let Some(set) = goals.as_ref() {
             set.contains(&start) && can_arrive
         } else {
