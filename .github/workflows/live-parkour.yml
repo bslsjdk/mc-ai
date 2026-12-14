@@ -11,11 +11,23 @@ on:
       - "rust/nav/src/**"
       - "rust/src/**"
       - ".github/workflows/live-parkour.yml"
+  pull_request:
+    branches:
+      - "mc-ai"
+    paths:
+      - "dev/probes/daemon_parkour.py"
+      - "testdata/parkour/**"
+      - "rust/agent/src/**"
+      - "rust/nav/src/**"
+      - "rust/src/**"
+      - ".github/workflows/live-parkour.yml"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Each commit gets an independent live server run. Never cancel an in-flight
+  # parkour acceptance run when a newer commit is pushed.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
