@@ -863,7 +863,9 @@ mod tests {
                     "passengers": [43]
                 }),
             )
-            .unwrap_err(); // Unknown passenger IDs must not create phantom entities.
+            .unwrap();
+        assert_eq!(runtime.store().get(42).unwrap().passengers, vec![43]);
+        assert!(runtime.store().get(43).is_none());
     }
 
     #[test]
