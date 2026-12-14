@@ -170,7 +170,38 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
     assert_eq!(
         named_executor.position(),
         expected_named.position,
-        "a named jump must replay from the horizontal rest state it was verified with"
+        "a named jump must replay its first tick from the horizontal rest state it was verified with"
+    );
+    assert_eq!(named_executor.velocity(), expected_named.velocity);
+
+    // The rest-state hand-off is a one-tick boundary condition, not a per-tick
+    // velocity clamp. After take-off, the jump must accumulate horizontal momentum.
+    let expected_named_second = Physics::new(&world, &table).tick(
+        expected_named.position,
+        expected_named.velocity,
+        TickInput {
+            forward: 1.0,
+            strafe: 0.0,
+            yaw: -90.0,
+            jump: false,
+            sneak: false,
+            sprint: false,
+            flying: false,
+        },
+    );
+    assert!(
+        matches!(named_executor.step(&world, &table), Step::Move(_)),
+        "the named jump must continue after its first tick"
+    );
+    assert_eq!(
+        named_executor.position(),
+        expected_named_second.position,
+        "subsequent jump ticks must retain accumulated horizontal velocity"
+    );
+    assert_eq!(
+        named_executor.velocity(),
+        expected_named_second.velocity,
+        "subsequent jump velocity must not be reset to rest again"
     );
 
     // Exact jumps discovered after the first A* expansion are still searched
