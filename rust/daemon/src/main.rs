@@ -798,15 +798,17 @@ async fn handle_mcp(bot: &SharedBot, status: &SharedStatus, request: &HttpReques
     }
 
     match request.method.as_str() {
-        "GET" => HttpResponse::text(
-            "405 Method Not Allowed",
-            json!({ "error": "no SSE stream; POST JSON-RPC to /mcp" }).to_string(),
-        ),
+        "POST" => {}
+        "GET" => {
+            return HttpResponse::text(
+                "405 Method Not Allowed",
+                json!({ "error": "no SSE stream; POST JSON-RPC to /mcp" }).to_string(),
+            );
+        }
         "DELETE" => {
             status.lock().await.mcp_session.clear();
-            HttpResponse::text("204 No Content", String::new())
+            return HttpResponse::text("204 No Content", String::new());
         }
-        "POST" => {}
         _ => {
             return HttpResponse::text(
                 "405 Method Not Allowed",
