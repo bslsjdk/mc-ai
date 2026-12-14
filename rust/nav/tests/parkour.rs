@@ -137,7 +137,10 @@ fn real_course_platform_matches_batch_incremental_and_pilot_planning() {
 
     let position = [0.5, 0.0, 0.5];
     let supported = Physics::new(&world, &table).supported(position);
-    assert!(supported, "the teleported feet position overlaps the 2x2 start pad");
+    assert!(
+        supported,
+        "the teleported feet position overlaps the 2x2 start pad"
+    );
     let initial = MovementState::new(position, [0.0; 3], supported);
     let goal = Node::new(0, 0, 3);
     let options = NavOptions {
