@@ -413,7 +413,10 @@ impl Executor {
             }
         };
 
-        let sim_velocity = if from_rest {
+        let sim_velocity = if from_rest && active_ticks_now == 0 {
+            // Rest is the jump's initial condition, not a per-tick velocity clamp.
+            // Once the first tick has run, preserve the momentum accumulated by
+            // the jump trajectory even when authoritative samples arrive each tick.
             [0.0, self.velocity[1], 0.0]
         } else {
             self.velocity
