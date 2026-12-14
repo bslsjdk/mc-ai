@@ -169,106 +169,183 @@ def main():
         ], sort_keys=True))
         assert not unknown, f"course chunks never fully loaded: {unknown[:4]}"
 
-        goal = {"x": FIRST_JUMP_FEET[0], "y": FIRST_JUMP_FEET[1], "z": FIRST_JUMP_FEET[2]}
-        # Read-only previews isolate first-edge generation from the live Pilot
-        # tick loop. The adjacent cell is still on the 2x2 take-off platform.
-        for diagnostic_goal in (
-            {"x": 0, "y": -41, "z": 1},
-            goal,
-        ):
-            preview = http("/call", {
-                "name": "preview_navigation",
-                "arguments": {**diagnostic_goal, "budget_ms": 1000},
-            })
-            print("navigation preflight:", json.dumps({
-                "goal": diagnostic_goal, "result": preview
-            }, sort_keys=True))
-        accepted = http("/call", {"name": "navigate_to", "arguments": goal})
-        assert accepted.get("status") == "accepted", f"navigate_to rejected: {accepted}"
-        print("first jump goal (feet block):", goal)
+        # The map data has three successive major landing pads. These are
+        # feet-block cells (the supporting blocks are one Y lower):
+        #   first  support (0,-42,3)  -> feet (0,-41,3)
+        #   second support (2,-41,10) -> feet (2,-40,10)
+        #   third  support (0,-40,13) -> feet (0,-39,13)
+        #
+        # Each leg is a separate exact route waypoint. This prevents the
+        # default single-goal snap radius from silently moving a parkour target
+        # back onto the previous pad.
+        course = [
+            ("first", FIRST_JUMP_FEET),
+            ("second", (2, -40, 10)),
+            ("third", (0, -39, 13)),
+        ]
+        completed = []
 
-        arrived = False
-        landed_samples = 0
-        last_diag = None
-        trace = []
-        last_sample_key = None
-        goal_centre = (goal["x"] + 0.5, float(goal["y"]), goal["z"] + 0.5)
-        deadline = time.time() + 60
-        while time.time() < deadline:
-            health = http("/health", timeout=3)
-            diag = health.get("nav_diag")
-            if diag:
-                last_diag = diag
-            state = http("/observe", timeout=3)
-            player_state = state["player"]
-            position = player_state.get("position")
-            status = diag.get("status") if isinstance(diag, dict) else None
-            nav_tick = diag.get("tick") if isinstance(diag, dict) else None
-            health_tick = health.get("tick_count")
-            sample_key = (
-                status,
-                nav_tick,
-                diag.get("expanded") if isinstance(diag, dict) else None,
-                health_tick // 2 if isinstance(health_tick, int) else None,
-            )
-            if diag and (sample_key != last_sample_key):
-                trace.append({
-                    "health_tick": health_tick,
-                    "route_legs_armed": health.get("route_legs_armed"),
-                    "nav": diag,
-                    "observed": {
-                        "position": position,
-                        "on_ground": player_state.get("on_ground"),
-                        "velocity": player_state.get("velocity"),
-                        "yaw": player_state.get("yaw"),
-                        "pitch": player_state.get("pitch"),
-                    },
-                })
-                last_sample_key = sample_key
-                if len(trace) > 120:
-                    trace.pop(0)
-            if diag and diag.get("status") == "failed":
-                # Pilot failure clears the active task. Re-run the same
-                # read-only planner from the exact post-failure snapshot to
-                # distinguish a changed live pose/world from Pilot divergence.
-                post_failure_preview = http(
+        for index, (label, feet) in enumerate(course):
+            goal = {"x": feet[0], "y": feet[1], "z": feet[2]}
+
+            # Every course segment is planned against loaded geometry. The
+            # later pads are still in the same nearby region, but re-check
+            # rather than relying on chunks loaded for the previous jump.
+            survey = None
+            unknown = None
+            survey_deadline = time.time() + 30
+            while time.time() < survey_deadline:
+                survey = http(
                     "/call",
-                    {
-                        "name": "preview_navigation",
-                        "arguments": {**goal, "budget_ms": 1200},
-                    },
-                    timeout=5,
+                    {"name": "survey_terrain", "arguments": {"radius": 4}},
                 )
-                raise SystemExit(
-                    "parkour jump failed: "
-                    f"{diag} (goal={goal}, post_failure_player={{'position': {position}, "
-                    f"'on_ground': {player_state.get('on_ground')}, "
-                    f"'velocity': {player_state.get('velocity')}}}, "
-                    f"post_failure_preview={post_failure_preview}, "
-                    f"trace={json.dumps(trace, sort_keys=True)})"
-                )
-            grounded_at_goal = (
-                position is not None
-                and player_state.get("on_ground") is True
-                and abs(position[0] - goal_centre[0]) < 0.4
-                and abs(position[1] - goal_centre[1]) < 0.08
-                and abs(position[2] - goal_centre[2]) < 0.4
+                unknown = [
+                    column for column in survey["columns"]
+                    if column["kind"] == "unknown"
+                ]
+                if not unknown:
+                    break
+                time.sleep(0.5)
+            assert not unknown, (
+                f"{label} course region never fully loaded: {unknown[:4]}"
             )
-            landed_samples = landed_samples + 1 if grounded_at_goal else 0
-            if landed_samples >= 2:
-                arrived = True
-                break
-            time.sleep(0.05)
+            floors = [column for column in survey["columns"] if column.get("has_floor")]
+            print(
+                f"{label} preflight survey: {len(survey['columns'])} columns, "
+                f"{len(floors)} with floor, {len(unknown)} unknown"
+            )
 
-        assert arrived, (
-            "bot did not land and remain grounded on the first parkour target; "
-            f"last position: {position}, landed samples: {landed_samples}, "
-            f"last nav_diag: {last_diag}, trace: {json.dumps(trace, sort_keys=True)}"
+            # Read-only A* preview is diagnostic only. A bounded preview that
+            # returns 'planning' is not proof of no path; the live Pilot keeps
+            # and advances its frontier across movement ticks.
+            if index == 0:
+                for diagnostic_goal in (
+                    {"x": 0, "y": -41, "z": 1},
+                    goal,
+                ):
+                    preview = http("/call", {
+                        "name": "preview_navigation",
+                        "arguments": {**diagnostic_goal, "budget_ms": 1000},
+                    })
+                    print("navigation preflight:", json.dumps({
+                        "goal": diagnostic_goal, "result": preview
+                    }, sort_keys=True))
+            else:
+                preview = http("/call", {
+                    "name": "preview_navigation",
+                    "arguments": {**goal, "budget_ms": 1200},
+                }, timeout=5)
+                print(f"{label} read-only route preview:", json.dumps({
+                    "goal": goal, "result": preview
+                }, sort_keys=True))
+
+            # navigate_route uses a zero goal-snap radius. Parkour targets must
+            # be the exact feet cells recorded from the map, not a nearby cell.
+            accepted = http("/call", {
+                "name": "navigate_route",
+                "arguments": {"waypoints": [goal]},
+            })
+            assert accepted.get("status") == "accepted" and accepted.get("waypoints") == 1, (
+                f"{label} exact parkour waypoint rejected: {accepted}"
+            )
+            print(f"{label} exact feet-block target accepted:", goal)
+
+            arrived = False
+            landed_samples = 0
+            last_landing_tick = None
+            last_diag = None
+            trace = []
+            last_sample_key = None
+            goal_centre = (goal["x"] + 0.5, float(goal["y"]), goal["z"] + 0.5)
+            deadline = time.time() + 90
+            while time.time() < deadline:
+                health = http("/health", timeout=3)
+                diag = health.get("nav_diag")
+                if diag:
+                    last_diag = diag
+                state = http("/observe", timeout=3)
+                player_state = state["player"]
+                position = player_state.get("position")
+                status = diag.get("status") if isinstance(diag, dict) else None
+                nav_tick = diag.get("tick") if isinstance(diag, dict) else None
+                health_tick = health.get("tick_count")
+                assert isinstance(health_tick, int), (
+                    f"{label} health response omitted monotonic tick_count: {health}"
+                )
+                sample_key = (health_tick, status, nav_tick)
+                if diag and sample_key != last_sample_key:
+                    trace.append({
+                        "health_tick": health_tick,
+                        "route_legs_armed": health.get("route_legs_armed"),
+                        "nav": diag,
+                        "observed": {
+                            "position": position,
+                            "on_ground": player_state.get("on_ground"),
+                            "velocity": player_state.get("velocity"),
+                            "yaw": player_state.get("yaw"),
+                            "pitch": player_state.get("pitch"),
+                        },
+                    })
+                    last_sample_key = sample_key
+                    if len(trace) > 120:
+                        trace.pop(0)
+
+                if diag and diag.get("status") == "failed":
+                    # Failure clears the active task. Re-run the same read-only
+                    # planner from the exact post-failure snapshot to distinguish
+                    # a live Pilot divergence from a changed pose/world.
+                    post_failure_preview = http(
+                        "/call",
+                        {
+                            "name": "preview_navigation",
+                            "arguments": {**goal, "budget_ms": 1500},
+                        },
+                        timeout=5,
+                    )
+                    raise SystemExit(
+                        f"{label} parkour leg failed: {diag} "
+                        f"(goal={goal}, post_failure_player={{'position': {position}, "
+                        f"'on_ground': {player_state.get('on_ground')}, "
+                        f"'velocity': {player_state.get('velocity')}}}, "
+                        f"post_failure_preview={post_failure_preview}, "
+                        f"trace={json.dumps(trace, sort_keys=True)})"
+                    )
+
+                grounded_at_goal = (
+                    position is not None
+                    and player_state.get("on_ground") is True
+                    and abs(position[0] - goal_centre[0]) < 0.4
+                    and abs(position[1] - goal_centre[1]) < 0.08
+                    and abs(position[2] - goal_centre[2]) < 0.4
+                )
+                # Count only distinct completed daemon ticks. Re-polling the
+                # same published snapshot twice cannot satisfy landing.
+                if health_tick != last_landing_tick:
+                    landed_samples = landed_samples + 1 if grounded_at_goal else 0
+                    last_landing_tick = health_tick
+                if landed_samples >= 2:
+                    arrived = True
+                    break
+                time.sleep(0.05)
+
+            assert arrived, (
+                f"{label} bot did not land and remain grounded on its exact "
+                f"parkour target; last position: {position}, "
+                f"landed samples: {landed_samples}, last nav_diag: {last_diag}, "
+                f"trace: {json.dumps(trace, sort_keys=True)}"
+            )
+            final = http("/observe", timeout=3)["player"]["position"]
+            completed.append({"label": label, "feet": feet, "final": final})
+            print(
+                f"{label} parkour landing confirmed (two distinct grounded ticks):",
+                position, "->", final
+            )
+
+        assert len(completed) == len(course), (
+            f"course stopped before all major landing pads were confirmed: {completed}"
         )
-        print("parkour navigation trace:", json.dumps(trace, sort_keys=True))
-        final = http("/observe", timeout=3)["player"]["position"]
-        print("first parkour jump landed:", position, "->", final)
-        print("parkour probe OK")
+        print("multi-platform parkour probe OK:", json.dumps(completed, sort_keys=True))
+
     finally:
         proc.terminate()
         try:
