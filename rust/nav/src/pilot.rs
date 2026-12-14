@@ -94,13 +94,13 @@ pub enum PilotStep {
     EdgeDone,
     /// The goal was reached.
     Arrived(Node),
-    /// No plan this tick, but the pilot is still working on it.
+    /// No directional plan is available this tick, but the task is still active.
     ///
     /// A planner that runs inside the tick loop has a wall-clock budget, so it
     /// can run out of time before it finishes. That is not a verdict about the
-    /// world: the caller must send nothing this tick and try again, *not* tear
-    /// the navigation down. Distinct from `Failed` precisely so a transient
-    /// timeout cannot be reported as "unreachable".
+    /// world. When `needs_settling_tick` is true, the caller must send one
+    /// neutral movement sample so gravity can produce the authoritative landing
+    /// sample; otherwise it should send nothing and retry on the next tick.
     Retrying,
     /// The pilot stopped. It will not resume; drop it and report.
     Failed,
@@ -140,6 +140,10 @@ pub struct Pilot {
     /// Set when the player is already standing on the goal, so there is no route to
     /// walk and no executor to drive.
     done: Option<Node>,
+    /// The player occupies the goal cell but has not landed; the host must
+    /// advance one neutral physics tick rather than waiting for a packet that
+    /// can never arrive on its own.
+    settling: bool,
     error: Option<PilotError>,
     stats: PilotStats,
     /// Last caller-supplied player position, used to estimate observed velocity
@@ -157,6 +161,7 @@ impl Pilot {
             search: None,
             executor: None,
             done: None,
+            settling: false,
             error: None,
             stats: PilotStats::default(),
             last_position: None,
@@ -175,6 +180,7 @@ impl Pilot {
         self.search = None;
         self.executor = None;
         self.done = None;
+        self.settling = false;
         self.error = None;
         self.stats = PilotStats::default();
         self.last_position = None;
@@ -212,6 +218,16 @@ impl Pilot {
         self.search.as_ref().map(PathSearch::expanded)
     }
 
+    /// True when the pilot is inside its goal cell while still airborne.
+    ///
+    /// The caller must send one neutral movement sample per tick until the
+    /// authoritative pose is supported. Returning `Retrying` without this
+    /// signal would deadlock clients that only advance player gravity when they
+    /// submit movement packets.
+    pub fn needs_settling_tick(&self) -> bool {
+        self.settling
+    }
+
     pub fn stats(&self) -> PilotStats {
         self.stats
     }
@@ -236,6 +252,7 @@ impl Pilot {
         self.search = None;
         self.resolved_goal = None;
         self.done = None;
+        self.settling = false;
         // A teleport/correction is not player velocity. Start a new observation
         // window so the next sample cannot turn a position jump into a velocity.
         self.last_position = None;
@@ -278,6 +295,7 @@ impl Pilot {
         velocity: [f64; 3],
         on_ground: bool,
     ) -> PilotStep {
+        self.settling = false;
         if self.error.is_some() {
             return PilotStep::Failed;
         }
@@ -303,6 +321,7 @@ impl Pilot {
             .map_or(current_node == goal, |goals| goals.contains(&current_node));
         if is_goal_cell {
             if !grounded && !in_liquid {
+                self.settling = true;
                 return PilotStep::Retrying;
             }
             // The player is already at a physically occupied, supported goal
