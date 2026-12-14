@@ -89,50 +89,80 @@ def raw_http(path, body=None, headers=None, method=None, timeout=10):
 
 
 def mcp_probe():
-    """Exercise the MCP Streamable HTTP endpoint the way a real MCP client
-    does: initialize -> initialized notification -> tools/list -> tools/call.
-    """
-    status, headers, body = raw_http(
-        "/mcp",
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": {"name": "daemon_bridge_probe", "version": "1.0.0"},
-            },
+    """Exercise legacy Streamable HTTP sessions, version pinning and origin checks."""
+    accept = {"Accept": "application/json, text/event-stream"}
+    init_body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "daemon_bridge_probe", "version": "1.0.0"},
         },
-    )
+    }
+
+    status, headers, body = raw_http("/mcp", init_body, headers=accept)
     assert status == 200, f"initialize failed: {status} {body}"
-    session = headers.get("Mcp-Session-Id")
-    assert session, f"initialize did not return Mcp-Session-Id: {headers}"
+    first_session = headers.get("Mcp-Session-Id")
+    assert first_session, f"initialize did not return Mcp-Session-Id: {headers}"
     init = json.loads(body)
     assert init["jsonrpc"] == "2.0" and init["id"] == 1, f"bad initialize response: {init}"
     result = init["result"]
     assert result["protocolVersion"] == "2025-06-18", f"unexpected version: {result}"
     assert "tools" in result["capabilities"], f"missing tools capability: {result}"
-    assert result["serverInfo"]["name"], f"missing serverInfo: {result}"
+    assert result["serverInfo"]["name"] == "mcagent-daemon", f"missing serverInfo: {result}"
 
-    # Notifications get 202 and no body; every later request echoes the session.
+    # A second client must not overwrite the first client's active session.
+    second_init = {**init_body, "id": 10}
+    status, headers, body = raw_http("/mcp", second_init, headers=accept)
+    assert status == 200, f"second initialize failed: {status} {body}"
+    second_session = headers.get("Mcp-Session-Id")
+    assert second_session and second_session != first_session, "MCP sessions are not independent"
+
+    def session_headers(session):
+        return {
+            **accept,
+            "Mcp-Session-Id": session,
+            "MCP-Protocol-Version": "2025-06-18",
+        }
+
+    # Notifications get 202 and no body.
     status, _, body = raw_http(
         "/mcp",
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        headers={"Mcp-Session-Id": session},
+        headers=session_headers(first_session),
     )
     assert status == 202 and body == "", f"initialized notification: {status} {body!r}"
 
-    # A request without the session id is refused.
+    # Missing/incorrect session or negotiated protocol version must fail closed.
     status, _, _ = raw_http(
-        "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+        "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=accept
     )
     assert status == 400, f"tools/list without session should be 400, got {status}"
+    status, _, _ = raw_http(
+        "/mcp",
+        {"jsonrpc": "2.0", "id": 20, "method": "tools/list"},
+        headers={**accept, "Mcp-Session-Id": first_session},
+    )
+    assert status == 400, f"missing protocol version should be 400, got {status}"
+    status, _, _ = raw_http(
+        "/mcp",
+        {"jsonrpc": "2.0", "id": 21, "method": "tools/list"},
+        headers={**session_headers(first_session), "MCP-Protocol-Version": "2025-03-26"},
+    )
+    assert status == 400, "a session must stay pinned to its negotiated protocol version"
+    status, _, _ = raw_http(
+        "/mcp",
+        {"jsonrpc": "2.0", "id": 22, "method": "tools/list"},
+        headers=session_headers("not-a-real-session"),
+    )
+    assert status == 404, "unknown MCP sessions must not be accepted"
 
     status, _, body = raw_http(
         "/mcp",
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-        headers={"Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-06-18"},
+        headers=session_headers(first_session),
     )
     assert status == 200, f"tools/list failed: {status} {body}"
     tools = json.loads(body)["result"]["tools"]
@@ -152,7 +182,7 @@ def mcp_probe():
             "method": "tools/call",
             "params": {"name": "observe", "arguments": {}},
         },
-        headers={"Mcp-Session-Id": session},
+        headers=session_headers(first_session),
     )
     assert status == 200, f"tools/call observe failed: {status} {body}"
     call = json.loads(body)
@@ -165,24 +195,56 @@ def mcp_probe():
     assert isinstance(result.get("structuredContent"), dict), f"missing structuredContent: {result}"
     print("MCP tools/call observe OK:", observed["player"]["position"])
 
+    # Origin checks protect every control route, not only the MCP endpoint.
+    for hostile_origin in (
+        "http://attacker.example",
+        "http://localhost.attacker.example",
+        "http://127.0.0.1.attacker.example",
+    ):
+        status, _, _ = raw_http(
+            "/mcp",
+            {"jsonrpc": "2.0", "id": 30, "method": "tools/list"},
+            headers={**session_headers(first_session), "Origin": hostile_origin},
+        )
+        assert status == 403, f"hostile MCP Origin was accepted: {hostile_origin} -> {status}"
+    status, _, _ = raw_http(
+        "/call",
+        {"name": "observe", "arguments": {}},
+        headers={"Origin": "http://localhost.attacker.example"},
+    )
+    assert status == 403, "legacy /call endpoint must share the Origin guard"
+    print("MCP Origin checks OK")
+
     # Unknown method -> JSON-RPC method-not-found, not an HTTP failure.
     status, _, body = raw_http(
         "/mcp",
         {"jsonrpc": "2.0", "id": 4, "method": "nope/never"},
-        headers={"Mcp-Session-Id": session},
+        headers=session_headers(first_session),
     )
     assert status == 200, f"unknown method should be a JSON-RPC error, got {status}"
     assert json.loads(body)["error"]["code"] == -32601, f"wrong error: {body}"
 
-    # No SSE stream is offered; the spec allows 405 here.
-    status, _, _ = raw_http("/mcp", headers={"Mcp-Session-Id": session})
+    status, _, _ = raw_http(
+        "/mcp", headers=session_headers(first_session)
+    )
     assert status == 405, f"GET /mcp should be 405, got {status}"
 
+    # Deleting one session must not invalidate the other.
     status, _, _ = raw_http(
-        "/mcp", headers={"Mcp-Session-Id": session}, method="DELETE"
+        "/mcp", headers=session_headers(second_session), method="DELETE"
     )
-    assert status == 204, f"DELETE /mcp should be 204, got {status}"
-    print("MCP session lifecycle OK")
+    assert status == 204, f"DELETE second session failed: {status}"
+    status, _, body = raw_http(
+        "/mcp",
+        {"jsonrpc": "2.0", "id": 40, "method": "tools/list"},
+        headers=session_headers(first_session),
+    )
+    assert status == 200, f"deleting another session invalidated the first: {status} {body}"
+    status, _, _ = raw_http(
+        "/mcp", headers=session_headers(first_session), method="DELETE"
+    )
+    assert status == 204, f"DELETE first session failed: {status}"
+    print("MCP independent session lifecycle OK")
 
 def main():
     proc = subprocess.Popen(
