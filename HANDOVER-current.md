@@ -2,6 +2,31 @@
 
 Updated: 2026-12-14 +05:00
 Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
+
+## Session continuation checkpoint — 2026-12-14 21:56 +05
+
+### Live repository state
+- Current default-branch HEAD after PR #101: `7a52e0976ce49fa988759225bc82b2052c58c6fa` (`ci(parkour): isolate live runs by commit (#101)`). This is a workflow-only change.
+- PR #101 is merged; no open PRs were reported immediately after the merge.
+- `.github/workflows/live-parkour.yml` now runs on relevant pull requests, isolates concurrency by workflow/ref/commit SHA, and uses `cancel-in-progress: false`.
+- Exact PR-head live parkour run `49341641900` was in progress at checkpoint time; job `151838257743` had unpacked the real map and started the server, and was waiting for stable readiness. Push run `49341752162` was queued. Check both before further claims.
+
+### Parkour acceptance status
+- The first jump on the real third-party 1.21.1 map passed at product code `f4c72c2fd7f699af3e1e3c2b245527d531811c9a`, workflow `49326635870`, job `151786772663`. Strict acceptance: target centre within 0.4 blocks horizontally, feet Y within 0.08, and `on_ground=true` for two consecutive samples. Handover evidence records two successful attempts.
+- Later product commits through `ba046d78e74064542e11de9ff343f9c86960570d` did not change `rust/nav/**`; parkour planner/executor implementation remained unchanged in that interval.
+- This proves the first real-map jump only. The current live probe still stops after that jump. Map data identifies later landing blocks at `(2,-41,10)` and `(0,-40,13)`, corresponding to feet cells `(2,-40,10)` and `(0,-39,13)`. Next parkour task: extend live probe to these sequential landings/course, preserving the grounded two-sample acceptance and waiting for all required chunks to load.
+
+### Parallel branch audit refresh
+- PR #100 and branch `test/parkour-diagnostics` remain superseded; mainline has richer terrain/kinematic/edge diagnostics and strict landing checks. Do not merge the stale branch.
+- `fix/enable-parkour-command-blocks`: 3 commits ahead / 50 behind; only workflow file delta. The command-block fix is already represented on main; preserve, do not merge wholesale.
+- `feat/nav-live-world-executor` (10 ahead / 370 behind) and `fix/nav-pilot-test-harness` (7 ahead / 356 behind) overlap nav-client/executor/tests/workflows; preserve and compare targeted hunks only.
+- `feat/mining-break-delta` (3 ahead / 446 behind), `fix/mining-static-registry-ids` (3 ahead / 385 behind), and `test/runtime-mining-context-live` (3 ahead / 386 behind) retain isolated mining implementation/test work. Preserve and inspect exact unique commits before any reuse; do not merge wholesale.
+- Qoder historical/reference branches, Crafter branches, and old vehicle/mining/navigation branches remain archival until re-compared against current main. Do not infer agent identity from author name.
+
+### Verification discipline
+- PR #101 workflow YAML was parsed locally; live GitHub Actions validation is still required. Do not mark its CI change validated until the in-progress PR run and queued push run finish successfully.
+- No parkour acceptance criteria were relaxed. Do not equate a planner preview or unit test with full real-map course completion.
+
 Latest repository HEAD before this checkpoint edit: `b1eec4f84026eb790fc5285b8878dd9038b06c48` (`docs: record latest parallel branch audit`; handover-only).
 Latest verified product-code HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
 Documentation-only commits `c58285b27057452cb26edb36d72b19c47af4e8ee`, `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96`, `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7`, and `b1eec4f84026eb790fc5285b8878dd9038b06c48` updated README, probe index, and handover only; no product code changed after the green `ba046d7` build.
