@@ -2,8 +2,9 @@
 
 Updated: 2026-12-14 +05:00
 Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
+Latest repository HEAD: `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7` (`docs: refresh handover after chat packet validation`).
 Latest verified product-code HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
-Latest documentation HEAD before this checkpoint edit: `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96` (`docs(probes): document live daemon MCP and chat coverage`); follow-up docs commits `c58285b27057452cb26edb36d72b19c47af4e8ee` and `64321393` changed README/probe documentation only, not product code.
+Documentation-only commits `c58285b27057452cb26edb36d72b19c47af4e8ee`, `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96`, and `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7` updated the README, probe index, and handover; no product code changed.
 This section supersedes conflicting earlier MCP/chat/daemon notes. Always refresh branch, PR, and Actions state before continuing.
 
 ## Latest verified checkpoint — modern MCP + bidirectional chat + full live-server green
@@ -75,6 +76,8 @@ All currently relevant workflows passed on the exact product HEAD `ba046d78e7406
 - `qoder/general-session-oqp6b7` is fully behind current main and has no unique commits.
 - `qoder/records` preserves historical handover/protocol notes already copied into main under `docs/records`; keep the branch as archive, do not merge it wholesale.
 - Vehicle branches' client/entity/player-state files match main; their older survey implementation is a strict subset of current main. Stale crafter/mining branches have no missing functions that justify wholesale integration; main has since added newer synchronized crafter-state/prediction tests.
+- Newly re-surveyed `integration/crafter-send-chat` at `137a47ee340fadc8cdb8bf79d773825254cb68e0` is a 9-commits-ahead / 141-commits-behind diverged branch. Its changed session/runtime functions have no branch-only function names versus main; its live-raycast test module has no branch-only test function names and main has additional recent tests; its Crafter coverage is older/less extensive than current main. It does not contain the new chat packet split. No cherry-pick is justified.
+- The parallel docs commit `6432139` adds `daemon_bridge.py` to the probe index and correctly lists modern/legacy MCP, plain chat echo, slash-command routing, and passive perception. It changed no runtime source.
 - Preserve branches for traceability. Do not merge stale branches wholesale or resurrect old implementations.
 
 ### Next executable tasks
