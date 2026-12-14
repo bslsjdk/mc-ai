@@ -114,17 +114,28 @@ def mcp_probe():
     assert result["serverInfo"]["name"] == "mcagent-daemon", f"missing serverInfo: {result}"
 
     # A second client must not overwrite the first client's active session.
-    second_init = {**init_body, "id": 10}
+    second_init = {
+        **init_body,
+        "id": 10,
+        "params": {
+            **init_body["params"],
+            "protocolVersion": "2025-03-26",
+        },
+    }
     status, headers, body = raw_http("/mcp", second_init, headers=accept)
     assert status == 200, f"second initialize failed: {status} {body}"
     second_session = headers.get("Mcp-Session-Id")
     assert second_session and second_session != first_session, "MCP sessions are not independent"
+    second_result = json.loads(body)["result"]
+    assert second_result["protocolVersion"] == "2025-03-26", (
+        f"second session did not negotiate its own protocol version: {second_result}"
+    )
 
-    def session_headers(session):
+    def session_headers(session, version="2025-06-18"):
         return {
             **accept,
             "Mcp-Session-Id": session,
-            "MCP-Protocol-Version": "2025-06-18",
+            "MCP-Protocol-Version": version,
         }
 
     # Notifications get 202 and no body.
@@ -231,7 +242,7 @@ def mcp_probe():
 
     # Deleting one session must not invalidate the other.
     status, _, _ = raw_http(
-        "/mcp", headers=session_headers(second_session), method="DELETE"
+        "/mcp", headers=session_headers(second_session, "2025-03-26"), method="DELETE"
     )
     assert status == 204, f"DELETE second session failed: {status}"
     status, _, body = raw_http(
