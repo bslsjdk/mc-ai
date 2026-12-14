@@ -180,6 +180,14 @@ impl Executor {
         self.on_ground
     }
 
+    /// Current simulated per-tick velocity.
+    ///
+    /// Exposed for dry-run route previews that carry exact kinematics from one
+    /// executor segment into the next.
+    pub const fn velocity(&self) -> [f64; 3] {
+        self.velocity
+    }
+
     /// True once the last edge has been completed.
     pub const fn is_finished(&self) -> bool {
         self.finished
