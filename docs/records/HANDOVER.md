@@ -703,3 +703,36 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 
 - Final post-merge verification for PR #85: Live natural-terrain navigation push run `49123213434` — success. The fixed-seed single-goal probe, auto-run route probe, daemon build and HTTP control bridge all passed again on merge SHA `870d08a...`.
 - Documentation update after the PR #85 result is recorded in mainline commit `249a15b458c0dbe26519027cce3ce10d8fcd46e5`.
+
+
+---
+
+## 2026-12-14 navigation + mining integration checkpoint — PR #95 merged
+
+### Mainline and merge evidence
+- Repository: `bslsjdk/mc-ai`; default branch: `mc-ai`.
+- PR #95 `fix(nav): submit neutral samples while landing at airborne goal` was squash-merged.
+- Merge SHA / main HEAD at merge: `e997dcf9a67b8f92459e9ff96e07db94c9ac9bd3`.
+- Exact PR head: `1e10077ca401d8652224f62adf6514609e23e3fe`; base was exactly the previous main HEAD `8160d14666c4d583f99e06183fbd030413412951`.
+- #95 is a direct descendant of #94 head `0cfad9fe67f76ab24acabff7cddd6645d33cb862` (8 commits ahead, 0 behind). Its merge therefore includes #94's persistent bounded A* frontier, multi-goal search, and incremental remote-mining approach; do not merge #94's duplicate implementation separately.
+- #95 additionally fixes the live airborne-goal deadlock: when the player is already in the target cell but is airborne, Pilot sets `needs_settling_tick`; AgentSession simulates and submits a neutral movement sample, preserving current camera yaw/pitch and sneak state. The live probe asserts that settling is emitted before arrival. On normal planning yields, no movement packet is sent.
+- Persistent A* owns no world borrow. Each bounded search slice binds a fresh Navigator/world view; authoritative position corrections invalidate the frontier. Executor collision checks still use current world data and trigger replanning when a path becomes blocked. Multi-goal mining approach filters loaded/standable candidates and re-checks actual reach plus exact Vanilla outline raycast before mining.
+- Exact-head PR #95 checks all passed on `1e10077...`: Rust Core `49302451396`; Navigation Core `49302451360`; Agent Tool Runtime `49302451285`; Navigation Client Adapter `49302451309`; daemon HTTP bridge `49302451263`; Live natural-terrain navigation `49302451235`; full Live Minecraft Server probes `49302451409`. The full live job covered protocol integration, AgentSession outline raycast, live navigation/settling, natural terrain, daemon build, HTTP bridge, and reference-client probes.
+- Post-merge push checks on `e997dcf...` were last checked at 2026-12-14 19:xx +05:
+  - Success: Navigation Client Adapter `49304169585`; Agent Tool Runtime `49304169710`; Bot daemon HTTP control bridge `49304169588`; Live parkour map navigation `49304169553`; Android aarch64 daemon build `49304169474`; Navigation Core `49304169608`.
+  - Still in progress at last poll: Live natural-terrain navigation `49304169672`; full Live Minecraft Server probes `49304169477`. Recheck before claiming the merge SHA is completely green.
+- PR #94, #92 and #79 have been closed as superseded by #95. Their branches were intentionally retained; no branch deletion was performed.
+
+### Remaining independent agent work — preserve and revalidate
+- PR #90 `feat(core): track player vehicle state and safe terrain landings` remains open and unmerged. Preserve its current agent branch `feat/vehicle-terrain-context-current` at `533a27974a0f0f70c20dae021c9e1e323fa0fada`. It contains distinct vehicle relationship tracking (including unknown passenger/vehicle IDs without phantom EntityState objects) and survey output `surface_kind` / `standable`. Relative to the old base `abb2cbd71c2b250417c2bc351716147a0a55c2d7`, the current branch has 10 unique commits and is 6 commits behind the new main; changes touch session, terrain survey, client/entity/player state. Do not merge the stale PR head `2db735359eddec53c08e0cbd4405eef985c3fcba` wholesale. Rebase/port the current branch onto the new main, inspect all entity lifecycle/reset semantics, then rerun exact-head Rust Core, Agent Runtime, Navigation Core, adapter, daemon, natural-terrain, and full live server probes.
+- PR #91 `fix(nav): smooth two-edge routes from live kinematics` remains open and unmerged. Preserve the current branch `feat/nav-smooth-two-edge-current`; it contains the two-edge smoothing change and its focused regression (85 added test lines), distinct from #95. The old PR head `5e866dd862531a3ae5037e5128c41e7e8c696ab3` is on an old base and is not mergeable. The current agent branch diverged from the new main from merge-base `abb2cbd71c2b250417c2bc351716147a0a55c2d7`; rebase/port only the unique smoothing change, preserve the actual live starting pose/velocity and no-centre-seeking behavior, and run Navigation Core plus natural-terrain and full live probes.
+- `feat/mining-approach-incremental-current` remains a historical parallel branch; it overlaps the mining/A* work now integrated through #95 and must not be merged wholesale.
+- Preserve Qoder branches `qoder/records` (`5d559a841705d1ce002942416b2c5ecdddca18cd`) and `qoder/general-session-oqp6b7` (`b1ff2759e6646238394f7ecf2d6eacdc139e35af`). Keep other agent/current/test branches intact unless their owners explicitly request cleanup.
+- Open PRs at checkpoint: #90 and #91 only. Closed superseded PRs: #94, #92, #79.
+
+### Next executable tasks
+1. Recheck merge SHA `e997dcf...` push workflows `49304169672` (natural terrain) and `49304169477` (full live server); record final conclusions and inspect failure logs if either fails.
+2. Rebase/port the current vehicle/terrain-context branch onto this merge SHA without importing stale navigation/session files. Add/retain regression coverage for mount switch, dismount, respawn/destruction, unknown IDs, and surface-vs-body material; verify no phantom entities.
+3. Rebase/port the current two-edge smoothing branch onto this merge SHA. Confirm two-edge route selection from non-centre live coordinates/velocity and exact continuous replay; check the real server and pinned natural-terrain route.
+4. Merge each remaining independent PR only after exact-head CI is green, then separately verify all merge-SHA push workflows.
+5. Keep the navigation invariant: walk continuously on any collision-supported footprint; do not force block-centre seeking. Keep pending mining distinct from active mining; cancellation before mining must not emit ABORT_DESTROY_BLOCK. Never mark a test or feature complete from compile-only evidence.
