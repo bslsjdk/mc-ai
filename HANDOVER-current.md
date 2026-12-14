@@ -29,7 +29,7 @@ Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
 
 Latest repository HEAD before this checkpoint edit: `4a7a03f1b0b2f94bda631415d8d4cac24b997142` (`docs: record verified Android artifact and hashes`; handover-only).
 Latest verified product-code HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
-Documentation-only commits `c58285b27057452cb26edb36d72b19c47af4e8ee`, `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96`, `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7`, and `b1eec4f84026eb790fc5285b8878dd9038b06c48` updated README, probe index, and handover only; no product code changed after the green `ba046d7` build.
+Documentation-only commits `c58285b27057452cb26edb36d72b19c47af4e8ee`, `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96`, `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7`, `b1eec4f84026eb790fc5285b8878dd9038b06c48`, `4a7a03f1b0b2f94bda631415d8d4cac24b997142`, and `84d9f46f27405b16b137cd88a66691cae049f94f` updated README, probe index, artifact/handover metadata, and branch-audit notes only; no product code changed after the green `ba046d7` build.
 This section supersedes conflicting earlier MCP/chat/daemon notes. Always refresh branch, PR, and Actions state before continuing.
 
 ## Latest verified checkpoint — modern MCP + bidirectional chat + full live-server green
