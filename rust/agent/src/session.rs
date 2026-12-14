@@ -1869,11 +1869,7 @@ impl AgentSession {
 
     /// Enumerate safe standing positions from which the selected block is within
     /// Vanilla's interaction reach. A* later selects the cheapest reachable one.
-    fn mining_approach_goals(
-        &self,
-        target: BlockPos,
-        reach: f64,
-    ) -> Result<Vec<Node>, AgentError> {
+    fn mining_approach_goals(&self, target: BlockPos, reach: f64) -> Result<Vec<Node>, AgentError> {
         let movement = self.runtime.kinematics().movement;
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
@@ -3407,7 +3403,7 @@ fn mining_approach_goals<V: BlockView + ?Sized>(
             "interaction reach is too small".to_owned(),
         ));
     }
-    let navigator = Navigator::with_options(
+    let mut navigator = Navigator::with_options(
         view,
         table,
         NavOptions {
@@ -3438,13 +3434,7 @@ fn mining_approach_goals<V: BlockView + ?Sized>(
                 let Some(feet) = navigator.feet_position(candidate) else {
                     continue;
                 };
-                let distance = mining_target_distance(
-                    feet[0],
-                    feet[1],
-                    feet[2],
-                    sneaking,
-                    target,
-                )?;
+                let distance = mining_target_distance(feet[0], feet[1], feet[2], sneaking, target)?;
                 // Keep a small margin for pose and collision offsets. The live
                 // range and Vanilla outline raycast are checked again on arrival.
                 if distance <= reach - 0.15 {
@@ -5475,7 +5465,10 @@ mod tests {
         assert!(!goals.is_empty());
         let navigator = Navigator::new(&world, &table);
         for goal in &goals {
-            assert!(navigator.is_standable(*goal), "candidate {goal:?} is not standable");
+            assert!(
+                navigator.is_standable(*goal),
+                "candidate {goal:?} is not standable"
+            );
             let feet = navigator
                 .feet_position(*goal)
                 .expect("standable candidates have a feet position");
@@ -5489,7 +5482,10 @@ mod tests {
         let mut sorted = goals.clone();
         sorted.sort_unstable();
         sorted.dedup();
-        assert_eq!(goals, sorted, "candidate positions are sorted and deduplicated");
+        assert_eq!(
+            goals, sorted,
+            "candidate positions are sorted and deduplicated"
+        );
     }
 
     #[test]
