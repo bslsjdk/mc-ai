@@ -1007,7 +1007,7 @@ impl AgentSession {
                 Ok(json!({
                     "status": "moving",
                     "goal": goal,
-                    "position": simulated.position,
+                    "position": next_position,
                     "tick": self.navigation_ticks
                 }))
             }
