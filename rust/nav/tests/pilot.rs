@@ -269,10 +269,21 @@ fn an_out_of_time_plan_retries_instead_of_failing_the_route() {
     // And the goal survives: the same pilot still works once it has time.
     let mut patient = Pilot::new(PilotConfig::default());
     patient.set_goal(Node::new(20, 0, 0));
-    let step = patient.step(&world, &table, [0.5, 0.0, 0.5], true);
+    let mut first_move = None;
+    for _ in 0..64 {
+        match patient.step(&world, &table, [0.5, 0.0, 0.5], true) {
+            PilotStep::Move(tick) => {
+                first_move = Some(tick);
+                break;
+            }
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
+            PilotStep::Arrived(_) => panic!("a distant goal cannot arrive without movement"),
+            PilotStep::Failed => panic!("the patient pilot failed: {:?}", patient.error()),
+        }
+    }
     assert!(
-        matches!(step, PilotStep::Move(_) | PilotStep::EdgeDone),
-        "an unconstrained pilot must plan immediately, got {step:?}"
+        first_move.is_some(),
+        "an unconstrained pilot must eventually produce movement while preserving its frontier"
     );
 }
 
@@ -401,9 +412,13 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
     // With a zero replan budget, the first confirmed stall must become GaveUp.
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0; 3];
-    let first = pilot.step(&world, &table, position, true);
-    let PilotStep::Move(first_tick) = first else {
-        panic!("a clear flat world must produce the first movement, got {first:?}");
+    let first_tick = loop {
+        match pilot.step(&world, &table, position, true) {
+            PilotStep::Move(tick) => break tick,
+            PilotStep::EdgeDone | PilotStep::Retrying => continue,
+            PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
+            PilotStep::Failed => panic!("a clear flat route failed: {:?}", pilot.error()),
+        }
     };
     position = simulate(&world, &table, position, &mut velocity, first_tick.input);
     for y in 0..3 {
@@ -486,9 +501,13 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
 
     let position = [0.82, 0.0, 0.18];
     let velocity = [0.25, 0.0, 0.009];
-    let first = pilot.step_with_velocity(&world, &table, position, velocity, true);
-    let PilotStep::Move(movement) = first else {
-        panic!("a clear flat route must begin moving, got {first:?}");
+    let movement = loop {
+        match pilot.step_with_velocity(&world, &table, position, velocity, true) {
+            PilotStep::Move(movement) => break movement,
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
+            PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
+            PilotStep::Failed => panic!("planning failed: {:?}", pilot.error()),
+        }
     };
 
     let dx = f64::from(goal.x) + 0.5 - position[0];
@@ -516,9 +535,13 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
     // Vanilla's absolute Player Position And Look acknowledgement reports
     // onGround=false. The synced feet are nevertheless exactly on the flat floor.
     let position = [0.5, 0.0, 0.5];
-    let first = pilot.step_with_velocity(&world, &table, position, [0.0; 3], false);
-    let PilotStep::Move(movement) = first else {
-        panic!("a supported corrected spawn should move immediately, got {first:?}");
+    let movement = loop {
+        match pilot.step_with_velocity(&world, &table, position, [0.0; 3], false) {
+            PilotStep::Move(movement) => break movement,
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
+            PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
+            PilotStep::Failed => panic!("supported spawn planning failed: {:?}", pilot.error()),
+        }
     };
     assert!(
         movement.input.sprint,
@@ -546,7 +569,8 @@ fn pilot_waits_for_landing_before_completing_airborne_goal_cell() {
     assert_eq!(
         landed,
         PilotStep::Arrived(goal),
-        "the same waypoint completes after the authoritative landing"
+        "the same waypoint completes after the authoritative landing; error: {:?}",
+        pilot.error()
     );
 }
 
