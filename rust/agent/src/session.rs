@@ -4763,7 +4763,7 @@ mod tests {
 
     #[test]
     fn send_chat_rejects_empty_messages_and_slash_only_commands() {
-        for input in ["", "   ", "\\t\\n", "/", "///"] {
+        for input in ["", "   ", "\t\n", "/", "///"] {
             assert!(
                 matches!(
                     prepare_chat_packet(input),
