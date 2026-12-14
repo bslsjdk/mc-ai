@@ -2,6 +2,54 @@
 
 Updated: 2026-12-14 +05:00
 Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
+Latest verified HEAD: `3cdb1ca9eac7247dfb5d7b3f8b3542b9eff70069` (`docs(daemon): label supported legacy MCP transport revisions`).
+This section supersedes conflicting earlier MCP/daemon status notes below. Always refresh branch, PR and Actions state before continuing.
+
+## Latest verified checkpoint — MCP bridge hardened and tested end-to-end
+
+### What was found
+- A parallel agent had added a working but legacy MCP Streamable HTTP endpoint to `rust/daemon/src/main.rs`.
+- Initial review found four concrete issues: one process-global session meant a second MCP client invalidated the first; session IDs were predictable wall-clock timestamps; the Origin allowlist used unsafe string-prefix checks (e.g. `http://localhost.attacker.example` matched); and the unauthenticated HTTP control bridge listened on `0.0.0.0` by default.
+- The first implementation also advertised the old `2024-11-05` revision despite not implementing its HTTP+SSE transport.
+
+### Fixes committed
+- `10bb6ee8111bc46251911b5bde793ffadfa9f82d`: add UUIDv4 generation for unpredictable MCP session identifiers.
+- `41a9c5988ac95060a457894f1a800751f9cd03d7`: isolate MCP sessions in a map; require the negotiated `MCP-Protocol-Version` with each post-initialize request; validate DELETE against one exact session; apply exact loopback Origin checks to every HTTP route; default the unauthenticated bridge to `127.0.0.1`; expose explicit `MCAI_HTTP_BIND` IP-literal opt-in; add origin/bind/session tests.
+- `f13e04718e9f632eac3eb054db02e8acfc706324`: add live MCP transport tests for independent sessions and hostile origins.
+- `0926be58bd490309163ec031567cdc28bb1056e7`: cap active MCP sessions at 64.
+- `85bf2364aa1bb0e44feea289233552dc6b3491ec`: document safe bind configuration and the actual supported protocol revisions.
+- `8a87a84eb59b789454d481dbd86e3006461de5ce`: fix one Clippy test-name lint.
+- `97556a786c5bd7af01107d10c1a45c1ee2e21038`: test per-session version negotiation (`2025-06-18` and `2025-03-26`) as well as session deletion isolation.
+- `3cdb1ca9eac7247dfb5d7b3f8b3542b9eff70069`: explicitly label the supported transport revisions in the daemon module documentation.
+
+### Deliberate protocol scope
+- The current endpoint is a **legacy MCP Streamable HTTP implementation** supporting `2025-06-18` and `2025-03-26`; it does not claim support for the current `2026-07-28` stateless transport revision.
+- It deliberately does not advertise `2024-11-05`, because that revision uses the older HTTP+SSE transport which this endpoint does not implement.
+- The README documents this compatibility boundary. Do not describe the endpoint as the latest MCP revision.
+- The current `2026-07-28` revision changes the Streamable HTTP contract (stateless POST metadata and no legacy session lifecycle). A future upgrade should be a separate tested change, optionally preserving this legacy mode for older clients.
+- The HTTP control surface has no built-in authentication. It now binds to loopback by default. `MCAI_HTTP_BIND` can explicitly expose it on another IP, but that must be behind a private network or an authenticated reverse proxy. Origin checking protects browser-originated requests; it is not authentication for native clients.
+
+### Exact-head validation evidence
+- Daemon workflow `49330482425`, HEAD `3cdb1ca9`: Format, Clippy, Build, and all Tests — success.
+- Android static aarch64 musl workflow `49330482382`, HEAD `3cdb1ca9`: compile, static/aarch64 verification and artifact upload — success.
+- Natural-terrain navigation workflow `49330482364`, HEAD `3cdb1ca9`: natural terrain, auto-run, daemon build and survival-world HTTP drive — success.
+- Full live Minecraft 1.21.1 workflow `49330482259`, HEAD `3cdb1ca9`, job `151797948021`: Rust protocol integration, outline raycast, navigation, natural terrain, daemon build, HTTP bridge, and reference-client probes — all success.
+- MCP live-probe log from job `151797948021` explicitly reported:
+  - `MCP tools/list OK: 35 tools`
+  - `MCP tools/call observe OK: [0.5, 64.0, 0.5]`
+  - `MCP Origin checks OK`
+  - `MCP independent session lifecycle OK`
+- No open PRs were present at the last repository survey. Historical branches remain preserved; do not merge stale branches wholesale.
+
+### Next executable tasks
+1. If the project needs current MCP revision compliance, implement `2026-07-28` stateless Streamable HTTP as a separate transport path: validate the required per-request protocol metadata, method and tool-name headers; add official initialize/notification/tool-call probes; decide whether to keep `2025-06-18` legacy support in parallel.
+2. Keep loopback as the default HTTP bind. Do not silently revert to `0.0.0.0`, and do not treat Origin validation as authentication.
+3. Continue the normal MC-AI backlog only after verifying the live repository and current PR/branch/Actions state.
+
+---
+
+Updated: 2026-12-14 +05:00
+Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
 Latest branch HEAD at this checkpoint: `77875ae9771b64f5b51d69e8dbbbf7f1c02fca18` (`docs: checkpoint confirmed parkour landing and movement physics fix`). Latest product-code baseline is `f4c72c2fd7f699af3e1e3c2b245527d531811c9a`; `45299b5b82245e7b56f8fa0d5071462bad742a82` is a workflow-only concurrency change.
 This section supersedes conflicting earlier checkpoints below. Always refresh branch/PR/Actions state before continuing.
 
