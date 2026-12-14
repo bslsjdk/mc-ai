@@ -260,7 +260,10 @@ impl Executor {
             // A planned jump is replayed from the state the planner verified it
             // from. A walk or a shortcut chains its momentum, as the planner
             // models, so only jumps reset.
-            from_rest: edge.jump && !edge.exact,
+            // The first exact jump was searched from live kinematics and
+            // must retain them. Named jumps and all later graph edges were
+            // searched from horizontal rest, so their first tick must match.
+            from_rest: edge.jump && (!edge.exact || self.edge_index != 0),
         });
     }
 
