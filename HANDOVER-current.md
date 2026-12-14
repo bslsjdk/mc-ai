@@ -1,5 +1,56 @@
 # MC-AI handover checkpoint
 
+Updated: 2026-12-14 20:2x +05:00
+Current source of truth: repository `bslsjdk/mc-ai`, default branch `mc-ai`.
+Current code HEAD at this checkpoint: `57d65a7d16c4f9fae660de4323d6cfca15a13bbc`.
+This checkpoint supplements (and supersedes conflicting state/PR/CI claims in) the historical checkpoints below. Always query the live refs and Actions before continuing.
+
+## Latest verified checkpoint — parkour first-jump diagnostics
+
+### Current repository / validation state
+- The first real-map parkour probe now reaches the map's start platform after its datapack teleport and completes the first jump on the third diagnostic iteration.
+- Latest successful real-map workflow: `49320011288`, attempt 1, commit `57d65a7d16c4f9fae660de4323d6cfca15a13bbc`. Job `151760342461` completed successfully. The bot started at `[0.5, -41.0, 0.5]`, with protocol on-ground false, zero velocity, yaw/pitch 0; the survey saw no unknown columns; read-only preflight returned a reachable path to the first landing in 16 simulated ticks; the authoritative final sample was `[0.5, -41.0, 4.327008913294822]`; probe printed `parkour probe OK`.
+- A second execution of the same job was explicitly triggered to check repeatability. Current attempt 2 is in progress under job `151762422931`; check it before claiming the issue stable.
+- Navigation Core run `49319847989` on commit `86a0a1f0c8d45b705f800f6168700c5a6861ed26` passed Format, Clippy, all tests, and build-artifact check. The added real-course regression is included in that commit.
+- Agent Tool Runtime run `49319847899`, Navigation Client Adapter run `49319848063`, and Android aarch64 daemon build run `49319847756` on `86a0a1f` all passed.
+- Full disposable Minecraft server run `49320011664` on `57d65a7` is still in progress at the time of this checkpoint. Rust live protocol integration is running; do not claim the complete live suite passed until all later navigation, natural terrain, daemon, and reference-client steps finish successfully.
+
+### Root-cause evidence and unresolved flakiness
+- Earlier real-parkour runs `49315539166` and `49318984241` failed after the bot had successfully teleported onto the course, with Pilot reporting `no path found after 1 of 40000 nodes`.
+- The detailed live evidence from `49318984241` showed start position `[0.5, -41.0, 0.5]`, `on_ground=false`, velocity `[0,0,0]`, and 0 unknown surveyed columns. The take-off support columns and first landing column were loaded and marked standable.
+- Two read-only previews from that same starting observation succeeded: adjacent pad cell in 4 ticks/1 expansion, first landing at `(0,-41,3)` in 16 ticks/6 expansions. Thus base batch planning could find the real jump even while the live Pilot failed.
+- The latest successful run used the same observed initial pose and equivalent preflights; no production planner code changed between the failed and successful parkour attempts. Therefore the real-map jump is proven once, but the earlier divergence has not yet been causally explained. Treat timing/synchronization sensitivity as an open hypothesis, not a proven root cause.
+- To capture a future recurrence, `dev/probes/daemon_parkour.py` now reads the exact player state after Pilot failure and reruns read-only `preview_navigation` from that post-failure state. If the rerun fails, compare it to the earlier successful preflight to determine whether pose/world changed or Pilot's persistent path diverged.
+- A deterministic regression was added in `rust/nav/tests/parkour.rs`: `real_course_platform_matches_batch_incremental_and_pilot_planning`. It reproduces the exact 2x2 take-off pad, one empty gap column and single landing block; verifies support despite incoming `on_ground=false`; compares batch A* and persistent A* nodes/ticks; then requires Pilot's first step not to fail. Run this test and preserve it.
+
+### Commits added during the 2026-12-14 session
+- `be758e0fbf99a370c885171ccb0262f874cb2483` — add first-edge kinematics, floor survey, and adjacent/landing read-only preflight diagnostics.
+- `f52dbf3ed3d0e2314aa8ae305685bbfae650f3d1` — correct diagnostic field access to the public survey JSON schema and use a valid preview budget.
+- `86a0a1f0c8d45b705f800f6168700c5a6861ed26` — add the exact real-course batch/persistent/Pilot first-edge regression.
+- `57d65a7d16c4f9fae660de4323d6cfca15a13bbc` — rerun the preview from the exact post-failure player snapshot for future diagnosis.
+- Last verified blobs: `dev/probes/daemon_parkour.py` = `6f27eb5b56949be032f958b2d8add1243570b4fd`; `rust/nav/tests/parkour.rs` at the regression commit = `29183005667abb9627aa3f1c7ffaa3684cea8377`.
+
+### Parallel agent / PR preservation
+- PR #98 vehicle + safe terrain context is merged as `a214a5e564aeb2f33c74682b9931865dd85d2a0f`; all seven exact-head workflow families passed. Do not reapply it.
+- PR #99 enabling parkour command blocks is merged as `d21c819e12de43be7233ad7d9047cbe28c54ce61`. Map reset now works.
+- PR #95 airborne settling / navigation and mining approach integration is merged as `e997dcf9a67b8f92459e9ff96e07db94c9ac9bd3`.
+- Old PR #79 remote mining approach is closed unmerged and explicitly superseded by the #94/#95 rebuild; do not revive it.
+- Crafter 3x3 work on `rust/crafter-3x3` is already present on main (including menu type, properties, `set_slot_state`, and live tests); preserve branch history, do not merge its stale diff.
+- `test/runtime-mining-context-live`'s unique live mining context probe is already in main `rust/tests/live_server.rs`; do not cherry-pick.
+- `integration/vehicle-terrain-context-post-nav97` and related vehicle branches are stale/divergent after PR #98. Preserve them as history; do not reapply.
+- PR #100 `test(parkour): capture first-jump planner diagnostics` (head `952497c3f246ceae12061b959f46581357ac4d6a`, base `d21c819e12de43be7233ad7d9047cbe28c54ce61`) duplicates the now-more-complete diagnostics merged directly on `mc-ai`. It was not merged. Once the second mainline parkour attempt and complete live suite are checked, comment that it is superseded and close PR #100; keep its branch for traceability.
+- `qoder/records` is docs-only historical divergence; do not merge wholesale. `qoder/general-session-oqp6b7` is historical reference/oracle code.
+- Re-list branches and open PRs before the next integration. Branch names and old ahead/behind counts are not proof of current unique code.
+
+### Next executable tasks
+1. Check run `49320011288` attempt 2 / job `151762422931`; extract live evidence and compare final arrival against attempt 1.
+2. Finish exact-head full live run `49320011664`; all integration steps must pass, not just Rust protocol.
+3. If repeat parkour passes, close PR #100 as superseded with an explanatory comment; never merge its stale single-file branch.
+4. If either parkour attempt fails, inspect the post-failure preview and state added in `57d65a7`; fix the demonstrated state/planner mismatch rather than raising budgets or changing acceptance thresholds.
+5. After repeatability/full-suite evidence is known, update this checkpoint with the exact final HEAD and new unresolveds. Do not call one live pass proof of deterministic reliability.
+
+---
+
 Updated: 2026-12-13 13:54 +05:00
 Latest code-bearing baseline: PR #80 `e30c1055ffda02e20bf3ca96afb2a180748b603a` + PR #81 squash merge `209cba835cd512fddb72cd2cecadc132cee10f15`.
 The current `mc-ai` branch tip may include later handover-only commits; query GitHub's branch ref for the exact HEAD rather than treating a documentation checkpoint as a code change.
