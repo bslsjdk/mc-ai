@@ -188,9 +188,11 @@ def main():
         print("first jump goal (feet block):", goal)
 
         arrived = False
+        landed_samples = 0
         last_diag = None
         trace = []
         last_sample_key = None
+        goal_centre = (goal["x"] + 0.5, float(goal["y"]), goal["z"] + 0.5)
         deadline = time.time() + 60
         while time.time() < deadline:
             health = http("/health", timeout=3)
@@ -245,23 +247,27 @@ def main():
                     f"post_failure_preview={post_failure_preview}, "
                     f"trace={json.dumps(trace, sort_keys=True)})"
                 )
-            if position and (
-                abs(position[0] - FIRST_JUMP_CENTRE[0]) < 1.0
-                and abs(position[2] - FIRST_JUMP_CENTRE[2]) < 1.0
-                and abs(position[1] - FIRST_JUMP_CENTRE[1]) < 1.0
-            ):
+            grounded_at_goal = (
+                position is not None
+                and player_state.get("on_ground") is True
+                and abs(position[0] - goal_centre[0]) < 0.4
+                and abs(position[1] - goal_centre[1]) < 0.08
+                and abs(position[2] - goal_centre[2]) < 0.4
+            )
+            landed_samples = landed_samples + 1 if grounded_at_goal else 0
+            if landed_samples >= 2:
                 arrived = True
                 break
             time.sleep(0.05)
 
         assert arrived, (
-            "bot did not land on the first parkour platform; "
-            f"last position: {position}, last nav_diag: {last_diag}, "
-            f"trace: {json.dumps(trace, sort_keys=True)}"
+            "bot did not land and remain grounded on the first parkour target; "
+            f"last position: {position}, landed samples: {landed_samples}, "
+            f"last nav_diag: {last_diag}, trace: {json.dumps(trace, sort_keys=True)}"
         )
         print("parkour navigation trace:", json.dumps(trace, sort_keys=True))
         final = http("/observe", timeout=3)["player"]["position"]
-        print("first parkour jump cleared:", position, "->", final)
+        print("first parkour jump landed:", position, "->", final)
         print("parkour probe OK")
     finally:
         proc.terminate()
