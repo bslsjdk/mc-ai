@@ -1037,6 +1037,15 @@ mod tests {
         assert_eq!(state.player().vehicle_id(), Some(404));
         assert!(state.entities().store().get(404).is_none());
 
+        // A late passenger-list update for the old vehicle must not dismount the
+        // player after the authoritative list has moved them to vehicle 404.
+        state.apply_inbound(&packet(
+            ProtocolState::Play,
+            "set_passengers",
+            json!({ "entityId": 99, "passengers": [] }),
+        )).unwrap();
+        assert_eq!(state.player().vehicle_id(), Some(404));
+
         state.apply_inbound(&packet(
             ProtocolState::Play,
             "entity_destroy",
