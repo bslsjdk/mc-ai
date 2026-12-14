@@ -2,7 +2,7 @@
 
 Updated: 2026-12-14 +05:00
 Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
-Latest branch HEAD at this checkpoint: `45299b5b82245e7b56f8fa0d5071462bad742a82` (`ci(live): do not cancel a live probe run for a newer commit`).
+Latest branch HEAD at this checkpoint: `77875ae9771b64f5b51d69e8dbbbf7f1c02fca18` (`docs: checkpoint confirmed parkour landing and movement physics fix`). Latest product-code baseline is `f4c72c2fd7f699af3e1e3c2b245527d531811c9a`; `45299b5b82245e7b56f8fa0d5071462bad742a82` is a workflow-only concurrency change.
 This section supersedes conflicting earlier checkpoints below. Always refresh branch/PR/Actions state before continuing.
 
 ## Latest verified checkpoint — real parkour landing and single-source movement physics
@@ -15,11 +15,11 @@ This section supersedes conflicting earlier checkpoints below. Always refresh br
 - The live trace after the fix showed the jump's first tick at z=1.2397 with velocity z=0.1 (the rest-start result), instead of incorrectly carrying the prior walk's full horizontal momentum. The player then settled and landed on the target platform.
 
 ### Real third-party parkour proof
-- Workflow `49326635870`, attempt 1, commit `f4c72c2fd7f699af3e1e3c2b245527d531811c9a`, job `151784161187`: success.
+- Workflow `49326635870`, attempt 1 and attempt 2, commit `f4c72c2fd7f699af3e1e3c2b245527d531811c9a`, job `151784161187` / `151786772663`: both succeeded with the strict grounded/two-sample acceptance.
 - Test now requires the player to be at the goal centre within x/z 0.4 and feet y within 0.08, with `on_ground=true` in two consecutive observed samples. The previous loose ±1-block airborne acceptance was removed; do not restore it.
 - Confirmed final position: `[0.5, -41.0, 3.431952901666001]`; authoritative `on_ground=true`. Probe printed `first parkour jump landed` and `parkour probe OK`.
 - Exact first-edge path: walk 4 ticks to `(0,-41,1)`, then jump 12 ticks to `(0,-41,3)`; preflight expanded 6 nodes. The real jump was observed through ascent, descent, neutral settling, and confirmed landing.
-- Attempt 2 was triggered with GitHub Actions job `151786772663`; check its result before claiming repeatability. At this checkpoint it had started the parkour server and was still running.
+- Attempt 2 confirmed the same final landing position ` [0.5, -41.0, 3.431952901666001] ` and two grounded samples. Its first 1-second read-only preview to the landing target returned `planning` after 1085 ms with 6 expanded nodes, but the persistent Pilot continued incrementally and successfully landed. A preview deadline is not proof of no path.
 
 ### Other validated code and CI
 - Exact-head Agent Tool Runtime `49326635744` on `f4c72c2`: Format, Clippy and Tests passed.
@@ -47,11 +47,11 @@ This section supersedes conflicting earlier checkpoints below. Always refresh br
 - No open PRs were found at this checkpoint.
 
 ### Next executable tasks
-1. Check full live-server workflow `49326780012`, especially the final reference-client probe; record exact conclusion.
-2. Check parkour attempt 2 job `151786772663`; if it passes, document two independent grounded-landing proofs.
-3. Inspect latest branch/PR refs again. If all exact-head CI is green, commit a final checkpoint with current HEAD and run links.
-4. Do not loosen the grounded/two-sample parkour assertion, increase budgets, or treat a near-platform airborne position as success.
-5. Continue looking for repeated live-vs-sim divergence only if a new test demonstrates it; current one-source movement result is validated on the real parkour map.
+1. Review the newly integrated MCP transport implementation in `rust/daemon/src/main.rs` and its `dev/probes/daemon_bridge.py` / live workflow coverage; check exact MCP initialize, session, tools/list, and tools/call behavior before relying on it.
+2. Check old full live workflow `49326635757` if it is still running; the latest full live workflow `49326780012` already passed.
+3. Inspect latest branch/PR refs and preserve the no-cancel concurrency policy for live tests.
+4. Continue the next project backlog item only after the MCP transport review; preserve the real-map regression and the grounded/two-sample acceptance.
+5. Do not loosen parkour success criteria or treat a preview budget timeout as unreachable.
 
 ---
 
