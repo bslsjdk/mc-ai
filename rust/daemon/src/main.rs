@@ -9,8 +9,8 @@
 //!   stay separate; a sent packet is never reported as a server acknowledgement.
 //! - The bot is hands, the caller is the brain. Nothing here decides where to
 //!   walk or what to mine on its own; it only drives ticks and forwards tools.
-//! - No new dependencies: the HTTP surface is a minimal HTTP/1.1 responder built
-//!   on tokio, which the core crate already depends on.
+//! - The HTTP surface is a minimal HTTP/1.1 responder built on tokio; MCP legacy
+//!   session identifiers use OS-backed UUIDv4 randomness.
 //!
 //! Usage:
 //!   mcagent-daemon <host> <port> <username> <uuid> <http_port>
@@ -35,7 +35,13 @@
 //! and never interrupts navigation or mining, so the brain can poll the latest
 //! surroundings without driving a tool call each time.
 
-use std::{env, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    env,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use mcagent_agent::{AgentSession, tool_definitions};
 use mcagent_core::{protocol::schema::ProtocolState, runtime::ClientRuntime};
@@ -88,10 +94,9 @@ struct Status {
     /// milliseconds, so this counter proves that the tick loop, not the caller,
     /// advanced the course.
     route_legs_armed: u64,
-    /// Session id handed out by the MCP `initialize` response. Empty until a
-    /// client has initialized; every later MCP request must echo it back in
-    /// the `Mcp-Session-Id` header.
-    mcp_session: String,
+    /// Independent legacy Streamable HTTP sessions, mapped to the negotiated
+    /// protocol version for each MCP client.
+    mcp_sessions: HashMap<String, String>,
 }
 
 /// How often (in ticks) to refresh the passive perception snapshot. At ~20 tps
@@ -585,7 +590,8 @@ async fn write_response(
 /// echoes the client's version when it is one it knows, otherwise it answers
 /// with its own, which is what the MCP lifecycle allows.
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
-const MCP_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+// This endpoint implements the legacy Streamable HTTP transport, not HTTP+SSE.
+const MCP_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
 
 /// One HTTP response. The MCP endpoint needs extra headers
 /// (`Mcp-Session-Id`), which is why this is a struct and not a tuple.
@@ -628,11 +634,7 @@ fn rpc_result(id: &Value, result: Value) -> Value {
 }
 
 fn new_mcp_session_id() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    format!("mcai-{nanos:x}")
+    uuid::Uuid::new_v4().to_string()
 }
 
 /// Run one semantic tool call against the session and publish navigation
@@ -694,6 +696,7 @@ async fn handle_mcp_message(
     bot: &SharedBot,
     status: &SharedStatus,
     message: &Value,
+    initialize_session_id: Option<&str>,
 ) -> Option<Value> {
     let method = message.get("method").and_then(Value::as_str);
     let id = message.get("id").cloned();
@@ -721,8 +724,14 @@ async fn handle_mcp_message(
             } else {
                 MCP_PROTOCOL_VERSION
             };
-            let session = new_mcp_session_id();
-            status.lock().await.mcp_session = session.clone();
+            let Some(session_id) = initialize_session_id else {
+                return Some(rpc_error(&id, -32603, "initialize session was not allocated"));
+            };
+            status
+                .lock()
+                .await
+                .mcp_sessions
+                .insert(session_id.to_owned(), version.to_owned());
             let result = json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
@@ -783,18 +792,6 @@ async fn handle_mcp_message(
 /// stream here (GET returns 405), which the spec allows; every response is a
 /// single `application/json` object.
 async fn handle_mcp(bot: &SharedBot, status: &SharedStatus, request: &HttpRequest) -> HttpResponse {
-    // DNS-rebinding guard: only a local page may talk to the local endpoint.
-    if let Some(origin) = request.header("origin")
-        && !(origin.starts_with("http://127.0.0.1")
-            || origin.starts_with("http://localhost")
-            || origin.starts_with("http://[::1]"))
-    {
-        return HttpResponse::text(
-            "403 Forbidden",
-            json!({ "error": "origin not allowed" }).to_string(),
-        );
-    }
-
     match request.method.as_str() {
         "POST" => {}
         "GET" => {
@@ -804,7 +801,32 @@ async fn handle_mcp(bot: &SharedBot, status: &SharedStatus, request: &HttpReques
             );
         }
         "DELETE" => {
-            status.lock().await.mcp_session.clear();
+            let Some(session_id) = request.header("mcp-session-id") else {
+                return HttpResponse::text(
+                    "400 Bad Request",
+                    json!({ "error": "missing Mcp-Session-Id" }).to_string(),
+                );
+            };
+            let Some(protocol_version) = request.header("mcp-protocol-version") else {
+                return HttpResponse::text(
+                    "400 Bad Request",
+                    json!({ "error": "missing MCP-Protocol-Version" }).to_string(),
+                );
+            };
+            let mut published = status.lock().await;
+            let Some(expected_version) = published.mcp_sessions.get(session_id) else {
+                return HttpResponse::text(
+                    "404 Not Found",
+                    json!({ "error": "unknown MCP session" }).to_string(),
+                );
+            };
+            if expected_version != protocol_version {
+                return HttpResponse::text(
+                    "400 Bad Request",
+                    json!({ "error": "MCP-Protocol-Version does not match the session" }).to_string(),
+                );
+            }
+            published.mcp_sessions.remove(session_id);
             return HttpResponse::text("204 No Content", String::new());
         }
         _ => {
@@ -825,37 +847,60 @@ async fn handle_mcp(bot: &SharedBot, status: &SharedStatus, request: &HttpReques
     };
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
 
-    // Everything after `initialize` must carry the session id it returned.
-    let expected = status.lock().await.mcp_session.clone();
+    let initialize_session_id = if method == "initialize" {
+        if message.get("id").is_none_or(Value::is_null) {
+            return HttpResponse::text(
+                "400 Bad Request",
+                json!({ "error": "initialize must be a JSON-RPC request with an id" }).to_string(),
+            );
+        }
+        Some(new_mcp_session_id())
+    } else {
+        None
+    };
+
+    // A legacy Streamable HTTP session is independent per MCP client. Every
+    // post-initialize request must present both its session id and version.
     if method != "initialize" {
-        if expected.is_empty() {
+        let Some(session_id) = request.header("mcp-session-id") else {
             return HttpResponse::text(
                 "400 Bad Request",
-                json!({ "error": "session not initialized" }).to_string(),
+                json!({ "error": "missing Mcp-Session-Id" }).to_string(),
             );
-        }
-        if request.header("mcp-session-id") != Some(expected.as_str()) {
+        };
+        let Some(protocol_version) = request.header("mcp-protocol-version") else {
             return HttpResponse::text(
                 "400 Bad Request",
-                json!({ "error": "missing or invalid Mcp-Session-Id" }).to_string(),
+                json!({ "error": "missing MCP-Protocol-Version" }).to_string(),
+            );
+        };
+        let published = status.lock().await;
+        let Some(expected_version) = published.mcp_sessions.get(session_id) else {
+            return HttpResponse::text(
+                "404 Not Found",
+                json!({ "error": "unknown MCP session" }).to_string(),
+            );
+        };
+        if expected_version != protocol_version {
+            return HttpResponse::text(
+                "400 Bad Request",
+                json!({ "error": "MCP-Protocol-Version does not match the session" }).to_string(),
             );
         }
-    }
-    if let Some(version) = request.header("mcp-protocol-version")
-        && !MCP_PROTOCOL_VERSIONS.contains(&version)
-    {
-        return HttpResponse::text(
-            "400 Bad Request",
-            json!({ "error": format!("unsupported MCP-Protocol-Version: {version}") }).to_string(),
-        );
     }
 
-    match handle_mcp_message(bot, status, &message).await {
+    match handle_mcp_message(
+        bot,
+        status,
+        &message,
+        initialize_session_id.as_deref(),
+    )
+    .await
+    {
         Some(response) => {
             let mut http = HttpResponse::json(response.to_string());
-            if method == "initialize" {
-                let session = status.lock().await.mcp_session.clone();
-                http.headers.push(("Mcp-Session-Id", session));
+            if let Some(session_id) = initialize_session_id {
+                http.headers.push(("Mcp-Session-Id", session_id));
             }
             http
         }
@@ -863,8 +908,64 @@ async fn handle_mcp(bot: &SharedBot, status: &SharedStatus, request: &HttpReques
     }
 }
 
+/// Accept only exact loopback origins. Prefix matching is unsafe because
+/// "localhost.attacker.example" is not localhost.
+fn is_loopback_origin(origin: &str) -> bool {
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return false;
+    };
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        || authority.is_empty()
+        || authority
+            .chars()
+            .any(|ch| matches!(ch, '/' | '?' | '#' | '@' | '\\'))
+    {
+        return false;
+    }
+
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((host, suffix)) = bracketed.split_once(']') else {
+            return false;
+        };
+        if !suffix.is_empty() {
+            let Some(port) = suffix.strip_prefix(':') else {
+                return false;
+            };
+            if port.parse::<u16>().is_err() {
+                return false;
+            }
+        }
+        return host.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| ip.is_loopback());
+    }
+
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => (host, Some(port)),
+        Some(_) => return false,
+        None => (authority, None),
+    };
+    if port.is_some_and(|value| value.parse::<u16>().is_err()) {
+        return false;
+    }
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The unauthenticated control bridge listens on loopback by default.
+/// Binding to a LAN/public interface must be an explicit operator decision.
+fn parse_http_bind_ip(value: Option<&str>) -> Result<IpAddr, std::net::AddrParseError> {
+    value.unwrap_or("127.0.0.1").parse()
+}
+
 /// Handle one HTTP request and return its response.
 async fn handle(bot: &SharedBot, status: &SharedStatus, request: &HttpRequest) -> HttpResponse {
+    if let Some(origin) = request.header("origin")
+        && !is_loopback_origin(origin)
+    {
+        return HttpResponse::text(
+            "403 Forbidden",
+            json!({ "error": "origin not allowed" }).to_string(),
+        );
+    }
     let path = request.path.split('?').next().unwrap_or(request.path.as_str());
     let method = request.method.as_str();
     let body = request.body.as_str();
@@ -956,8 +1057,8 @@ async fn handle(bot: &SharedBot, status: &SharedStatus, request: &HttpRequest) -
     }
 }
 
-async fn serve_http(bot: SharedBot, status: SharedStatus, http_port: u16) {
-    let listener = TcpListener::bind(("0.0.0.0", http_port))
+async fn serve_http(bot: SharedBot, status: SharedStatus, bind_ip: IpAddr, http_port: u16) {
+    let listener = TcpListener::bind(SocketAddr::new(bind_ip, http_port))
         .await
         .expect("bind HTTP bridge");
     loop {
@@ -993,6 +1094,9 @@ async fn main() {
     let username = args[3].clone();
     let uuid = args[4].clone();
     let http_port: u16 = args[5].parse().expect("http port must be u16");
+    let http_bind_ip = env::var("MCAI_HTTP_BIND").ok();
+    let http_bind_ip = parse_http_bind_ip(http_bind_ip.as_deref())
+        .expect("MCAI_HTTP_BIND must be an IP literal (default: 127.0.0.1)");
 
     let runtime = ClientRuntime::connect(&host, port)
         .await
@@ -1019,14 +1123,14 @@ async fn main() {
         nav_diag: json!({ "status": "none" }),
         tick_count: 0,
         route_legs_armed: 0,
-        mcp_session: String::new(),
+        mcp_sessions: HashMap::new(),
     }));
 
     let http_bot = bot.clone();
     let http_status = status.clone();
     tokio::join!(
         drive(&bot, &status),
-        serve_http(http_bot, http_status, http_port)
+        serve_http(http_bot, http_status, http_bind_ip, http_port)
     );
 }
 
@@ -1069,13 +1173,45 @@ mod tests {
     }
 
     #[test]
-    fn session_ids_are_visible_ascii_and_unique() {
+    fn session_ids_are_random_uuid_values_and_unique() {
         let first = new_mcp_session_id();
         let second = new_mcp_session_id();
         assert_ne!(first, second);
-        for id in [&first, &second] {
-            assert!(!id.is_empty());
-            assert!(id.bytes().all(|byte| (0x21..=0x7e).contains(&byte)));
+        assert!(uuid::Uuid::parse_str(&first).is_ok());
+        assert!(uuid::Uuid::parse_str(&second).is_ok());
+    }
+
+    #[test]
+    fn browser_origins_must_be_exact_loopback_authorities() {
+        for origin in [
+            "http://localhost",
+            "http://localhost:5173",
+            "https://LOCALHOST:8443",
+            "http://127.0.0.1:8080",
+            "http://127.0.0.2",
+            "http://[::1]:9000",
+        ] {
+            assert!(is_loopback_origin(origin), "expected local origin: {origin}");
         }
+        for origin in [
+            "null",
+            "http://localhost.attacker.example",
+            "http://localhost.evil",
+            "http://127.0.0.1.attacker.example",
+            "http://192.168.1.20:8080",
+            "https://example.com",
+            "http://localhost@attacker.example",
+            "http://localhost.evil:80/path",
+            "http://[::2]:9000",
+        ] {
+            assert!(!is_loopback_origin(origin), "unexpected accepted origin: {origin}");
+        }
+    }
+
+    #[test]
+    fn HTTP_bind_defaults_to_loopback_and_requires_an_ip_literal() {
+        assert_eq!(parse_http_bind_ip(None).unwrap(), IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        assert_eq!(parse_http_bind_ip(Some("0.0.0.0")).unwrap(), IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        assert!(parse_http_bind_ip(Some("localhost")).is_err());
     }
 }
