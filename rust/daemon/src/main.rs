@@ -24,6 +24,11 @@
 //!   GET  /threats     -> compact threat alert (nearest hostile, level, bearings)
 //!   POST /call        -> body {"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}
 //!                        -> AgentSession::call_tool(name, arguments)
+//!   POST /mcp         -> MCP Streamable HTTP endpoint (JSON-RPC 2.0): initialize,
+//!                        notifications/initialized, ping, tools/list, tools/call.
+//!                        Same tool surface as /tools and /call, wrapped in the
+//!                        Model Context Protocol so a standard MCP client can
+//!                        drive the bot without a bespoke adapter.
 //!
 //! Passive perception: the drive loop refreshes the entity/threat snapshot
 //! every tick using the read-only `observe_entities` tool. It sends no packets
@@ -83,6 +88,10 @@ struct Status {
     /// milliseconds, so this counter proves that the tick loop, not the caller,
     /// advanced the course.
     route_legs_armed: u64,
+    /// Session id handed out by the MCP `initialize` response. Empty until a
+    /// client has initialized; every later MCP request must echo it back in
+    /// the `Mcp-Session-Id` header.
+    mcp_session: String,
 }
 
 /// How often (in ticks) to refresh the passive perception snapshot. At ~20 tps
@@ -463,8 +472,28 @@ async fn drive(bot: &SharedBot, status: &SharedStatus) {
     }
 }
 
+/// One parsed HTTP request: method, path, headers and body.
+///
+/// The header list is kept verbatim (lower-cased keys) because the MCP
+/// endpoint needs `Mcp-Session-Id`, `MCP-Protocol-Version` and `Origin`.
+struct HttpRequest {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl HttpRequest {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
 /// Read a full HTTP request (headers + optional body) from a client.
-async fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
+async fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
     let mut buf = Vec::new();
     let mut chunk = [0_u8; 4096];
     let header_end;
@@ -489,12 +518,16 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)
     let method = parts.next()?.to_owned();
     let path = parts.next()?.to_owned();
 
+    let mut headers: Vec<(String, String)> = Vec::new();
     let mut content_len = 0usize;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("content-length")
-        {
-            content_len = v.trim().parse().unwrap_or(0);
+        if let Some((key, value)) = line.split_once(':') {
+            let key = key.trim().to_owned();
+            let value = value.trim().to_owned();
+            if key.eq_ignore_ascii_case("content-length") {
+                content_len = value.parse().unwrap_or(0);
+            }
+            headers.push((key, value));
         }
     }
     while buf.len() < header_end + content_len {
@@ -508,7 +541,12 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)
         &buf[header_end..header_end + content_len.min(buf.len() - header_end)],
     )
     .into_owned();
-    Some((method, path, body))
+    Some(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    })
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -518,30 +556,326 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     (0..=haystack.len() - needle.len()).find(|&i| &haystack[i..i + needle.len()] == needle)
 }
 
-async fn write_response(stream: &mut TcpStream, status: &str, body: &str) {
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+async fn write_response(
+    stream: &mut TcpStream,
+    status: &str,
+    headers: &[(&'static str, String)],
+    body: &str,
+) {
+    let mut response = format!("HTTP/1.1 {status}\r\n");
+    if !body.is_empty() {
+        response.push_str("Content-Type: application/json; charset=utf-8\r\n");
+    }
+    for (name, value) in headers {
+        response.push_str(name);
+        response.push_str(": ");
+        response.push_str(value);
+        response.push_str("\r\n");
+    }
+    response.push_str(&format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    );
+    ));
     let _ = stream.write_all(response.as_bytes()).await;
     let _ = stream.flush().await;
 }
 
-/// Handle one HTTP request and return (status, body).
-async fn handle(
+/// The MCP protocol version this endpoint speaks. Older clients that send a
+/// different version in `initialize` still get a valid answer: the server
+/// echoes the client's version when it is one it knows, otherwise it answers
+/// with its own, which is what the MCP lifecycle allows.
+const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+const MCP_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// One HTTP response. The MCP endpoint needs extra headers
+/// (`Mcp-Session-Id`), which is why this is a struct and not a tuple.
+struct HttpResponse {
+    status: &'static str,
+    headers: Vec<(&'static str, String)>,
+    body: String,
+}
+
+impl HttpResponse {
+    fn json(body: String) -> Self {
+        Self {
+            status: "200 OK",
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    fn text(status: &'static str, body: String) -> Self {
+        Self {
+            status,
+            headers: Vec::new(),
+            body,
+        }
+    }
+}
+
+/// A JSON-RPC 2.0 error object, as MCP requires for protocol-level failures.
+fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message }
+    })
+}
+
+/// A JSON-RPC 2.0 result object.
+fn rpc_result(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn new_mcp_session_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    format!("mcai-{nanos:x}")
+}
+
+/// Run one semantic tool call against the session and publish navigation
+/// acceptance synchronously, exactly as `/call` does.
+async fn dispatch_tool(
     bot: &SharedBot,
     status: &SharedStatus,
-    method: &str,
-    path: &str,
-    body: &str,
-) -> (String, String) {
-    let path = path.split('?').next().unwrap_or(path);
+    name: &str,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let mut guard = bot.lock().await;
+    match guard.session.call_tool(name, arguments).await {
+        Ok(value) => {
+            // Publish task acceptance synchronously with the tool response.
+            // Otherwise /health can keep reporting the previous task's
+            // terminal "arrived" after a new route has already been accepted,
+            // and a brain cannot distinguish the stale terminal sample from
+            // the new task's first tick.
+            if matches!(name, "navigate_to" | "navigate_route" | "navigate_course")
+                && value["status"] == "accepted"
+            {
+                let mut published = status.lock().await;
+                published.nav_diag = json!({
+                    "status": "accepted",
+                    "tool": name,
+                    "result": value,
+                });
+                published.route_legs_armed = 0;
+            }
+            Ok(value)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The MCP tool list: the same tools `/tools` exposes, with the OpenAI-style
+/// `{"type":"function","function":{...}}` wrapper rewritten to MCP's
+/// `{name, description, inputSchema}` shape.
+fn mcp_tools() -> Vec<Value> {
+    tool_definitions()
+        .into_iter()
+        .filter_map(|tool| {
+            let function = tool.get("function")?;
+            Some(json!({
+                "name": function.get("name").cloned().unwrap_or(Value::Null),
+                "description": function.get("description").cloned().unwrap_or(Value::Null),
+                "inputSchema": function
+                    .get("parameters")
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
+            }))
+        })
+        .collect()
+}
+
+/// Handle one MCP JSON-RPC message. Returns the JSON-RPC response body, or
+/// `None` for a notification (which the transport answers with 202).
+async fn handle_mcp_message(
+    bot: &SharedBot,
+    status: &SharedStatus,
+    message: &Value,
+) -> Option<Value> {
+    let method = message.get("method").and_then(Value::as_str);
+    let id = message.get("id").cloned();
+    let Some(method) = method else {
+        // A response from the client (we never send requests) or garbage.
+        return Some(rpc_error(
+            &id.unwrap_or(Value::Null),
+            -32600,
+            "invalid request: missing method",
+        ));
+    };
+    // Notifications carry no id and must not get a response. The only one
+    // MCP defines for a server is `notifications/initialized`; we have
+    // nothing to do for it, and nothing to do for cancels either.
+    let Some(id) = id else {
+        return None;
+    };
+
+    match method {
+        "initialize" => {
+            let requested = message
+                .pointer("/params/protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(MCP_PROTOCOL_VERSION);
+            let version = if MCP_PROTOCOL_VERSIONS.contains(&requested) {
+                requested
+            } else {
+                MCP_PROTOCOL_VERSION
+            };
+            let session = new_mcp_session_id();
+            status.lock().await.mcp_session = session.clone();
+            let result = json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": {
+                    "name": "mcagent-daemon",
+                    "title": "mc-ai Minecraft bot",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+                "instructions": "A headless Minecraft Java 1.21.1 bot. Call observe / survey_terrain / observe_entities to see, and navigate_to / interact_block / start_mining_block to act. The server is authoritative: a sent packet is not a server acknowledgement."
+            });
+            Some(rpc_result(&id, result))
+        }
+        "ping" => Some(rpc_result(&id, json!({}))),
+        "tools/list" => Some(rpc_result(&id, json!({ "tools": mcp_tools() }))),
+        "tools/call" => {
+            let name = message
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if name.is_empty() {
+                return Some(rpc_error(&id, -32602, "invalid params: missing tool name"));
+            }
+            let arguments = message
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match dispatch_tool(bot, status, name, &arguments).await {
+                Ok(value) => {
+                    let text = value.to_string();
+                    Some(rpc_result(
+                        &id,
+                        json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": value,
+                            "isError": false,
+                        }),
+                    ))
+                }
+                Err(error) => Some(rpc_result(
+                    &id,
+                    json!({
+                        "content": [{ "type": "text", "text": error }],
+                        "isError": true,
+                    }),
+                )),
+            }
+        }
+        other => Some(rpc_error(
+            &id,
+            -32601,
+            &format!("method not found: {other}"),
+        )),
+    }
+}
+
+/// The Streamable HTTP transport endpoint: one URL that accepts JSON-RPC over
+/// POST and, for the notifications, answers 202 with no body. There is no SSE
+/// stream here (GET returns 405), which the spec allows; every response is a
+/// single `application/json` object.
+async fn handle_mcp(bot: &SharedBot, status: &SharedStatus, request: &HttpRequest) -> HttpResponse {
+    // DNS-rebinding guard: only a local page may talk to the local endpoint.
+    if let Some(origin) = request.header("origin")
+        && !(origin.starts_with("http://127.0.0.1")
+            || origin.starts_with("http://localhost")
+            || origin.starts_with("http://[::1]"))
+    {
+        return HttpResponse::text(
+            "403 Forbidden",
+            json!({ "error": "origin not allowed" }).to_string(),
+        );
+    }
+
+    match request.method.as_str() {
+        "GET" => HttpResponse::text(
+            "405 Method Not Allowed",
+            json!({ "error": "no SSE stream; POST JSON-RPC to /mcp" }).to_string(),
+        ),
+        "DELETE" => {
+            status.lock().await.mcp_session.clear();
+            HttpResponse::text("204 No Content", String::new())
+        }
+        "POST" => {}
+        _ => {
+            return HttpResponse::text(
+                "405 Method Not Allowed",
+                json!({ "error": "method not allowed" }).to_string(),
+            );
+        }
+    }
+
+    let message: Value = match serde_json::from_str(&request.body) {
+        Ok(value) => value,
+        Err(error) => {
+            return HttpResponse::json(
+                rpc_error(&Value::Null, -32700, &format!("parse error: {error}")).to_string(),
+            );
+        }
+    };
+    let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+
+    // Everything after `initialize` must carry the session id it returned.
+    let expected = status.lock().await.mcp_session.clone();
+    if method != "initialize" {
+        if expected.is_empty() {
+            return HttpResponse::text(
+                "400 Bad Request",
+                json!({ "error": "session not initialized" }).to_string(),
+            );
+        }
+        if request.header("mcp-session-id") != Some(expected.as_str()) {
+            return HttpResponse::text(
+                "400 Bad Request",
+                json!({ "error": "missing or invalid Mcp-Session-Id" }).to_string(),
+            );
+        }
+    }
+    if let Some(version) = request.header("mcp-protocol-version")
+        && !MCP_PROTOCOL_VERSIONS.contains(&version)
+    {
+        return HttpResponse::text(
+            "400 Bad Request",
+            json!({ "error": format!("unsupported MCP-Protocol-Version: {version}") }).to_string(),
+        );
+    }
+
+    match handle_mcp_message(bot, status, &message).await {
+        Some(response) => {
+            let mut http = HttpResponse::json(response.to_string());
+            if method == "initialize" {
+                let session = status.lock().await.mcp_session.clone();
+                http.headers.push(("Mcp-Session-Id", session));
+            }
+            http
+        }
+        None => HttpResponse::text("202 Accepted", String::new()),
+    }
+}
+
+/// Handle one HTTP request and return its response.
+async fn handle(bot: &SharedBot, status: &SharedStatus, request: &HttpRequest) -> HttpResponse {
+    let path = request.path.split('?').next().unwrap_or(request.path.as_str());
+    let method = request.method.as_str();
+    let body = request.body.as_str();
     match (method, path) {
+        ("POST", "/mcp") | ("GET", "/mcp") | ("DELETE", "/mcp") => {
+            handle_mcp(bot, status, request).await
+        }
         ("GET", "/messages") => {
             let guard = bot.lock().await;
             let since = guard.messages.len().saturating_sub(80);
-            (
-                "200 OK".to_owned(),
+            HttpResponse::json(
                 json!({
                     "count": guard.messages.len(),
                     "messages": &guard.messages[since..],
@@ -564,20 +898,16 @@ async fn handle(
                 "route_legs_armed": published.route_legs_armed,
                 "nav_diag": published.nav_diag,
             });
-            ("200 OK".to_owned(), response.to_string())
+            HttpResponse::json(response.to_string())
         }
-        ("GET", "/tools") => {
-            let response = json!({ "tools": tool_definitions() });
-            ("200 OK".to_owned(), response.to_string())
-        }
+        ("GET", "/tools") => HttpResponse::json(json!({ "tools": tool_definitions() }).to_string()),
         ("GET", "/observe") => {
             let guard = bot.lock().await;
-            ("200 OK".to_owned(), guard.session.observe().to_string())
+            HttpResponse::json(guard.session.observe().to_string())
         }
         ("GET", "/perception") => {
             let published = status.lock().await;
-            (
-                "200 OK".to_owned(),
+            HttpResponse::json(
                 json!({
                     "status": published.perception["status"],
                     "perception": published.perception,
@@ -588,22 +918,22 @@ async fn handle(
         }
         ("GET", "/threats") => {
             let published = status.lock().await;
-            ("200 OK".to_owned(), published.threats.to_string())
+            HttpResponse::json(published.threats.to_string())
         }
         ("POST", "/call") => {
             let request: Value = match serde_json::from_str(body) {
                 Ok(value) => value,
                 Err(error) => {
-                    return (
-                        "400 Bad Request".to_owned(),
+                    return HttpResponse::text(
+                        "400 Bad Request",
                         json!({ "error": format!("invalid JSON: {error}") }).to_string(),
                     );
                 }
             };
             let name = request["name"].as_str().unwrap_or("");
             if name.is_empty() {
-                return (
-                    "400 Bad Request".to_owned(),
+                return HttpResponse::text(
+                    "400 Bad Request",
                     json!({ "error": "missing tool name" }).to_string(),
                 );
             }
@@ -611,35 +941,16 @@ async fn handle(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let mut guard = bot.lock().await;
-            match guard.session.call_tool(name, &arguments).await {
-                Ok(value) => {
-                    // Publish task acceptance synchronously with the tool
-                    // response. Otherwise /health can keep reporting the
-                    // previous task's terminal "arrived" after a new route has
-                    // already been accepted, and a brain cannot distinguish the
-                    // stale terminal sample from the new task's first tick.
-                    if matches!(name, "navigate_to" | "navigate_route" | "navigate_course")
-                        && value["status"] == "accepted"
-                    {
-                        let mut published = status.lock().await;
-                        published.nav_diag = json!({
-                            "status": "accepted",
-                            "tool": name,
-                            "result": value,
-                        });
-                        published.route_legs_armed = 0;
-                    }
-                    ("200 OK".to_owned(), value.to_string())
-                }
-                Err(error) => (
-                    "400 Bad Request".to_owned(),
-                    json!({ "error": error.to_string() }).to_string(),
+            match dispatch_tool(bot, status, name, &arguments).await {
+                Ok(value) => HttpResponse::json(value.to_string()),
+                Err(error) => HttpResponse::text(
+                    "400 Bad Request",
+                    json!({ "error": error }).to_string(),
                 ),
             }
         }
-        _ => (
-            "404 Not Found".to_owned(),
+        _ => HttpResponse::text(
+            "404 Not Found",
             json!({ "error": "unknown endpoint" }).to_string(),
         ),
     }
@@ -654,9 +965,15 @@ async fn serve_http(bot: SharedBot, status: SharedStatus, http_port: u16) {
         let bot = bot.clone();
         let status = status.clone();
         tokio::spawn(async move {
-            if let Some((method, path, body)) = read_request(&mut stream).await {
-                let (code, response) = handle(&bot, &status, &method, &path, &body).await;
-                write_response(&mut stream, &code, &response).await;
+            if let Some(request) = read_request(&mut stream).await {
+                let response = handle(&bot, &status, &request).await;
+                write_response(
+                    &mut stream,
+                    response.status,
+                    &response.headers,
+                    &response.body,
+                )
+                .await;
             }
         });
     }
@@ -702,6 +1019,7 @@ async fn main() {
         nav_diag: json!({ "status": "none" }),
         tick_count: 0,
         route_legs_armed: 0,
+        mcp_session: String::new(),
     }));
 
     let http_bot = bot.clone();
@@ -710,4 +1028,54 @@ async fn main() {
         drive(&bot, &status),
         serve_http(http_bot, http_status, http_port)
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_tools_are_the_same_tool_surface_as_the_openai_style_list() {
+        let mcp = mcp_tools();
+        let legacy = tool_definitions();
+        assert_eq!(mcp.len(), legacy.len());
+        let names: Vec<&str> = mcp
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert!(names.contains(&"observe"));
+        assert!(names.contains(&"navigate_to"));
+        assert!(names.contains(&"survey_terrain"));
+        for tool in &mcp {
+            assert!(tool["name"].is_string());
+            assert!(tool["description"].is_string());
+            assert_eq!(tool["inputSchema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn json_rpc_helpers_shape_responses_as_the_protocol_requires() {
+        let result = rpc_result(&json!(7), json!({ "ok": true }));
+        assert_eq!(result["jsonrpc"], "2.0");
+        assert_eq!(result["id"], 7);
+        assert_eq!(result["result"]["ok"].as_bool(), Some(true));
+        assert!(result.get("error").is_none());
+
+        let error = rpc_error(&json!(8), -32601, "method not found: nope");
+        assert_eq!(error["jsonrpc"], "2.0");
+        assert_eq!(error["id"], 8);
+        assert_eq!(error["error"]["code"], -32601);
+        assert!(error.get("result").is_none());
+    }
+
+    #[test]
+    fn session_ids_are_visible_ascii_and_unique() {
+        let first = new_mcp_session_id();
+        let second = new_mcp_session_id();
+        assert_ne!(first, second);
+        for id in [&first, &second] {
+            assert!(!id.is_empty());
+            assert!(id.bytes().all(|byte| (0x21..=0x7e).contains(&byte)));
+        }
+    }
 }

@@ -40,8 +40,12 @@ rust/daemon/target/debug/mcagent-daemon <host> <port> <username> <uuid> <http_po
 ```
 
 Endpoints: `GET /health`, `GET /tools` (31 tool definitions), `GET /observe`
-(authoritative player/inventory/navigation state), and `POST /call` with
-`{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`. Observation and
+(authoritative player/inventory/navigation state), `POST /call` with
+`{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`, and
+`POST /mcp` — the same tool surface over the Model Context Protocol
+(Streamable HTTP, JSON-RPC 2.0: `initialize`, `notifications/initialized`,
+`ping`, `tools/list`, `tools/call`), so a standard MCP client can drive the
+bot without a bespoke adapter. Observation and
 action stay separate; the server is authoritative, so a sent packet is not
 reported as a server acknowledgement. Observation tools include
 `survey_terrain`, `find_blocks` and `observe_entities` (nearby mobs with exact

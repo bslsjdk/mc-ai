@@ -7,6 +7,7 @@ purely through HTTP — the same way an external "brain" would. Verifies:
   * GET  /tools     -> the semantic tool surface is exposed
   * GET  /observe   -> authoritative player state is readable
   * POST /call      -> `navigate_to` actually drives vanilla movement
+  * POST /mcp       -> the same tools over MCP Streamable HTTP (JSON-RPC 2.0)
 
 The bot never uses /tp, /give or any game command: RCON is not touched here.
 """
@@ -69,6 +70,120 @@ def wait_position_ready(deadline):
     raise SystemExit(f"daemon never got authoritative position: {last}")
 
 
+
+def raw_http(path, body=None, headers=None, method=None, timeout=10):
+    """Like http(), but returns (status, headers, body) so MCP transport
+    details (status codes, Mcp-Session-Id) can be asserted."""
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(
+        BASE + path,
+        data=data,
+        headers={"Content-Type": "application/json", **(headers or {})},
+        method=method or ("POST" if data is not None else "GET"),
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            return response.status, dict(response.headers), response.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers), error.read().decode()
+
+
+def mcp_probe():
+    """Exercise the MCP Streamable HTTP endpoint the way a real MCP client
+    does: initialize -> initialized notification -> tools/list -> tools/call.
+    """
+    status, headers, body = raw_http(
+        "/mcp",
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "daemon_bridge_probe", "version": "1.0.0"},
+            },
+        },
+    )
+    assert status == 200, f"initialize failed: {status} {body}"
+    session = headers.get("Mcp-Session-Id")
+    assert session, f"initialize did not return Mcp-Session-Id: {headers}"
+    init = json.loads(body)
+    assert init["jsonrpc"] == "2.0" and init["id"] == 1, f"bad initialize response: {init}"
+    result = init["result"]
+    assert result["protocolVersion"] == "2025-06-18", f"unexpected version: {result}"
+    assert "tools" in result["capabilities"], f"missing tools capability: {result}"
+    assert result["serverInfo"]["name"], f"missing serverInfo: {result}"
+
+    # Notifications get 202 and no body; every later request echoes the session.
+    status, _, body = raw_http(
+        "/mcp",
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        headers={"Mcp-Session-Id": session},
+    )
+    assert status == 202 and body == "", f"initialized notification: {status} {body!r}"
+
+    # A request without the session id is refused.
+    status, _, _ = raw_http(
+        "/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+    )
+    assert status == 400, f"tools/list without session should be 400, got {status}"
+
+    status, _, body = raw_http(
+        "/mcp",
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        headers={"Mcp-Session-Id": session, "MCP-Protocol-Version": "2025-06-18"},
+    )
+    assert status == 200, f"tools/list failed: {status} {body}"
+    tools = json.loads(body)["result"]["tools"]
+    names = {tool["name"] for tool in tools}
+    for required in ("observe", "navigate_to", "survey_terrain", "observe_entities"):
+        assert required in names, f"MCP tool {required} missing: {sorted(names)}"
+    for tool in tools:
+        assert isinstance(tool.get("description"), str), f"tool without description: {tool}"
+        assert tool.get("inputSchema", {}).get("type") == "object", f"bad schema: {tool}"
+    print("MCP tools/list OK:", len(tools), "tools")
+
+    status, _, body = raw_http(
+        "/mcp",
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "observe", "arguments": {}},
+        },
+        headers={"Mcp-Session-Id": session},
+    )
+    assert status == 200, f"tools/call observe failed: {status} {body}"
+    call = json.loads(body)
+    assert call["id"] == 3, f"wrong id echoed: {call}"
+    result = call["result"]
+    assert result["isError"] is False, f"observe reported an error: {result}"
+    assert result["content"][0]["type"] == "text", f"no text content: {result}"
+    observed = json.loads(result["content"][0]["text"])
+    assert observed["player"]["position"], f"observe text is not player state: {observed}"
+    assert isinstance(result.get("structuredContent"), dict), f"missing structuredContent: {result}"
+    print("MCP tools/call observe OK:", observed["player"]["position"])
+
+    # Unknown method -> JSON-RPC method-not-found, not an HTTP failure.
+    status, _, body = raw_http(
+        "/mcp",
+        {"jsonrpc": "2.0", "id": 4, "method": "nope/never"},
+        headers={"Mcp-Session-Id": session},
+    )
+    assert status == 200, f"unknown method should be a JSON-RPC error, got {status}"
+    assert json.loads(body)["error"]["code"] == -32601, f"wrong error: {body}"
+
+    # No SSE stream is offered; the spec allows 405 here.
+    status, _, _ = raw_http("/mcp", headers={"Mcp-Session-Id": session})
+    assert status == 405, f"GET /mcp should be 405, got {status}"
+
+    status, _, _ = raw_http(
+        "/mcp", headers={"Mcp-Session-Id": session}, method="DELETE"
+    )
+    assert status == 204, f"DELETE /mcp should be 204, got {status}"
+    print("MCP session lifecycle OK")
+
 def main():
     proc = subprocess.Popen(
         [
@@ -96,6 +211,8 @@ def main():
         player = observe["player"]
         assert player.get("game_mode") == "Creative", f"unexpected game mode: {player}"
         print("daemon HTTP bridge live:", health, "tools:", len(names))
+
+        mcp_probe()
 
         # The brain must be able to *see* entities through the HTTP bridge.
         # observe_entities is read-only; verify the live tool returns a well
