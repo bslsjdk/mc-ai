@@ -6,7 +6,7 @@
 //! routes straight through a wall, so the tests below check where the route
 //! actually goes.
 
-use mcagent_nav::astar::{NavOptions, Navigator, Node, PathError};
+use mcagent_nav::astar::{MovementState, NavOptions, Navigator, Node, PathError, SearchProgress};
 use mcagent_nav::blocks::BlockTable;
 use mcagent_nav::world::GridWorld;
 
@@ -37,6 +37,84 @@ fn small_flat() -> GridWorld {
         }
     }
     world
+}
+
+#[test]
+fn persistent_state_search_advances_in_bounded_batches_and_matches_batch_astar() {
+    let table = table();
+    let world = flat();
+    let start = MovementState::new([0.5, 0.0, 0.5], [0.0; 3], true);
+    let goal = Node::new(8, 0, 0);
+
+    let mut incremental = Navigator::new(&world, &table);
+    let mut search = incremental
+        .begin_path_search_from_state(start, goal)
+        .expect("a valid state can start a persistent search");
+
+    let mut pending_batches = 0usize;
+    let path = loop {
+        match incremental.advance_path_search(&mut search, 1) {
+            SearchProgress::Pending { expanded } => {
+                pending_batches += 1;
+                assert_eq!(expanded, search.expanded());
+            }
+            SearchProgress::Complete(path) => break path,
+            SearchProgress::Failed(error) => panic!("incremental search failed: {error}"),
+        }
+    };
+    assert!(
+        pending_batches > 0,
+        "one-node batches must preserve the frontier across calls"
+    );
+    assert_eq!(path.start(), Some(Node::new(0, 0, 0)));
+    assert_eq!(path.goal(), Some(goal));
+
+    let mut batch = Navigator::new(&world, &table);
+    let expected = batch
+        .find_path_from_state(start, goal)
+        .expect("the same state must be reachable in batch mode");
+    assert_eq!(path.ticks, expected.ticks);
+    assert_eq!(path.edges, expected.edges);
+    assert_eq!(path.exact_inputs.len(), expected.exact_inputs.len());
+}
+
+#[test]
+fn persistent_multi_goal_search_selects_the_lowest_tick_cost_goal() {
+    let table = table();
+    let world = flat();
+    let start = MovementState::new([0.5, 0.0, 0.5], [0.0; 3], true);
+    let goals = [
+        Node::new(10, 0, -4),
+        Node::new(4, 0, 0),
+        Node::new(10, 0, 4),
+    ];
+
+    let mut incremental = Navigator::new(&world, &table);
+    let mut search = incremental
+        .begin_path_search_to_any_from_state(start, &goals)
+        .expect("at least one region goal is legal");
+    let path = loop {
+        match incremental.advance_path_search(&mut search, 2) {
+            SearchProgress::Pending { .. } => {}
+            SearchProgress::Complete(path) => break path,
+            SearchProgress::Failed(error) => panic!("multi-goal search failed: {error}"),
+        }
+    };
+    let chosen = path.goal().expect("a region path has a terminal node");
+    assert!(goals.contains(&chosen), "A* must end at a requested goal");
+
+    let mut best_ticks = u32::MAX;
+    for goal in goals {
+        let mut single = Navigator::new(&world, &table);
+        let candidate = single
+            .find_path_from_state(start, goal)
+            .expect("each flat-world candidate is reachable");
+        best_ticks = best_ticks.min(candidate.ticks);
+    }
+    assert_eq!(
+        path.ticks, best_ticks,
+        "the first region goal popped from the A* frontier must minimize measured ticks"
+    );
 }
 
 #[test]
