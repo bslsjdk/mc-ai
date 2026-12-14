@@ -75,6 +75,14 @@ impl Default for ExecutorConfig {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MoveTick {
     pub input: TickInput,
+    /// The exact position produced by the executor's physics step.
+    ///
+    /// The client adapter must send this state rather than running a second
+    /// physics simulation: edge hand-offs (for example, jumps planned from
+    /// horizontal rest) may intentionally normalize the incoming velocity.
+    pub position: [f64; 3],
+    /// Velocity paired with the position, from the same single simulation step.
+    pub velocity: [f64; 3],
     pub on_ground: bool,
 }
 
@@ -464,6 +472,8 @@ impl Executor {
 
         Step::Move(MoveTick {
             input,
+            position: self.position,
+            velocity: self.velocity,
             on_ground: self.on_ground,
         })
     }
