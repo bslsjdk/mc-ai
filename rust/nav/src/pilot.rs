@@ -22,7 +22,9 @@
 //! pilot's lifetime. A live session actor must be able to apply block updates
 //! between ticks, and holding a borrow would make that impossible.
 
-use crate::astar::{MovementState, NavOptions, Navigator, Node, PathError, PathSearch, SearchProgress};
+use crate::astar::{
+    MovementState, NavOptions, Navigator, Node, PathError, PathSearch, SearchProgress,
+};
 use crate::blocks::BlockTable;
 use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
 use crate::physics::Physics;
