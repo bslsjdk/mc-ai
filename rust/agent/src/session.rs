@@ -926,6 +926,14 @@ impl AgentSession {
                 current.on_ground,
             )
         };
+        // Multi-goal A* resolves its true terminal cell only after popping the
+        // minimum tick-cost goal. Keep diagnostics and tool results aligned with
+        // that selected cell, not the first candidate in the input vector.
+        if let Some(task) = self.navigation.as_mut()
+            && let Some(resolved) = task.pilot.resolved_goal()
+        {
+            task.goal = resolved;
+        }
 
         match step {
             PilotStep::Move(move_tick) => {
@@ -3411,7 +3419,7 @@ fn mining_approach_goals<V: BlockView + ?Sized>(
     // The volume is bounded by interaction reach horizontally and four
     // blocks vertically. Every candidate uses the same collision and support
     // checks as movement planning; no air or unloaded cell is inferred as floor.
-    let radius = reach.ceil().min(f64::from(i32::MAX - 1)) as i32 + 1;
+    let radius = reach.ceil().clamp(1.0, 8.0) as i32 + 1;
     let min_x = target.x.saturating_sub(radius);
     let max_x = target.x.saturating_add(radius);
     let min_z = target.z.saturating_sub(radius);
@@ -4221,7 +4229,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "start_mining_block",
-                "description": "Start vanilla block breaking for a loaded, breakable target. If it is out of reach, automatically plan and walk to the cheapest reachable standable position within interaction range, re-aim at the target and require an exact Vanilla outline raycast hit before starting. While approaching, keep calling tick() and next_update(); unsupported Adventure/Spectator modes are rejected.",
+                "description": "Start vanilla block breaking for a loaded, breakable target. If it is out of reach, the supplied face is not trusted: automatically plan and walk to the cheapest reachable standable position within interaction range, re-aim at the target and require an exact Vanilla outline raycast hit to resolve the actual face before starting. While approaching, keep calling tick() and next_update(); unsupported Adventure/Spectator modes are rejected.",
                 "parameters": {
                     "type": "object",
                     "properties": {
