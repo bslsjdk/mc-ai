@@ -218,7 +218,8 @@ impl ClientState {
                     if passenger_ids.contains(&player_id)
                         || self.player.vehicle_id() == Some(vehicle_id)
                     {
-                        self.player.apply_vehicle_passenger_list(vehicle_id, &passenger_ids);
+                        self.player
+                            .apply_vehicle_passenger_list(vehicle_id, &passenger_ids);
                     }
                 }
                 if name == "entity_destroy"
@@ -999,58 +1000,77 @@ mod tests {
     #[test]
     fn local_player_passenger_is_tracked_without_a_phantom_entity() {
         let mut state = ClientState::new();
-        state.player_mut().apply_join(7, &json!({ "gamemode": "survival" }));
         state
-            .apply_inbound(&packet(ProtocolState::Play, "spawn_entity", json!({
-                "entityId": 99,
-                "objectUUID": "00000000-0000-0000-0000-000000000099",
-                "type": 1,
-                "x": 0.0, "y": 64.0, "z": 0.0,
-                "pitch": 0, "yaw": 0, "headPitch": 0,
-                "velocity": { "x": 0, "y": 0, "z": 0 },
-                "objectData": 0
-            })))
+            .player_mut()
+            .apply_join(7, &json!({ "gamemode": "survival" }));
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "spawn_entity",
+                json!({
+                    "entityId": 99,
+                    "objectUUID": "00000000-0000-0000-0000-000000000099",
+                    "type": 1,
+                    "x": 0.0, "y": 64.0, "z": 0.0,
+                    "pitch": 0, "yaw": 0, "headPitch": 0,
+                    "velocity": { "x": 0, "y": 0, "z": 0 },
+                    "objectData": 0
+                }),
+            ))
             .unwrap();
 
-        state.apply_inbound(&packet(
-            ProtocolState::Play,
-            "set_passengers",
-            json!({ "entityId": 99, "passengers": [7] }),
-        )).unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 99, "passengers": [7] }),
+            ))
+            .unwrap();
         assert_eq!(state.player().vehicle_id(), Some(99));
-        assert_eq!(state.entities().store().get(99).unwrap().passengers, vec![7]);
+        assert_eq!(
+            state.entities().store().get(99).unwrap().passengers,
+            vec![7]
+        );
         assert!(state.entities().store().get(7).is_none());
 
-        state.apply_inbound(&packet(
-            ProtocolState::Play,
-            "set_passengers",
-            json!({ "entityId": 99, "passengers": [] }),
-        )).unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 99, "passengers": [] }),
+            ))
+            .unwrap();
         assert_eq!(state.player().vehicle_id(), None);
 
         // The player can be mounted on a vehicle outside the local entity range.
-        state.apply_inbound(&packet(
-            ProtocolState::Play,
-            "set_passengers",
-            json!({ "entityId": 404, "passengers": [7] }),
-        )).unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 404, "passengers": [7] }),
+            ))
+            .unwrap();
         assert_eq!(state.player().vehicle_id(), Some(404));
         assert!(state.entities().store().get(404).is_none());
 
         // A late passenger-list update for the old vehicle must not dismount the
         // player after the authoritative list has moved them to vehicle 404.
-        state.apply_inbound(&packet(
-            ProtocolState::Play,
-            "set_passengers",
-            json!({ "entityId": 99, "passengers": [] }),
-        )).unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "set_passengers",
+                json!({ "entityId": 99, "passengers": [] }),
+            ))
+            .unwrap();
         assert_eq!(state.player().vehicle_id(), Some(404));
 
-        state.apply_inbound(&packet(
-            ProtocolState::Play,
-            "entity_destroy",
-            json!({ "entityIds": [404] }),
-        )).unwrap();
+        state
+            .apply_inbound(&packet(
+                ProtocolState::Play,
+                "entity_destroy",
+                json!({ "entityIds": [404] }),
+            ))
+            .unwrap();
         assert_eq!(state.player().vehicle_id(), None);
     }
 
