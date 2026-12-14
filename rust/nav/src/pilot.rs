@@ -256,7 +256,22 @@ impl Pilot {
         // the feet may already be exactly supported by a loaded floor. Resolve
         // this boundary case from the same collision geometry used by movement
         // physics, so the planner and executor agree about the first grounded tick.
-        let grounded = on_ground || Physics::new(world, table).supported(position);
+        let physics = Physics::new(world, table);
+        let grounded = on_ground || physics.supported(position);
+        let in_liquid = physics.in_liquid(position);
+
+        // Entering the goal cell while still falling is not arrival. A* cannot
+        // expand an airborne start whose cell is already the goal, so wait for the
+        // authoritative landing sample rather than reporting a false NoPath.
+        if node_at(position) == goal {
+            if grounded || in_liquid {
+                self.done = Some(goal);
+                self.executor = None;
+                return PilotStep::Arrived(goal);
+            }
+            return PilotStep::Retrying;
+        }
+
         let initial = MovementState::new(position, velocity, grounded);
 
         if self.executor.is_none() && !self.plan(world, table, initial, goal) {
