@@ -504,7 +504,8 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
     let movement = loop {
         match pilot.step_with_velocity(&world, &table, position, velocity, true) {
             PilotStep::Move(movement) => break movement,
-            PilotStep::EdgeDone | PilotStep::Retrying => {}
+            PilotStep::Retrying => {}
+            PilotStep::EdgeDone => panic!("the initial edge cannot finish before movement"),
             PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
             PilotStep::Failed => panic!("planning failed: {:?}", pilot.error()),
         }
@@ -538,7 +539,8 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
     let movement = loop {
         match pilot.step_with_velocity(&world, &table, position, [0.0; 3], false) {
             PilotStep::Move(movement) => break movement,
-            PilotStep::EdgeDone | PilotStep::Retrying => {}
+            PilotStep::Retrying => {}
+            PilotStep::EdgeDone => panic!("the initial edge cannot finish before movement"),
             PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
             PilotStep::Failed => panic!("supported spawn planning failed: {:?}", pilot.error()),
         }
