@@ -162,6 +162,79 @@ fn the_first_jump_of_the_real_course_is_a_jump_edge() {
 }
 
 #[test]
+fn a_chain_of_three_gaps_is_planned_and_replayed_in_one_route() {
+    // Parkour's real question is not one jump but a chain: land, and the next
+    // jump starts immediately from wherever the previous one settled. The
+    // planner must produce a single route containing several jump edges, and
+    // one executor replay must carry the live kinematics through every hop
+    // without a replan between legs. This is the shape survival-mode terrain
+    // crossing uses: one goal, one plan, continuous hops.
+    let table = table();
+    let mut world = flat();
+    // A course of isolated pads with a one-column gap between each, along +z:
+    // pads at z=0..1, 3..4, 6..7, 9..10; air at z=2, 5, 8.
+    let pads: Vec<(i32, i32)> = vec![
+        (0, 0),
+        (1, 0),
+        (0, 1),
+        (1, 1),
+        (0, 3),
+        (1, 3),
+        (0, 4),
+        (1, 4),
+        (0, 6),
+        (1, 6),
+        (0, 7),
+        (1, 7),
+        (0, 9),
+        (1, 9),
+        (0, 10),
+        (1, 10),
+    ];
+    for x in -16..=16 {
+        for z in -16..=16 {
+            world.set(x, -1, z, 0);
+        }
+    }
+    for (x, z) in pads {
+        world.set(x, -1, z, STONE);
+    }
+
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(0, 0, 9);
+
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(start, goal)
+        .expect("a chain of one-gap hops must be pathable in a single route");
+
+    let jumps = path.edges.iter().filter(|edge| edge.jump).count();
+    assert!(
+        jumps >= 3,
+        "crossing three gaps needs at least three jump edges, got {jumps}: {:?}",
+        path.edges
+    );
+    assert_eq!(path.goal(), Some(goal), "route must end on the far pad");
+
+    // One replay through the same physics the planner used: the executor
+    // starts at rest, carries position/velocity across each landing, and
+    // arrives at the final pad. No intermediate replanning is allowed.
+    let (at, ticks) = drive(&world, &table, start, goal);
+    assert_eq!(at, goal, "the chained jumps did not land on the final pad");
+    println!("three-gap chain cleared in {ticks} ticks with {jumps} jump edges");
+
+    // Every intermediate pad must appear as a route node: the chain is real,
+    // not one long leap the planner hallucinated.
+    for z in [3, 4, 6, 7] {
+        assert!(
+            path.nodes.iter().any(|node| node.z == z && node.y == 0),
+            "the route skipped over pad z={z}; a chain must land on every pad: {:?}",
+            path.nodes
+        );
+    }
+}
+
+#[test]
 fn real_course_platform_matches_batch_incremental_and_pilot_planning() {
     // Exact shape measured from the 1.21.1 InfiniteParkour map:
     // four take-off blocks, one empty z=2 column, one landing block at z=3.
