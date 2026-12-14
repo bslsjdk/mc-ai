@@ -424,13 +424,21 @@ async fn drive(bot: &SharedBot, status: &SharedStatus) {
                         if state == "waypoint" {
                             published.route_legs_armed = published.route_legs_armed.wrapping_add(1);
                         }
-                        // `planning` is included on purpose: a tick that spent
-                        // its budget planning sent nothing, and a reader that
-                        // only ever saw `moving` would have no way to tell a
-                        // slow plan from a stopped loop.
+                        // `planning` and `settling` are included on purpose:
+                        // planning means the A* frontier is still progressing;
+                        // settling means the player is inside its goal cell but
+                        // must emit neutral ticks until gravity confirms landing.
+                        // Publishing both prevents /health from retaining a
+                        // stale status while the active task is still advancing.
                         if matches!(
                             state,
-                            "failed" | "arrived" | "waypoint" | "edge_done" | "moving" | "planning"
+                            "failed"
+                                | "arrived"
+                                | "waypoint"
+                                | "edge_done"
+                                | "moving"
+                                | "planning"
+                                | "settling"
                         ) {
                             published.nav_diag = nav.clone();
                         }
