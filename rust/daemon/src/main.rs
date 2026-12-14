@@ -1214,7 +1214,7 @@ mod tests {
     }
 
     #[test]
-    fn HTTP_bind_defaults_to_loopback_and_requires_an_ip_literal() {
+    fn http_bind_defaults_to_loopback_and_requires_an_ip_literal() {
         assert_eq!(parse_http_bind_ip(None).unwrap(), IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
         assert_eq!(parse_http_bind_ip(Some("0.0.0.0")).unwrap(), IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
         assert!(parse_http_bind_ip(Some("localhost")).is_err());
