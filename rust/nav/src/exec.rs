@@ -396,7 +396,9 @@ impl Executor {
             }
         };
 
-        let sim_velocity = if from_rest {
+        let sim_velocity = if from_rest && active_ticks == 0 {
+            // Reset only the first simulated tick of this named jump. After that,
+            // accumulated horizontal momentum is part of the jump trajectory.
             [0.0, self.velocity[1], 0.0]
         } else {
             self.velocity
