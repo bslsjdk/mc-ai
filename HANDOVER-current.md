@@ -27,7 +27,7 @@ Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
 - PR #101 workflow YAML was parsed locally; live GitHub Actions validation is still required. Do not mark its CI change validated until the in-progress PR run and queued push run finish successfully.
 - No parkour acceptance criteria were relaxed. Do not equate a planner preview or unit test with full real-map course completion.
 
-Latest repository HEAD before this checkpoint edit: `b1eec4f84026eb790fc5285b8878dd9038b06c48` (`docs: record latest parallel branch audit`; handover-only).
+Latest repository HEAD before this checkpoint edit: `4a7a03f1b0b2f94bda631415d8d4cac24b997142` (`docs: record verified Android artifact and hashes`; handover-only).
 Latest verified product-code HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
 Documentation-only commits `c58285b27057452cb26edb36d72b19c47af4e8ee`, `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96`, `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7`, and `b1eec4f84026eb790fc5285b8878dd9038b06c48` updated README, probe index, and handover only; no product code changed after the green `ba046d7` build.
 This section supersedes conflicting earlier MCP/chat/daemon notes. Always refresh branch, PR, and Actions state before continuing.
@@ -110,7 +110,11 @@ All currently relevant workflows passed on the exact product HEAD `ba046d78e7406
 - `qoder/records` preserves historical handover/protocol notes already copied into main under `docs/records`; keep the branch as archive, do not merge it wholesale.
 - Vehicle branches' client/entity/player-state files match main; their older survey implementation is a strict subset of current main. Stale crafter/mining branches have no missing functions that justify wholesale integration; main has since added newer synchronized crafter-state/prediction tests.
 - Newly re-surveyed `integration/crafter-send-chat` at `137a47ee340fadc8cdb8bf79d773825254cb68e0` is a 9-commits-ahead / 141-commits-behind diverged branch. Its changed session/runtime functions have no branch-only function names versus main; its live-raycast test module has no branch-only test function names and main has additional recent tests; its Crafter coverage is older/less extensive than current main. It does not contain the new chat packet split. No cherry-pick is justified.
-- The parallel docs commit `6432139` adds `daemon_bridge.py` to the probe index and correctly lists modern/legacy MCP, plain chat echo, slash-command routing, and passive perception. It changed no runtime source.
+- `feat/vehicle-terrain-context-after-nav95` (12 ahead / 51 behind) and `feat/vehicle-terrain-context-mainline` (8 ahead / 60 behind) are stale diverged branches. Their vehicle runtime/client/entity/player-state work is already in main, with no branch-only function names; main has newer pilot settling state and tests.
+- `feat/mining-approach-incremental-current` and `feat/mining-approach-incremental-mainline` contain older versions of mining/navigation functions now present in main. Their navigation test file matches main; the older airborne-goal pilot test checks Retry followed by one grounded sample, while main simulates neutral ticks with Physics on a supported platform and asserts grounded arrival.
+- `fix/daemon-passive-perception-probe` is a one-file, 54-commits-behind probe branch. Its passive-perception check is already in current `daemon_bridge.py`, alongside modern/legacy MCP, plain chat echo, slash-command routing, and the navigation bridge test.
+- `test/parkour-diagnostics` is an older parkour probe variant; current main has the diagnostic-aware probe and stricter landing acceptance. `fix/nav-airborne-goal-settling` is superseded by the current physics-driven settling regression. Fully-behind branches such as `fix/player-self-velocity-routing` and `feat/mining-input-adapter-verified3` have no ahead commits to recover.
+- The parallel docs commit `6432139` adds `daemon_bridge.py` to the probe index and correctly lists modern/legacy MCP, plain chat echo, slash-command routing, and passive perception. It changed no runtime source; its full live workflow passed.
 - Preserve branches for traceability. Do not merge stale branches wholesale or resurrect old implementations.
 
 ### Next executable tasks
