@@ -5463,7 +5463,7 @@ mod tests {
             .expect("loaded flat terrain has reachable mining positions");
 
         assert!(!goals.is_empty());
-        let navigator = Navigator::new(&world, &table);
+        let mut navigator = Navigator::new(&world, &table);
         for goal in &goals {
             assert!(
                 navigator.is_standable(*goal),
