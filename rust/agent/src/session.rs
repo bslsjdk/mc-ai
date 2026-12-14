@@ -427,7 +427,7 @@ impl AgentSession {
                     "horizontal_length": path.horizontal_length(),
                     "smoothed": false
                 }))
-            },
+            }
             Err(PathError::TimedOut {
                 expanded,
                 elapsed_ms,
