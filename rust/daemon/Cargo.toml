@@ -14,3 +14,4 @@ mcagent-core = { path = "../" }
 mcagent-agent = { path = "../agent" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
