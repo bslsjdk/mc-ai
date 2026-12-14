@@ -130,7 +130,18 @@ def main():
         # Sampling once and giving up would be a probe that proves nothing.
         observe = wait_on_course(proc, time.time() + 30)
         position = observe["player"]["position"]
-        print("on course at:", position, "mode:", observe["player"].get("game_mode"))
+        player_state = observe["player"]
+        print(
+            "on course player state:",
+            {
+                "position": position,
+                "velocity": player_state.get("velocity"),
+                "on_ground": player_state.get("on_ground"),
+                "yaw": player_state.get("yaw"),
+                "pitch": player_state.get("pitch"),
+                "mode": player_state.get("game_mode"),
+            },
+        )
 
         # Confirm the platform under the feet is really loaded geometry, not a
         # guessed coordinate: a planner reading unloaded chunks would refuse.
@@ -153,7 +164,44 @@ def main():
         )
         assert not unknown, f"course chunks never fully loaded: {unknown[:4]}"
 
+        # Print the exact course cells that determine the first edge. Aggregate
+        # floor counts are not enough to distinguish a bad start pose, an
+        # unloaded support block, or a block-state/collision mismatch.
+        course_columns = [
+            {
+                "x": column["position"]["x"],
+                "z": column["position"]["z"],
+                "kind": column["kind"],
+                "surface_y": column.get("surface_y"),
+                "surface_kind": column.get("surface_kind"),
+                "standable": column.get("standable"),
+                "has_floor": column.get("has_floor"),
+            }
+            for column in survey["columns"]
+            if -1 <= column["position"]["x"] <= 2
+            and -1 <= column["position"]["z"] <= 4
+        ]
+        print("first-jump terrain columns:", course_columns)
+
         goal = {"x": FIRST_JUMP_FEET[0], "y": FIRST_JUMP_FEET[1], "z": FIRST_JUMP_FEET[2]}
+        preview = http(
+            "/call",
+            {
+                "name": "preview_navigation",
+                "arguments": {**goal, "budget_ms": 1800},
+            },
+            timeout=5,
+        )
+        print(
+            "first-jump read-only preview:",
+            {
+                "status": preview.get("status"),
+                "error": preview.get("error"),
+                "expanded": preview.get("expanded"),
+                "nodes": preview.get("nodes"),
+                "elapsed_ms": preview.get("elapsed_ms"),
+            },
+        )
         accepted = http("/call", {"name": "navigate_to", "arguments": goal})
         assert accepted.get("status") == "accepted", f"navigate_to rejected: {accepted}"
         print("first jump goal (feet block):", goal)
@@ -167,7 +215,11 @@ def main():
             if diag:
                 last_diag = diag
             if diag and diag.get("status") == "failed":
-                raise SystemExit(f"parkour jump failed: {diag} (goal={goal})")
+                raise SystemExit(
+                    "parkour jump failed: "
+                    f"{diag} (goal={goal}, start={player_state}, "
+                    f"preview={preview}, course_columns={course_columns})"
+                )
             state = http("/observe", timeout=3)
             position = state["player"].get("position")
             if position and (
