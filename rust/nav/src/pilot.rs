@@ -263,10 +263,17 @@ impl Pilot {
         // a correction and the wrong one for a fall in progress. Trusting it there
         // made a player hovering inside the goal cell count as grounded, so the
         // pilot planned from a standstill the player was not in.
-        let physics = Physics::new(world, table);
-        let supported = physics.supported(position);
-        let grounded = on_ground || (supported && !physics.in_liquid(position));
+        let grounded = on_ground || Physics::new(world, table).supported(position);
         let initial = MovementState::new(position, velocity, grounded);
+
+        // Hovering inside the goal cell is not an arrival: the player is still
+        // falling through it. Wait for the authoritative landing sample instead of
+        // planning, because the goal snap below would move the target to a nearby
+        // standing cell and the planner would happily route away from a waypoint
+        // the player is about to land on.
+        if !grounded && node_at(position) == goal {
+            return PilotStep::Retrying;
+        }
 
         if self.executor.is_none() && !self.plan(world, table, initial, goal) {
             return if self.error.is_some() {
