@@ -2,9 +2,9 @@
 
 Updated: 2026-12-14 +05:00
 Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
-Latest repository HEAD: `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7` (`docs: refresh handover after chat packet validation`).
+Latest repository HEAD before this checkpoint edit: `b1eec4f84026eb790fc5285b8878dd9038b06c48` (`docs: record latest parallel branch audit`; handover-only).
 Latest verified product-code HEAD: `ba046d78e74064542e11de9ff343f9c86960570d` (`fix(daemon): fall back to plainMessage in player chat packets`).
-Documentation-only commits `c58285b27057452cb26edb36d72b19c47af4e8ee`, `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96`, and `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7` updated the README, probe index, and handover; no product code changed.
+Documentation-only commits `c58285b27057452cb26edb36d72b19c47af4e8ee`, `64321393c8ccdc87fd7a0ef559ae422bbe2c8a96`, `193c1425fe32ed35dc1f9d44a062978b6fb3d6e7`, and `b1eec4f84026eb790fc5285b8878dd9038b06c48` updated README, probe index, and handover only; no product code changed after the green `ba046d7` build.
 This section supersedes conflicting earlier MCP/chat/daemon notes. Always refresh branch, PR, and Actions state before continuing.
 
 ## Latest verified checkpoint — modern MCP + bidirectional chat + full live-server green
@@ -55,6 +55,14 @@ All currently relevant workflows passed on the exact product HEAD `ba046d78e7406
 - Full live Minecraft 1.21.1 workflow `49338243350`, job `151825934711`: Rust protocol integration, outline raycast, AgentSession navigation, natural terrain, daemon build, HTTP bridge, and final reference-client suite — all steps success.
 - The Agent tool runtime workflow on the same chat implementation and whitespace-test correction (`7df5c708`) passed Format, Clippy and all Tests: workflow `49337932994`, job `151824802569`. No Agent Rust source changed after that check; the following `ba046d7` change was daemon-only, and daemon + full live workflows passed at `ba046d7`.
 - The modern+legacy MCP-only full-live run `49332976390` on `4b3face` also passed before chat was added. The final live run at `ba046d7` retained those probes and passed its whole bridge step.
+
+### Downloadable Android artifact
+
+- Artifact from Android workflow `49338243203`: ID `16780924924`, built from product HEAD `ba046d78e74064542e11de9ff343f9c86960570d`.
+- ZIP: `mcagent-daemon-aarch64-musl-ba046d78.zip`, 1,835,133 bytes, SHA-256 `93551fe746e76896c40afdc713bff65371a360c5067e2354452732b1b82e2c10`.
+- Extracted binary: `mcagent-daemon`, 6,457,864 bytes, SHA-256 `b644b05a99888a9e1f2aa2ace23f30f1088a80b6ba707852ea733b46b0c3494c`. Verified with `file` / `readelf`: ELF64, AArch64, statically linked; `ldd` reports it is not a dynamic executable.
+- The later documentation-only live workflow `49339658765` on `6432139` also passed every step, including the daemon bridge and 10/10 reference-client suite.
+- This artifact is the tested runtime code at `ba046d7`; documentation-only commits after it do not change the binary.
 
 ### Issue tracker state
 
