@@ -1869,61 +1869,7 @@ impl AgentSession {
         let movement = self.runtime.kinematics().movement;
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
-        let navigator = Navigator::with_options(
-            &view,
-            &self.block_table,
-            NavOptions {
-                time_budget: Some(std::time::Duration::from_millis(100)),
-                ..NavOptions::default()
-            },
-        );
-
-        // The volume is bounded by interaction reach horizontally and four
-        // blocks vertically. Every candidate must pass the same collision and
-        // support checks the movement planner uses.
-        let radius = reach.ceil() as i32 + 1;
-        let min_x = target.x.saturating_sub(radius);
-        let max_x = target.x.saturating_add(radius);
-        let min_z = target.z.saturating_sub(radius);
-        let max_z = target.z.saturating_add(radius);
-        let min_y = target.y.saturating_sub(4);
-        let max_y = target.y.saturating_add(2);
-        let mut goals = Vec::new();
-
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                for z in min_z..=max_z {
-                    let candidate = Node::new(x, y, z);
-                    if !navigator.is_standable(candidate) {
-                        continue;
-                    }
-                    let Some(feet) = navigator.feet_position(candidate) else {
-                        continue;
-                    };
-                    let distance = mining_target_distance(
-                        feet[0],
-                        feet[1],
-                        feet[2],
-                        movement.sneaking,
-                        target,
-                    )?;
-                    // Keep a small margin for player pose and collision offsets;
-                    // the final live check and vanilla raycast remain authoritative.
-                    if distance <= reach - 0.15 {
-                        goals.push(candidate);
-                    }
-                }
-            }
-        }
-
-        if goals.is_empty() {
-            return Err(AgentError::MiningApproachUnavailable(
-                "no loaded, standable position is within mining reach".to_owned(),
-            ));
-        }
-        goals.sort_unstable();
-        goals.dedup();
-        Ok(goals)
+        mining_approach_goals(&view, &self.block_table, movement.sneaking, target, reach)
     }
 
     /// Complete a queued mining action once navigation reaches a candidate
@@ -3437,6 +3383,79 @@ fn required_f32(arguments: &Value, name: &'static str) -> Result<f32, AgentError
         .ok_or(AgentError::InvalidNumberArgument(name))
 }
 
+/// Enumerate legal interaction positions around a mining target.
+///
+/// This is deliberately separated from AgentSession so geometry and reach
+/// filtering can be tested against a deterministic GridWorld without a server.
+fn mining_approach_goals<V: BlockView + ?Sized>(
+    view: &V,
+    table: &BlockTable,
+    sneaking: bool,
+    target: BlockPos,
+    reach: f64,
+) -> Result<Vec<Node>, AgentError> {
+    if !reach.is_finite() || reach <= 0.15 {
+        return Err(AgentError::MiningApproachUnavailable(
+            "interaction reach is too small".to_owned(),
+        ));
+    }
+    let navigator = Navigator::with_options(
+        view,
+        table,
+        NavOptions {
+            time_budget: Some(std::time::Duration::from_millis(100)),
+            ..NavOptions::default()
+        },
+    );
+
+    // The volume is bounded by interaction reach horizontally and four
+    // blocks vertically. Every candidate uses the same collision and support
+    // checks as movement planning; no air or unloaded cell is inferred as floor.
+    let radius = reach.ceil().min(f64::from(i32::MAX - 1)) as i32 + 1;
+    let min_x = target.x.saturating_sub(radius);
+    let max_x = target.x.saturating_add(radius);
+    let min_z = target.z.saturating_sub(radius);
+    let max_z = target.z.saturating_add(radius);
+    let min_y = target.y.saturating_sub(4);
+    let max_y = target.y.saturating_add(2);
+    let mut goals = Vec::new();
+
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            for z in min_z..=max_z {
+                let candidate = Node::new(x, y, z);
+                if !navigator.is_standable(candidate) {
+                    continue;
+                }
+                let Some(feet) = navigator.feet_position(candidate) else {
+                    continue;
+                };
+                let distance = mining_target_distance(
+                    feet[0],
+                    feet[1],
+                    feet[2],
+                    sneaking,
+                    target,
+                )?;
+                // Keep a small margin for pose and collision offsets. The live
+                // range and Vanilla outline raycast are checked again on arrival.
+                if distance <= reach - 0.15 {
+                    goals.push(candidate);
+                }
+            }
+        }
+    }
+
+    if goals.is_empty() {
+        return Err(AgentError::MiningApproachUnavailable(
+            "no loaded, standable position is within mining reach".to_owned(),
+        ));
+    }
+    goals.sort_unstable();
+    goals.dedup();
+    Ok(goals)
+}
+
 fn mining_interaction_reach(mode: MiningMode) -> f64 {
     match mode {
         MiningMode::Creative => 5.0,
@@ -4202,7 +4221,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "start_mining_block",
-                "description": "Start vanilla block breaking for a loaded target within interaction reach. The target and face must come from the agent's current world/camera targeting; unsupported Adventure/Spectator modes are rejected.",
+                "description": "Start vanilla block breaking for a loaded, breakable target. If it is out of reach, automatically plan and walk to the cheapest reachable standable position within interaction range, re-aim at the target and require an exact Vanilla outline raycast hit before starting. While approaching, keep calling tick() and next_update(); unsupported Adventure/Spectator modes are rejected.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -5432,6 +5451,50 @@ mod tests {
         assert!(matches!(
             parse_face(&json!(1)),
             Err(AgentError::InvalidStringArgument("face"))
+        ));
+    }
+
+    #[test]
+    fn mining_approach_candidates_are_standable_and_inside_interaction_reach() {
+        use mcagent_nav::{BlockTable, Navigator};
+        let table = BlockTable::builtin().expect("embedded block table compiles");
+        let mut world = GridWorld::new(-64, 384);
+        world.flat(0, 1);
+        let target = BlockPos::new(6, 1, 0);
+        let goals = super::mining_approach_goals(&world, &table, false, target, 4.5)
+            .expect("loaded flat terrain has reachable mining positions");
+
+        assert!(!goals.is_empty());
+        let navigator = Navigator::new(&world, &table);
+        for goal in &goals {
+            assert!(navigator.is_standable(*goal), "candidate {goal:?} is not standable");
+            let feet = navigator
+                .feet_position(*goal)
+                .expect("standable candidates have a feet position");
+            let distance =
+                mining_target_distance(feet[0], feet[1], feet[2], false, target).unwrap();
+            assert!(
+                distance <= 4.35,
+                "candidate {goal:?} exceeds the reach margin: {distance}"
+            );
+        }
+        let mut sorted = goals.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(goals, sorted, "candidate positions are sorted and deduplicated");
+    }
+
+    #[test]
+    fn mining_approach_candidates_fail_closed_without_loaded_standable_terrain() {
+        use mcagent_nav::BlockTable;
+        let table = BlockTable::builtin().expect("embedded block table compiles");
+        let mut world = GridWorld::new(-64, 384);
+        world.flat(0, 1);
+        let result =
+            super::mining_approach_goals(&world, &table, false, BlockPos::new(0, 1_000, 0), 4.5);
+        assert!(matches!(
+            result,
+            Err(AgentError::MiningApproachUnavailable(_))
         ));
     }
 
