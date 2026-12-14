@@ -189,6 +189,8 @@ def main():
 
         arrived = False
         last_diag = None
+        trace = []
+        last_sample_key = None
         deadline = time.time() + 60
         while time.time() < deadline:
             health = http("/health", timeout=3)
@@ -198,6 +200,31 @@ def main():
             state = http("/observe", timeout=3)
             player_state = state["player"]
             position = player_state.get("position")
+            status = diag.get("status") if isinstance(diag, dict) else None
+            nav_tick = diag.get("tick") if isinstance(diag, dict) else None
+            health_tick = health.get("tick_count")
+            sample_key = (
+                status,
+                nav_tick,
+                diag.get("expanded") if isinstance(diag, dict) else None,
+                health_tick // 2 if isinstance(health_tick, int) else None,
+            )
+            if diag and (sample_key != last_sample_key):
+                trace.append({
+                    "health_tick": health_tick,
+                    "route_legs_armed": health.get("route_legs_armed"),
+                    "nav": diag,
+                    "observed": {
+                        "position": position,
+                        "on_ground": player_state.get("on_ground"),
+                        "velocity": player_state.get("velocity"),
+                        "yaw": player_state.get("yaw"),
+                        "pitch": player_state.get("pitch"),
+                    },
+                })
+                last_sample_key = sample_key
+                if len(trace) > 120:
+                    trace.pop(0)
             if diag and diag.get("status") == "failed":
                 # Pilot failure clears the active task. Re-run the same
                 # read-only planner from the exact post-failure snapshot to
@@ -215,7 +242,8 @@ def main():
                     f"{diag} (goal={goal}, post_failure_player={{'position': {position}, "
                     f"'on_ground': {player_state.get('on_ground')}, "
                     f"'velocity': {player_state.get('velocity')}}}, "
-                    f"post_failure_preview={post_failure_preview})"
+                    f"post_failure_preview={post_failure_preview}, "
+                    f"trace={json.dumps(trace, sort_keys=True)})"
                 )
             if position and (
                 abs(position[0] - FIRST_JUMP_CENTRE[0]) < 1.0
@@ -224,12 +252,14 @@ def main():
             ):
                 arrived = True
                 break
-            time.sleep(0.2)
+            time.sleep(0.05)
 
         assert arrived, (
             "bot did not land on the first parkour platform; "
-            f"last position: {position}, last nav_diag: {last_diag}"
+            f"last position: {position}, last nav_diag: {last_diag}, "
+            f"trace: {json.dumps(trace, sort_keys=True)}"
         )
+        print("parkour navigation trace:", json.dumps(trace, sort_keys=True))
         final = http("/observe", timeout=3)["player"]["position"]
         print("first parkour jump cleared:", position, "->", final)
         print("parkour probe OK")
