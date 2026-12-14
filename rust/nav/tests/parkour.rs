@@ -14,7 +14,7 @@
 //! i.e. a 2x2 pad, one air column, then the next pad. Everything is relative to
 //! a local origin here; the live probe records the same course in-world.
 
-use mcagent_nav::astar::{MovementState, NavOptions, Navigator, Node, SearchProgress};
+use mcagent_nav::astar::{Edge, MovementState, NavOptions, Navigator, Node, Path, SearchProgress};
 use mcagent_nav::blocks::BlockTable;
 use mcagent_nav::exec::{Executor, Step};
 use mcagent_nav::physics::Physics;
@@ -91,6 +91,49 @@ fn clears_a_one_block_gap() {
     let (at, ticks) = drive(&world, &table, Node::new(0, 0, 0), Node::new(4, 0, 0));
     assert_eq!(at, Node::new(4, 0, 0), "did not land on the far side");
     println!("one-block gap cleared in {ticks} ticks");
+}
+
+#[test]
+fn move_tick_carries_the_executor_state_for_a_rest_started_jump() {
+    let table = table();
+    let world = flat();
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(0, 0, 1);
+    let edge = Edge {
+        to: goal,
+        yaw: 0.0,
+        jump: true,
+        sprint: false,
+        ticks: 4,
+        duration: 4,
+        airborne: true,
+        exact: false,
+        air_turn: 0.0,
+    };
+    let path = Path {
+        nodes: vec![start, goal],
+        edges: vec![edge],
+        ..Path::default()
+    };
+    let position = [0.5, 0.0, 0.5];
+    let mut executor = Executor::start(Default::default(), path, position, true);
+
+    // The preceding walk can leave forward momentum. A named jump is planned
+    // from rest, so the executor's resulting state must use that same condition.
+    executor.sync_authoritative_state(position, [0.0, 0.0, 0.2], true);
+    let Step::Move(tick) = executor.step(&world, &table) else {
+        panic!("jump edge must produce its first movement tick");
+    };
+
+    assert!(
+        (tick.velocity[2] - 0.1).abs() < 1.0e-6,
+        "the jump's first tick must be simulated from horizontal rest: {:?}",
+        tick.velocity
+    );
+    assert!(
+        (tick.position[2] - (position[2] + tick.velocity[2])).abs() < 1.0e-6,
+        "returned position and velocity must belong to the same physics step"
+    );
 }
 
 #[test]
