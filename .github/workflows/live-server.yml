@@ -20,9 +20,13 @@ on:
       - ".github/workflows/live-server.yml"
   workflow_dispatch:
 
+# One run per commit: a live probe that gets cancelled by the next push
+# proves nothing, and with several agents pushing to the same branch that is
+# exactly what used to happen. Each commit therefore finishes its own live
+# verification instead of racing the one after it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
