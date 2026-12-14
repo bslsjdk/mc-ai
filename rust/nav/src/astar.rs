@@ -1229,7 +1229,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     }
 
     fn smooth_path(&mut self, path: Path, initial: Option<MovementState>) -> Path {
-        if !self.options.smooth_paths || path.edges.len() < 3 {
+        if !self.options.smooth_paths || path.edges.len() < 2 {
             return path;
         }
         let mut nodes = vec![path.nodes[0]];
