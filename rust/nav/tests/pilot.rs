@@ -503,6 +503,28 @@ fn pilot_waits_for_landing_before_completing_airborne_goal_cell() {
     );
 }
 
+/// Diagnostic for `pilot_waits_for_landing_before_completing_airborne_goal_cell`.
+/// Prints what the geometry actually says about a player hovering one block above
+/// the floor, so the assertion above can be debugged from the log instead of by
+/// guessing at `supported`'s contract. Always passes.
+#[test]
+fn diagnose_airborne_geometry() {
+    use mcagent_nav::physics::Physics;
+    let table = table();
+    let world = flat();
+    let physics = Physics::new(&world, &table);
+    for y in [1.0_f64, 1.5, 2.0] {
+        let position = [3.5, y, 3.5];
+        println!(
+            "y={y}: supported={} in_liquid={} free={} standable(3,1,3)={}",
+            physics.supported(position),
+            physics.in_liquid(position),
+            physics.free(position),
+            physics.standable(3, 1, 3),
+        );
+    }
+}
+
 #[test]
 fn already_standing_on_the_goal_arrives_without_moving() {
     let table = table();

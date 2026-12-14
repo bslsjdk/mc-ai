@@ -256,7 +256,16 @@ impl Pilot {
         // the feet may already be exactly supported by a loaded floor. Resolve
         // this boundary case from the same collision geometry used by movement
         // physics, so the planner and executor agree about the first grounded tick.
-        let grounded = on_ground || Physics::new(world, table).supported(position);
+        //
+        // `supported` is deliberately *not* consulted when the caller says the
+        // player is airborne and the feet are not resting on a surface: it answers
+        // "is there a floor within a millimetre", which is the right question for
+        // a correction and the wrong one for a fall in progress. Trusting it there
+        // made a player hovering inside the goal cell count as grounded, so the
+        // pilot planned from a standstill the player was not in.
+        let physics = Physics::new(world, table);
+        let supported = physics.supported(position);
+        let grounded = on_ground || (supported && !physics.in_liquid(position));
         let initial = MovementState::new(position, velocity, grounded);
 
         if self.executor.is_none() && !self.plan(world, table, initial, goal) {
