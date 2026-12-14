@@ -736,3 +736,51 @@ The following compared as 0 ahead and behind-only at inspection time: `feat/agen
 3. Rebase/port the current two-edge smoothing branch onto this merge SHA. Confirm two-edge route selection from non-centre live coordinates/velocity and exact continuous replay; check the real server and pinned natural-terrain route.
 4. Merge each remaining independent PR only after exact-head CI is green, then separately verify all merge-SHA push workflows.
 5. Keep the navigation invariant: walk continuously on any collision-supported footprint; do not force block-centre seeking. Keep pending mining distinct from active mining; cancellation before mining must not emit ABORT_DESTROY_BLOCK. Never mark a test or feature complete from compile-only evidence.
+
+
+---
+
+## 2026-12-14 continued integration checkpoint — PR #96/#97 merged, PR #98 validation
+
+### Source of truth
+- Repository: `bslsjdk/mc-ai`; default branch: `mc-ai`.
+- Main HEAD at this checkpoint: `59a1a80c52784191fbd391ff2ed233f6615cc4bb`.
+- Confirmed main branch push workflows for that exact SHA are all green: Android aarch64 daemon, live parkour navigation, full 1.21.1 Live Minecraft Server probes, Navigation Client Adapter, Navigation Core, Live natural-terrain navigation, Agent Tool Runtime.
+- Full live job `49306275017` concluded success. Its ordered steps passed protocol integration, AgentSession outline raycast, live navigation, natural-terrain navigation, daemon build, daemon HTTP bridge, and reference-client probes.
+
+### Newly merged PRs
+- PR #96 `test(daemon): wait for passive perception refresh`, exact head `4f640306c68fbda1591d855ee2db13c97943a314`, squash merge `d795966642ee4c45e44e57f7b9675acc58ff6ea9`.
+  - The full live PR check passed. The probe still requires passive perception origin to move at least 0.5 blocks, but now polls for up to five seconds for the asynchronous two-tick perception refresh. It does not call /observe during that wait.
+  - Root cause: after /observe saw player movement, the immediate /perception read could still return the previous snapshot. The runtime refresh cadence was two drive ticks. This was a probe synchronization race, not a movement/navigation regression.
+- PR #97 `fix(nav): smooth two-edge routes from live kinematics`, exact head `2b1430f9265336351e1e20d0a20e5f92a650277e`, squash merge / current main HEAD `59a1a80c52784191fbd391ff2ed233f6615cc4bb`.
+  - Ported only the two-edge smoothing threshold change (`path.edges.len() < 3` to `< 2`) plus its focused off-centre/live-velocity replay regression test. No stale Pilot/session implementation was copied.
+  - All six exact-head PR checks passed (Navigation Core, Rust Core, Agent Tool Runtime, Navigation Client Adapter, Live natural-terrain, full Live Minecraft Server). All seven push workflows on the merge SHA also passed.
+
+### PR #98 — vehicle state and terrain safety; still validating at this checkpoint
+- PR: `feat(core): track vehicle state and safe terrain context`; link https://github.com/bslsjdk/mc-ai/pull/98.
+- Current branch: `feat/vehicle-terrain-context-after-nav95`; latest exact head at checkpoint: `aa248f06cdbc725695afdae77693bceded20817f`. Base SHA when opened: `7eca6c3f7b53900255d1221635ed0ae98b1e546b`; GitHub reports mergeable.
+- Ported only vehicle/passenger tracking, no-phantom handling for unknown passenger/vehicle IDs, lifecycle cleanup, and terrain surface metadata. The stale source branch `feat/vehicle-terrain-context-current` (head `533a27974a0f0f70c20dae021c9e1e323fa0fada`) is preserved.
+- `Column.surface_kind` describes the block in the reported landing cell; `Column.standable` evaluates the reported highest surface. `Physics::standable(x,y,z)` evaluates a specific cell and full player body. Do not conflate a blocked lower ground cell with a higher overhang surface: the overhang itself may form a valid higher platform.
+- `Physics::standable` rejects hazards and lava. Water remains a valid swim/interaction position only when the full player collision box has loaded, collision-free, non-hazardous space. It checks every loaded cell overlapped by the player box. Regression tests cover open water, water beneath a low ceiling, lava rejection, headroom, hazards, and unloaded cells.
+- The initial exact-head PR98 run failed only because two new tests incorrectly asserted that the *reported highest surface* was the obstructed lower cell. The tests were corrected to check the higher surface and directly call `Physics::standable` on the lower cell. The first follow-up test run at the intermediate head `4db12be...` exposed those two test errors (86 passed, 2 failed); no implementation failure. Latest head `aa248f...` has passed Rust Core, Agent Tool Runtime, Navigation Client Adapter, daemon bridge, and Navigation Core. Live natural-terrain and full 1.21.1 server probes were still in progress at last poll; do not merge until both conclude success.
+- Earlier exact-head formatting-only failure on head `3c873b...` was fixed by applying rustfmt to `survey.rs`; the final head's Navigation Core Format and Clippy steps passed.
+- PR #98 currently has 7 required workflow families. Recheck its latest run results before merge. Do not use stale head run IDs as evidence.
+
+### Superseded PRs and parallel agent branches
+- Closed as superseded, with explanatory comments and original branches retained: #94, #92, #79 (covered by #95); #91 (two-edge smoothing ported and merged by #97); #90 (vehicle/terrain ported and revalidated by #98).
+- Preserved current/historical branches:
+  - `feat/nav-smooth-two-edge-current` (original agent branch); mainline port is #97.
+  - `feat/vehicle-terrain-context-current` (original agent branch); mainline port is #98.
+  - `feat/mining-approach-incremental-current` (old persistent-A*/pending-mining implementation; superseded by #95; do not merge wholesale).
+  - `feat/remote-mining-approach-mainline` (older vehicle/terrain support; overlapped by #98).
+  - `feat/agent-block-search-current`, `feat/agent-look-at-block-current`, `feat/agent-terrain-survey-current` are behind main and have no unique commits relative to current HEAD.
+  - `feat/agent-player-movement-state` and `feat/agent-terrain-survey` contain older commit histories, but their current functions/tests are already present in main; do not remerge their stale session files.
+  - `feat/mining-break-delta` is an early, small formula-only predecessor. Main already contains the expanded `rust/src/player/mining.rs` implementation (registry/item-component/attribute adapters plus tests); do not merge the older 243-line module over it.
+  - `integrate/mining-break-delta-current` and `integrate/mining-static-registry-ids-current` are ancestors/behind main; no new merge needed.
+  - Preserve Qoder branches `qoder/records` (`5d559a841705d1ce002942416b2c5ecdddca18cd`) and `qoder/general-session-oqp6b7` (`b1ff2759e6646238394f7ecf2d6eacdc139e35af`). No parallel branch was deleted.
+- Open PRs at checkpoint: #98 only.
+
+### Next executable tasks
+1. Poll PR #98 exact head `aa248f06cdbc725695afdae77693bceded20817f` for Live natural-terrain (`49307824232`) and full Live Minecraft Server (`49307824477`). If either fails, inspect its exact failing step and logs before changing code.
+2. If all seven exact-head PR checks pass, squash merge #98 using expected head `aa248f...`; then verify every push workflow on the new merge SHA, especially full live server and natural-terrain.
+3. Update this handover checkpoint with the merge SHA and post-merge CI result. Do not mark any unverified work complete.
