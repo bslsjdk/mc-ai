@@ -82,6 +82,9 @@ jobs:
             -e VIEW_DISTANCE=8 \
             -e SIMULATION_DISTANCE=6 \
             -e SPAWN_PROTECTION=0 \
+            # The course's repeating command block runs parkour:reset for
+            # headless players. Vanilla defaults this property to disabled.
+            -e ENABLE_COMMAND_BLOCK=TRUE \
             -e NETWORK_COMPRESSION_THRESHOLD=256 \
             -e MAX_PLAYERS=8 \
             -e MOTD="mc-ai parkour" \
@@ -127,10 +130,26 @@ jobs:
         run: |
           docker ps -a
           docker logs --tail 40 mc-parkour
+          docker exec mc-parkour grep -E '^enable-command-block=true
 
-      - name: Show server log on failure
+      - name: Build headless bot daemon
+        run: cargo build --manifest-path rust/daemon/Cargo.toml
+
+      - name: Drive the daemon on the real parkour map
+        env:
+          MCAI_LIVE_SERVER_HOST: 127.0.0.1
+          MCAI_LIVE_SERVER_PORT: "25570"
+          MCAI_DAEMON_BIN: rust/daemon/target/debug/mcagent-daemon
+          MCAI_DAEMON_HTTP_PORT: "25592"
+        run: python dev/probes/daemon_parkour.py
+
+      - name: Show server log after parkour probe failure
         if: failure()
         run: docker logs mc-parkour || true
+
+      - name: Stop the server
+        if: always()
+        run: docker rm -f mc-parkour || true /data/server.properties
 
       - name: Build headless bot daemon
         run: cargo build --manifest-path rust/daemon/Cargo.toml
