@@ -360,6 +360,7 @@ mod tests {
         let columns = survey(&world, &table, [0.5, 0.0, 0.5], 1);
         let blocked = at(&columns, 1, 0);
         assert!(blocked.has_floor());
+        assert!(!blocked.standable, "the reported landing cell is not standable");
         assert!(!Physics::new(&world, &table).standable(1, 0, 0));
     }
 
