@@ -339,7 +339,7 @@ impl AgentSession {
         if self.runtime.state().world().world().is_none() {
             return Err(AgentError::WorldUnavailable);
         }
-        if self.mining.is_some() {
+        if self.mining.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
 
@@ -864,7 +864,9 @@ impl AgentSession {
 
     /// Cancel the active route without sending an additional movement input.
     pub fn cancel_navigation(&mut self) -> bool {
-        self.navigation.take().is_some()
+        let navigation = self.navigation.take().is_some();
+        let pending_mining = self.pending_mining.take().is_some();
+        navigation || pending_mining
     }
 
     /// Advance one navigation tick and send at most one vanilla movement sample.
@@ -874,7 +876,11 @@ impl AgentSession {
     /// later server corrections are consumed by next_update.
     pub async fn tick_navigation(&mut self) -> Result<Value, AgentError> {
         if self.navigation.is_none() {
-            return Ok(json!({ "status": "idle" }));
+            return if self.pending_mining.is_some() {
+                self.finish_pending_mining().await
+            } else {
+                Ok(json!({ "status": "idle" }))
+            };
         }
         if !self.runtime.has_authoritative_position() {
             self.navigation = None;
@@ -969,12 +975,12 @@ impl AgentSession {
                     "tick": self.navigation_ticks
                 }))
             }
-            // The planner spent its wall-clock budget this tick. Nothing is sent
-            // and the task stays alive, so the next tick plans again. This is
-            // reported as `planning`, not `failed`: a timeout is not a verdict.
+            // The planner's bounded A* slice yielded. Nothing is sent; its open
+            // frontier stays on Pilot and the next client tick resumes it.
             PilotStep::Retrying => Ok(json!({
                 "status": "planning",
-                "goal": self.navigation.as_ref().map(|task| node_json(task.goal)),
+                "goal": self.navigation.as_ref().map(|task| node_json(task.pilot.goal().unwrap_or(task.goal))),
+                "expanded": self.navigation.as_ref().and_then(|task| task.pilot.planning_expanded()),
                 "tick": self.navigation_ticks
             })),
             PilotStep::Arrived(at) => {
@@ -1078,6 +1084,10 @@ impl AgentSession {
                     }
                 }
 
+                if self.pending_mining.is_some() {
+                    self.navigation = None;
+                    return self.finish_pending_mining().await;
+                }
                 self.navigation = None;
                 Ok(json!({ "status": "arrived", "at": node_json(at) }))
             }
@@ -1094,6 +1104,15 @@ impl AgentSession {
                     None => ("navigation failed without a diagnostic".to_owned(), None, 0),
                 };
                 self.navigation = None;
+                if let Some(pending) = self.pending_mining.take() {
+                    return Ok(json!({
+                        "status": "approach_failed",
+                        "target": block_pos_json(pending.position),
+                        "error": error,
+                        "goal": goal,
+                        "remaining": remaining
+                    }));
+                }
                 Ok(json!({
                     "status": "failed",
                     "error": error,
@@ -1192,7 +1211,7 @@ impl AgentSession {
     /// changes only yaw/pitch; it does not raycast an outline shape or claim a
     /// line-of-sight hit, face, or interaction acknowledgement.
     pub async fn look_at_block(&mut self, block: BlockPos) -> Result<Value, AgentError> {
-        if self.navigation.is_some() || self.mining.is_some() {
+        if self.navigation.is_some() || self.mining.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
         if !self.runtime.has_authoritative_position() {
@@ -1269,7 +1288,7 @@ impl AgentSession {
         sprinting: bool,
         sneaking: bool,
     ) -> Result<Value, AgentError> {
-        if self.navigation.is_some() || self.mining.is_some() {
+        if self.navigation.is_some() || self.mining.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::MovementStateConflictsWithActiveTask);
         }
         if !self.runtime.has_authoritative_position() {
@@ -2126,6 +2145,14 @@ impl AgentSession {
 
     /// Cancel the active mining target using vanilla ABORT_DESTROY_BLOCK.
     pub async fn cancel_mining_block(&mut self) -> Result<Value, AgentError> {
+        if let Some(pending) = self.pending_mining.take() {
+            self.navigation = None;
+            return Ok(json!({
+                "status": "cancelled_before_mining",
+                "target": block_pos_json(pending.position),
+                "update": Value::Null
+            }));
+        }
         if self.mining.is_none() {
             return Ok(json!({ "status": "idle" }));
         }
