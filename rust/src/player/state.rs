@@ -526,9 +526,13 @@ mod tests {
 
         assert!(player.apply_vehicle_passenger_list(99, &[7, 42]));
         assert_eq!(player.vehicle_id(), Some(99));
-        assert!(!player.apply_vehicle_passenger_list(100, &[7]));
-        assert_eq!(player.vehicle_id(), Some(99));
-        assert!(player.apply_vehicle_passenger_list(99, &[42]));
+        // A list containing the local player on another vehicle means a mount
+        // switch. A later stale list from the old vehicle must not undo it.
+        assert!(player.apply_vehicle_passenger_list(100, &[7]));
+        assert_eq!(player.vehicle_id(), Some(100));
+        assert!(!player.apply_vehicle_passenger_list(99, &[42]));
+        assert_eq!(player.vehicle_id(), Some(100));
+        assert!(player.apply_vehicle_passenger_list(100, &[42]));
         assert_eq!(player.vehicle_id(), None);
 
         assert!(player.apply_vehicle_passenger_list(99, &[7]));
