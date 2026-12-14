@@ -589,9 +589,12 @@ async fn write_response(
 /// different version in `initialize` still get a valid answer: the server
 /// echoes the client's version when it is one it knows, otherwise it answers
 /// with its own, which is what the MCP lifecycle allows.
+// This is the legacy Streamable HTTP session transport. It is intentionally
+// version-pinned and must not advertise 2026-07-28 until its stateless POST
+// metadata contract is implemented separately.
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
-// This endpoint implements the legacy Streamable HTTP transport, not HTTP+SSE.
 const MCP_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
+const MAX_MCP_SESSIONS: usize = 64;
 
 /// One HTTP response. The MCP endpoint needs extra headers
 /// (`Mcp-Session-Id`), which is why this is a struct and not a tuple.
@@ -727,9 +730,11 @@ async fn handle_mcp_message(
             let Some(session_id) = initialize_session_id else {
                 return Some(rpc_error(&id, -32603, "initialize session was not allocated"));
             };
-            status
-                .lock()
-                .await
+            let mut published = status.lock().await;
+            if published.mcp_sessions.len() >= MAX_MCP_SESSIONS {
+                return Some(rpc_error(&id, -32000, "too many active MCP sessions"));
+            }
+            published
                 .mcp_sessions
                 .insert(session_id.to_owned(), version.to_owned());
             let result = json!({
