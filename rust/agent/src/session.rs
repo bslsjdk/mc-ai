@@ -1,6 +1,12 @@
 //! Stateful tool dispatch and navigation orchestration.
 
-use std::sync::OnceLock;
+use std::{
+    sync::{
+        OnceLock,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use mcagent_core::{
     player::{
@@ -192,6 +198,73 @@ pub enum AgentError {
     LookTargetCoincident,
     #[error("look target or player eye position is non-finite")]
     InvalidLookCoordinates,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ChatPacket {
+    Command(String),
+    Message(String),
+}
+
+/// Match the vanilla packet split: slash-prefixed input is a command; all
+/// other input is ordinary chat. The protocol limit is 256 characters.
+fn prepare_chat_packet(message: &str) -> Result<ChatPacket, AgentError> {
+    if message.trim().is_empty() {
+        return Err(AgentError::InvalidStringArgument("message"));
+    }
+
+    if let Some(command) = message.strip_prefix('/') {
+        let command = command.trim_start_matches('/');
+        if command.trim().is_empty() {
+            return Err(AgentError::InvalidStringArgument("message"));
+        }
+        Ok(ChatPacket::Command(command.chars().take(256).collect()))
+    } else {
+        Ok(ChatPacket::Message(message.chars().take(256).collect()))
+    }
+}
+
+/// Build the vanilla 1.21.1 unsigned chat_message payload. The fixed-size
+/// acknowledgement buffer is exactly three bytes; a null signature is valid
+/// when the test server has secure-profile enforcement disabled.
+fn unsigned_chat_message_payload(message: &str, timestamp: i64, salt: i64) -> Value {
+    json!({
+        "message": message,
+        "timestamp": timestamp,
+        "salt": salt,
+        "signature": null,
+        "offset": 0,
+        "acknowledged": [0, 0, 0]
+    })
+}
+
+static CHAT_SALT_SEQUENCE: AtomicI64 = AtomicI64::new(0);
+
+/// Return a wall-clock millisecond timestamp and a process-unique increasing
+/// salt. This mirrors the reference client's timestamp/salt pair while also
+/// ensuring two calls in the same clock tick do not reuse a salt.
+fn next_chat_timestamp_and_salt() -> (i64, i64) {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let timestamp = elapsed.as_millis().min(i64::MAX as u128) as i64;
+    let wall_salt = elapsed.as_nanos().min(i64::MAX as u128) as i64;
+
+    let mut previous = CHAT_SALT_SEQUENCE.load(Ordering::Relaxed);
+    let salt = loop {
+        let candidate = wall_salt.max(previous.saturating_add(1));
+        match CHAT_SALT_SEQUENCE.compare_exchange_weak(
+            previous,
+            candidate,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => break candidate,
+            Err(actual) => previous = actual,
+        }
+    };
+
+    (timestamp, salt)
 }
 
 const DEFAULT_BLOCK_SEARCH_RADIUS: i32 = 8;
@@ -2796,20 +2869,41 @@ impl AgentSession {
         tool_definitions()
     }
 
-    /// Send one vanilla chat message or slash command as the local player.
+    /// Send ordinary text or a vanilla slash command as the local player.
     ///
-    /// Uses the vanilla 1.21.1 serverbound `chat_command` packet, equivalent
-    /// to the player typing into chat. Transport only: the calling brain
-    /// decides what text or command to send. Needed for login plugins
-    /// (e.g. AuthMe /reg and /l) and ordinary chat.
+    /// Vanilla 1.21.1 uses distinct packets: plain text is an unsigned
+    /// `chat_message` (valid when secure-profile enforcement is disabled),
+    /// while slash-prefixed input is a `chat_command`. The result reports
+    /// only the packet route and character count; it never echoes chat text,
+    /// which may contain private login credentials.
     pub async fn send_chat(&self, message: &str) -> Result<Value, AgentError> {
-        if message.trim().is_empty() {
-            return Err(AgentError::InvalidStringArgument("message"));
+        match prepare_chat_packet(message)? {
+            ChatPacket::Command(command) => {
+                let characters = command.chars().count();
+                self.runtime
+                    .send_packet("chat_command", &json!({ "command": command }))
+                    .await?;
+                Ok(json!({
+                    "status": "sent",
+                    "via": "chat_command",
+                    "characters": characters,
+                    "server_acknowledged": false
+                }))
+            }
+            ChatPacket::Message(text) => {
+                let characters = text.chars().count();
+                let (timestamp, salt) = next_chat_timestamp_and_salt();
+                let payload = unsigned_chat_message_payload(&text, timestamp, salt);
+                self.runtime.send_packet("chat_message", &payload).await?;
+                Ok(json!({
+                    "status": "sent",
+                    "via": "chat_message",
+                    "characters": characters,
+                    "signed": false,
+                    "server_acknowledged": false
+                }))
+            }
         }
-        self.runtime
-            .send_packet("chat_command", &json!({ "command": message }))
-            .await?;
-        Ok(json!({ "sent": message, "via": "chat_command" }))
     }
 
     /// Dispatch one semantic tool call.
@@ -4039,13 +4133,13 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "send_chat",
-                "description": "Send one vanilla chat message or slash command to the server as the local player (equivalent to typing in chat). Use for login plugins that require /register or /login, and for ordinary chat or commands. Real 1.21.1 client packet; the brain decides what to send.",
+                "description": "Send ordinary text or a slash command as the local player. Plain text uses the 1.21.1 unsigned chat_message packet; slash-prefixed input uses chat_command. Returns packet-route metadata only and never echoes message contents, which may contain login credentials.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "message": {
                             "type": "string",
-                            "description": "Chat text or slash command to send, e.g. '/reg password password'."
+                            "description": "Plain chat text or a slash-prefixed server command."
                         }
                     },
                     "required": ["message"],
@@ -4637,7 +4731,9 @@ mod tests {
     use mcagent_nav::astar::Node;
 
     use super::{
-        AgentError, Column, ColumnKind, adjacent_block, block_interaction_reach, column_kind_index,
+        AgentError, ChatPacket, Column, ColumnKind, adjacent_block, block_interaction_reach,
+        column_kind_index, next_chat_timestamp_and_salt, prepare_chat_packet,
+        unsigned_chat_message_payload,
         entity_interaction_origin_distance, face_name, floor_to_i32, hand_name,
         horizontal_distance, is_hostile_entity_name, item_stack_json, mining_interaction_reach,
         mining_target_distance, optional_observe_entities_radius, optional_survey_radius,
@@ -4651,6 +4747,78 @@ mod tests {
         vanilla_outline_held_item_id, vanilla_rotation_vector, vanilla_single_state_block_state,
         world_bearing,
     };
+
+    #[test]
+    fn send_chat_routes_plain_text_and_slash_commands_to_distinct_packets() {
+        assert_eq!(
+            prepare_chat_packet("hello there").unwrap(),
+            ChatPacket::Message("hello there".to_owned())
+        );
+        assert_eq!(
+            prepare_chat_packet("/reg synthetic synthetic").unwrap(),
+            ChatPacket::Command("reg synthetic synthetic".to_owned())
+        );
+        assert_eq!(
+            prepare_chat_packet("///help").unwrap(),
+            ChatPacket::Command("help".to_owned())
+        );
+    }
+
+    #[test]
+    fn send_chat_rejects_empty_messages_and_slash_only_commands() {
+        for input in ["", "   ", "\\t\\n", "/", "///"] {
+            assert!(
+                matches!(
+                    prepare_chat_packet(input),
+                    Err(AgentError::InvalidStringArgument("message"))
+                ),
+                "input should be rejected: {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn send_chat_limits_payloads_to_256_unicode_characters() {
+        let text = "猫".repeat(300);
+        let ChatPacket::Message(bounded) = prepare_chat_packet(&text).unwrap() else {
+            panic!("plain text must remain a chat_message");
+        };
+        assert_eq!(bounded.chars().count(), 256);
+
+        let command = format!("/{}", "界".repeat(300));
+        let ChatPacket::Command(bounded_command) = prepare_chat_packet(&command).unwrap() else {
+            panic!("slash-prefixed text must remain a chat_command");
+        };
+        assert_eq!(bounded_command.chars().count(), 256);
+    }
+
+    #[test]
+    fn unsigned_chat_payload_matches_vanilla_1_21_1_fields() {
+        assert_eq!(
+            unsigned_chat_message_payload("hello", 1234, 5678),
+            json!({
+                "message": "hello",
+                "timestamp": 1234,
+                "salt": 5678,
+                "signature": null,
+                "offset": 0,
+                "acknowledged": [0, 0, 0]
+            })
+        );
+    }
+
+    #[test]
+    fn chat_timestamps_are_nonnegative_and_salts_are_unique_in_process() {
+        let mut previous = None;
+        for _ in 0..100 {
+            let (timestamp, salt) = next_chat_timestamp_and_salt();
+            assert!(timestamp >= 0);
+            if let Some(previous) = previous {
+                assert!(salt > previous, "chat salts must increase monotonically");
+            }
+            previous = Some(salt);
+        }
+    }
 
     #[test]
     fn route_waypoints_are_parsed_strictly_and_in_order() {
