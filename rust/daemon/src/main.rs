@@ -24,11 +24,10 @@
 //!   GET  /threats     -> compact threat alert (nearest hostile, level, bearings)
 //!   POST /call        -> body {"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}
 //!                        -> AgentSession::call_tool(name, arguments)
-//!   POST /mcp         -> MCP Streamable HTTP endpoint (JSON-RPC 2.0): initialize,
+//!   POST /mcp         -> legacy MCP Streamable HTTP (JSON-RPC 2.0,
+//!                        protocol revisions 2025-06-18 and 2025-03-26): initialize,
 //!                        notifications/initialized, ping, tools/list, tools/call.
-//!                        Same tool surface as /tools and /call, wrapped in the
-//!                        Model Context Protocol so a standard MCP client can
-//!                        drive the bot without a bespoke adapter.
+//!                        This is not the stateless 2026-07-28 transport revision.
 //!
 //! Passive perception: the drive loop refreshes the entity/threat snapshot
 //! every tick using the read-only `observe_entities` tool. It sends no packets
