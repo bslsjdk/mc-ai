@@ -260,7 +260,10 @@ impl Executor {
             // A planned jump is replayed from the state the planner verified it
             // from. A walk or a shortcut chains its momentum, as the planner
             // models, so only jumps reset.
-            from_rest: edge.jump && !edge.exact,
+            // Search-generated jumps after the first graph edge and named jumps
+            // begin from horizontal rest. A first exact edge keeps its searched
+            // live velocity.
+            from_rest: edge.jump && (!edge.exact || self.edge_index != 0),
         });
     }
 
@@ -396,7 +399,13 @@ impl Executor {
             }
         };
 
-        let sim_velocity = if from_rest {
+        // The planner verifies a jump's initial condition from horizontal rest.
+        // Apply that hand-off only to the first simulated tick: after it, physics
+        // must accumulate real momentum. The authoritative sample is refreshed
+        // every tick, so resetting for the whole edge would erase acceleration
+        // forever. Swimming is different: liquid jump is a held swim input and
+        // must retain horizontal momentum even when the edge is marked jump.
+        let sim_velocity = if from_rest && active_ticks == 0 && !in_liquid_before_tick {
             [0.0, self.velocity[1], 0.0]
         } else {
             self.velocity
