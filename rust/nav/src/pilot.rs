@@ -249,21 +249,20 @@ impl Pilot {
             return PilotStep::Arrived(node_at(position));
         };
 
-        // Standing in the goal cell is arrival, even when the route ends on a
-        // waypoint already occupied by the player.
-        if node_at(position) == goal {
-            self.done = Some(goal);
-            self.executor = None;
-            self.last_position = Some(position);
-            return PilotStep::Arrived(goal);
-        }
-
         self.last_position = Some(position);
 
         // Vanilla's absolute position correction can report onGround=false even
         // when the synced feet are exactly supported by a loaded floor. Resolve
         // that boundary case from the same collision geometry used by movement.
         let grounded = on_ground || Physics::new(world, table).supported(position);
+
+        // Entering the target cell while still falling is not arrival. The route
+        // is complete only when the authoritative player is grounded there.
+        if node_at(position) == goal && grounded {
+            self.done = Some(goal);
+            self.executor = None;
+            return PilotStep::Arrived(goal);
+        }
         let initial = MovementState::new(position, velocity, grounded);
 
         if self.executor.is_none() && !self.plan(world, table, initial, goal) {
