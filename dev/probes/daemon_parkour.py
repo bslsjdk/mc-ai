@@ -159,11 +159,13 @@ def main():
         )
         print("loaded floor samples:", json.dumps([
             {
-                "x": c["x"], "z": c["z"], "surface": c.get("surface"),
-                "surface_kind": c.get("surface_kind"), "standable": c.get("standable"),
-                "kind": c.get("kind"),
+                "x": c["position"]["x"], "z": c["position"]["z"],
+                "surface_y": c.get("surface_y"),
+                "surface_kind": c.get("surface_kind"),
+                "standable": c.get("standable"), "kind": c.get("kind"),
             }
             for c in floors
+            if -1 <= c["position"]["x"] <= 2 and -1 <= c["position"]["z"] <= 4
         ], sort_keys=True))
         assert not unknown, f"course chunks never fully loaded: {unknown[:4]}"
 
@@ -176,7 +178,7 @@ def main():
         ):
             preview = http("/call", {
                 "name": "preview_navigation",
-                "arguments": {**diagnostic_goal, "budget_ms": 150},
+                "arguments": {**diagnostic_goal, "budget_ms": 1000},
             })
             print("navigation preflight:", json.dumps({
                 "goal": diagnostic_goal, "result": preview
