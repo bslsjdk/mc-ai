@@ -490,9 +490,17 @@ fn pilot_does_not_arrive_while_falling_through_the_goal_cell() {
     // The feet are inside the goal cell, but half a block above the supporting
     // floor. A matching cell coordinate must not bypass the landing condition.
     let first = pilot.step_with_velocity(&world, &table, [3.5, 1.5, 3.5], [0.0; 3], false);
-    assert!(
-        !matches!(first, PilotStep::Arrived(_)),
-        "an airborne player is not at a grounded waypoint: {first:?}"
+    assert_eq!(
+        first,
+        PilotStep::Retrying,
+        "the pilot should wait for the landing sample instead of failing or reporting arrival"
+    );
+
+    let landed = pilot.step_with_velocity(&world, &table, [3.5, 1.0, 3.5], [0.0; 3], true);
+    assert_eq!(
+        landed,
+        PilotStep::Arrived(goal),
+        "the same waypoint completes after the authoritative landing"
     );
 }
 
