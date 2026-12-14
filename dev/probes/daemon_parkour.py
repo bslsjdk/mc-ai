@@ -195,10 +195,28 @@ def main():
             diag = health.get("nav_diag")
             if diag:
                 last_diag = diag
-            if diag and diag.get("status") == "failed":
-                raise SystemExit(f"parkour jump failed: {diag} (goal={goal})")
             state = http("/observe", timeout=3)
-            position = state["player"].get("position")
+            player_state = state["player"]
+            position = player_state.get("position")
+            if diag and diag.get("status") == "failed":
+                # Pilot failure clears the active task. Re-run the same
+                # read-only planner from the exact post-failure snapshot to
+                # distinguish a changed live pose/world from Pilot divergence.
+                post_failure_preview = http(
+                    "/call",
+                    {
+                        "name": "preview_navigation",
+                        "arguments": {**goal, "budget_ms": 1200},
+                    },
+                    timeout=5,
+                )
+                raise SystemExit(
+                    "parkour jump failed: "
+                    f"{diag} (goal={goal}, post_failure_player={{'position': {position}, "
+                    f"'on_ground': {player_state.get('on_ground')}, "
+                    f"'velocity': {player_state.get('velocity')}}}, "
+                    f"post_failure_preview={post_failure_preview})"
+                )
             if position and (
                 abs(position[0] - FIRST_JUMP_CENTRE[0]) < 1.0
                 and abs(position[2] - FIRST_JUMP_CENTRE[2]) < 1.0
