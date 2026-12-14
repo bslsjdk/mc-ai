@@ -1,5 +1,60 @@
 # MC-AI handover checkpoint
 
+Updated: 2026-12-14 +05:00
+Repository source of truth: `bslsjdk/mc-ai`, default branch `mc-ai`.
+Latest branch HEAD at this checkpoint: `45299b5b82245e7b56f8fa0d5071462bad742a82` (`ci(live): do not cancel a live probe run for a newer commit`).
+This section supersedes conflicting earlier checkpoints below. Always refresh branch/PR/Actions state before continuing.
+
+## Latest verified checkpoint — real parkour landing and single-source movement physics
+
+### Confirmed root cause and fix
+- The real parkour route was found by read-only A* preview, but live execution overshot the landing pad. The trace showed the first edge walking to z=1.1397 with horizontal velocity z=0.2007; the next named jump was verified by A* from horizontal rest.
+- `Executor::step` already normalized horizontal velocity to zero for a named jump's first simulated tick. `AgentSession::tick_navigation` then independently simulated the same input a second time using the unnormalized authoritative velocity, so the sent movement sample was not the trajectory the planner/executor had validated.
+- Fixed by extending `MoveTick` to carry the exact `position`, `velocity`, and `on_ground` from the executor's one physics step (`06a228f45661778c826dd95968492dcf44d1ac7e)); AgentSession now sends this state directly instead of re-running Physics from a different initial state (`c7cb002c8197d6a4871d8af88ed5b7503d426289)). Fixed the returned movement JSON to report `next_position` rather than a stale `simulated.position` (`f4c72c2fd7f699af3e1e3c2b245527d531811c9a)).
+- Added a focused navigation regression: a named jump receives an authoritative horizontal velocity of 0.2 blocks/tick, but the first executor result must be simulated from horizontal rest and return a self-consistent position/velocity pair. Test: `move_tick_carries_the_executor_state_for_a_rest_started_jump` in `rust/nav/tests/parkour.rs`.
+- The live trace after the fix showed the jump's first tick at z=1.2397 with velocity z=0.1 (the rest-start result), instead of incorrectly carrying the prior walk's full horizontal momentum. The player then settled and landed on the target platform.
+
+### Real third-party parkour proof
+- Workflow `49326635870`, attempt 1, commit `f4c72c2fd7f699af3e1e3c2b245527d531811c9a`, job `151784161187`: success.
+- Test now requires the player to be at the goal centre within x/z 0.4 and feet y within 0.08, with `on_ground=true` in two consecutive observed samples. The previous loose ±1-block airborne acceptance was removed; do not restore it.
+- Confirmed final position: `[0.5, -41.0, 3.431952901666001]`; authoritative `on_ground=true`. Probe printed `first parkour jump landed` and `parkour probe OK`.
+- Exact first-edge path: walk 4 ticks to `(0,-41,1)`, then jump 12 ticks to `(0,-41,3)`; preflight expanded 6 nodes. The real jump was observed through ascent, descent, neutral settling, and confirmed landing.
+- Attempt 2 was triggered with GitHub Actions job `151786772663`; check its result before claiming repeatability. At this checkpoint it had started the parkour server and was still running.
+
+### Other validated code and CI
+- Exact-head Agent Tool Runtime `49326635744` on `f4c72c2`: Format, Clippy and Tests passed.
+- Bot daemon HTTP control bridge `49326635741` on `f4c72c2`: Format, Clippy, Build and Test passed.
+- Static Android aarch64 musl daemon build `49326635742` on `f4c72c2`: compile, static/aarch64 verification and artifact upload passed.
+- Natural terrain workflow `49326635751` on `f4c72c2`: natural-terrain navigation, auto-run route, daemon build and HTTP drive over survival world all passed.
+- Navigation core `49326269823` and Navigation client adapter `49326269914` on `6da5066`: passed.
+- Full live-server workflow `49326780012` on latest `45299b5`: Rust protocol integration, AgentSession outline raycast, AgentSession navigation, natural-terrain probe, daemon build, and daemon HTTP bridge all passed. The final `live reference-client probes` step was still in progress at this checkpoint; do not claim full workflow success until it completes.
+- A prior full live-server run `49326635757` on `f4c72c2` was also still running. The newer workflow commit changes only CI concurrency, not product code.
+
+### Live probe quality fixes
+- `dev/probes/daemon_parkour.py` now logs authoritative pose/velocity, path edge diagnostics, a sampled observed-vs-simulated movement trace, and post-failure re-preview. It only succeeds on a grounded, stable landing (two consecutive samples).
+- `preview_navigation` now includes per-edge yaw/jump/sprint/duration/air-turn/plan details and exact input tick counts (`b8167258baa4e01879c42c2cf7f0201cd7cdd51f`).
+- RCON command success can return an empty body; live raycast no longer checks for the localized text "summoned" and instead relies on the authoritative entity state sync (`08471d50874d6c861b3649a85001c4cad300126f`, with corrected string escaping present in the latest branch).
+- Live-server concurrency now groups by workflow + commit SHA and sets `cancel-in-progress: false`, so a newer commit does not cancel an older live verification mid-run (`45299b5b82245e7b56f8fa0d5071462bad742a82`).
+
+### PRs / parallel agent work
+- PR #100 `test(parkour): capture first-jump planner diagnostics` was commented as superseded and closed unmerged. Mainline has a more complete version; preserve its branch for traceability, do not merge it.
+- PR #98 vehicle and safe terrain state merged as `a214a5e564aeb2f33c74682b9931865dd85d2a0f`; all seven exact-head workflows had passed.
+- PR #99 enabling map command blocks merged as `d21c819e12de43be7233ad7d9047cbe28c54ce61`.
+- PR #95 airborne settling/navigation and mining integration merged as `e997dcf9a67b8f92459e9ff96e07db94c9ac9bd3`.
+- Old PR #79 is closed unmerged and superseded by #94/#95. Do not revive it.
+- Crafter 3x3 work and `test/runtime-mining-context-live` unique live test are already represented on main. Do not cherry-pick stale branch deltas.
+- Qoder branches and old vehicle/crafter/mining branches remain historical references; preserve them, do not merge wholesale.
+- No open PRs were found at this checkpoint.
+
+### Next executable tasks
+1. Check full live-server workflow `49326780012`, especially the final reference-client probe; record exact conclusion.
+2. Check parkour attempt 2 job `151786772663`; if it passes, document two independent grounded-landing proofs.
+3. Inspect latest branch/PR refs again. If all exact-head CI is green, commit a final checkpoint with current HEAD and run links.
+4. Do not loosen the grounded/two-sample parkour assertion, increase budgets, or treat a near-platform airborne position as success.
+5. Continue looking for repeated live-vs-sim divergence only if a new test demonstrates it; current one-source movement result is validated on the real parkour map.
+
+---
+
 Updated: 2026-12-14 20:2x +05:00
 Current source of truth: repository `bslsjdk/mc-ai`, default branch `mc-ai`.
 Current code HEAD at this checkpoint: `57d65a7d16c4f9fae660de4323d6cfca15a13bbc`.
