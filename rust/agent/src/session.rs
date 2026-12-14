@@ -120,6 +120,8 @@ pub enum AgentError {
     WorldQuery(String),
     #[error("mining target is outside interaction range: {distance:.3} > {reach:.3}")]
     MiningTargetOutOfReach { distance: f64, reach: f64 },
+    #[error("no reachable standable position is within mining reach: {0}")]
+    MiningApproachUnavailable(String),
     #[error("navigation and mining cannot run simultaneously in this client tick loop")]
     ConflictingWorldTasks,
     #[error("player movement state cannot be changed while navigation or mining is active")]
@@ -262,6 +264,12 @@ struct MiningTask {
     progress: f32,
 }
 
+/// A validated target waiting for the navigation pilot to enter interaction reach.
+#[derive(Debug, Clone, Copy)]
+struct PendingMiningTask {
+    position: BlockPos,
+}
+
 /// One ordered client session plus its current agent navigation task.
 ///
 /// next_update remains the only inbound reader. Tool calls never consume packets
@@ -273,6 +281,7 @@ pub struct AgentSession {
     navigation: Option<NavigationTask>,
     navigation_ticks: u64,
     mining: Option<MiningTask>,
+    pending_mining: Option<PendingMiningTask>,
 }
 
 impl AgentSession {
@@ -284,6 +293,7 @@ impl AgentSession {
             navigation: None,
             navigation_ticks: 0,
             mining: None,
+            pending_mining: None,
         })
     }
 
@@ -311,6 +321,7 @@ impl AgentSession {
             if matches!(packet.packet.name.as_deref(), Some("login" | "respawn")) {
                 self.navigation = None;
                 self.mining = None;
+                self.pending_mining = None;
             }
         }
         Ok(update)
@@ -597,11 +608,34 @@ impl AgentSession {
         self.begin_navigation(goal, PilotConfig::default())
     }
 
-    /// Arm one leg. Shared by a single goal and by every leg of a route.
+    /// Arm one exact-destination leg.
     fn begin_navigation(&mut self, goal: Node, config: PilotConfig) -> Result<(), AgentError> {
-        // Whatever the caller asked for, a plan that runs inline in the tick loop
-        // must not hold the session for an unbounded time. Keep an explicit
-        // caller budget, otherwise impose the tick-safe one.
+        self.begin_navigation_with_candidates(goal, None, config)
+    }
+
+    /// Arm one leg whose destination can be any legal standing cell in a region.
+    fn begin_navigation_to_any(
+        &mut self,
+        goals: Vec<Node>,
+        config: PilotConfig,
+    ) -> Result<(), AgentError> {
+        let Some(first) = goals.first().copied() else {
+            return Err(AgentError::MiningApproachUnavailable(
+                "no standable position is within mining reach".to_owned(),
+            ));
+        };
+        self.begin_navigation_with_candidates(first, Some(goals), config)
+    }
+
+    fn begin_navigation_with_candidates(
+        &mut self,
+        goal: Node,
+        candidates: Option<Vec<Node>>,
+        config: PilotConfig,
+    ) -> Result<(), AgentError> {
+        // A persistent A* frontier now advances a fixed batch per client tick.
+        // Keep a finite budget only for synchronous preview helpers that reuse
+        // these options; Pilot itself never restarts a timed-out full search.
         let config = PilotConfig {
             nav: NavOptions {
                 time_budget: config
@@ -612,7 +646,7 @@ impl AgentSession {
             },
             ..config
         };
-        if self.mining.is_some() {
+        if self.mining.is_some() || self.pending_mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
         if !self.runtime.has_authoritative_position() {
@@ -637,8 +671,17 @@ impl AgentSession {
         {
             return Err(AgentError::FlyingUnsupported);
         }
+
         let mut pilot = Pilot::new(config);
-        pilot.set_goal(goal);
+        if let Some(candidates) = candidates {
+            if !pilot.set_goal_candidates(candidates) {
+                return Err(AgentError::MiningApproachUnavailable(
+                    "candidate set was empty".to_owned(),
+                ));
+            }
+        } else {
+            pilot.set_goal(goal);
+        }
         self.navigation = Some(NavigationTask {
             pilot,
             goal,
