@@ -22,21 +22,16 @@
 //! pilot's lifetime. A live session actor must be able to apply block updates
 //! between ticks, and holding a borrow would make that impossible.
 
-use crate::astar::{MovementState, NavOptions, Navigator, Node, PathError};
+use crate::astar::{
+    MovementState, NavOptions, Navigator, Node, PathError, PathSearch, SearchProgress,
+};
 use crate::blocks::BlockTable;
 use crate::exec::{Executor, ExecutorConfig, MoveTick, Step};
 use crate::physics::Physics;
 use crate::world::BlockView;
 
-use std::time::Duration;
-
-/// Hard ceiling for the adaptive planning budget.
-///
-/// A planning tick that retries doubles its wall clock so a slow machine still
-/// converges instead of livelocking on the same ceiling. The growth is capped
-/// because this runs inside the 50 ms tick loop: a single plan that takes longer
-/// than this stalls the client, which is worse than reporting a retry.
-const PLAN_TIMEOUT_CEILING: Duration = Duration::from_millis(2_000);
+/// Bound the amount of A* work performed in one 20 tps client update.
+const DEFAULT_PILOT_EXPANSIONS_PER_TICK: usize = 4;
 
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
@@ -124,19 +119,29 @@ pub struct PilotStats {
     pub ticks: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanStatus {
+    Ready,
+    Pending,
+    Failed,
+}
+
 /// Walks a player to a goal, replanning when the world disagrees.
 pub struct Pilot {
     config: PilotConfig,
     goal: Option<Node>,
+    /// Alternative legal destinations for region goals such as mining reach.
+    goal_candidates: Option<Vec<Node>>,
+    /// The actual goal selected by a completed single- or multi-goal search.
+    resolved_goal: Option<Node>,
+    /// A* frontier retained between ticks instead of restarting after a timeout.
+    search: Option<PathSearch>,
     executor: Option<Executor>,
     /// Set when the player is already standing on the goal, so there is no route to
     /// walk and no executor to drive.
     done: Option<Node>,
     error: Option<PilotError>,
     stats: PilotStats,
-    /// The planning budget the caller asked for, restored after a successful
-    /// plan so one hard moment does not make every later tick expensive.
-    base_time_budget: Option<Duration>,
     /// Last caller-supplied player position, used to estimate observed velocity
     /// when the host does not expose a velocity sample directly.
     last_position: Option<[f64; 3]>,
@@ -144,11 +149,12 @@ pub struct Pilot {
 
 impl Pilot {
     pub fn new(config: PilotConfig) -> Self {
-        let base_time_budget = config.nav.time_budget;
         Self {
             config,
-            base_time_budget,
             goal: None,
+            goal_candidates: None,
+            resolved_goal: None,
+            search: None,
             executor: None,
             done: None,
             error: None,
@@ -164,6 +170,9 @@ impl Pilot {
     /// a goal that is unreachable from here may be reachable from a nearby cell.
     pub fn set_goal(&mut self, goal: Node) {
         self.goal = Some(goal);
+        self.goal_candidates = None;
+        self.resolved_goal = None;
+        self.search = None;
         self.executor = None;
         self.done = None;
         self.error = None;
@@ -171,8 +180,36 @@ impl Pilot {
         self.last_position = None;
     }
 
+    /// Request the cheapest reachable member of a set of legal standing goals.
+    /// Returns false for an empty set and leaves the current task unchanged.
+    pub fn set_goal_candidates(&mut self, goals: Vec<Node>) -> bool {
+        let Some(first) = goals.first().copied() else {
+            return false;
+        };
+        self.goal = Some(first);
+        self.goal_candidates = Some(goals);
+        self.resolved_goal = None;
+        self.search = None;
+        self.executor = None;
+        self.done = None;
+        self.error = None;
+        self.stats = PilotStats::default();
+        self.last_position = None;
+        true
+    }
+
     pub fn goal(&self) -> Option<Node> {
-        self.goal
+        self.resolved_goal.or(self.goal)
+    }
+
+    /// The destination selected by A* once a route has been completed.
+    pub fn resolved_goal(&self) -> Option<Node> {
+        self.resolved_goal
+    }
+
+    /// Number of nodes expanded by the current persistent search.
+    pub fn planning_expanded(&self) -> Option<usize> {
+        self.search.as_ref().map(PathSearch::expanded)
     }
 
     pub fn stats(&self) -> PilotStats {
@@ -196,6 +233,8 @@ impl Pilot {
     /// pilot cannot see: only the caller knows the server disagreed.
     pub fn invalidate(&mut self) {
         self.executor = None;
+        self.search = None;
+        self.resolved_goal = None;
         self.done = None;
         // A teleport/correction is not player velocity. Start a new observation
         // window so the next sample cannot turn a position jump into a velocity.
@@ -251,36 +290,46 @@ impl Pilot {
 
         self.last_position = Some(position);
 
+        // An airborne player can be inside a goal cell during a descending jump.
+        // Wait for the landing sample; there is no second cell node for A* to
+        // expand until the player leaves that cell.
+        let physics = Physics::new(world, table);
+        let grounded = on_ground || physics.supported(position);
+        let in_liquid = physics.in_liquid(position);
+        let current_node = node_at(position);
+        let is_goal_cell = self
+            .goal_candidates
+            .as_ref()
+            .map_or(current_node == goal, |goals| goals.contains(&current_node));
+        if is_goal_cell {
+            if !grounded && !in_liquid {
+                return PilotStep::Retrying;
+            }
+            // The player is already at a physically occupied, supported goal
+            // cell. Do not snap it or start A*: the authoritative pose itself
+            // proves arrival, even if a generic goal-snap query would select a
+            // neighbouring surface with a different feet height.
+            self.search = None;
+            self.executor = None;
+            self.goal = Some(current_node);
+            self.resolved_goal = Some(current_node);
+            self.done = Some(current_node);
+            return PilotStep::Arrived(current_node);
+        }
+
         // A server position correction acknowledges the corrected position with
         // onGround=false. That flag alone is not proof that the player is falling:
         // the feet may already be exactly supported by a loaded floor. Resolve
         // this boundary case from the same collision geometry used by movement
         // physics, so the planner and executor agree about the first grounded tick.
-        //
-        // `supported` is deliberately *not* consulted when the caller says the
-        // player is airborne and the feet are not resting on a surface: it answers
-        // "is there a floor within a millimetre", which is the right question for
-        // a correction and the wrong one for a fall in progress. Trusting it there
-        // made a player hovering inside the goal cell count as grounded, so the
-        // pilot planned from a standstill the player was not in.
-        let grounded = on_ground || Physics::new(world, table).supported(position);
         let initial = MovementState::new(position, velocity, grounded);
 
-        // Hovering inside the goal cell is not an arrival: the player is still
-        // falling through it. Wait for the authoritative landing sample instead of
-        // planning, because the goal snap below would move the target to a nearby
-        // standing cell and the planner would happily route away from a waypoint
-        // the player is about to land on.
-        if !grounded && node_at(position) == goal {
-            return PilotStep::Retrying;
-        }
-
-        if self.executor.is_none() && !self.plan(world, table, initial, goal) {
-            return if self.error.is_some() {
-                PilotStep::Failed
-            } else {
-                PilotStep::Retrying
-            };
+        if self.executor.is_none() {
+            match self.plan(world, table, initial, goal) {
+                PlanStatus::Ready => {}
+                PlanStatus::Pending => return PilotStep::Retrying,
+                PlanStatus::Failed => return PilotStep::Failed,
+            }
         }
         if let Some(at) = self.done {
             return PilotStep::Arrived(at);
@@ -324,12 +373,10 @@ impl Pilot {
                         });
                         return PilotStep::Failed;
                     }
-                    if !self.plan(world, table, initial, goal) {
-                        return if self.error.is_some() {
-                            PilotStep::Failed
-                        } else {
-                            PilotStep::Retrying
-                        };
+                    match self.plan(world, table, initial, goal) {
+                        PlanStatus::Ready => {}
+                        PlanStatus::Pending => return PilotStep::Retrying,
+                        PlanStatus::Failed => return PilotStep::Failed,
                     }
                     if let Some(at) = self.done {
                         return PilotStep::Arrived(at);
@@ -353,82 +400,82 @@ impl Pilot {
     /// the `done` marker when the player is already standing on the goal. That
     /// second case is why `done` exists — a route with no edges must read as
     /// "arrived", not as "no executor, therefore failure".
+    /// Start or advance the persistent search, then create the executor.
+    ///
+    /// Each call expands a small bounded batch. The frontier survives between
+    /// calls, so a slow plan makes progress instead of restarting from node zero.
     fn plan<V: BlockView + ?Sized>(
         &mut self,
         world: &V,
         table: &BlockTable,
         initial: MovementState,
         goal: Node,
-    ) -> bool {
-        let position = initial.position;
+    ) -> PlanStatus {
         let mut navigator = Navigator::with_options(world, table, self.config.nav.clone());
 
-        // Snap the goal before planning, but never canonicalize the start. The
-        // planner must begin from the exact feet position and velocity observed
-        // by the executor, including legitimate partial-footprint edge support.
-        let goal = if self.config.goal_snap_radius > 0 {
-            match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
-                Some(snapped) => snapped,
-                None => {
-                    self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
-                    return false;
+        if self.search.is_none() {
+            let started = if let Some(candidates) = self.goal_candidates.as_ref() {
+                navigator.begin_path_search_to_any_from_state(initial, candidates)
+            } else {
+                // Snap a single goal lazily, but preserve the player's continuous
+                // starting position and velocity for the first edge.
+                let resolved_goal = if self.config.goal_snap_radius > 0 {
+                    match navigator.snap_to_standing(goal, self.config.goal_snap_radius) {
+                        Some(snapped) => snapped,
+                        None => {
+                            self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+                            return PlanStatus::Failed;
+                        }
+                    }
+                } else {
+                    goal
+                };
+                navigator.begin_path_search_from_state(initial, resolved_goal)
+            };
+            match started {
+                Ok(search) => self.search = Some(search),
+                Err(PathError::TimedOut { .. }) => return PlanStatus::Pending,
+                Err(error) => {
+                    self.error = Some(PilotError::NoPath(error));
+                    return PlanStatus::Failed;
                 }
             }
-        } else {
-            goal
+        }
+
+        let progress = {
+            let Some(search) = self.search.as_mut() else {
+                self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
+                return PlanStatus::Failed;
+            };
+            navigator.advance_path_search(search, DEFAULT_PILOT_EXPANSIONS_PER_TICK)
         };
 
-        let planned = navigator.find_path_from_state(initial, goal);
-        match planned {
-            Ok(path) => {
+        match progress {
+            SearchProgress::Pending { .. } => PlanStatus::Pending,
+            SearchProgress::Complete(path) => {
+                self.search = None;
+                let reached = path.goal().unwrap_or(goal);
+                self.goal = Some(reached);
+                self.resolved_goal = Some(reached);
+                self.goal_candidates = None;
                 if path.edges.is_empty() {
-                    self.done = Some(goal);
+                    self.done = Some(reached);
                     self.executor = None;
-                    return true;
+                    return PlanStatus::Ready;
                 }
                 self.executor = Some(Executor::start(
                     self.config.exec.clone(),
                     path,
-                    position,
+                    initial.position,
                     initial.on_ground,
                 ));
-                self.stats.plans += 1;
-                // Back to the caller's original budget: a single hard plan must
-                // not leave every later tick paying the grown ceiling.
-                self.config.nav.time_budget = self.base_time_budget;
-                true
+                self.stats.plans = self.stats.plans.saturating_add(1);
+                PlanStatus::Ready
             }
-            Err(PathError::TimedOut { .. }) => {
-                // Running out of wall clock is not a verdict about the world. Keep
-                // the goal and try again next tick; only a real
-                // NoPath/GoalNotStanding is terminal. Reporting a timeout as
-                // "unreachable" would be exactly the silent lie this project
-                // forbids.
-                //
-                // Retrying with the *same* budget would be a livelock on a slow
-                // machine: every attempt hits the ceiling at the same point and
-                // the route never starts. The budget therefore grows on each
-                // timeout, up to a ceiling that still keeps a single tick bounded.
-                // The first attempt stays cheap, which is what keeps a normal
-                // route responsive.
-                // Growth is geometric *and* steep: doubling from 250 ms needs
-                // four retries to reach two seconds, and each retry costs a whole
-                // tick, so a real server that needs a slow plan spends seconds
-                // reporting `planning` before it ever moves. A large first step
-                // converges in one or two retries while the cheap first attempt
-                // keeps the common case responsive.
-                let current = self
-                    .config
-                    .nav
-                    .time_budget
-                    .unwrap_or(Duration::from_millis(250));
-                let grown = (current * 4).min(PLAN_TIMEOUT_CEILING);
-                self.config.nav.time_budget = Some(grown);
-                false
-            }
-            Err(error) => {
+            SearchProgress::Failed(error) => {
+                self.search = None;
                 self.error = Some(PilotError::NoPath(error));
-                false
+                PlanStatus::Failed
             }
         }
     }
