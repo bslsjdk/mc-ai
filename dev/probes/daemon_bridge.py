@@ -88,6 +88,155 @@ def raw_http(path, body=None, headers=None, method=None, timeout=10):
         return error.code, dict(error.headers), error.read().decode()
 
 
+def modern_mcp_probe():
+    """Exercise the stateless 2026-07-28 transport without initialize or sessions."""
+    version = "2026-07-28"
+    accept = {"Accept": "application/json, text/event-stream"}
+
+    def envelope(method, request_id, params=None, protocol=version):
+        params = dict(params or {})
+        params["_meta"] = {
+            "io.modelcontextprotocol/protocolVersion": protocol,
+            "io.modelcontextprotocol/clientInfo": {
+                "name": "daemon_bridge_probe",
+                "version": "1.0.0",
+            },
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+        return {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": method,
+            "params": params,
+        }
+
+    def headers(method, name=None, protocol=version):
+        result = {
+            **accept,
+            "MCP-Protocol-Version": protocol,
+            "Mcp-Method": method,
+        }
+        if name is not None:
+            result["Mcp-Name"] = name
+        return result
+
+    # Modern era starts with server/discover. It is stateless and does not
+    # return a Mcp-Session-Id or ask the client to initialize.
+    status, response_headers, body = raw_http(
+        "/mcp",
+        envelope("server/discover", 101),
+        headers=headers("server/discover"),
+    )
+    assert status == 200, f"server/discover failed: {status} {body}"
+    assert "Mcp-Session-Id" not in response_headers, (
+        f"modern endpoint unexpectedly created a transport session: {response_headers}"
+    )
+    discover = json.loads(body)
+    assert discover["jsonrpc"] == "2.0" and discover["id"] == 101, discover
+    result = discover["result"]
+    assert result["resultType"] == "complete", result
+    assert version in result["supportedVersions"], result
+    assert result["capabilities"]["tools"]["listChanged"] is False, result
+    assert result["ttlMs"] == 0 and result["cacheScope"] == "private", result
+    assert result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "mcagent-daemon", result
+    print("MCP 2026-07-28 server/discover OK")
+
+    # Any request may now be handled independently; no handshake or session
+    # header is involved. Cache hints and the wire result discriminator are
+    # mandatory even when the server chooses not to cache.
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("tools/list", 102),
+        headers=headers("tools/list"),
+    )
+    assert status == 200, f"modern tools/list failed: {status} {body}"
+    listing = json.loads(body)["result"]
+    assert listing["resultType"] == "complete", listing
+    assert listing["ttlMs"] == 0 and listing["cacheScope"] == "private", listing
+    tools = listing["tools"]
+    names = {tool["name"] for tool in tools}
+    for required in ("observe", "navigate_to", "survey_terrain", "observe_entities"):
+        assert required in names, f"modern tools/list missing {required}: {sorted(names)}"
+    assert [tool["name"] for tool in tools] == sorted(tool["name"] for tool in tools), (
+        "modern tools/list must have deterministic name order"
+    )
+
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("tools/call", 103, {"name": "observe", "arguments": {}}),
+        headers=headers("tools/call", "observe"),
+    )
+    assert status == 200, f"modern tools/call failed: {status} {body}"
+    call = json.loads(body)
+    assert call["id"] == 103, call
+    result = call["result"]
+    assert result["resultType"] == "complete" and result["isError"] is False, result
+    observed = json.loads(result["content"][0]["text"])
+    assert observed["player"]["position"], observed
+    assert isinstance(result.get("structuredContent"), dict), result
+    assert result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "mcagent-daemon", result
+    print("MCP 2026-07-28 tools/list + tools/call OK:", observed["player"]["position"])
+
+    # Header/body disagreement must be rejected before dispatch.
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("tools/list", 110),
+        headers=headers("tools/call"),
+    )
+    assert status == 400 and json.loads(body)["error"]["code"] == -32020, (
+        f"Mcp-Method mismatch was not rejected: {status} {body}"
+    )
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("tools/call", 111, {"name": "observe", "arguments": {}}),
+        headers=headers("tools/call"),
+    )
+    assert status == 400 and json.loads(body)["error"]["code"] == -32020, (
+        f"missing Mcp-Name was not rejected: {status} {body}"
+    )
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("tools/call", 112, {"name": "observe", "arguments": {}}),
+        headers=headers("tools/call", "other-tool"),
+    )
+    assert status == 400 and json.loads(body)["error"]["code"] == -32020, (
+        f"Mcp-Name mismatch was not rejected: {status} {body}"
+    )
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("tools/list", 113, protocol="2026-07-29"),
+        headers=headers("tools/list", protocol="2026-07-28"),
+    )
+    assert status == 400 and json.loads(body)["error"]["code"] == -32020, (
+        f"protocol metadata/header mismatch was not rejected: {status} {body}"
+    )
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("tools/list", 114, protocol="2026-07-29"),
+        headers=headers("tools/list", protocol="2026-07-29"),
+    )
+    error = json.loads(body)["error"]
+    assert status == 400 and error["code"] == -32022, (
+        f"unsupported protocol version was not reported: {status} {body}"
+    )
+    assert error["data"]["supported"] == [version], error
+    print("MCP 2026-07-28 header and version validation OK")
+
+    # The legacy initialize method is intentionally not part of the modern
+    # stateless protocol; older revisions remain covered by mcp_probe().
+    status, _, body = raw_http(
+        "/mcp",
+        envelope("initialize", 115),
+        headers=headers("initialize"),
+    )
+    assert status == 404 and json.loads(body)["error"]["code"] == -32601, (
+        f"modern endpoint must not expose legacy initialize: {status} {body}"
+    )
+    status, _, _ = raw_http("/mcp", headers=headers("tools/list"))
+    assert status == 405, "modern Streamable HTTP must not expose a GET stream"
+    print("MCP 2026-07-28 stateless lifecycle OK")
+
+
 def mcp_probe():
     """Exercise legacy Streamable HTTP sessions, version pinning and origin checks."""
     accept = {"Accept": "application/json, text/event-stream"}
@@ -285,6 +434,7 @@ def main():
         assert player.get("game_mode") == "Creative", f"unexpected game mode: {player}"
         print("daemon HTTP bridge live:", health, "tools:", len(names))
 
+        modern_mcp_probe()
         mcp_probe()
 
         # The brain must be able to *see* entities through the HTTP bridge.
