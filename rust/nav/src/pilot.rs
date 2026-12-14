@@ -256,12 +256,16 @@ impl Pilot {
         // that boundary case from the same collision geometry used by movement.
         let grounded = on_ground || Physics::new(world, table).supported(position);
 
-        // Entering the target cell while still falling is not arrival. The route
-        // is complete only when the authoritative player is grounded there.
-        if node_at(position) == goal && grounded {
-            self.done = Some(goal);
-            self.executor = None;
-            return PilotStep::Arrived(goal);
+        // Entering the target cell while still falling is not arrival. Wait
+        // for the authoritative landing sample instead of planning from an
+        // airborne start that has no distinct cell node to expand.
+        if node_at(position) == goal {
+            if grounded {
+                self.done = Some(goal);
+                self.executor = None;
+                return PilotStep::Arrived(goal);
+            }
+            return PilotStep::Retrying;
         }
         let initial = MovementState::new(position, velocity, grounded);
 
