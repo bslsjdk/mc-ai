@@ -256,23 +256,7 @@ impl Pilot {
         // the feet may already be exactly supported by a loaded floor. Resolve
         // this boundary case from the same collision geometry used by movement
         // physics, so the planner and executor agree about the first grounded tick.
-        let physics = Physics::new(world, table);
-        let grounded = on_ground || physics.supported(position);
-        let in_liquid = physics.in_liquid(position);
-
-        // Entering a waypoint's cell while still falling is not arrival. The
-        // state-aware planner cannot expand an airborne start whose cell is
-        // already the goal, so wait for the authoritative landing sample instead
-        // of turning a normal jump landing into a terminal planning error.
-        if node_at(position) == goal {
-            if grounded || in_liquid {
-                self.done = Some(goal);
-                self.executor = None;
-                return PilotStep::Arrived(goal);
-            }
-            return PilotStep::Retrying;
-        }
-
+        let grounded = on_ground || Physics::new(world, table).supported(position);
         let initial = MovementState::new(position, velocity, grounded);
 
         if self.executor.is_none() && !self.plan(world, table, initial, goal) {
@@ -411,12 +395,18 @@ impl Pilot {
                 // timeout, up to a ceiling that still keeps a single tick bounded.
                 // The first attempt stays cheap, which is what keeps a normal
                 // route responsive.
+                // Growth is geometric *and* steep: doubling from 250 ms needs
+                // four retries to reach two seconds, and each retry costs a whole
+                // tick, so a real server that needs a slow plan spends seconds
+                // reporting `planning` before it ever moves. A large first step
+                // converges in one or two retries while the cheap first attempt
+                // keeps the common case responsive.
                 let current = self
                     .config
                     .nav
                     .time_budget
                     .unwrap_or(Duration::from_millis(250));
-                let grown = (current * 2).min(PLAN_TIMEOUT_CEILING);
+                let grown = (current * 4).min(PLAN_TIMEOUT_CEILING);
                 self.config.nav.time_budget = Some(grown);
                 false
             }
