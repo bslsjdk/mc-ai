@@ -570,28 +570,54 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
 }
 
 #[test]
-fn pilot_waits_for_landing_before_completing_airborne_goal_cell() {
+fn pilot_requests_neutral_ticks_until_an_airborne_goal_cell_lands() {
     let table = table();
-    let world = flat();
+    // The goal is a real standing cell on a raised platform. A flat floor at
+    // y=-1 would not support the requested feet cell at y=1.
+    let mut world = flat();
+    for x in 2..=4 {
+        for z in 2..=4 {
+            world.set(x, 0, z, STONE);
+        }
+    }
     let mut pilot = Pilot::new(PilotConfig::default());
     let goal = Node::new(3, 1, 3);
     pilot.set_goal(goal);
 
-    // The player's feet are inside the goal cell but not yet supported.
-    let airborne = pilot.step_with_velocity(&world, &table, [3.5, 1.5, 3.5], [0.0; 3], false);
-    assert_eq!(
-        airborne,
-        PilotStep::Retrying,
-        "an airborne waypoint should wait for the landing sample, not arrive or fail"
-    );
+    let mut position = [3.5, 1.5, 3.5];
+    let mut velocity = [0.0; 3];
+    let mut on_ground = false;
+    let mut arrived = None;
 
-    let landed = pilot.step_with_velocity(&world, &table, [3.5, 1.0, 3.5], [0.0; 3], true);
-    assert_eq!(
-        landed,
-        PilotStep::Arrived(goal),
-        "the same waypoint completes after the authoritative landing; error: {:?}",
-        pilot.error()
-    );
+    // The player enters the target cell while falling. Every Retry must tell
+    // the host to submit a neutral movement sample; otherwise the client-side
+    // gravity simulation never runs and Vanilla never sends a landing sample.
+    for _ in 0..16 {
+        match pilot.step_with_velocity(&world, &table, position, velocity, on_ground) {
+            PilotStep::Retrying => {
+                assert!(
+                    pilot.needs_settling_tick(),
+                    "a retry inside an airborne goal cell must request a settling sample"
+                );
+                let tick = mcagent_nav::Physics::new(&world, &table).tick(
+                    position,
+                    velocity,
+                    mcagent_nav::TickInput::default(),
+                );
+                position = tick.position;
+                velocity = tick.velocity;
+                on_ground = tick.on_ground;
+            }
+            PilotStep::Arrived(at) => {
+                arrived = Some(at);
+                break;
+            }
+            other => panic!("airborne goal should settle before finishing, got {other:?}"),
+        }
+    }
+
+    assert_eq!(arrived, Some(goal), "the same waypoint completes after landing");
+    assert!(on_ground, "arrival must be backed by the landing sample");
 }
 
 #[test]
