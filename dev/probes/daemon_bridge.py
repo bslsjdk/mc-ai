@@ -168,14 +168,28 @@ def main():
             time.sleep(0.25)
         assert moved, f"bot did not move toward the HTTP goal; last observe: {state}"
 
-        # After navigating, the passive snapshot's origin must have followed
-        # the player without any explicit observe call. This proves perception
-        # keeps refreshing while moving.
-        per_after = http("/perception", timeout=2)
-        assert per_after.get("status") == "observed", f"perception stopped while moving: {per_after}"
-        moved_origin = per_after["perception"]["origin"]
-        assert abs(moved_origin[2] - start[2]) >= 0.5, \
-            f"passive origin did not follow movement: start={start} origin={moved_origin}"
+        # The perception worker refreshes every two drive ticks. The /observe
+        # loop above can see movement before that next passive snapshot is
+        # published, so wait for the asynchronous snapshot to catch up rather
+        # than treating one stale-but-valid snapshot as a runtime failure.
+        # Do not call /observe here: this still proves perception refreshes
+        # independently while navigation is moving.
+        per_after = {"status": "unavailable"}
+        moved_origin = None
+        perception_deadline = time.time() + 5
+        while time.time() < perception_deadline:
+            per_after = http("/perception", timeout=2)
+            if per_after.get("status") == "observed":
+                origin = per_after.get("perception", {}).get("origin")
+                if (isinstance(origin, list) and len(origin) == 3
+                        and abs(origin[2] - start[2]) >= 0.5):
+                    moved_origin = origin
+                    break
+            time.sleep(0.1)
+        assert moved_origin is not None, (
+            f"passive perception did not follow movement within 5s: "
+            f"start={start} last_snapshot={per_after}"
+        )
         print("passive perception followed movement:",
               {"start_z": start[2], "origin_z": moved_origin[2]})
 
