@@ -480,6 +480,23 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
 }
 
 #[test]
+fn pilot_does_not_arrive_while_falling_through_the_goal_cell() {
+    let table = table();
+    let world = flat();
+    let mut pilot = Pilot::new(PilotConfig::default());
+    let goal = Node::new(3, 1, 3);
+    pilot.set_goal(goal);
+
+    // The feet are inside the goal cell, but half a block above the supporting
+    // floor. A matching cell coordinate must not bypass the landing condition.
+    let first = pilot.step_with_velocity(&world, &table, [3.5, 1.5, 3.5], [0.0; 3], false);
+    assert!(
+        !matches!(first, PilotStep::Arrived(_)),
+        "an airborne player is not at a grounded waypoint: {first:?}"
+    );
+}
+
+#[test]
 fn already_standing_on_the_goal_arrives_without_moving() {
     let table = table();
     let world = flat();
