@@ -653,10 +653,8 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             &format!("tp {USERNAME} 0.5 64 0.5 0 1.72"),
         )
         .await;
-        assert!(
-            teleport.contains("Teleported"),
-            "RCON did not teleport the raycast player: {teleport:?}"
-        );
+        // RCON may execute a command but return an empty response. The
+        // authoritative player pose below is the success condition.
         wait_for_target_and_pose(&mut session, 1, [0.5, 64.0, 0.5], 0.0, 1.72).await;
 
         let hit = session
@@ -715,10 +713,8 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "setblock 0 65 4 minecraft:piston_head[facing=south,short=false,type=normal]",
         )
         .await;
-        assert!(
-            piston.to_ascii_lowercase().contains("block"),
-            "RCON did not place the piston head: {piston:?}"
-        );
+        // The piston-state wait below verifies the actual world update; do
+        // not depend on the RCON response text being non-empty.
         let piston_state = wait_for_piston_head_state(&mut session).await;
         let piston_teleport = rcon_command(
             &rcon_host,
@@ -727,10 +723,8 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             &format!("tp {USERNAME} 0.5 64 3.5 0 18.0"),
         )
         .await;
-        assert!(
-            piston_teleport.contains("Teleported"),
-            "RCON did not move the raycast player beside the piston head: {piston_teleport:?}"
-        );
+        // Validate the resulting authoritative position below, not the RCON
+        // response string, which can be empty even when the command ran.
         wait_for_target_and_pose(&mut session, piston_state, [0.5, 64.0, 3.5], 0.0, 18.0).await;
         assert_eq!(
             piston_state, 2_033,
@@ -772,10 +766,8 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             "setblock 0 65 4 minecraft:shulker_box[facing=north]",
         )
         .await;
-        assert!(
-            !shulker.to_ascii_lowercase().contains("error"),
-            "RCON failed to place the Shulker Box: {shulker:?}"
-        );
+        // The block-state and block-entity snapshot wait below verifies the
+        // actual placement, independent of the RCON response body.
         const NORTH_SHULKER_STATE: i32 = 12_562;
         wait_for_shulker_context(&mut session, NORTH_SHULKER_STATE).await;
 
@@ -786,10 +778,8 @@ async fn agent_raycast_target_matches_live_vanilla_outline_hit_and_miss() {
             &format!("tp {USERNAME} 0.5 64 3.0 0 0"),
         )
         .await;
-        assert!(
-            shulker_teleport.contains("Teleported"),
-            "RCON did not move the raycast player beside the Shulker Box: {shulker_teleport:?}"
-        );
+        // Validate the resulting authoritative position below; do not
+        // require a particular RCON response string.
         wait_for_target_and_pose(
             &mut session,
             NORTH_SHULKER_STATE,
