@@ -47,18 +47,28 @@ binding to an untrusted network; use a private network or an authenticated
 reverse proxy.** Browser requests carrying an `Origin` header are restricted
 to exact loopback origins, but that is not authentication for native clients.
 
-Endpoints: `GET /health`, `GET /tools` (31 tool definitions), `GET /observe`
-(authoritative player/inventory/navigation state), `POST /call` with
-`{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`, and
-`POST /mcp` — a legacy MCP Streamable HTTP / JSON-RPC 2.0 endpoint supporting
-protocol revisions `2025-06-18` and `2025-03-26`, with
-`initialize`, `notifications/initialized`, `ping`, `tools/list`, and
-`tools/call`. It uses independent per-client `Mcp-Session-Id` values and
-requires the negotiated `MCP-Protocol-Version` on subsequent requests. This
-is **not yet the stateless 2026-07-28 transport revision**; the endpoint does
-not advertise that revision or implement its additional request metadata.
-Observation and action stay separate; the server is authoritative, so a sent
-packet is not reported as a server acknowledgement. Observation tools include
+Endpoints: `GET /health`, `GET /tools` (the current AgentSession tool
+catalog), `GET /observe` (authoritative player/inventory/navigation state),
+`POST /call` with
+`{"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}`, and `POST /mcp`.
+The MCP endpoint supports two distinct protocol eras:
+
+- **Modern stateless Streamable HTTP, `2026-07-28`:** every POST carries
+  `MCP-Protocol-Version`, `Mcp-Method`, and `params._meta` containing the
+  protocol version and client capabilities. `Mcp-Name` is also required for
+  `tools/call`. The implemented RPC surface is `server/discover`,
+  `tools/list`, and `tools/call`; there is no initialize handshake, session
+  ID, GET event stream, or ping in this mode.
+- **Legacy session-based Streamable HTTP, `2025-06-18` and `2025-03-26`:**
+  `initialize`, `notifications/initialized`, `ping`, `tools/list`, and
+  `tools/call`, with independent per-client `Mcp-Session-Id` values and a
+  negotiated `MCP-Protocol-Version` on subsequent requests.
+
+Both modes share the same AgentSession tool definitions and execution path.
+Only implemented methods are advertised; resources, prompts, subscriptions,
+and multi-round input flows are not yet exposed over MCP. Observation and
+action stay separate; the server is authoritative, so a sent packet is not
+reported as a server acknowledgement. Observation tools include
 `survey_terrain`, `find_blocks` and `observe_entities` (nearby mobs with exact
 distance, world-axis bearing and server-registry type names — never guessed
 from numeric ids); e.g. `POST /call` with
