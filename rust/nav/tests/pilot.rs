@@ -80,6 +80,53 @@ fn simulate(
 }
 
 #[test]
+fn long_planning_keeps_its_frontier_and_expands_on_later_ticks() {
+    let table = table();
+    let world = flat();
+    let config = PilotConfig {
+        goal_snap_radius: 0,
+        ..PilotConfig::default()
+    };
+    let mut pilot = Pilot::new(config);
+    pilot.set_goal(Node::new(40, 0, 0));
+    let position = [0.5, 0.0, 0.5];
+
+    assert_eq!(
+        pilot.step(&world, &table, position, true),
+        PilotStep::Retrying,
+        "a long query should yield instead of blocking one client tick"
+    );
+    let mut previous = pilot
+        .planning_expanded()
+        .expect("a pending search retains its A* frontier");
+    assert!(previous > 0);
+
+    for _ in 0..128 {
+        match pilot.step(&world, &table, position, true) {
+            PilotStep::Retrying => {
+                let expanded = pilot
+                    .planning_expanded()
+                    .expect("pending planning must keep the frontier alive");
+                assert!(
+                    expanded > previous,
+                    "the persistent frontier must make progress: {previous} -> {expanded}"
+                );
+                previous = expanded;
+            }
+            PilotStep::Move(_) => return,
+            PilotStep::EdgeDone | PilotStep::Arrived(_) => {
+                panic!("a distant goal cannot complete without a movement tick")
+            }
+            PilotStep::Failed => panic!(
+                "incremental planning failed unexpectedly: {:?}",
+                pilot.error()
+            ),
+        }
+    }
+    panic!("incremental planning did not produce a first movement within 128 ticks");
+}
+
+#[test]
 fn a_flat_goal_is_reached_and_reported() {
     let table = table();
     let world = flat();
