@@ -38,6 +38,59 @@ use crate::{
     world::{runtime::ClientWorldError, state::BlockPosition},
 };
 
+/// Mirror the authoritative mount relation into the movement state.
+///
+/// Vehicle velocity is taken from the tracked vehicle entity, never from the
+/// local player's last walking velocity. When the vehicle is outside the local
+/// tracking set, use a zero velocity rather than emitting stale player motion.
+fn sync_vehicle_kinematics(
+    state: &ClientState,
+    kinematics: &mut PlayerKinematics,
+    previous_vehicle_id: Option<i32>,
+    packet_name: Option<&str>,
+    packet_data: Option<&Value>,
+) {
+    let vehicle_id = state.player().vehicle_id();
+    kinematics.movement.has_vehicle = vehicle_id.is_some();
+
+    let vehicle_velocity_changed = vehicle_id.is_some_and(|id| {
+        packet_name == Some("entity_velocity")
+            && packet_data
+                .and_then(|data| data.get("entityId"))
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+                == Some(id)
+    });
+    if previous_vehicle_id == vehicle_id && !vehicle_velocity_changed {
+        return;
+    }
+
+    let velocity = if let Some(vehicle_id) = vehicle_id {
+        state
+            .entities()
+            .store()
+            .get(vehicle_id)
+            .map(|entity| entity.transform.velocity)
+            .unwrap_or([0.0; 3])
+    } else {
+        state.player().velocity().unwrap_or([0.0; 3])
+    };
+
+    kinematics.movement.velocity_x = velocity[0];
+    kinematics.velocity_y = velocity[1];
+    kinematics.movement.velocity_z = velocity[2];
+}
+
+/// Make the wire-facing movement sample agree with the authoritative mount
+/// relation and its tracked vehicle velocity.
+fn sync_movement_sample(sample: &mut MovementSample, kinematics: &PlayerKinematics, mounted: bool) {
+    sample.has_vehicle = mounted;
+    if mounted {
+        sample.velocity_x = kinematics.movement.velocity_x;
+        sample.velocity_z = kinematics.movement.velocity_z;
+    }
+}
+
 /// Result of receiving one packet and applying it to the unified client state.
 #[derive(Debug)]
 pub struct ClientPacketUpdate {
@@ -417,6 +470,7 @@ impl ClientRuntime {
             .name
             .clone()
             .unwrap_or_else(|| format!("unknown packet id {}", packet.id));
+        let previous_vehicle_id = self.state.player().vehicle_id();
         let update = self.state.apply_inbound(&packet).map_err(|source| {
             ClientRuntimeError::PacketState {
                 packet_name,
@@ -424,15 +478,23 @@ impl ClientRuntime {
             }
         })?;
 
-        // Entity Velocity targets the local player too. Keep the runtime's
-        // physics state synchronized with the authoritative PlayerState value.
-        if update == ClientUpdate::Player(crate::player::state::PlayerUpdate::VelocityChanged)
+        // Entity Velocity targets the local player too. While mounted, movement
+        // packets must use the vehicle's velocity rather than stale player motion.
+        if self.state.player().vehicle_id().is_none()
+            && update == ClientUpdate::Player(crate::player::state::PlayerUpdate::VelocityChanged)
             && let Some([velocity_x, velocity_y, velocity_z]) = self.state.player().velocity()
         {
             self.kinematics.movement.velocity_x = velocity_x;
             self.kinematics.velocity_y = velocity_y;
             self.kinematics.movement.velocity_z = velocity_z;
         }
+        sync_vehicle_kinematics(
+            &self.state,
+            &mut self.kinematics,
+            previous_vehicle_id,
+            packet.name.as_deref(),
+            packet.data.as_ref(),
+        );
 
         if packet.state == ProtocolState::Play && packet.name.as_deref() == Some("respawn") {
             self.has_authoritative_position = false;
@@ -1226,7 +1288,7 @@ impl ClientRuntime {
     /// replaces the predicted velocity components according to vanilla semantics.
     pub async fn update_movement_with_vertical_velocity(
         &mut self,
-        sample: MovementSample,
+        mut sample: MovementSample,
         velocity_y: f64,
     ) -> Result<MovementUpdate, ClientRuntimeError> {
         if !velocity_y.is_finite() {
@@ -1236,6 +1298,11 @@ impl ClientRuntime {
             .state
             .player_entity_id()
             .ok_or(ClientRuntimeError::MissingPlayerEntityId)?;
+        sync_movement_sample(
+            &mut sample,
+            &self.kinematics,
+            self.state.player().vehicle_id().is_some(),
+        );
         let mut next_tracker = self.movement_tracker.clone();
         let update = next_tracker.update(sample);
 
@@ -1321,7 +1388,7 @@ impl ClientRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::active_window_to_close;
+    use super::{active_window_to_close, sync_movement_sample, sync_vehicle_kinematics};
     use bytes::Bytes;
     use serde_json::{Value, json};
     use tokio::{
@@ -1330,9 +1397,12 @@ mod tests {
     };
 
     use crate::{
+        client::ClientState,
+        net::InboundPacket,
         player::{
+            correction::PlayerKinematics,
             inventory_runtime::InventoryRuntime,
-            movement::{MovementPacket, MovementSample, PlayerCommand},
+            movement::{MovementPacket, MovementSample, MovementTracker, PlayerCommand},
         },
         protocol::{
             FrameDecoder, Reader, Writer,
@@ -1532,6 +1602,125 @@ mod tests {
             validate_move_inventory_to_hotbar(&inventory, 9, 9),
             Err(ClientRuntimeError::InvalidHotbarSlot(9))
         ));
+    }
+
+    fn inbound_play_packet(name: &str, data: Value) -> InboundPacket {
+        InboundPacket {
+            state: ProtocolState::Play,
+            id: 0,
+            name: Some(name.to_owned()),
+            data: Some(data),
+            body: Bytes::new(),
+        }
+    }
+
+    #[test]
+    fn authoritative_vehicle_state_drives_runtime_and_movement_sample() {
+        let mut state = ClientState::new();
+        state
+            .player_mut()
+            .apply_join(42, &json!({ "gamemode": "survival" }));
+        state
+            .entities_mut()
+            .apply_packet(
+                "spawn_entity",
+                &json!({
+                    "entityId": 99,
+                    "objectUUID": "00000000-0000-0000-0000-000000000099",
+                    "type": 2,
+                    "x": 1.0,
+                    "y": 70.0,
+                    "z": 2.0,
+                    "pitch": 0,
+                    "yaw": 0,
+                    "headPitch": 0,
+                    "objectData": 0,
+                    "velocity": { "x": 3200, "y": 0, "z": -1600 }
+                }),
+            )
+            .unwrap();
+
+        let passenger_data = json!({ "entityId": 99, "passengers": [42] });
+        state
+            .apply_inbound(&inbound_play_packet(
+                "set_passengers",
+                passenger_data.clone(),
+            ))
+            .unwrap();
+        let mut kinematics = PlayerKinematics::default();
+        sync_vehicle_kinematics(
+            &state,
+            &mut kinematics,
+            None,
+            Some("set_passengers"),
+            Some(&passenger_data),
+        );
+        assert!(kinematics.movement.has_vehicle);
+        assert_eq!(kinematics.movement.velocity_x, 0.4);
+        assert_eq!(kinematics.movement.velocity_z, -0.2);
+
+        let velocity_data = json!({
+            "entityId": 99,
+            "velocity": { "x": 8000, "y": 0, "z": 4000 }
+        });
+        state
+            .apply_inbound(&inbound_play_packet(
+                "entity_velocity",
+                velocity_data.clone(),
+            ))
+            .unwrap();
+        sync_vehicle_kinematics(
+            &state,
+            &mut kinematics,
+            Some(99),
+            Some("entity_velocity"),
+            Some(&velocity_data),
+        );
+        assert_eq!(kinematics.movement.velocity_x, 1.0);
+        assert_eq!(kinematics.movement.velocity_z, 0.5);
+
+        let mut sample = MovementSample::default();
+        sync_movement_sample(&mut sample, &kinematics, true);
+        assert!(sample.has_vehicle);
+        assert_eq!(sample.velocity_x, 1.0);
+        assert_eq!(sample.velocity_z, 0.5);
+        let update = MovementTracker::default().update(sample);
+        assert_eq!(
+            update.movement,
+            Some(MovementPacket::PositionLook {
+                x: 1.0,
+                y: -999.0,
+                z: 0.5,
+                yaw: sample.yaw,
+                pitch: sample.pitch,
+                on_ground: sample.on_ground,
+            })
+        );
+
+        let dismount_data = json!({ "entityId": 99, "passengers": [] });
+        state
+            .apply_inbound(&inbound_play_packet(
+                "set_passengers",
+                dismount_data.clone(),
+            ))
+            .unwrap();
+        sync_vehicle_kinematics(
+            &state,
+            &mut kinematics,
+            Some(99),
+            Some("set_passengers"),
+            Some(&dismount_data),
+        );
+        assert!(!kinematics.movement.has_vehicle);
+        assert_eq!(kinematics.movement.velocity_x, 0.0);
+        assert_eq!(kinematics.movement.velocity_z, 0.0);
+
+        let mut walking_sample = MovementSample {
+            has_vehicle: true,
+            ..MovementSample::default()
+        };
+        sync_movement_sample(&mut walking_sample, &kinematics, false);
+        assert!(!walking_sample.has_vehicle);
     }
 
     #[tokio::test]

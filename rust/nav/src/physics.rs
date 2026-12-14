@@ -508,31 +508,52 @@ impl<'a, V: BlockView + ?Sized> Physics<'a, V> {
     /// True when the player can stand in this cell: a floor under the feet, free
     /// body space, and nothing that hurts.
     ///
-    /// A liquid cell is standable even without a floor, because a swimmer holds a
-    /// height at the surface and can move on from there; without that rule a
-    /// channel is uncrossable, since every intermediate swim position has nothing
-    /// solid underneath.
+    /// A water cell is occupiable without a solid floor when the full player box
+    /// has loaded, clear, non-hazardous space. Lava is never a safe standing goal.
     pub fn standable(&self, x: i32, y: i32, z: i32) -> bool {
         let Some(feet_state) = self.world.block_state(x, y, z) else {
             return false;
         };
         let feet_info = self.table.info(feet_state);
-        if feet_info.is_hazard() {
+        if feet_info.is_hazard() || feet_info.is_lava() {
             return false;
         }
-        if feet_info.is_liquid() {
-            return true;
-        }
-        let Some(feet) = self.feet_position(x, y, z) else {
-            return false;
+        let feet = if feet_info.is_liquid() {
+            // A swimmer does not need a solid floor, but still needs enough
+            // collision-free, loaded body space to occupy this cell safely.
+            [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5]
+        } else {
+            let Some(feet) = self.feet_position(x, y, z) else {
+                return false;
+            };
+            feet
         };
         if !self.free(feet) {
             return false;
         }
-        match self.world.block_state(x, y + 1, z) {
-            Some(head_state) => !self.table.info(head_state).is_hazard(),
-            None => false,
+
+        // Check every loaded cell overlapped by the full player box for hazards.
+        // Collision-free geometry alone is insufficient for fire-like blocks.
+        let body = self.box_at(feet);
+        let x0 = body.min_x.floor() as i32;
+        let x1 = (body.max_x - EPSILON).floor() as i32;
+        let y0 = body.min_y.floor() as i32;
+        let y1 = (body.max_y - EPSILON).floor() as i32;
+        let z0 = body.min_z.floor() as i32;
+        let z1 = (body.max_z - EPSILON).floor() as i32;
+        for cell_x in x0..=x1 {
+            for cell_y in y0..=y1 {
+                for cell_z in z0..=z1 {
+                    let Some(state) = self.world.block_state(cell_x, cell_y, cell_z) else {
+                        return false;
+                    };
+                    if self.table.info(state).is_hazard() {
+                        return false;
+                    }
+                }
+            }
         }
+        true
     }
 
     /// True when any of the cells the player's body occupies is liquid.

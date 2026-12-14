@@ -108,6 +108,7 @@ pub enum PlayerStateError {
 #[derive(Debug, Default)]
 pub struct PlayerState {
     entity_id: Option<i32>,
+    vehicle_id: Option<i32>,
     game_mode: Option<GameMode>,
     health: Option<f32>,
     food: Option<i32>,
@@ -127,6 +128,7 @@ impl PlayerState {
     /// Apply Join Game identity and initial SpawnInfo values.
     pub fn apply_join(&mut self, entity_id: i32, spawn_info: &Value) {
         self.entity_id = Some(entity_id);
+        self.vehicle_id = None;
         self.velocity = None;
         self.entity_metadata.clear();
         self.attributes.clear();
@@ -138,6 +140,7 @@ impl PlayerState {
     /// identity and XP until the server sends their next authoritative updates.
     pub fn apply_respawn(&mut self, spawn_info: &Value) {
         self.health = None;
+        self.vehicle_id = None;
         self.food = None;
         self.food_saturation = None;
         self.velocity = None;
@@ -339,6 +342,39 @@ impl PlayerState {
         self.entity_id
     }
 
+    /// Apply the authoritative passenger list for one vehicle.
+    /// Returns true only when the local player's vehicle relationship changed.
+    pub fn apply_vehicle_passenger_list(&mut self, vehicle_id: i32, passenger_ids: &[i32]) -> bool {
+        let Some(player_id) = self.entity_id else {
+            return false;
+        };
+        if passenger_ids.contains(&player_id) {
+            let changed = self.vehicle_id != Some(vehicle_id);
+            self.vehicle_id = Some(vehicle_id);
+            changed
+        } else if self.vehicle_id == Some(vehicle_id) {
+            self.vehicle_id = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear a mount relationship when its vehicle is destroyed.
+    pub fn clear_vehicle_if(&mut self, vehicle_id: i32) -> bool {
+        if self.vehicle_id == Some(vehicle_id) {
+            self.vehicle_id = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub const fn vehicle_id(&self) -> Option<i32> {
+        self.vehicle_id
+    }
+
     #[inline]
     pub const fn game_mode(&self) -> Option<GameMode> {
         self.game_mode
@@ -481,6 +517,32 @@ mod tests {
 
         player.apply_respawn(&json!({ "gamemode": "adventure" }));
         assert_eq!(player.velocity(), None);
+    }
+
+    #[test]
+    fn local_vehicle_state_tracks_authoritative_passenger_lists() {
+        let mut player = PlayerState::default();
+        player.apply_join(7, &json!({ "gamemode": "survival" }));
+
+        assert!(player.apply_vehicle_passenger_list(99, &[7, 42]));
+        assert_eq!(player.vehicle_id(), Some(99));
+        // A list containing the local player on another vehicle means a mount
+        // switch. A later stale list from the old vehicle must not undo it.
+        assert!(player.apply_vehicle_passenger_list(100, &[7]));
+        assert_eq!(player.vehicle_id(), Some(100));
+        assert!(!player.apply_vehicle_passenger_list(99, &[42]));
+        assert_eq!(player.vehicle_id(), Some(100));
+        assert!(player.apply_vehicle_passenger_list(100, &[42]));
+        assert_eq!(player.vehicle_id(), None);
+
+        assert!(player.apply_vehicle_passenger_list(99, &[7]));
+        assert!(!player.clear_vehicle_if(100));
+        assert!(player.clear_vehicle_if(99));
+        assert_eq!(player.vehicle_id(), None);
+
+        player.apply_vehicle_passenger_list(99, &[7]);
+        player.apply_respawn(&json!({ "gamemode": "adventure" }));
+        assert_eq!(player.vehicle_id(), None);
     }
 
     #[test]
