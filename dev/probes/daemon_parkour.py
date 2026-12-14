@@ -131,6 +131,12 @@ def main():
         observe = wait_on_course(proc, time.time() + 30)
         position = observe["player"]["position"]
         print("on course at:", position, "mode:", observe["player"].get("game_mode"))
+        print("course entry kinematics:", json.dumps({
+            "on_ground": observe["player"].get("on_ground"),
+            "velocity": observe["player"].get("velocity"),
+            "yaw": observe["player"].get("yaw"),
+            "pitch": observe["player"].get("pitch"),
+        }, sort_keys=True))
 
         # Confirm the platform under the feet is really loaded geometry, not a
         # guessed coordinate: a planner reading unloaded chunks would refuse.
@@ -151,9 +157,30 @@ def main():
             f"survey: {len(survey['columns'])} columns, {len(floors)} with a floor, "
             f"{len(unknown)} unknown"
         )
+        print("loaded floor samples:", json.dumps([
+            {
+                "x": c["x"], "z": c["z"], "surface": c.get("surface"),
+                "surface_kind": c.get("surface_kind"), "standable": c.get("standable"),
+                "kind": c.get("kind"),
+            }
+            for c in floors
+        ], sort_keys=True))
         assert not unknown, f"course chunks never fully loaded: {unknown[:4]}"
 
         goal = {"x": FIRST_JUMP_FEET[0], "y": FIRST_JUMP_FEET[1], "z": FIRST_JUMP_FEET[2]}
+        # Read-only previews isolate first-edge generation from the live Pilot
+        # tick loop. The adjacent cell is still on the 2x2 take-off platform.
+        for diagnostic_goal in (
+            {"x": 0, "y": -41, "z": 1},
+            goal,
+        ):
+            preview = http("/call", {
+                "name": "preview_navigation",
+                "arguments": {**diagnostic_goal, "budget_ms": 150},
+            })
+            print("navigation preflight:", json.dumps({
+                "goal": diagnostic_goal, "result": preview
+            }, sort_keys=True))
         accepted = http("/call", {"name": "navigate_to", "arguments": goal})
         assert accepted.get("status") == "accepted", f"navigate_to rejected: {accepted}"
         print("first jump goal (feet block):", goal)
