@@ -24,10 +24,9 @@
 //!   GET  /threats     -> compact threat alert (nearest hostile, level, bearings)
 //!   POST /call        -> body {"name":"navigate_to","arguments":{"x":0,"y":64,"z":12}}
 //!                        -> AgentSession::call_tool(name, arguments)
-//!   POST /mcp         -> legacy MCP Streamable HTTP (JSON-RPC 2.0,
-//!                        protocol revisions 2025-06-18 and 2025-03-26): initialize,
-//!                        notifications/initialized, ping, tools/list, tools/call.
-//!                        This is not the stateless 2026-07-28 transport revision.
+//!   POST /mcp         -> modern stateless MCP 2026-07-28 (server/discover,
+//!                        tools/list, tools/call) or legacy session-based Streamable
+//!                        HTTP 2025-06-18 / 2025-03-26 (initialize, tools/list, tools/call).
 //!
 //! Passive perception: the drive loop refreshes the entity/threat snapshot
 //! every tick using the read-only `observe_entities` tool. It sends no packets
