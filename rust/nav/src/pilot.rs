@@ -301,8 +301,20 @@ impl Pilot {
             .goal_candidates
             .as_ref()
             .map_or(current_node == goal, |goals| goals.contains(&current_node));
-        if is_goal_cell && !grounded && !in_liquid {
-            return PilotStep::Retrying;
+        if is_goal_cell {
+            if !grounded && !in_liquid {
+                return PilotStep::Retrying;
+            }
+            // The player is already at a physically occupied, supported goal
+            // cell. Do not snap it or start A*: the authoritative pose itself
+            // proves arrival, even if a generic goal-snap query would select a
+            // neighbouring surface with a different feet height.
+            self.search = None;
+            self.executor = None;
+            self.goal = Some(current_node);
+            self.resolved_goal = Some(current_node);
+            self.done = Some(current_node);
+            return PilotStep::Arrived(current_node);
         }
 
         // A server position correction acknowledges the corrected position with
