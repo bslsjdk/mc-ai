@@ -153,6 +153,15 @@ fn real_course_platform_matches_batch_incremental_and_pilot_planning() {
         .find_path_from_state(initial, goal)
         .expect("batch preview must find the first real-map jump");
     assert_eq!(batch_path.goal(), Some(goal));
+    assert_eq!(batch_path.edges.len(), 2, "the course uses one pad transition and one gap crossing");
+    assert!(
+        batch_path
+            .edges
+            .last()
+            .is_some_and(|edge| edge.to == goal && edge.jump && edge.airborne),
+        "the final edge onto the landing pad must be a simulated jump: {:?}",
+        batch_path.edges
+    );
 
     let mut incremental = Navigator::with_options(&world, &table, options.clone());
     let mut search = incremental
