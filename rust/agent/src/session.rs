@@ -384,16 +384,50 @@ impl AgentSession {
         let mut navigator = Navigator::with_options(&view, &self.block_table, options);
 
         match navigator.find_path_from_state(initial, goal) {
-            Ok(path) => Ok(json!({
-                "status": "reachable",
-                "goal": node_json(goal),
-                "nodes": path.nodes.iter().copied().map(node_json).collect::<Vec<_>>(),
-                "ticks": path.ticks,
-                "expanded": path.expanded,
-                "edge_count": path.edges.len(),
-                "horizontal_length": path.horizontal_length(),
-                "smoothed": false
-            })),
+            Ok(path) => {
+                let edges = path
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .map(|(index, edge)| {
+                        json!({
+                            "from": path.nodes.get(index).copied().map(node_json),
+                            "to": node_json(edge.to),
+                            "yaw": edge.yaw,
+                            "jump": edge.jump,
+                            "sprint": edge.sprint,
+                            "cost_ticks": edge.ticks,
+                            "duration_ticks": edge.duration,
+                            "airborne": edge.airborne,
+                            "exact": edge.exact,
+                            "air_turn": edge.air_turn,
+                            "plan": {
+                                "sprint": edge.plan().sprint,
+                                "jumps": edge.plan().jumps,
+                                "run_up": edge.plan().run_up,
+                                "air_yaw": edge.plan().air_yaw
+                            },
+                            "exact_input_ticks": path.exact_inputs.get(&index).map(Vec::len)
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({
+                    "status": "reachable",
+                    "goal": node_json(goal),
+                    "start_state": {
+                        "position": initial.position,
+                        "velocity": initial.velocity,
+                        "on_ground": initial.on_ground
+                    },
+                    "nodes": path.nodes.iter().copied().map(node_json).collect::<Vec<_>>(),
+                    "edges": edges,
+                    "ticks": path.ticks,
+                    "expanded": path.expanded,
+                    "edge_count": path.edges.len(),
+                    "horizontal_length": path.horizontal_length(),
+                    "smoothed": false
+                }))
+            },
             Err(PathError::TimedOut {
                 expanded,
                 elapsed_ms,
