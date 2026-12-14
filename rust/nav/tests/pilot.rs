@@ -270,13 +270,14 @@ fn an_out_of_time_plan_retries_instead_of_failing_the_route() {
     let mut patient = Pilot::new(PilotConfig::default());
     patient.set_goal(Node::new(20, 0, 0));
     let mut first_move = None;
-    for _ in 0..64 {
+    for _ in 0..128 {
         match patient.step(&world, &table, [0.5, 0.0, 0.5], true) {
             PilotStep::Move(tick) => {
                 first_move = Some(tick);
                 break;
             }
-            PilotStep::EdgeDone | PilotStep::Retrying => {}
+            PilotStep::Retrying => {}
+            PilotStep::EdgeDone => panic!("the initial edge cannot finish before movement"),
             PilotStep::Arrived(_) => panic!("a distant goal cannot arrive without movement"),
             PilotStep::Failed => panic!("the patient pilot failed: {:?}", patient.error()),
         }
@@ -412,14 +413,20 @@ fn giving_up_is_reported_with_a_position_and_a_count() {
     // With a zero replan budget, the first confirmed stall must become GaveUp.
     let mut position = [0.5, 0.0, 0.5];
     let mut velocity = [0.0; 3];
-    let first_tick = loop {
+    let mut first_tick = None;
+    for _ in 0..128 {
         match pilot.step(&world, &table, position, true) {
-            PilotStep::Move(tick) => break tick,
-            PilotStep::EdgeDone | PilotStep::Retrying => continue,
-            PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
+            PilotStep::Move(tick) => {
+                first_tick = Some(tick);
+                break;
+            }
+            PilotStep::Retrying => {}
+            PilotStep::EdgeDone => panic!("a fresh executor cannot finish an edge before movement"),
+            PilotStep::Arrived(_) => panic!("the distant goal cannot arrive without moving"),
             PilotStep::Failed => panic!("a clear flat route failed: {:?}", pilot.error()),
         }
-    };
+    }
+    let first_tick = first_tick.expect("the initial route should eventually produce movement");
     position = simulate(&world, &table, position, &mut velocity, first_tick.input);
     for y in 0..3 {
         world.set(1, y, 0, STONE);
@@ -501,15 +508,20 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
 
     let position = [0.82, 0.0, 0.18];
     let velocity = [0.25, 0.0, 0.009];
-    let movement = loop {
+    let mut movement = None;
+    for _ in 0..128 {
         match pilot.step_with_velocity(&world, &table, position, velocity, true) {
-            PilotStep::Move(movement) => break movement,
+            PilotStep::Move(tick) => {
+                movement = Some(tick);
+                break;
+            }
             PilotStep::Retrying => {}
             PilotStep::EdgeDone => panic!("the initial edge cannot finish before movement"),
             PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
             PilotStep::Failed => panic!("planning failed: {:?}", pilot.error()),
         }
-    };
+    }
+    let movement = movement.expect("the live-pose plan should eventually produce movement");
 
     let dx = f64::from(goal.x) + 0.5 - position[0];
     let dz = f64::from(goal.z) + 0.5 - position[2];
@@ -536,15 +548,21 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
     // Vanilla's absolute Player Position And Look acknowledgement reports
     // onGround=false. The synced feet are nevertheless exactly on the flat floor.
     let position = [0.5, 0.0, 0.5];
-    let movement = loop {
+    let mut movement = None;
+    for _ in 0..128 {
         match pilot.step_with_velocity(&world, &table, position, [0.0; 3], false) {
-            PilotStep::Move(movement) => break movement,
+            PilotStep::Move(tick) => {
+                movement = Some(tick);
+                break;
+            }
             PilotStep::Retrying => {}
             PilotStep::EdgeDone => panic!("the initial edge cannot finish before movement"),
             PilotStep::Arrived(_) => panic!("the distant goal cannot arrive before moving"),
             PilotStep::Failed => panic!("supported spawn planning failed: {:?}", pilot.error()),
         }
-    };
+    }
+    let movement = movement.expect("the supported spawn should eventually produce movement");
+
     assert!(
         movement.input.sprint,
         "the collision-supported spawn must use the grounded sprint shortcut"
