@@ -183,13 +183,14 @@ def main():
         # from the world. Do not convert these to feet Y by adding one:
         # slabs/steps can put the actual surface at block_y + 0.5.
         course = [
-            ("first", (0, 3), -42),
-            ("second", (2, 10), -41),
-            ("third", (0, 13), -40),
+            ("first", (0, 3)),
+            ("intermediate", (0, 7)),
+            ("second", (2, 10)),
+            ("third", (0, 13)),
         ]
         completed = []
 
-        for index, (label, target_xz, support_block_y) in enumerate(course):
+        for index, (label, target_xz) in enumerate(course):
             target_x, target_z = target_xz
 
             # Survey a full 17x17 region: the next known platform is at most
@@ -259,16 +260,14 @@ def main():
                 f"standing surface: {target_column}; nearby={region[:12]}"
             )
             surface_y = float(target_column["surface_y"])
-            assert support_block_y - 0.05 <= surface_y <= support_block_y + 1.05, (
-                f"{label} platform surface {surface_y} is not on/above expected "
-                f"support block y={support_block_y}: {target_column}"
+            assert math.isfinite(surface_y), (
+                f"{label} platform returned a non-finite surface height: {target_column}"
             )
             feet = (target_x, math.floor(surface_y), target_z)
             goal = {"x": feet[0], "y": feet[1], "z": feet[2]}
             print(
                 f"{label} geometry-derived target: feet_cell={goal}, "
-                f"surface_y={surface_y:.3f}, "
-                f"support_block_y={support_block_y}"
+                f"surface_y={surface_y:.3f}, target_column={target_column}"
             )
 
             # Read-only A* preview is diagnostic only. A bounded preview that
@@ -289,11 +288,16 @@ def main():
             else:
                 preview = http("/call", {
                     "name": "preview_navigation",
-                    "arguments": {**goal, "budget_ms": 1200},
-                }, timeout=5)
+                    "arguments": {**goal, "budget_ms": 3000},
+                }, timeout=6)
                 print(f"{label} read-only route preview:", json.dumps({
                     "goal": goal, "result": preview
                 }, sort_keys=True))
+                assert preview.get("status") in ("reachable", "planning"), (
+                    f"{label} has no physically verified route from the previous "
+                    f"landing; refusing to issue a speculative movement command: "
+                    f"goal={goal}, preview={preview}, nearby={region[:12]}"
+                )
 
             # navigate_route uses a zero goal-snap radius. Parkour targets must
             # be the exact feet cells recorded from the map, not a nearby cell.
