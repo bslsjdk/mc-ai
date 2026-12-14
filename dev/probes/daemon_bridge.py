@@ -406,6 +406,52 @@ def mcp_probe():
     assert status == 204, f"DELETE first session failed: {status}"
     print("MCP independent session lifecycle OK")
 
+def chat_probe():
+    """Verify plain chat and slash commands use distinct Vanilla packet paths."""
+    marker = f"mcai-plain-chat-probe-{time.time_ns()}"
+    sent = http(
+        "/call",
+        {"name": "send_chat", "arguments": {"message": marker}},
+    )
+    assert sent.get("status") == "sent" and sent.get("via") == "chat_message", (
+        f"plain text did not use chat_message: {sent}"
+    )
+    assert sent.get("server_acknowledged") is False, (
+        f"packet write must not be reported as server acknowledgement: {sent}"
+    )
+    assert marker not in json.dumps(sent), "send_chat must not echo private message text"
+
+    deadline = time.time() + 8
+    echoed = None
+    last_messages = None
+    while time.time() < deadline:
+        last_messages = http("/messages", timeout=2)
+        for entry in last_messages.get("messages", []):
+            if marker in entry.get("text", ""):
+                echoed = entry
+                break
+        if echoed is not None:
+            break
+        time.sleep(0.1)
+    assert echoed is not None, (
+        f"server did not echo the synthetic plain-chat marker: {last_messages}"
+    )
+    print("send_chat plain text echoed by the server without exposing its payload")
+
+    command = http(
+        "/call",
+        {"name": "send_chat", "arguments": {"message": "/help"}},
+    )
+    assert command.get("status") == "sent" and command.get("via") == "chat_command", (
+        f"slash-prefixed input did not use chat_command: {command}"
+    )
+    assert command.get("server_acknowledged") is False, (
+        f"command packet write must not imply server acknowledgement: {command}"
+    )
+    assert "/help" not in json.dumps(command), "send_chat must not echo command text"
+    print("send_chat slash command uses chat_command without echoing command text")
+
+
 def main():
     proc = subprocess.Popen(
         [
@@ -436,6 +482,7 @@ def main():
 
         modern_mcp_probe()
         mcp_probe()
+        chat_probe()
 
         # The brain must be able to *see* entities through the HTTP bridge.
         # observe_entities is read-only; verify the live tool returns a well
