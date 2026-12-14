@@ -169,6 +169,17 @@ fn record_message(bot: &mut Bot, kind: &str, text: String, data: &Value) {
 
 /// Capture chat/title/disconnect packets the server sends the player. This is
 /// observation only: it exposes what the brain can read, and never reacts.
+/// Select the populated text component from a vanilla player_chat packet.
+/// Protocol 767 can include `unsignedChatContent: null` and still provide the
+/// rendered text in `plainMessage`; field presence alone is not sufficient.
+fn player_chat_component(data: &Value) -> &Value {
+    data.get("unsignedChatContent")
+        .filter(|value| !value.is_null())
+        .or_else(|| data.get("plainMessage").filter(|value| !value.is_null()))
+        .or_else(|| data.get("content").filter(|value| !value.is_null()))
+        .unwrap_or(&Value::Null)
+}
+
 fn capture_message_packet(bot: &mut Bot, state: ProtocolState, name: &str, data: &Value) {
     match (state, name) {
         (ProtocolState::Play | ProtocolState::Configuration, "system_chat") => {
@@ -182,12 +193,7 @@ fn capture_message_packet(bot: &mut Bot, state: ProtocolState, name: &str, data:
         }
         (ProtocolState::Play | ProtocolState::Configuration, "player_chat")
         | (ProtocolState::Play | ProtocolState::Configuration, "profileless_chat") => {
-            let text = flatten_text(
-                data.get("unsignedChatContent")
-                    .or_else(|| data.get("plainMessage"))
-                    .or_else(|| data.get("content"))
-                    .unwrap_or(&Value::Null),
-            );
+            let text = flatten_text(player_chat_component(data));
             record_message(bot, "player_chat", text, data);
         }
         (ProtocolState::Play | ProtocolState::Configuration, "set_title_text") => {
@@ -1492,6 +1498,31 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_chat_falls_back_to_plain_message_when_unsigned_content_is_null() {
+        let packet = json!({
+            "unsignedChatContent": null,
+            "plainMessage": "mcai synthetic chat echo",
+            "content": "should not be used"
+        });
+        assert_eq!(
+            flatten_text(player_chat_component(&packet)),
+            "mcai synthetic chat echo"
+        );
+    }
+
+    #[test]
+    fn player_chat_prefers_non_null_unsigned_content() {
+        let packet = json!({
+            "unsignedChatContent": { "text": "unsigned body" },
+            "plainMessage": "signed fallback"
+        });
+        assert_eq!(
+            flatten_text(player_chat_component(&packet)),
+            "unsigned body"
+        );
+    }
 
     #[test]
     fn mcp_tools_are_the_same_tool_surface_as_the_openai_style_list() {
