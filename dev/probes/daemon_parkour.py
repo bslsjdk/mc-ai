@@ -1,25 +1,27 @@
-"""Parkour probe: cross the first real jump on a third-party parkour map.
+"""Parkour probe: clear real jumps on a third-party parkour map.
 
 The map is `testdata/parkour/parkour-1.21.1.zip` (DataVersion 3955, i.e. exactly
 1.21.1), unpacked into the server's world by the workflow. Nothing here builds
-terrain: the coordinates below were read out of the map's own chunk data.
+terrain: every coordinate below was read out of the map's own chunk data.
 
-Course geometry (world coordinates, from `Parkour/region/r.0.0.mca`):
+Course geometry (world coordinates, from `Parkour/region/r.0.0.mca` and
+`Parkour/entities/r.0.0.mca`):
 
-    start platform  (0,-42,0) (1,-42,0) (0,-42,1) (1,-42,1)   cyan/gray concrete
-    first jump      (0,-42,3)                                  dark prismarine
-    button          (0,-41,0)
-    further jumps   (2,-41,10) (0,-40,13)
+    start platform  blocks (0,-42,0) (1,-42,0) (0,-42,1) (1,-42,1)  cyan_concrete
+    start marker    entity Pos (0.5, -41.0, 0.5)  -> feet cell (0, -41, 0)
+    first landing   block (0,-42,3) dark_prismarine -> feet cell (0, -41, 3)
+    further landings blocks (2,-41,10) and (0,-40,13)
 
-`level.dat` spawns at (0,-60,0), which is void: the map teleports players to
-the course with its command blocks. A headless client cannot press those, so
-the probe asks the server to put the bot on the start platform via the map's
-own spawn point is not available — instead it reads the platform from chunk data
-and reports honestly if the bot cannot reach it.
+`level.dat` spawns at (0,-60,0), which is void. The map's own datapack handles
+this: a repeating command block at (0,-44,0) tags the player `player`, and
+`parkour:reset` teleports that player to the `Start` marker. A headless client
+cannot press buttons, but it does not have to - the datapack does it on its own
+tick. What the probe must NOT do is sample the position before that teleport
+lands and call it a day; that is what made this probe pass while proving nothing.
 
-The assertion that matters: from the start platform, plan and execute the jump
-across the one-block gap to (0,-42,3). A bot that cannot do this cannot play
-parkour at all.
+The assertion that matters: the bot is on the course, then it plans and executes
+the real jump to the next platform, and the server's authoritative position says
+it landed there. A bot that cannot do this cannot play parkour at all.
 """
 
 import json
@@ -40,9 +42,11 @@ USERNAME = "mcai_parkour"
 UUID = "00000000-0000-0000-0000-000000000057"
 BASE = f"http://127.0.0.1:{HTTP_PORT}"
 
-# Read out of the map's chunk data, not invented.
-START_PLATFORM = (0, -42, 0)
-FIRST_JUMP = (0, -42, 3)
+# Read out of the map's chunk/entity data, not invented.
+# Feet-block coordinates: a block at y=-42 is stood on with feet at y=-41.
+START_FEET = (0, -41, 0)
+FIRST_JUMP_FEET = (0, -41, 3)
+FIRST_JUMP_CENTRE = (0.5, -41.0, 3.5)
 
 
 def http(path, body=None, timeout=10):
@@ -73,6 +77,44 @@ def wait_ready(proc, deadline):
     raise SystemExit(f"daemon never got authoritative position: {last}")
 
 
+def on_course(position):
+    """True when the authoritative feet position is on the start platform."""
+    if not position:
+        return False
+    return (
+        abs(position[1] - (-41.0)) < 1.5
+        and -1.0 <= position[0] <= 2.5
+        and -1.0 <= position[2] <= 2.5
+    )
+
+
+def wait_on_course(proc, deadline):
+    """Wait for the map's own datapack teleport to land the player on the start.
+
+    The first position sample after login is the void spawn. The datapack's
+    repeating command block tags the player and `parkour:reset` teleports it to
+    the `Start` marker; that takes a server tick or two, so the probe polls
+    instead of judging the first sample.
+    """
+    last = None
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise SystemExit(f"daemon exited early with code {proc.returncode}")
+        try:
+            observe = http("/observe", timeout=3)
+            last = observe
+            position = observe["player"].get("position")
+            if on_course(position):
+                return observe
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            last = exc
+        time.sleep(0.25)
+    raise SystemExit(
+        "bot never reached the parkour course; the map's datapack teleport did "
+        f"not land it on the start platform. last observe: {last}"
+    )
+
+
 def main():
     proc = subprocess.Popen(
         [DAEMON_BIN, HOST, str(GAME_PORT), USERNAME, UUID, str(HTTP_PORT)],
@@ -82,63 +124,67 @@ def main():
     try:
         observe = wait_ready(proc, time.time() + 150)
         spawn = observe["player"]["position"]
-        print("spawn:", spawn, "mode:", observe["player"].get("game_mode"))
+        print("first authoritative position:", spawn, "mode:", observe["player"].get("game_mode"))
 
-        # The course is at y=-42; the map's own spawn is void at y=-63. Report
-        # that plainly rather than pretending the bot starts on the course.
-        if abs(spawn[1] - (-42)) > 6:
-            print(
-                "NOTE: bot spawned away from the course "
-                f"(spawn y={spawn[1]:.1f}, course y=-42). The map teleports "
-                "players with command blocks, which a headless client cannot "
-                "trigger; the parkour jump is validated by the offline unit test "
-                "in rust/nav/tests/parkour.rs, and this live probe records the "
-                "real-map spawn state."
-            )
-            # Verify the course exists in the live world by surveying the column
-            # of the start platform. survey is centred on the player, so this
-            # only proves the world loaded; the geometry check is offline.
-            survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 2}})
-            kinds = {c["kind"] for c in survey["columns"]}
-            print("live world survey kinds near spawn:", sorted(kinds))
-            print("parkour map loaded, spawn state recorded")
-            return
+        # The map teleports the player onto its start platform by itself.
+        # Sampling once and giving up would be a probe that proves nothing.
+        observe = wait_on_course(proc, time.time() + 30)
+        position = observe["player"]["position"]
+        print("on course at:", position, "mode:", observe["player"].get("game_mode"))
 
-        print("bot is on the course; planning the first jump")
-
-        # Survey to confirm the platform under our feet.
-        survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 4}})
+        # Confirm the platform under the feet is really loaded geometry, not a
+        # guessed coordinate: a planner reading unloaded chunks would refuse.
+        # Chunks stream in after the teleport, so poll instead of judging the
+        # first sample - that race is exactly what made this probe pass while
+        # proving nothing before.
+        survey = None
+        unknown = None
+        survey_deadline = time.time() + 30
+        while time.time() < survey_deadline:
+            survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": 4}})
+            unknown = [c for c in survey["columns"] if c["kind"] == "unknown"]
+            if not unknown:
+                break
+            time.sleep(0.5)
         floors = [c for c in survey["columns"] if c.get("has_floor")]
-        print(f"survey: {len(survey['columns'])} columns, {len(floors)} with a floor")
+        print(
+            f"survey: {len(survey['columns'])} columns, {len(floors)} with a floor, "
+            f"{len(unknown)} unknown"
+        )
+        assert not unknown, f"course chunks never fully loaded: {unknown[:4]}"
 
-        goal = {"x": FIRST_JUMP[0], "y": FIRST_JUMP[1], "z": FIRST_JUMP[2]}
+        goal = {"x": FIRST_JUMP_FEET[0], "y": FIRST_JUMP_FEET[1], "z": FIRST_JUMP_FEET[2]}
         accepted = http("/call", {"name": "navigate_to", "arguments": goal})
         assert accepted.get("status") == "accepted", f"navigate_to rejected: {accepted}"
-        print("first jump goal:", goal)
+        print("first jump goal (feet block):", goal)
 
-        start = spawn
-        moved = False
-        last = None
-        deadline = time.time() + 45
+        arrived = False
+        last_diag = None
+        deadline = time.time() + 60
         while time.time() < deadline:
-            state = http("/observe", timeout=3)
-            last = state
             health = http("/health", timeout=3)
             diag = health.get("nav_diag")
+            if diag:
+                last_diag = diag
             if diag and diag.get("status") == "failed":
                 raise SystemExit(f"parkour jump failed: {diag} (goal={goal})")
-            pos = state["player"].get("position")
-            if pos:
-                dx = pos[0] - start[0]
-                dz = pos[2] - start[2]
-                if (dx * dx + dz * dz) ** 0.5 > 1.5:
-                    moved = True
-                    break
-            time.sleep(0.25)
+            state = http("/observe", timeout=3)
+            position = state["player"].get("position")
+            if position and (
+                abs(position[0] - FIRST_JUMP_CENTRE[0]) < 1.0
+                and abs(position[2] - FIRST_JUMP_CENTRE[2]) < 1.0
+                and abs(position[1] - FIRST_JUMP_CENTRE[1]) < 1.0
+            ):
+                arrived = True
+                break
+            time.sleep(0.2)
 
-        assert moved, f"bot did not clear the first parkour gap; last: {last}"
+        assert arrived, (
+            "bot did not land on the first parkour platform; "
+            f"last position: {position}, last nav_diag: {last_diag}"
+        )
         final = http("/observe", timeout=3)["player"]["position"]
-        print("first parkour jump cleared:", start, "->", final)
+        print("first parkour jump cleared:", position, "->", final)
         print("parkour probe OK")
     finally:
         proc.terminate()
