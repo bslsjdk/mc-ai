@@ -290,17 +290,8 @@ pub fn search_jump<V: BlockView + ?Sized>(
             // ranking. Position and velocity are quantised: a jump is decided
             // at the 1/64-block level, not at the last float bit. The heading
             // is part of the key because it seeds the next tick's air fan.
-            let mut seen: std::collections::HashSet<(
-                i64,
-                i64,
-                i64,
-                i64,
-                i64,
-                i64,
-                i64,
-                bool,
-                bool,
-            )> = std::collections::HashSet::with_capacity(next.len());
+            let mut seen: std::collections::HashSet<StateKey> =
+                std::collections::HashSet::with_capacity(next.len());
             next.retain(|state| {
                 let key = (
                     quantise_state(state.position[0]),
@@ -615,6 +606,9 @@ fn branch_inputs(state: &State) -> [InputTick; BRANCHES] {
 fn quantise_state(value: f64) -> i64 {
     (value * 64.0).round() as i64
 }
+
+/// Quantised physics state used to collapse duplicate beam entries.
+type StateKey = (i64, i64, i64, i64, i64, i64, i64, bool, bool);
 
 /// True when the state has landed on the target column.
 ///

@@ -6832,7 +6832,9 @@ mod crafting_plan_tests {
             )
             .unwrap();
         let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
-        assert_eq!(click, CraftingClick::ClickSlot(11));
+        // 60 planks in slot 10 plus a carried 4 fits the 64 stack exactly, so
+        // vanilla merges into that slot instead of opening a new one.
+        assert_eq!(click, CraftingClick::ClickSlot(10));
     }
 
     #[test]
