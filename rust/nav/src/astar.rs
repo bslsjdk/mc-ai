@@ -1562,31 +1562,32 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 continue;
             }
             let target = self.start_position(candidate);
-            let solution = if initial.on_ground && initial.velocity.iter().all(|value| *value == 0.0) {
-                // A standing start is the common case and the only one the
-                // cache key can describe, so it goes through the memoised
-                // search; a moving start is simulated once and not shared.
-                self.jump_cache
-                    .get_or_search(
+            let solution =
+                if initial.on_ground && initial.velocity.iter().all(|value| *value == 0.0) {
+                    // A standing start is the common case and the only one the
+                    // cache key can describe, so it goes through the memoised
+                    // search; a moving start is simulated once and not shared.
+                    self.jump_cache
+                        .get_or_search(
+                            self.view,
+                            self.table,
+                            initial.position,
+                            target,
+                            crate::jump::JumpSearchConfig::default(),
+                        )
+                        .cloned()
+                } else {
+                    crate::jump::search_jump(
                         self.view,
                         self.table,
                         initial.position,
+                        initial.velocity,
+                        initial.on_ground,
                         target,
                         crate::jump::JumpSearchConfig::default(),
                     )
-                    .cloned()
-            } else {
-                crate::jump::search_jump(
-                    self.view,
-                    self.table,
-                    initial.position,
-                    initial.velocity,
-                    initial.on_ground,
-                    target,
-                    crate::jump::JumpSearchConfig::default(),
-                )
-                .ok()
-            };
+                    .ok()
+                };
             let Some(solution) = solution else {
                 continue;
             };
