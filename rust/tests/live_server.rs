@@ -5985,17 +5985,16 @@ async fn runtime_inventory_clicks_match_live_server_slot_and_cursor_state() {
             "RCON failed to clear inventory before occupied-input remainder probe: {clear_before_inventory_remainder}"
         );
         let empty_player_slots = (10..46).collect::<Vec<_>>();
-        let clear_inventory_revision = client
-            .state()
-            .inventory()
-            .window(crafting_window_id)
-            .unwrap()
-            .container
-            .revision;
+        // The RCON `clear` command writes inventory stacks directly; unlike a
+        // slot click it does not bump the server's ScreenHandler stateId. So
+        // waiting for a revision change here races the previous quick-move
+        // echo and hangs whenever that echo already arrived. The empty slots
+        // are the authoritative evidence; the client's own prediction cannot
+        // have emptied the player tail on its own.
         wait_for_crafting_window_slots(
             &mut client,
             crafting_window_id,
-            Some(clear_inventory_revision),
+            None,
             &[],
             &empty_player_slots,
             "authoritative player-inventory clear before occupied-input probe",

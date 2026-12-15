@@ -49,6 +49,24 @@ enum LegError {
     Unreachable(String),
 }
 
+/// The vanilla death screen waits 1.5 s before its respawn button becomes
+/// usable; the headless session mirrors that delay before asking the server
+/// to respawn a player whose synchronized health has reached zero.
+const RESPAWN_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Whether a dead player should now send the vanilla `perform_respawn`
+/// client command. Pure, so the arming and retry timing can be unit tested
+/// without a live server.
+fn respawn_request_due(
+    health: Option<f32>,
+    dead_since: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    let dead = health.is_some_and(|health| health <= 0.0);
+    let armed = dead_since.is_some_and(|since| now.duration_since(since) >= RESPAWN_DELAY);
+    dead && armed
+}
+
 /// Errors at the agent/runtime boundary.
 #[derive(Debug, Error)]
 pub enum AgentError {
@@ -355,6 +373,9 @@ pub struct AgentSession {
     navigation_ticks: u64,
     mining: Option<MiningTask>,
     pending_mining: Option<PendingMiningTask>,
+    /// When the synchronized health first read as zero, so the session can ask
+    /// the server to respawn after the vanilla death-screen delay.
+    dead_since: Option<std::time::Instant>,
 }
 
 impl AgentSession {
@@ -367,6 +388,7 @@ impl AgentSession {
             navigation_ticks: 0,
             mining: None,
             pending_mining: None,
+            dead_since: None,
         })
     }
 
@@ -2652,12 +2674,43 @@ impl AgentSession {
         // Shulker animation advances at client game-tick cadence, independently
         // of network packet frequency and whether navigation/mining are active.
         self.runtime.state_mut().world_mut().tick_block_entities();
+        let respawn_requested = self.maybe_request_respawn().await?;
         let navigation = self.tick_navigation().await?;
         let mining = self.tick_mining().await?;
         Ok(json!({
+            "respawn_requested": respawn_requested,
             "navigation": navigation,
             "mining": mining
         }))
+    }
+
+    /// Ask the server to respawn once the synchronized health has read zero for
+    /// the vanilla death-screen delay, mirroring the Python reference bot. A
+    /// dead player cannot walk or mine, so any active task is dropped instead
+    /// of being resumed from a stale pose. A retry re-arms the timer, so a
+    /// server that ignores the request is asked again after another delay.
+    async fn maybe_request_respawn(&mut self) -> Result<bool, AgentError> {
+        let health = self.runtime.state().player().health();
+        let dead = health.is_some_and(|health| health <= 0.0);
+        if !dead {
+            self.dead_since = None;
+            return Ok(false);
+        }
+        self.navigation = None;
+        self.pending_mining = None;
+        self.mining = None;
+        let now = std::time::Instant::now();
+        if self.dead_since.is_none() {
+            self.dead_since = Some(now);
+            return Ok(false);
+        }
+        if !respawn_request_due(health, self.dead_since, now) {
+            return Ok(false);
+        }
+        self.dead_since = Some(now);
+        let payload = json!({ "actionId": "perform_respawn" });
+        self.runtime.send_packet("client_command", &payload).await?;
+        Ok(true)
     }
 
     fn mining_mode(&self) -> Result<MiningMode, AgentError> {
@@ -5861,5 +5914,33 @@ mod tests {
             required_i32(&json!({ "x": 9_223_372_036_854_775_000_u64 }), "x"),
             Err(AgentError::InvalidIntegerArgument("x"))
         ));
+    }
+}
+
+#[cfg(test)]
+mod respawn_timing_tests {
+    use std::time::{Duration, Instant};
+
+    use super::{RESPAWN_DELAY, respawn_request_due};
+
+    #[test]
+    fn a_living_or_unknown_player_never_requests_respawn() {
+        let now = Instant::now();
+        let armed = Some(now - RESPAWN_DELAY);
+        assert!(!respawn_request_due(Some(20.0), armed, now));
+        assert!(!respawn_request_due(Some(0.5), armed, now));
+        assert!(!respawn_request_due(None, armed, now));
+    }
+
+    #[test]
+    fn a_dead_player_waits_the_vanilla_death_screen_delay() {
+        let now = Instant::now();
+        assert!(!respawn_request_due(Some(0.0), None, now));
+        let early = now - RESPAWN_DELAY + Duration::from_millis(1);
+        assert!(!respawn_request_due(Some(0.0), Some(early), now));
+        let due = now - RESPAWN_DELAY;
+        assert!(respawn_request_due(Some(0.0), Some(due), now));
+        let overdue = now - RESPAWN_DELAY - Duration::from_secs(1);
+        assert!(respawn_request_due(Some(-1.0), Some(overdue), now));
     }
 }

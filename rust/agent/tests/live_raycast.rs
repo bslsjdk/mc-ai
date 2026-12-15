@@ -1729,11 +1729,98 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
             crouched_sneak_time,
         )
         .await;
+        // A packet written to the socket is not server acceptance: the server
+        // may still process a tick or two of in-flight sneaking after the
+        // stop command was sent, so the settled score can exceed the last
+        // crouched sample. What proves stop_sneaking took effect is that the
+        // authoritative score is now constant, so sample it again for longer
+        // than one server tick window and require no further increase.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let later_sneak_time =
+            scoreboard_sneak_time(&rcon_host, rcon_port, &rcon_password, username).await;
         assert_eq!(
-            stopped_sneak_time, crouched_sneak_time,
-            "Vanilla sneak_time kept increasing after stop_sneaking"
+            later_sneak_time, stopped_sneak_time,
+            "Vanilla sneak_time kept increasing after stop_sneaking settled"
         );
     })
     .await
     .expect("live Agent movement-state probe exceeded its time budget");
+}
+
+/// A real death must not leave the bot lying on the death screen forever:
+/// after the vanilla 1.5 s death-screen delay the session must send the
+/// `perform_respawn` client command, the server must respawn the player, and
+/// the session must observe live health and an authoritative position again.
+#[tokio::test]
+async fn agent_auto_respawns_after_vanilla_death() {
+    let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
+        eprintln!("skipping live Agent respawn test: MCAI_LIVE_SERVER_HOST is not set");
+        return;
+    };
+    let port = env::var("MCAI_LIVE_SERVER_PORT")
+        .unwrap_or_else(|_| "25570".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_LIVE_SERVER_PORT must be a u16");
+    let rcon_host = env::var("MCAI_RCON_HOST").unwrap_or_else(|_| host.clone());
+    let rcon_port = env::var("MCAI_RCON_PORT")
+        .unwrap_or_else(|_| "25580".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_RCON_PORT must be a u16");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
+    let username = "mcai_respawn";
+    let player_uuid = "00000000-0000-0000-0000-000000000045";
+
+    timeout_at(Instant::now() + Duration::from_secs(180), async {
+        let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
+            .await
+            .expect("connect live respawn ClientRuntime");
+        let mut session = AgentSession::new(runtime).expect("construct respawn AgentSession");
+        session
+            .runtime_mut()
+            .begin_login(&host, port, username, player_uuid)
+            .await
+            .expect("begin respawn Vanilla login");
+        wait_for_login_and_inventory(&mut session).await;
+
+        let alive = session.observe();
+        let alive_health = alive["player"]["health"]
+            .as_f64()
+            .expect("server synchronized living health");
+        assert!(alive_health > 0.0, "player was not alive: {alive}");
+
+        let kill_command = format!("kill {username}");
+        let kill = rcon_command(&rcon_host, rcon_port, &rcon_password, &kill_command).await;
+        assert!(!kill.to_ascii_lowercase().contains("error"));
+
+        let mut dead_seen = false;
+        let mut respawn_requests = 0_u32;
+        let mut respawned = false;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
+            let tick = session.tick().await.expect("advance respawn probe tick");
+            if tick["respawn_requested"] == json!(true) {
+                respawn_requests += 1;
+            }
+            drain_updates_for_settle_window(&mut session, Duration::from_millis(100)).await;
+            let observed = session.observe();
+            let health = observed["player"]["health"].as_f64();
+            if health.is_some_and(|health| health <= 0.0) {
+                dead_seen = true;
+            }
+            let alive_again = health.is_some_and(|health| health > 0.0);
+            if dead_seen && alive_again && observed["position_ready"] == json!(true) {
+                respawned = true;
+                break;
+            }
+        }
+
+        assert!(dead_seen, "the session never observed the server-reported death");
+        assert!(respawn_requests >= 1, "no vanilla perform_respawn was sent");
+        assert!(respawned, "the server never respawned the dead player");
+        let after = session.observe();
+        let after_health = after["player"]["health"].as_f64();
+        assert!(after_health.is_some_and(|health| health > 0.0));
+    })
+    .await
+    .expect("live Agent respawn probe exceeded its time budget");
 }
