@@ -1747,6 +1747,21 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
     .expect("live Agent movement-state probe exceeded its time budget");
 }
 
+/// Login completion does not imply the first Update Health has been consumed.
+/// Keep draining updates until the session holds an authoritative health value.
+async fn wait_for_synchronized_health(session: &mut AgentSession) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if session.observe()["player"]["health"].is_number() {
+            return;
+        }
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
 /// A real death must not leave the bot lying on the death screen forever:
 /// after the vanilla 1.5 s death-screen delay the session must send the
 /// `perform_respawn` client command, the server must respawn the player, and
@@ -1781,6 +1796,7 @@ async fn agent_auto_respawns_after_vanilla_death() {
             .await
             .expect("begin respawn Vanilla login");
         wait_for_login_and_inventory(&mut session).await;
+        wait_for_synchronized_health(&mut session).await;
 
         let alive = session.observe();
         let alive_health = alive["player"]["health"]
