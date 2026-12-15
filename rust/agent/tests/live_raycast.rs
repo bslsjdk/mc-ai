@@ -1814,7 +1814,10 @@ async fn agent_auto_respawns_after_vanilla_death() {
             }
         }
 
-        assert!(dead_seen, "the session never observed the server-reported death");
+        assert!(
+            dead_seen,
+            "the session never observed the server-reported death"
+        );
         assert!(respawn_requests >= 1, "no vanilla perform_respawn was sent");
         assert!(respawned, "the server never respawned the dead player");
         let after = session.observe();
