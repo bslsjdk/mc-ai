@@ -116,8 +116,7 @@ fn plan_crafting_click(
     let cursor = inventory.cursor();
     if !cursor.is_empty() {
         if cursor.item_id == task.result_item_id {
-            for slot in 10..CRAFTING_MENU_SLOTS {
-                let stack = &slots[slot];
+            for (slot, stack) in slots.iter().enumerate().take(CRAFTING_MENU_SLOTS).skip(10) {
                 let room = if stack.is_empty() {
                     64
                 } else if stack.item_id == cursor.item_id {
@@ -147,8 +146,7 @@ fn plan_crafting_click(
             }
         }
         // Nothing more is needed in the grid: park the rest in the inventory.
-        for slot in 10..CRAFTING_MENU_SLOTS {
-            let stack = &slots[slot];
+        for (slot, stack) in slots.iter().enumerate().take(CRAFTING_MENU_SLOTS).skip(10) {
             if stack.is_empty()
                 || (stack.item_id == cursor.item_id
                     && stack.count + cursor.count <= stack.max_count)
@@ -179,8 +177,7 @@ fn plan_crafting_click(
         if target.count >= wanted {
             continue;
         }
-        for slot in 10..CRAFTING_MENU_SLOTS {
-            let stack = &slots[slot];
+        for (slot, stack) in slots.iter().enumerate().take(CRAFTING_MENU_SLOTS).skip(10) {
             if stack.item_id == *item_id && stack.count > 0 {
                 return CraftingClick::ClickSlot(slot as i16);
             }
