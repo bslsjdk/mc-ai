@@ -274,6 +274,17 @@ async fn answer_control(session: &AgentSession, state: ProtocolState, name: &str
                 .send_packet("pong", &json!({ "id": data["id"] }))
                 .await;
         }
+        (ProtocolState::Play, "chunk_batch_finished") => {
+            // Vanilla acknowledges each completed chunk batch before the
+            // server streams the next one. Without this reply the first batch
+            // is a hard barrier: a player teleported somewhere new (a parkour
+            // start pad, a cave) never receives that terrain, and every world
+            // query there stays unknown forever.
+            let _ = session
+                .runtime()
+                .send_packet("chunk_batch_received", &json!({ "chunksPerTick": 7.0 }))
+                .await;
+        }
         (ProtocolState::Configuration, "add_resource_pack") => {
             let _ = session
                 .runtime()
