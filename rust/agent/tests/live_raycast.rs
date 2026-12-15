@@ -115,21 +115,34 @@ async fn ensure_sneak_time_objective(host: &str, port: u16, password: &str) {
 }
 
 async fn scoreboard_sneak_time(host: &str, port: u16, password: &str, username: &str) -> i32 {
-    let output = rcon_command(
-        host,
-        port,
-        password,
-        &format!("scoreboard players get {username} mcai_sneak_time"),
-    )
-    .await;
-    // Vanilla does not create a score entry until this statistic has increased.
-    if output.contains("none is set") {
-        return 0;
+    // The objective is created by RCON at the start of the probe and the score
+    // entry only exists once the player has actually crouched, so the very
+    // first query can come back empty. Retry briefly instead of panicking on
+    // a transient empty RCON payload.
+    for attempt in 0..20 {
+        let output = rcon_command(
+            host,
+            port,
+            password,
+            &format!("scoreboard players get {username} mcai_sneak_time"),
+        )
+        .await;
+        // Vanilla does not create a score entry until this statistic has increased.
+        if output.contains("none is set") {
+            return 0;
+        }
+        if let Some(score) = output
+            .split_whitespace()
+            .find_map(|part| part.parse::<i32>().ok())
+        {
+            return score;
+        }
+        if attempt == 19 {
+            panic!("failed to read authoritative sneak_time score: {output}");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    output
-        .split_whitespace()
-        .find_map(|part| part.parse::<i32>().ok())
-        .unwrap_or_else(|| panic!("failed to read authoritative sneak_time score: {output}"))
+    0
 }
 
 async fn wait_for_sneak_time_increase(
