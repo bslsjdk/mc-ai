@@ -3125,8 +3125,7 @@ impl AgentSession {
             }
         }
 
-        let baseline_inventory_count =
-            self.crafting_window_item_count(window_id, result_item_id);
+        let baseline_inventory_count = self.crafting_window_item_count(window_id, result_item_id);
         self.crafting = Some(CraftingTask {
             recipe_id: selected_id.clone(),
             result_item_id,
@@ -3284,8 +3283,7 @@ impl AgentSession {
                     }
                     None => return Ok(json!({ "status": "idle" })),
                 };
-                let crafted_after = self
-                    .crafting_window_item_count(window_id, task.result_item_id)
+                let crafted_after = self.crafting_window_item_count(window_id, task.result_item_id)
                     - task.baseline_inventory_count;
                 Ok(json!({
                     "status": "clicked",

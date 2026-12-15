@@ -1794,7 +1794,13 @@ async fn agent_crafts_exact_planks_at_live_crafting_table() {
     let stand = [100.5, 64.0, 100.5];
 
     timeout_at(Instant::now() + Duration::from_secs(180), async {
+        // The fixture corner is far from world spawn, so its chunks are not
+        // loaded until something asks for them; an RCON setblock in an unloaded
+        // chunk is silently refused ("That position is not loaded"). Force-load
+        // the 5x5 chunk area first so the floor and table really exist.
         for command in [
+            "forceload add 96 96 104 104",
+            "fill 98 62 98 102 68 102 minecraft:air",
             "fill 98 63 98 102 63 102 minecraft:stone",
             "setblock 101 64 100 minecraft:crafting_table",
         ] {
@@ -1820,10 +1826,7 @@ async fn agent_crafts_exact_planks_at_live_crafting_table() {
             &rcon_host,
             rcon_port,
             &rcon_password,
-            &format!(
-                "tp {username} {} {} {} 0 0",
-                stand[0], stand[1], stand[2]
-            ),
+            &format!("tp {username} {} {} {} 0 0", stand[0], stand[1], stand[2]),
         )
         .await;
         wait_for_player_position(&mut session, stand).await;
@@ -1873,13 +1876,11 @@ async fn agent_crafts_exact_planks_at_live_crafting_table() {
         assert_eq!(opened["status"], "sent");
 
         let oak_log_id = mcagent_core::player::inventory::vanilla_item_id("oak_log").unwrap();
-        let oak_planks_id =
-            mcagent_core::player::inventory::vanilla_item_id("oak_planks").unwrap();
+        let oak_planks_id = mcagent_core::player::inventory::vanilla_item_id("oak_planks").unwrap();
 
         // Wait for the server-opened crafting window and its 46-slot content.
-        let mut window_id = None;
         let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
+        let window_id = loop {
             let ready = session
                 .runtime()
                 .state()
@@ -1899,8 +1900,7 @@ async fn agent_crafts_exact_planks_at_live_crafting_table() {
                 })
                 .map(|(id, _)| id);
             if let Some(id) = ready {
-                window_id = Some(id);
-                break;
+                break id;
             }
             assert!(
                 Instant::now() < deadline,
@@ -1910,8 +1910,7 @@ async fn agent_crafts_exact_planks_at_live_crafting_table() {
             let name = update.packet.name.as_deref().unwrap_or("<unknown>");
             let data = update.packet.data.as_ref().cloned().unwrap_or_default();
             answer_control(&session, update.packet.state, name, &data).await;
-        }
-        let window_id = window_id.expect("crafting window id");
+        };
 
         let seed = rcon_command(
             &rcon_host,
