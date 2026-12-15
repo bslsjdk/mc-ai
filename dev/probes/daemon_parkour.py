@@ -4,7 +4,7 @@ Course geometry is read out of the map's own chunk data (Anvil/NBT, all
 region files scanned), not invented:
 
     start pad    feet cell (-1,147,85)  gravel / jungle_planks plaza
-    route        29 consecutive jumps over infested_stone and oak_leaves pads
+    route        39 consecutive jumps over infested_stone and oak_leaves pads
                  between x -6..26, y 141..158, z 60..89, gaps 1.0-2.16
                  blocks, dy in {-2,-1,0,+1}
 
@@ -23,7 +23,7 @@ once with the vanilla `/trigger restart set 1` chat command. No /give,
 map's own public trigger plus normal movement packets.
 
 Acceptance is unchanged and strict: the daemon must plan and execute every
-leg through the generic Pilot/Executor, the route runner must arm all 28
+leg through the generic Pilot/Executor, the route runner must arm all 38
 hand-offs itself, and the final landing must be confirmed by the server's
 authoritative position as on_ground=true within 0.4/0.08/0.4 of the last
 waypoint centre on two distinct ticks.
@@ -57,32 +57,42 @@ WAYPOINTS = [
     (5, 148, 84),
     (9, 147, 83),
     (15, 146, 82),
-    (17, 147, 82),
-    (21, 146, 83),
-    (23, 145, 83),
-    (24, 145, 81),
-    (24, 145, 75),
-    (26, 143, 73),
-    (25, 143, 70),
-    (20, 143, 69),
-    (15, 143, 64),
-    (15, 143, 68),
+    (15, 144, 80),
+    (9, 145, 77),
+    (12, 144, 77),
     (12, 143, 67),
-    (12, 143, 70),
-    (11, 143, 68),
-    (9, 144, 71),
-    (8, 143, 70),
-    (6, 143, 68),
-    (5, 143, 65),
-    (6, 143, 66),
-    (6, 144, 63),
-    (10, 142, 62),
-    (13, 142, 61),
-    (17, 141, 60),
-    (17, 142, 62),
-    (19, 142, 64),
-    (21, 143, 65),
-    (18, 144, 67),
+    (14, 143, 65),
+    (17, 143, 66),
+    (18, 141, 63),
+    (26, 142, 66),
+    (24, 143, 66),
+    (24, 144, 68),
+    (24, 143, 70),
+    (22, 144, 73),
+    (25, 144, 83),
+    (30, 144, 76),
+    (28, 145, 77),
+    (22, 145, 82),
+    (21, 146, 83),
+    (18, 147, 82),
+    (15, 148, 83),
+    (11, 149, 84),
+    (13, 150, 84),
+    (21, 151, 85),
+    (18, 152, 85),
+    (11, 152, 86),
+    (13, 153, 86),
+    (17, 154, 86),
+    (19, 155, 86),
+    (26, 154, 87),
+    (24, 155, 87),
+    (27, 156, 89),
+    (29, 154, 90),
+    (31, 153, 91),
+    (29, 153, 89),
+    (27, 154, 88),
+    (30, 152, 89),
+    (28, 150, 87),
 ]
 
 
