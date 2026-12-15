@@ -284,6 +284,40 @@ pub fn search_jump<V: BlockView + ?Sized>(
             if next.is_empty() {
                 break;
             }
+            // Different input histories can arrive at the same physical state.
+            // Keeping both wastes beam slots and makes the search pay for the
+            // same future twice, so identical states are collapsed before
+            // ranking. Position and velocity are quantised: a jump is decided
+            // at the 1/64-block level, not at the last float bit. The heading
+            // is part of the key because it seeds the next tick's air fan.
+            let mut seen: std::collections::HashSet<(
+                i64,
+                i64,
+                i64,
+                i64,
+                i64,
+                i64,
+                i64,
+                bool,
+                bool,
+            )> = std::collections::HashSet::with_capacity(next.len());
+            next.retain(|state| {
+                let key = (
+                    quantise_state(state.position[0]),
+                    quantise_state(state.position[1]),
+                    quantise_state(state.position[2]),
+                    quantise_state(state.velocity[0]),
+                    quantise_state(state.velocity[1]),
+                    quantise_state(state.velocity[2]),
+                    (state.heading * 2.0).round() as i64,
+                    state.on_ground,
+                    state.jumped,
+                );
+                seen.insert(key)
+            });
+            if next.is_empty() {
+                break;
+            }
             // Pruning has to keep three kinds of state, because a jump needs all
             // three and distance alone destroys two of them:
             //
@@ -362,7 +396,7 @@ const RUN_UP_SAMPLES: u32 = 8;
 /// The branching is over *steering*, not over keys: a player in the air chooses
 /// a direction to hold, and holding forward is what acceleration uses. Strafe is
 /// sampled because a diagonal hold reaches places a pure forward hold cannot.
-const BRANCHES: usize = 5;
+const BRANCHES: usize = 8;
 
 fn run_up_state<V: BlockView + ?Sized>(
     physics: &mut Physics<'_, V>,
@@ -464,6 +498,31 @@ fn branch_inputs(state: &State) -> [InputTick; BRANCHES] {
                 sprint: true,
             },
             InputTick {
+                forward: 1.0,
+                strafe: 0.5,
+                yaw: last_yaw,
+                jump: false,
+                sprint: true,
+            },
+            // Strafe-only holds: a player can build speed sideways, which is
+            // the diagonal (45-degree) jump boost. With forward=1 the input
+            // vector is normalised, so this is the only way to reach that
+            // acceleration shape.
+            InputTick {
+                forward: 0.0,
+                strafe: 1.0,
+                yaw: last_yaw,
+                jump: false,
+                sprint: true,
+            },
+            InputTick {
+                forward: 0.0,
+                strafe: -1.0,
+                yaw: last_yaw,
+                jump: false,
+                sprint: true,
+            },
+            InputTick {
                 forward: 0.0,
                 strafe: 0.0,
                 yaw: last_yaw,
@@ -518,8 +577,43 @@ fn branch_inputs(state: &State) -> [InputTick; BRANCHES] {
                 jump: false,
                 sprint: true,
             },
+            // Wider yaw steps: a player does flick the mouse further than
+            // 11 degrees, and on a long arc two ticks of a wider turn reach a
+            // heading the fine fan needs three ticks to reach.
+            InputTick {
+                forward: 1.0,
+                strafe: 0.0,
+                yaw: last_yaw - 22.5,
+                jump: false,
+                sprint: true,
+            },
+            InputTick {
+                forward: 1.0,
+                strafe: 0.0,
+                yaw: last_yaw + 22.5,
+                jump: false,
+                sprint: true,
+            },
+            // Strafe-only in the air: the air acceleration follows the input
+            // vector, so a sideways hold bends the arc without turning the head.
+            InputTick {
+                forward: 0.0,
+                strafe: 1.0,
+                yaw: last_yaw,
+                jump: false,
+                sprint: true,
+            },
         ]
     }
+}
+
+/// Quantise one physics component for state deduplication.
+///
+/// 1/64 of a block (or of a block per tick) is far finer than the landing
+/// tolerance, so two states that collapse under this key would have been
+/// interchangeable for the rest of the search anyway.
+fn quantise_state(value: f64) -> i64 {
+    (value * 64.0).round() as i64
 }
 
 /// True when the state has landed on the target column.
@@ -786,5 +880,37 @@ mod tests {
             .expect("cached jump is still there");
         assert_eq!(first, second);
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn ground_branches_include_strafe_only_and_fine_strafe_holds() {
+        let state = State {
+            position: feet(0, 0, 0),
+            velocity: [0.0; 3],
+            on_ground: true,
+            jumped: false,
+            heading: 0.0,
+            ticks: Vec::new(),
+            peak_y: 0.0,
+            distance: 0.0,
+        };
+        let branches = branch_inputs(&state);
+        assert!(
+            branches
+                .iter()
+                .any(|input| input.forward == 0.0 && input.strafe == 1.0),
+            "a strafe-only hold must be searched: it is the diagonal jump boost"
+        );
+        assert!(
+            branches
+                .iter()
+                .any(|input| input.forward == 0.0 && input.strafe == -1.0)
+        );
+        assert!(
+            branches
+                .iter()
+                .any(|input| input.forward == 1.0 && input.strafe == 0.5),
+            "a half strafe must be searched, not just the keyboard extremes"
+        );
     }
 }

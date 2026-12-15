@@ -456,6 +456,12 @@ pub struct Navigator<'a, V: BlockView + ?Sized> {
     options: NavOptions,
     standing_cache: HashMap<Node, bool>,
     move_cache: HashMap<(Node, u8, u8, u8), Option<Edge>>,
+    /// Memoised exact jump searches, keyed by quantised start/target.
+    ///
+    /// A route search revisits the same pair of cells from different paths;
+    /// without this the input-space search runs again for every visit, which is
+    /// where the planner's time goes on a map with real gaps.
+    jump_cache: crate::jump::JumpCache,
 }
 
 const DIRECTIONS: [(i32, i32); 8] = [
@@ -579,6 +585,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             options,
             standing_cache: HashMap::new(),
             move_cache: HashMap::new(),
+            jump_cache: crate::jump::JumpCache::new(),
         }
     }
 
@@ -1555,15 +1562,32 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 continue;
             }
             let target = self.start_position(candidate);
-            let Ok(solution) = crate::jump::search_jump(
-                self.view,
-                self.table,
-                initial.position,
-                initial.velocity,
-                initial.on_ground,
-                target,
-                crate::jump::JumpSearchConfig::default(),
-            ) else {
+            let solution = if initial.on_ground && initial.velocity.iter().all(|value| *value == 0.0) {
+                // A standing start is the common case and the only one the
+                // cache key can describe, so it goes through the memoised
+                // search; a moving start is simulated once and not shared.
+                self.jump_cache
+                    .get_or_search(
+                        self.view,
+                        self.table,
+                        initial.position,
+                        target,
+                        crate::jump::JumpSearchConfig::default(),
+                    )
+                    .cloned()
+            } else {
+                crate::jump::search_jump(
+                    self.view,
+                    self.table,
+                    initial.position,
+                    initial.velocity,
+                    initial.on_ground,
+                    target,
+                    crate::jump::JumpSearchConfig::default(),
+                )
+                .ok()
+            };
+            let Some(solution) = solution else {
                 continue;
             };
             // The cost is the whole sequence, run-up included. The sequence is
