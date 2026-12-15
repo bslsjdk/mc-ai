@@ -1,6 +1,7 @@
 //! Stateful tool dispatch and navigation orchestration.
 
 use std::{
+    collections::HashMap,
     sync::{
         OnceLock,
         atomic::{AtomicI64, Ordering},
@@ -16,10 +17,12 @@ use mcagent_core::{
         inventory::{ItemStack, SlotClickAction, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
+            InventoryRuntime,
         },
         movement::MovementSample,
         state::GameMode,
     },
+    recipe_runtime::{CraftingRecipe, RecipeRuntime},
     runtime::{ClientPacketUpdate, ClientRuntime, ClientRuntimeError},
     world::{registry::RegistryStore, state::BlockPosition as WorldBlockPosition},
 };
@@ -54,6 +57,31 @@ enum LegError {
 /// to respawn a player whose synchronized health has reached zero.
 const RESPAWN_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// Vanilla 1.21.1 crafting-table ScreenHandler: result 0, input 1..=9, main
+/// inventory 10..=36, hotbar 37..=45.
+const CRAFTING_MENU_SLOTS: usize = 46;
+
+/// Upper bound on how many result items one craft_item request may ask for.
+const MAX_CRAFTING_COUNT: u32 = 1024;
+
+/// Upper bound on clicks one crafting task may issue. A server that keeps
+/// refusing the plan must fail loudly instead of spinning the tick loop.
+const MAX_CRAFTING_CLICKS: u32 = 512;
+
+/// Minimum wall-clock gap between two crafting clicks. Vanilla validates every
+/// click against the ScreenHandler state id, so the host must have a chance to
+/// drain the server's slot updates between packets.
+const CRAFTING_CLICK_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Longest wait for a click's predicted slots to be reconciled before the task
+/// proceeds anyway. Protocol 767 has no per-click acknowledgement and stays
+/// silent when the server agrees with the prediction, so this wait is bounded.
+const CRAFTING_RECONCILE_WAIT: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// If no click has been issued for this long the task is stuck (for example
+/// the server never recomputed the result slot) and fails loudly.
+const CRAFTING_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Whether a dead player should now send the vanilla `perform_respawn`
 /// client command. Pure, so the arming and retry timing can be unit tested
 /// without a live server.
@@ -65,6 +93,106 @@ fn respawn_request_due(
     let dead = health.is_some_and(|health| health <= 0.0);
     let armed = dead_since.is_some_and(|since| now.duration_since(since) >= RESPAWN_DELAY);
     dead && armed
+}
+
+/// Choose the next single Click Container for an armed crafting task.
+///
+/// Pure over the live window and recipe snapshot, so the state machine can be
+/// unit tested without a server. Every action is an ordinary vanilla left-click
+/// on a visible slot; the server's recomputed result slot stays authoritative.
+fn plan_crafting_click(
+    inventory: &InventoryRuntime,
+    recipes: &RecipeRuntime,
+    task: &CraftingTask,
+    remaining_crafts: u32,
+) -> CraftingClick {
+    let Some(window) = inventory.window(task.window_id) else {
+        return CraftingClick::Fail("crafting_window_unavailable");
+    };
+    let slots = &window.container.slots;
+    if slots.len() != CRAFTING_MENU_SLOTS {
+        return CraftingClick::Fail("crafting_window_layout");
+    }
+    let cursor = inventory.cursor();
+    if !cursor.is_empty() {
+        if cursor.item_id == task.result_item_id {
+            for slot in 10..CRAFTING_MENU_SLOTS {
+                let stack = &slots[slot];
+                let room = if stack.is_empty() {
+                    64
+                } else if stack.item_id == cursor.item_id {
+                    stack.max_count - stack.count
+                } else {
+                    0
+                };
+                if room >= cursor.count {
+                    return CraftingClick::ClickSlot(slot as i16);
+                }
+            }
+            return CraftingClick::Fail("output_inventory_full");
+        }
+        // Carried ingredient: put it into the first planned cell that still
+        // needs items. Left-click places or merges the whole stack; leftover
+        // ingredients are returned at the end of the task.
+        for (cell, planned) in task.cell_items.iter().enumerate() {
+            if planned != &Some(cursor.item_id) {
+                continue;
+            }
+            let target = &slots[cell + 1];
+            if target.is_empty() || target.item_id == cursor.item_id {
+                let wanted = remaining_crafts.min(target.max_count.max(1) as u32) as i32;
+                if target.count < wanted {
+                    return CraftingClick::ClickSlot((cell + 1) as i16);
+                }
+            }
+        }
+        // Nothing more is needed in the grid: park the rest in the inventory.
+        for slot in 10..CRAFTING_MENU_SLOTS {
+            let stack = &slots[slot];
+            if stack.is_empty()
+                || (stack.item_id == cursor.item_id
+                    && stack.count + cursor.count <= stack.max_count)
+            {
+                return CraftingClick::ClickSlot(slot as i16);
+            }
+        }
+        return CraftingClick::Fail("carried_item_no_room");
+    }
+
+    let grid = &slots[1..10];
+    let matches = recipes.matching_crafting_recipes(grid);
+    let grid_ready = matches.len() == 1
+        && matches[0].result().item_id == task.result_item_id
+        && !slots[0].is_empty();
+    if grid_ready {
+        return CraftingClick::CraftResult;
+    }
+
+    // Refill the first planned cell that still needs items.
+    for (cell, planned) in task.cell_items.iter().enumerate() {
+        let Some(item_id) = planned else { continue };
+        let target = &slots[cell + 1];
+        if !target.is_empty() && target.item_id != *item_id {
+            return CraftingClick::Fail("unexpected_grid_item");
+        }
+        let wanted = remaining_crafts.min(target.max_count.max(1) as u32) as i32;
+        if target.count >= wanted {
+            continue;
+        }
+        for slot in 10..CRAFTING_MENU_SLOTS {
+            let stack = &slots[slot];
+            if stack.item_id == *item_id && stack.count > 0 {
+                return CraftingClick::ClickSlot(slot as i16);
+            }
+        }
+        return CraftingClick::Fail("missing_ingredient");
+    }
+
+    if matches.len() == 1 {
+        // Grid matches, but the server has not recomputed the result yet.
+        return CraftingClick::Wait;
+    }
+    CraftingClick::Fail("grid_mismatch")
 }
 
 /// Errors at the agent/runtime boundary.
@@ -216,6 +344,32 @@ pub enum AgentError {
     LookTargetCoincident,
     #[error("look target or player eye position is non-finite")]
     InvalidLookCoordinates,
+    #[error("crafting requires an open vanilla crafting table window")]
+    CraftingWindowUnavailable,
+    #[error("the server has not synchronized crafting recipes yet")]
+    CraftingKnowledgeUnavailable,
+    #[error("crafting is unavailable in spectator or unknown game mode")]
+    UnsupportedCraftingGameMode,
+    #[error("crafting requires an empty carried cursor stack")]
+    CraftingCursorNotEmpty,
+    #[error("unknown item name for crafting: {0}")]
+    UnknownCraftingItem(String),
+    #[error("no crafting recipe produces {0}")]
+    NoCraftingRecipeForItem(String),
+    #[error("unknown crafting recipe id: {0}")]
+    UnknownCraftingRecipe(String),
+    #[error("several recipes produce this item; pass recipe: {0}")]
+    AmbiguousCraftingRecipe(String),
+    #[error("insufficient ingredients for crafting recipe {0}")]
+    CraftingIngredientsInsufficient(String),
+    #[error("the crafting grid holds an item the plan does not expect")]
+    CraftingGridOccupied,
+    #[error("a crafting task is already active")]
+    CraftingTaskActive,
+    #[error("crafting count must be between 1 and {0}, got {1}")]
+    InvalidCraftingCount(u32, i64),
+    #[error("crafting requires stopping navigation or mining first")]
+    CraftingConflictsWithWorldTask,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,6 +515,43 @@ struct PendingMiningTask {
     position: BlockPos,
 }
 
+/// One in-flight high-level crafting request.
+///
+/// The task issues at most one Click Container per client tick: Vanilla checks
+/// every click against the ScreenHandler's current state id, so the host must
+/// drain the server's slot updates between clicks. Each tick derives its next
+/// click from the live window instead of replaying a fixed script, which makes
+/// server corrections self-healing.
+#[derive(Debug, Clone)]
+struct CraftingTask {
+    recipe_id: String,
+    result_item_id: i32,
+    result_per_craft: i32,
+    crafts_target: u32,
+    /// Count of the result item in the 36 visible player slots when the task
+    /// was armed; progress is the increase over this baseline.
+    baseline_inventory_count: i32,
+    window_id: u8,
+    /// Planned item ID for each of the nine grid cells, row-major.
+    cell_items: [Option<i32>; 9],
+    clicks: u32,
+    last_click_at: Option<std::time::Instant>,
+}
+
+/// The next single Click Container a crafting task should issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CraftingClick {
+    /// Left-click the result slot: takes exactly one craft's output onto the
+    /// cursor. A shift-click would repeat until inputs run out and overshoot
+    /// the requested count, so the task never uses it.
+    CraftResult,
+    /// Ordinary left-click pickup on a visible slot. With an empty cursor it
+    /// picks the stack up; with a carried stack it places or merges it.
+    ClickSlot(i16),
+    Wait,
+    Fail(&'static str),
+}
+
 /// One ordered client session plus its current agent navigation task.
 ///
 /// next_update remains the only inbound reader. Tool calls never consume packets
@@ -376,6 +567,8 @@ pub struct AgentSession {
     /// When the synchronized health first read as zero, so the session can ask
     /// the server to respawn after the vanilla death-screen delay.
     dead_since: Option<std::time::Instant>,
+    /// High-level crafting request driven one click per tick.
+    crafting: Option<CraftingTask>,
 }
 
 impl AgentSession {
@@ -389,6 +582,7 @@ impl AgentSession {
             mining: None,
             pending_mining: None,
             dead_since: None,
+            crafting: None,
         })
     }
 
@@ -417,6 +611,7 @@ impl AgentSession {
                 self.navigation = None;
                 self.mining = None;
                 self.pending_mining = None;
+                self.crafting = None;
             }
         }
         Ok(update)
@@ -801,6 +996,9 @@ impl AgentSession {
             return Err(AgentError::FlyingUnsupported);
         }
 
+        // A navigation leg owns movement; an armed crafting plan would fight it
+        // for the cursor, so it is dropped instead of resumed later.
+        self.crafting = None;
         let mut pilot = Pilot::new(config);
         if let Some(candidates) = candidates {
             if !pilot.set_goal_candidates(candidates) {
@@ -1686,6 +1884,19 @@ impl AgentSession {
                 })
             })
             .unwrap_or_else(|| json!({ "status": "idle" }));
+        let crafting = self
+            .crafting
+            .as_ref()
+            .map(|task| {
+                json!({
+                    "status": "running",
+                    "recipe": task.recipe_id.as_str(),
+                    "result_item_id": task.result_item_id,
+                    "crafts_target": task.crafts_target,
+                    "clicks": task.clicks
+                })
+            })
+            .unwrap_or_else(|| json!({ "status": "idle" }));
 
         json!({
             "protocol_version": self.runtime.protocol_version(),
@@ -1708,7 +1919,8 @@ impl AgentSession {
             },
             "inventory": self.inventory_snapshot(),
             "navigation": navigation,
-            "mining": mining
+            "mining": mining,
+            "crafting": crafting
         })
     }
 
@@ -1967,6 +2179,9 @@ impl AgentSession {
         if self.mining.is_some() {
             return Err(AgentError::ConflictingWorldTasks);
         }
+        // Mining takes over the tick loop and the hand, so an armed crafting
+        // plan is dropped rather than resumed from a stale window.
+        self.crafting = None;
         if !self.runtime.has_authoritative_position() {
             return Err(AgentError::PlayerPositionUnavailable);
         }
@@ -2677,10 +2892,12 @@ impl AgentSession {
         let respawn_requested = self.maybe_request_respawn().await?;
         let navigation = self.tick_navigation().await?;
         let mining = self.tick_mining().await?;
+        let crafting = self.tick_crafting().await?;
         Ok(json!({
             "respawn_requested": respawn_requested,
             "navigation": navigation,
-            "mining": mining
+            "mining": mining,
+            "crafting": crafting
         }))
     }
 
@@ -2699,6 +2916,7 @@ impl AgentSession {
         self.navigation = None;
         self.pending_mining = None;
         self.mining = None;
+        self.crafting = None;
         let now = std::time::Instant::now();
         if self.dead_since.is_none() {
             self.dead_since = Some(now);
@@ -2711,6 +2929,522 @@ impl AgentSession {
         let payload = json!({ "actionId": "perform_respawn" });
         self.runtime.send_packet("client_command", &payload).await?;
         Ok(true)
+    }
+
+    /// Resolve one item name from the server-synchronized item registry,
+    /// falling back to the pinned 1.21.1 vanilla catalogue for offline probes.
+    fn crafting_item_id(&self, raw: &str) -> Option<i32> {
+        let normalized = raw.trim().to_ascii_lowercase();
+        let path = normalized.strip_prefix("minecraft:").unwrap_or(&normalized);
+        if path.is_empty()
+            || !path.chars().all(|character| {
+                character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+            })
+        {
+            return None;
+        }
+        let key = format!("minecraft:{path}");
+        self.runtime
+            .state()
+            .world()
+            .registries()
+            .registry_id("minecraft:item", &key)
+            .or_else(|| vanilla_item_id(path))
+    }
+
+    /// Resolve the crafting-table window the session is currently looking at.
+    fn crafting_window(&self) -> Option<u8> {
+        let inventory = self.runtime.state().inventory();
+        let window_id = inventory.opened_window()?;
+        let window = inventory.window(window_id)?;
+        (window.inventory_type_key.as_deref() == Some("minecraft:crafting")
+            && window.container.slots.len() == CRAFTING_MENU_SLOTS)
+            .then_some(window_id)
+    }
+
+    /// Count one item across the 36 visible player slots of an open crafting
+    /// window (10..=36 main inventory, 37..=45 hotbar).
+    fn crafting_window_item_count(&self, window_id: u8, item_id: i32) -> i32 {
+        let inventory = self.runtime.state().inventory();
+        inventory
+            .window(window_id)
+            .map(|window| {
+                window.container.slots[10..CRAFTING_MENU_SLOTS]
+                    .iter()
+                    .filter(|stack| stack.item_id == item_id)
+                    .map(|stack| stack.count)
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    /// Count one item across the 36 visible player slots and the 3x3 grid.
+    fn crafting_window_available(&self, window_id: u8, item_id: i32) -> i32 {
+        let inventory = self.runtime.state().inventory();
+        inventory
+            .window(window_id)
+            .map(|window| {
+                window.container.slots[1..CRAFTING_MENU_SLOTS]
+                    .iter()
+                    .filter(|stack| stack.item_id == item_id)
+                    .map(|stack| stack.count)
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    /// Arm a high-level craft request against the currently open vanilla
+    /// crafting table. The work is driven one click per client tick by
+    /// `tick_crafting`, so the host can keep draining server updates between
+    /// clicks and every click carries the current ScreenHandler state id.
+    pub fn start_crafting(
+        &mut self,
+        item: &str,
+        count: i64,
+        recipe: Option<&str>,
+    ) -> Result<Value, AgentError> {
+        if !(1..=i64::from(MAX_CRAFTING_COUNT)).contains(&count) {
+            return Err(AgentError::InvalidCraftingCount(MAX_CRAFTING_COUNT, count));
+        }
+        let count = count as u32;
+        match self.runtime.state().player().game_mode() {
+            Some(GameMode::Survival | GameMode::Creative | GameMode::Adventure) => {}
+            Some(_) | None => return Err(AgentError::UnsupportedCraftingGameMode),
+        }
+        if self.crafting.is_some() {
+            return Err(AgentError::CraftingTaskActive);
+        }
+        if self.navigation.is_some() || self.mining.is_some() || self.pending_mining.is_some() {
+            return Err(AgentError::CraftingConflictsWithWorldTask);
+        }
+        let Some(window_id) = self.crafting_window() else {
+            return Err(AgentError::CraftingWindowUnavailable);
+        };
+        if !self.runtime.state().recipes().recipes_received() {
+            return Err(AgentError::CraftingKnowledgeUnavailable);
+        }
+        if !self.runtime.state().inventory().cursor().is_empty() {
+            return Err(AgentError::CraftingCursorNotEmpty);
+        }
+        let item_id = self
+            .crafting_item_id(item)
+            .ok_or_else(|| AgentError::UnknownCraftingItem(item.to_owned()))?;
+
+        let (selected_id, result_item_id, result_per_craft, placement) = {
+            let recipes = self.runtime.state().recipes();
+            let candidates: Vec<&CraftingRecipe> = recipes
+                .crafting_recipes()
+                .iter()
+                .filter(|candidate| candidate.result().item_id == item_id)
+                .collect();
+            let selected = match recipe {
+                Some(raw) => {
+                    let normalized = raw.trim().to_ascii_lowercase();
+                    let with_namespace = if normalized.starts_with("minecraft:") {
+                        normalized.clone()
+                    } else {
+                        format!("minecraft:{normalized}")
+                    };
+                    candidates
+                        .iter()
+                        .copied()
+                        .find(|candidate| {
+                            candidate.id() == normalized || candidate.id() == with_namespace
+                        })
+                        .ok_or_else(|| AgentError::UnknownCraftingRecipe(raw.to_owned()))?
+                }
+                None => match candidates.as_slice() {
+                    [] => return Err(AgentError::NoCraftingRecipeForItem(item.to_owned())),
+                    [only] => *only,
+                    many => {
+                        let ids = many
+                            .iter()
+                            .map(|candidate| candidate.id())
+                            .take(8)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(AgentError::AmbiguousCraftingRecipe(ids));
+                    }
+                },
+            };
+            let result = selected.result().clone();
+            (
+                selected.id().to_owned(),
+                result.item_id,
+                result.count.max(1),
+                selected.placement_grid(),
+            )
+        };
+        let crafts_target = count.div_ceil(result_per_craft as u32);
+
+        // Choose one concrete item id per planned cell. A vanilla ingredient
+        // may accept several items (any planks for sticks); prefer the one the
+        // player actually holds most of.
+        let mut cell_items: [Option<i32>; 9] = [None; 9];
+        for (cell, ids) in placement.iter().enumerate() {
+            if ids.is_empty() {
+                continue;
+            }
+            let best = ids
+                .iter()
+                .copied()
+                .max_by_key(|candidate| self.crafting_window_available(window_id, *candidate))
+                .unwrap_or(ids[0]);
+            cell_items[cell] = Some(best);
+        }
+
+        // Occupied grid cells outside the plan would make the result
+        // unpredictable; refuse instead of clearing someone else's grid.
+        {
+            let inventory = self.runtime.state().inventory();
+            let window = inventory
+                .window(window_id)
+                .ok_or(AgentError::CraftingWindowUnavailable)?;
+            for (cell, planned) in cell_items.iter().enumerate() {
+                let stack = &window.container.slots[cell + 1];
+                if !stack.is_empty() && planned != &Some(stack.item_id) {
+                    return Err(AgentError::CraftingGridOccupied);
+                }
+            }
+        }
+
+        // Check the whole request against what is already visible. Remainder
+        // ingredients are still consumed one per craft, so a plain count is
+        // the honest pre-check here.
+        let mut needed_per_craft: HashMap<i32, i32> = HashMap::new();
+        for cell in cell_items.iter().flatten() {
+            *needed_per_craft.entry(*cell).or_insert(0) += 1;
+        }
+        for (ingredient, per_craft) in &needed_per_craft {
+            let available = self.crafting_window_available(window_id, *ingredient);
+            let needed = i64::from(*per_craft) * i64::from(crafts_target);
+            if i64::from(available) < needed {
+                return Err(AgentError::CraftingIngredientsInsufficient(
+                    selected_id.clone(),
+                ));
+            }
+        }
+
+        let baseline_inventory_count =
+            self.crafting_window_item_count(window_id, result_item_id);
+        self.crafting = Some(CraftingTask {
+            recipe_id: selected_id.clone(),
+            result_item_id,
+            result_per_craft,
+            crafts_target,
+            baseline_inventory_count,
+            window_id,
+            cell_items,
+            clicks: 0,
+            last_click_at: None,
+        });
+        Ok(json!({
+            "status": "accepted",
+            "recipe": selected_id,
+            "item_id": item_id,
+            "result_per_craft": result_per_craft,
+            "crafts_target": crafts_target,
+            "window_id": window_id,
+            "grid_plan": placement,
+            "follow_up": "keep calling tick() and next_update(); one click is sent per tick until done or failed"
+        }))
+    }
+
+    /// Advance an armed craft request by at most one Click Container.
+    ///
+    /// The next click is derived from the live window every tick, so a server
+    /// correction or a stale-state-id rejection is self-healing instead of
+    /// replaying a stale script.
+    async fn tick_crafting(&mut self) -> Result<Value, AgentError> {
+        let Some(task) = self.crafting.clone() else {
+            return Ok(json!({ "status": "idle" }));
+        };
+        let Some(window_id) = self.crafting_window() else {
+            self.crafting = None;
+            return Ok(json!({
+                "status": "failed",
+                "reason": "crafting_window_closed",
+                "recipe": task.recipe_id.as_str()
+            }));
+        };
+        if window_id != task.window_id {
+            self.crafting = None;
+            return Ok(json!({
+                "status": "failed",
+                "reason": "crafting_window_replaced",
+                "recipe": task.recipe_id.as_str()
+            }));
+        }
+
+        let crafted = self.crafting_window_item_count(window_id, task.result_item_id)
+            - task.baseline_inventory_count;
+        let crafts_done = (if crafted > 0 {
+            crafted / task.result_per_craft
+        } else {
+            0
+        }) as u32;
+        if crafts_done >= task.crafts_target {
+            return self.finish_crafting(task, crafted).await;
+        }
+        let remaining_crafts = task.crafts_target - crafts_done;
+
+        // Wait for the previous click to reconcile so the next packet carries
+        // the server's current ScreenHandler state id.
+        if let Some(last) = task.last_click_at {
+            let elapsed = last.elapsed();
+            if elapsed < CRAFTING_CLICK_SETTLE {
+                return Ok(json!({
+                    "status": "settling",
+                    "recipe": task.recipe_id.as_str(),
+                    "crafted": crafted
+                }));
+            }
+            if !self.runtime.pending_inventory_action_ids().is_empty()
+                && elapsed < CRAFTING_RECONCILE_WAIT
+            {
+                return Ok(json!({
+                    "status": "settling",
+                    "recipe": task.recipe_id.as_str(),
+                    "crafted": crafted
+                }));
+            }
+            if elapsed > CRAFTING_STALL_TIMEOUT {
+                self.crafting = None;
+                return Ok(json!({
+                    "status": "failed",
+                    "reason": "crafting_stalled",
+                    "recipe": task.recipe_id.as_str(),
+                    "crafted": crafted,
+                    "clicks": task.clicks
+                }));
+            }
+        }
+        if task.clicks >= MAX_CRAFTING_CLICKS {
+            self.crafting = None;
+            return Ok(json!({
+                "status": "failed",
+                "reason": "click_budget_exhausted",
+                "recipe": task.recipe_id.as_str(),
+                "crafted": crafted,
+                "clicks": task.clicks
+            }));
+        }
+
+        let click = {
+            let inventory = self.runtime.state().inventory();
+            let recipes = self.runtime.state().recipes();
+            plan_crafting_click(inventory, recipes, &task, remaining_crafts)
+        };
+
+        match click {
+            CraftingClick::Wait => Ok(json!({
+                "status": "waiting",
+                "recipe": task.recipe_id.as_str(),
+                "crafted": crafted
+            })),
+            CraftingClick::Fail(reason) => {
+                self.crafting = None;
+                Ok(json!({
+                    "status": "failed",
+                    "reason": reason,
+                    "recipe": task.recipe_id.as_str(),
+                    "crafted": crafted,
+                    "clicks": task.clicks
+                }))
+            }
+            CraftingClick::CraftResult | CraftingClick::ClickSlot(_) => {
+                // A plain left-click pickup, never a shift-click: vanilla's
+                // QUICK_MOVE on the result slot loops until inputs run out and
+                // would overshoot the requested count.
+                let (slot, label) = match click {
+                    CraftingClick::CraftResult => (0_i16, "craft"),
+                    CraftingClick::ClickSlot(slot) => (slot, "click_slot"),
+                    _ => unreachable!("only the two click variants reach this arm"),
+                };
+                if let Err(error) = self
+                    .runtime
+                    .click_inventory(slot, 0, SlotClickAction::Pickup, false, &[])
+                    .await
+                {
+                    self.crafting = None;
+                    return Ok(json!({
+                        "status": "failed",
+                        "reason": "click_rejected",
+                        "error": error.to_string(),
+                        "recipe": task.recipe_id.as_str(),
+                        "crafted": crafted,
+                        "clicks": task.clicks
+                    }));
+                }
+                let (clicks, recipe) = match self.crafting.as_mut() {
+                    Some(task) => {
+                        task.clicks += 1;
+                        task.last_click_at = Some(std::time::Instant::now());
+                        (task.clicks, task.recipe_id.clone())
+                    }
+                    None => return Ok(json!({ "status": "idle" })),
+                };
+                let crafted_after = self
+                    .crafting_window_item_count(window_id, task.result_item_id)
+                    - task.baseline_inventory_count;
+                Ok(json!({
+                    "status": "clicked",
+                    "action": label,
+                    "slot": slot,
+                    "recipe": recipe,
+                    "crafted": crafted_after,
+                    "clicks": clicks
+                }))
+            }
+        }
+    }
+
+    /// Return leftover grid ingredients to the player inventory, then finish.
+    ///
+    /// Vanilla drops crafting-grid contents into the world when the screen
+    /// closes, so leftovers are quick-moved out instead of being abandoned.
+    async fn finish_crafting(
+        &mut self,
+        task: CraftingTask,
+        crafted: i32,
+    ) -> Result<Value, AgentError> {
+        if !self.runtime.pending_inventory_action_ids().is_empty() {
+            return Ok(json!({
+                "status": "settling",
+                "recipe": task.recipe_id.as_str(),
+                "crafted": crafted
+            }));
+        }
+        // A carried stack (usually the last craft's output) is deposited first
+        // so a finished task never leaves an item on the cursor.
+        let carried_slot = {
+            let inventory = self.runtime.state().inventory();
+            if inventory.cursor().is_empty() {
+                None
+            } else {
+                let cursor = inventory.cursor().clone();
+                let window = inventory
+                    .window(task.window_id)
+                    .ok_or(AgentError::CraftingWindowUnavailable)?;
+                (10..CRAFTING_MENU_SLOTS)
+                    .find(|slot| {
+                        let stack = &window.container.slots[*slot];
+                        stack.is_empty()
+                            || (stack.item_id == cursor.item_id
+                                && stack.count + cursor.count <= stack.max_count)
+                    })
+                    .map(|slot| slot as i16)
+            }
+        };
+        if let Some(slot) = carried_slot {
+            if task.clicks >= MAX_CRAFTING_CLICKS {
+                self.crafting = None;
+                return Ok(json!({
+                    "status": "failed",
+                    "reason": "click_budget_exhausted",
+                    "recipe": task.recipe_id.as_str(),
+                    "crafted": crafted,
+                    "clicks": task.clicks
+                }));
+            }
+            if let Some(last) = task.last_click_at
+                && last.elapsed() < CRAFTING_CLICK_SETTLE
+            {
+                return Ok(json!({
+                    "status": "settling",
+                    "recipe": task.recipe_id.as_str(),
+                    "crafted": crafted
+                }));
+            }
+            if let Err(error) = self
+                .runtime
+                .click_inventory(slot, 0, SlotClickAction::Pickup, false, &[])
+                .await
+            {
+                self.crafting = None;
+                return Ok(json!({
+                    "status": "failed",
+                    "reason": "deposit_rejected",
+                    "error": error.to_string(),
+                    "recipe": task.recipe_id.as_str(),
+                    "crafted": crafted,
+                    "clicks": task.clicks
+                }));
+            }
+            if let Some(task) = self.crafting.as_mut() {
+                task.clicks += 1;
+                task.last_click_at = Some(std::time::Instant::now());
+                return Ok(json!({
+                    "status": "cleanup",
+                    "recipe": task.recipe_id.as_str(),
+                    "slot": slot,
+                    "crafted": crafted,
+                    "clicks": task.clicks
+                }));
+            }
+            return Ok(json!({ "status": "idle" }));
+        }
+
+        let leftover = {
+            let inventory = self.runtime.state().inventory();
+            let window = inventory
+                .window(task.window_id)
+                .ok_or(AgentError::CraftingWindowUnavailable)?;
+            (1..10).find(|index| !window.container.slots[*index].is_empty())
+        };
+        let Some(index) = leftover else {
+            self.crafting = None;
+            return Ok(json!({
+                "status": "done",
+                "recipe": task.recipe_id.as_str(),
+                "item_id": task.result_item_id,
+                "crafted": crafted,
+                "clicks": task.clicks
+            }));
+        };
+        if task.clicks >= MAX_CRAFTING_CLICKS {
+            self.crafting = None;
+            return Ok(json!({
+                "status": "failed",
+                "reason": "click_budget_exhausted",
+                "recipe": task.recipe_id.as_str(),
+                "crafted": crafted,
+                "clicks": task.clicks
+            }));
+        }
+        if let Some(last) = task.last_click_at
+            && last.elapsed() < CRAFTING_CLICK_SETTLE
+        {
+            return Ok(json!({
+                "status": "settling",
+                "recipe": task.recipe_id.as_str(),
+                "crafted": crafted
+            }));
+        }
+        let slot = index as i16;
+        if let Err(error) = self.runtime.quick_move_inventory_slot(slot).await {
+            self.crafting = None;
+            return Ok(json!({
+                "status": "failed",
+                "reason": "cleanup_rejected",
+                "error": error.to_string(),
+                "recipe": task.recipe_id.as_str(),
+                "crafted": crafted,
+                "clicks": task.clicks
+            }));
+        }
+        if let Some(task) = self.crafting.as_mut() {
+            task.clicks += 1;
+            task.last_click_at = Some(std::time::Instant::now());
+            return Ok(json!({
+                "status": "cleanup",
+                "recipe": task.recipe_id.as_str(),
+                "slot": slot,
+                "crafted": crafted,
+                "clicks": task.clicks
+            }));
+        }
+        Ok(json!({ "status": "idle" }))
     }
 
     fn mining_mode(&self) -> Result<MiningMode, AgentError> {
@@ -2834,6 +3568,7 @@ impl AgentSession {
     /// client's own close-window packet; the local window state is cleared only
     /// after the packet write succeeds.
     pub async fn close_container(&mut self) -> Result<Value, AgentError> {
+        self.crafting = None;
         match self.runtime.close_active_window().await? {
             Some(window_id) => Ok(json!({
                 "status": "sent",
@@ -3143,6 +3878,22 @@ impl AgentSession {
                 self.place_block(clicked, face, cursor, inside_block).await
             }
             "inventory_status" => Ok(self.inventory_status()),
+            "craft_item" => {
+                let item = arguments
+                    .get("item")
+                    .and_then(Value::as_str)
+                    .ok_or(AgentError::InvalidStringArgument("item"))?;
+                let count = arguments
+                    .get("count")
+                    .and_then(Value::as_i64)
+                    .ok_or(AgentError::InvalidIntegerArgument("count"))?;
+                let recipe = match arguments.get("recipe") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(value)) => Some(value.as_str()),
+                    Some(_) => return Err(AgentError::InvalidStringArgument("recipe")),
+                };
+                self.start_crafting(item, count, recipe)
+            }
             "close_container" => self.close_container().await,
             "pickup_inventory_slot" => {
                 let slot = required_inventory_pickup_slot(arguments)?;
@@ -4758,6 +5509,23 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "craft_item",
+                "description": "Craft an item at the currently open vanilla crafting table using the server-synchronized recipe snapshot. Supply the result item name (for example minecraft:oak_planks), how many result items are wanted, and optionally a recipe id when several recipes produce that item. The call validates the plan against the live 3x3 grid and visible player inventory, then returns accepted; keep calling tick() and next_update() until the crafting field reports done or failed. One Click Container is sent per tick so the server stays authoritative. Spectator and unknown game modes, a non-empty cursor, an occupied grid the plan does not expect, navigation or mining tasks, and a closed crafting window are rejected instead of guessed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "item": { "type": "string", "description": "Result item name, for example minecraft:oak_planks." },
+                        "count": { "type": "integer", "minimum": 1, "maximum": 1024 },
+                        "recipe": { "type": "string", "description": "Optional recipe id when several recipes produce the item." }
+                    },
+                    "required": ["item", "count"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "collect_matching_items",
                 "description": "Use vanilla PICKUP_ALL to collect matching stacks into a non-empty cursor stack; the anchor slot must be empty.",
                 "parameters": {
@@ -5263,13 +6031,26 @@ mod tests {
     }
 
     #[test]
+    fn craft_item_tool_schema_requires_item_and_count_and_is_closed() {
+        let tool = tool_definitions()
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "craft_item")
+            .expect("craft item tool exists");
+        let parameters = &tool["function"]["parameters"];
+        assert_eq!(parameters["required"], json!(["item", "count"]));
+        assert_eq!(parameters["properties"]["count"]["minimum"], 1);
+        assert_eq!(parameters["properties"]["count"]["maximum"], 1024);
+        assert_eq!(parameters["additionalProperties"], false);
+    }
+
+    #[test]
     fn tool_descriptors_are_unique_and_have_closed_object_schemas() {
         let definitions = tool_definitions();
         let names = definitions
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
             .collect::<std::collections::HashSet<_>>();
-        assert_eq!(definitions.len(), 35);
+        assert_eq!(definitions.len(), 36);
         assert_eq!(names.len(), definitions.len());
         for tool in definitions {
             assert_eq!(tool["type"], "function");
@@ -5914,6 +6695,191 @@ mod tests {
             required_i32(&json!({ "x": 9_223_372_036_854_775_000_u64 }), "x"),
             Err(AgentError::InvalidIntegerArgument("x"))
         ));
+    }
+}
+
+#[cfg(test)]
+mod crafting_plan_tests {
+    use serde_json::json;
+
+    use mcagent_core::player::inventory::{ItemStack, vanilla_item_id};
+    use mcagent_core::player::inventory_runtime::InventoryRuntime;
+    use mcagent_core::recipe_runtime::RecipeRuntime;
+
+    use super::{CraftingClick, CraftingTask, plan_crafting_click};
+
+    fn plain(count: i32, item_id: i32) -> serde_json::Value {
+        json!({ "itemCount": count, "itemId": item_id })
+    }
+
+    fn open_crafting_window(mut slots: Vec<serde_json::Value>) -> InventoryRuntime {
+        let mut inventory = InventoryRuntime::default();
+        inventory
+            .apply_packet(
+                "open_window",
+                &json!({
+                    "windowId": 7,
+                    "inventoryType": 12,
+                    "windowTitle": { "text": "Crafting" }
+                }),
+            )
+            .unwrap();
+        if slots.len() < 46 {
+            slots.resize(46, json!({ "itemCount": 0 }));
+        }
+        inventory
+            .apply_packet(
+                "window_items",
+                &json!({
+                    "windowId": 7,
+                    "stateId": 3,
+                    "items": slots,
+                    "carriedItem": { "itemCount": 0 }
+                }),
+            )
+            .unwrap();
+        inventory
+    }
+
+    fn planks_recipe() -> RecipeRuntime {
+        let mut recipes = RecipeRuntime::new();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [{
+                    "name": "minecraft:oak_planks",
+                    "type": "minecraft:crafting_shapeless",
+                    "data": {
+                        "group": "planks",
+                        "category": 0,
+                        "ingredients": [[plain(1, vanilla_item_id("oak_log").unwrap())]],
+                        "result": plain(4, vanilla_item_id("oak_planks").unwrap())
+                    }
+                }]
+            }))
+            .unwrap();
+        recipes
+    }
+
+    fn planks_task() -> CraftingTask {
+        let mut cells = [None; 9];
+        cells[0] = Some(vanilla_item_id("oak_log").unwrap());
+        CraftingTask {
+            recipe_id: "minecraft:oak_planks".to_owned(),
+            result_item_id: vanilla_item_id("oak_planks").unwrap(),
+            result_per_craft: 4,
+            crafts_target: 2,
+            baseline_inventory_count: 0,
+            window_id: 7,
+            cell_items: cells,
+            clicks: 0,
+            last_click_at: None,
+        }
+    }
+
+    #[test]
+    fn an_empty_grid_picks_up_an_ingredient_from_the_player_slots() {
+        let log = vanilla_item_id("oak_log").unwrap();
+        let mut slots = vec![plain(0, 0); 46];
+        slots[37] = plain(3, log);
+        let inventory = open_crafting_window(slots);
+        let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
+        assert_eq!(click, CraftingClick::ClickSlot(37));
+    }
+
+    #[test]
+    fn a_ready_grid_takes_the_result_without_a_shift_click() {
+        let log = vanilla_item_id("oak_log").unwrap();
+        let planks = vanilla_item_id("oak_planks").unwrap();
+        let mut slots = vec![plain(0, 0); 46];
+        slots[0] = plain(4, planks);
+        slots[1] = plain(1, log);
+        let inventory = open_crafting_window(slots);
+        let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
+        assert_eq!(click, CraftingClick::CraftResult);
+    }
+
+    #[test]
+    fn a_carried_ingredient_is_placed_into_the_planned_cell() {
+        let log = vanilla_item_id("oak_log").unwrap();
+        let mut inventory = open_crafting_window(vec![plain(0, 0); 46]);
+        // Seed a cursor stack the way the server's Set Slot would.
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 0,
+                    "slot": -1,
+                    "item": plain(2, log)
+                }),
+            )
+            .unwrap();
+        assert_eq!(inventory.cursor().item_id, log);
+        let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
+        assert_eq!(click, CraftingClick::ClickSlot(1));
+    }
+
+    #[test]
+    fn a_carried_output_is_deposited_into_room_in_the_player_inventory() {
+        let planks = vanilla_item_id("oak_planks").unwrap();
+        let mut slots = vec![plain(0, 0); 46];
+        slots[10] = plain(60, planks);
+        let mut inventory = open_crafting_window(slots);
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 0,
+                    "slot": -1,
+                    "item": plain(4, planks)
+                }),
+            )
+            .unwrap();
+        let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
+        assert_eq!(click, CraftingClick::ClickSlot(11));
+    }
+
+    #[test]
+    fn a_full_inventory_fails_the_task_instead_of_dropping_items() {
+        let planks = vanilla_item_id("oak_planks").unwrap();
+        let mut slots = vec![plain(0, 0); 46];
+        for slot in slots.iter_mut().skip(10) {
+            *slot = plain(64, 1);
+        }
+        let mut inventory = open_crafting_window(slots);
+        inventory
+            .apply_packet(
+                "set_slot",
+                &json!({
+                    "windowId": -1,
+                    "stateId": 0,
+                    "slot": -1,
+                    "item": plain(4, planks)
+                }),
+            )
+            .unwrap();
+        let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
+        assert_eq!(click, CraftingClick::Fail("output_inventory_full"));
+    }
+
+    #[test]
+    fn an_unexpected_item_in_a_planned_cell_fails_closed() {
+        let dirt = vanilla_item_id("dirt").unwrap();
+        let mut slots = vec![plain(0, 0); 46];
+        slots[1] = plain(1, dirt);
+        let inventory = open_crafting_window(slots);
+        let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
+        assert_eq!(click, CraftingClick::Fail("unexpected_grid_item"));
+    }
+
+    #[test]
+    fn a_recipe_with_no_matching_grid_item_never_invents_one() {
+        let mut task = planks_task();
+        task.cell_items[0] = Some(ItemStack::empty().item_id);
+        let inventory = open_crafting_window(vec![plain(0, 0); 46]);
+        let click = plan_crafting_click(&inventory, &planks_recipe(), &task, 2);
+        assert!(matches!(click, CraftingClick::Fail(_)));
     }
 }
 

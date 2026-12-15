@@ -611,6 +611,37 @@ impl CraftingRecipe {
         &self.result
     }
 
+    /// Canonical 3x3 placement for one recipe in row-major grid order.
+    ///
+    /// Each cell lists the acceptable item IDs; an empty list means the cell
+    /// must stay empty. Shaped recipes are placed at the top-left origin
+    /// without mirroring, which is always a valid Vanilla match. Shapeless
+    /// recipes fill cells in row-major order. This is a placement hint for a
+    /// client that wants to arrange ingredients; the server still decides what
+    /// the grid crafts.
+    pub fn placement_grid(&self) -> Vec<Vec<i32>> {
+        let mut grid = vec![Vec::new(); 9];
+        match &self.pattern {
+            CraftingPattern::Shaped {
+                width,
+                height,
+                ingredients,
+            } => {
+                for y in 0..*height {
+                    for x in 0..*width {
+                        grid[y * 3 + x] = ingredients[y][x].item_ids().to_vec();
+                    }
+                }
+            }
+            CraftingPattern::Shapeless { ingredients } => {
+                for (cell, ingredient) in ingredients.iter().enumerate().take(9) {
+                    grid[cell] = ingredient.item_ids().to_vec();
+                }
+            }
+        }
+        grid
+    }
+
     /// Match a vanilla 3x3 crafting grid in row-major slot order.
     pub fn matches_grid(&self, grid: &[ItemStack]) -> bool {
         if grid.len() != 9 {
@@ -2514,5 +2545,85 @@ mod tests {
         let mut recipes = RecipeRuntime::new();
         assert!(!recipes.refresh_fuel_items(&registries));
         assert_eq!(recipes.is_fuel(803), None);
+    }
+}
+
+#[cfg(test)]
+mod placement_grid_tests {
+    use serde_json::json;
+
+    use super::RecipeRuntime;
+
+    fn stack(item_id: i32) -> serde_json::Value {
+        json!({ "itemCount": 1, "itemId": item_id })
+    }
+
+    #[test]
+    fn crafting_placement_grid_maps_shaped_and_shapeless_recipes() {
+        let mut recipes = RecipeRuntime::new();
+        recipes
+            .apply_declare_recipes(&json!({
+                "recipes": [
+                    {
+                        "name": "minecraft:test_shaped_placement",
+                        "type": "minecraft:crafting_shaped",
+                        "data": {
+                            "group": "",
+                            "category": 0,
+                            "gridWidth": 2,
+                            "gridHeight": 2,
+                            "ingredients": [
+                                [[stack(50)], [stack(51)]],
+                                [[stack(52)], [stack(53)]]
+                            ],
+                            "result": stack(54),
+                            "showNotification": false
+                        }
+                    },
+                    {
+                        "name": "minecraft:test_shapeless_placement",
+                        "type": "minecraft:crafting_shapeless",
+                        "data": {
+                            "group": "",
+                            "category": 0,
+                            "ingredients": [[stack(61), stack(60)], [stack(62)]],
+                            "result": stack(63)
+                        }
+                    }
+                ]
+            }))
+            .unwrap();
+
+        let shaped = &recipes.crafting_recipes()[0];
+        assert_eq!(
+            shaped.placement_grid(),
+            vec![
+                vec![50],
+                vec![51],
+                vec![],
+                vec![52],
+                vec![53],
+                vec![],
+                vec![],
+                vec![],
+                vec![]
+            ]
+        );
+
+        let shapeless = &recipes.crafting_recipes()[1];
+        assert_eq!(
+            shapeless.placement_grid(),
+            vec![
+                vec![60, 61],
+                vec![62],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![]
+            ]
+        );
     }
 }

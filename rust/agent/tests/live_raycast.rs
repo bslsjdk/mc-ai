@@ -1747,6 +1747,305 @@ async fn agent_movement_state_controls_vanilla_sneaking_pose() {
     .expect("live Agent movement-state probe exceeded its time budget");
 }
 
+/// Wait until the session's authoritative position matches the expected spawn.
+async fn wait_for_player_position(session: &mut AgentSession, position: [f64; 3]) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let movement = session.runtime().kinematics().movement;
+        if (movement.x - position[0]).abs() < 0.05
+            && (movement.y - position[1]).abs() < 0.05
+            && (movement.z - position[2]).abs() < 0.05
+        {
+            return;
+        }
+        let update = next_update(session, deadline).await;
+        let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+        let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+        answer_control(session, update.packet.state, name, &data).await;
+    }
+}
+
+/// The high-level craft_item tool must drive a real Vanilla crafting table
+/// through ordinary Click Container packets: plan the 3x3 grid from the
+/// server-synchronized recipes, take each result with a plain left-click
+/// (never the shift-click loop that would overshoot), and finish with exactly
+/// the requested number of items in the player inventory and an empty grid.
+#[tokio::test]
+async fn agent_crafts_exact_planks_at_live_crafting_table() {
+    let Ok(host) = env::var("MCAI_LIVE_SERVER_HOST") else {
+        eprintln!("skipping live Agent crafting test: MCAI_LIVE_SERVER_HOST is not set");
+        return;
+    };
+    let port = env::var("MCAI_LIVE_SERVER_PORT")
+        .unwrap_or_else(|_| "25570".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_LIVE_SERVER_PORT must be a u16");
+    let rcon_host = env::var("MCAI_RCON_HOST").unwrap_or_else(|_| host.clone());
+    let rcon_port = env::var("MCAI_RCON_PORT")
+        .unwrap_or_else(|_| "25580".to_owned())
+        .parse::<u16>()
+        .expect("MCAI_RCON_PORT must be a u16");
+    let rcon_password = env::var("MCAI_RCON_PASSWORD").expect("MCAI_RCON_PASSWORD is required");
+    let username = "mcai_craft";
+    let player_uuid = "00000000-0000-0000-0000-000000000046";
+    // A corner of the flat world far from the other live probes, so their
+    // parallel RCON fixtures cannot overlap this one.
+    let table = BlockPos::new(101, 64, 100);
+    let stand = [100.5, 64.0, 100.5];
+
+    timeout_at(Instant::now() + Duration::from_secs(180), async {
+        for command in [
+            "fill 98 63 98 102 63 102 minecraft:stone",
+            "setblock 101 64 100 minecraft:crafting_table",
+        ] {
+            let response = rcon_command(&rcon_host, rcon_port, &rcon_password, command).await;
+            assert!(
+                !response.to_ascii_lowercase().contains("error"),
+                "RCON failed to prepare crafting fixture with {command}: {response}"
+            );
+        }
+
+        let runtime = mcagent_core::runtime::ClientRuntime::connect(&host, port)
+            .await
+            .expect("connect live crafting ClientRuntime");
+        let mut session = AgentSession::new(runtime).expect("construct crafting AgentSession");
+        session
+            .runtime_mut()
+            .begin_login(&host, port, username, player_uuid)
+            .await
+            .expect("begin crafting Vanilla login");
+        wait_for_login_and_inventory(&mut session).await;
+
+        let _teleport = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!(
+                "tp {username} {} {} {} 0 0",
+                stand[0], stand[1], stand[2]
+            ),
+        )
+        .await;
+        wait_for_player_position(&mut session, stand).await;
+
+        let clear = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("clear {username}"),
+        )
+        .await;
+        assert!(
+            !clear.to_ascii_lowercase().contains("error"),
+            "RCON failed to clear inventory before crafting: {clear}"
+        );
+
+        // The crafting table must be present in the client's loaded world
+        // before the right-click can be validated.
+        let fixture_deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let table_loaded = session
+                .runtime()
+                .state()
+                .world()
+                .block_state(BlockPosition::new(table.x, table.y, table.z))
+                .ok()
+                .flatten()
+                .is_some_and(|state| state != 0);
+            if table_loaded {
+                break;
+            }
+            assert!(
+                Instant::now() < fixture_deadline,
+                "timed out waiting for the crafting table block to load at {:?}",
+                table
+            );
+            let update = next_update(&mut session, fixture_deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+
+        let opened = session
+            .interact_block(table, Face::West, [0.0, 0.5, 0.5], false, Hand::Main)
+            .await
+            .expect("right-click the live crafting table");
+        assert_eq!(opened["status"], "sent");
+
+        let oak_log_id = mcagent_core::player::inventory::vanilla_item_id("oak_log").unwrap();
+        let oak_planks_id =
+            mcagent_core::player::inventory::vanilla_item_id("oak_planks").unwrap();
+
+        // Wait for the server-opened crafting window and its 46-slot content.
+        let mut window_id = None;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let ready = session
+                .runtime()
+                .state()
+                .inventory()
+                .opened_window()
+                .and_then(|id| {
+                    session
+                        .runtime()
+                        .state()
+                        .inventory()
+                        .window(id)
+                        .map(|window| (id, window))
+                })
+                .filter(|(_, window)| {
+                    window.inventory_type_key.as_deref() == Some("minecraft:crafting")
+                        && window.container.slots.len() == 46
+                })
+                .map(|(id, _)| id);
+            if let Some(id) = ready {
+                window_id = Some(id);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the server-opened crafting table"
+            );
+            let update = next_update(&mut session, deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+        let window_id = window_id.expect("crafting window id");
+
+        let seed = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("item replace entity {username} hotbar.0 with minecraft:oak_log 3"),
+        )
+        .await;
+        assert!(
+            !seed.to_ascii_lowercase().contains("error"),
+            "RCON failed to seed crafting logs: {seed}"
+        );
+
+        // Wait until the three logs are visible in the crafting window hotbar.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let synced = session
+                .runtime()
+                .state()
+                .inventory()
+                .window(window_id)
+                .is_some_and(|window| {
+                    window.container.slots[37].item_id == oak_log_id
+                        && window.container.slots[37].count == 3
+                });
+            if synced {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for the seeded oak logs in the crafting window"
+            );
+            let update = next_update(&mut session, deadline).await;
+            let name = update.packet.name.as_deref().unwrap_or("<unknown>");
+            let data = update.packet.data.as_ref().cloned().unwrap_or_default();
+            answer_control(&session, update.packet.state, name, &data).await;
+        }
+
+        // Two logs' worth of planks = exactly 8 planks. Three logs are in the
+        // inventory, so a shift-click loop would have produced 12.
+        let started = session
+            .call_tool(
+                "craft_item",
+                &json!({ "item": "minecraft:oak_planks", "count": 8 }),
+            )
+            .await
+            .expect("craft_item should accept the planks plan");
+        assert_eq!(started["status"], "accepted", "unexpected plan: {started}");
+        assert_eq!(started["result_per_craft"], 4);
+        assert_eq!(started["crafts_target"], 2);
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut last_crafting = json!(null);
+        let mut outcome = None;
+        while Instant::now() < deadline {
+            let tick = session.tick().await.expect("advance crafting tick");
+            last_crafting = tick["crafting"].clone();
+            match last_crafting["status"].as_str() {
+                Some("done") => {
+                    outcome = Some("done");
+                    break;
+                }
+                Some("failed") => {
+                    outcome = Some("failed");
+                    break;
+                }
+                _ => {}
+            }
+            drain_updates_for_settle_window(&mut session, Duration::from_millis(100)).await;
+        }
+        assert_eq!(
+            outcome,
+            Some("done"),
+            "craft_item never finished: last crafting status {last_crafting}"
+        );
+        eprintln!("MCAI craft_item finished: {last_crafting}");
+
+        // The client's authoritative view must hold exactly 8 planks in the
+        // player inventory, an empty cursor, and an empty crafting grid.
+        let snapshot = session.inventory_snapshot();
+        let window = snapshot["active_window"].clone();
+        assert_eq!(window["window_id"], json!(window_id));
+        let mut planks = 0_i64;
+        for slot in 10..46 {
+            let stack = &window["slots"][slot]["stack"];
+            if stack["item_id"] == json!(oak_planks_id) {
+                planks += stack["count"].as_i64().unwrap_or(0);
+            }
+        }
+        assert_eq!(planks, 8, "crafted planks count mismatch: {window}");
+        for slot in 0..10 {
+            assert_eq!(
+                window["slots"][slot]["stack"]["empty"],
+                json!(true),
+                "crafting slot {slot} is not empty after the task: {window}"
+            );
+        }
+        assert_eq!(window["cursor"]["empty"], json!(true));
+
+        // And the server must agree: exactly 8 planks exist in the inventory,
+        // and the unused log went back into it.
+        let server_planks = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("clear {username} minecraft:oak_planks 0"),
+        )
+        .await;
+        assert!(
+            server_planks.contains("Found 8"),
+            "server should hold exactly 8 crafted planks: {server_planks}"
+        );
+        let server_logs = rcon_command(
+            &rcon_host,
+            rcon_port,
+            &rcon_password,
+            &format!("clear {username} minecraft:oak_log 0"),
+        )
+        .await;
+        assert!(
+            server_logs.contains("Found 1"),
+            "the unused log must be returned to the inventory: {server_logs}"
+        );
+
+        let closed = session
+            .call_tool("close_container", &json!({}))
+            .await
+            .expect("close the crafting table after the probe");
+        assert_eq!(closed["status"], "sent");
+    })
+    .await
+    .expect("live Agent crafting probe exceeded its time budget");
+}
+
 /// Login completion does not imply the first Update Health has been consumed.
 /// Keep draining updates until the session holds an authoritative health value.
 async fn wait_for_synchronized_health(session: &mut AgentSession) {
