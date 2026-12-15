@@ -36,7 +36,7 @@ jobs:
   parkour:
     name: Real parkour map (third-party world)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -49,25 +49,42 @@ jobs:
           set -euo pipefail
           mkdir -p server-data
           python - <<'PY'
-          import zipfile, os
-          src = "testdata/parkour/parkour-1.21.1.zip"
+          import io, os, zipfile
+          src = "testdata/parkour/parkour-volcano.zip"
+          prefix = "Parkour Volcano/"
           dst = "server-data/world"
           os.makedirs(dst, exist_ok=True)
           with zipfile.ZipFile(src) as archive:
-              names = [n for n in archive.namelist() if n.startswith("Parkour/") and not n.endswith("/")]
+              names = [n for n in archive.namelist() if n.startswith(prefix) and not n.endswith("/")]
               for name in names:
                   if ".DS_Store" in name:
                       continue
-                  rel = name[len("Parkour/"):]
+                  rel = name[len(prefix):]
                   if not rel:
                       continue
                   out = os.path.join(dst, rel)
                   os.makedirs(os.path.dirname(out), exist_ok=True)
                   with open(out, "wb") as handle:
                       handle.write(archive.read(name))
+          # The map ships one datapack as a zip (datapacks/main.zip). A vanilla
+          # server only reads loose datapack folders, so expand it in place.
+          packed = os.path.join(dst, "datapacks", "main.zip")
+          if os.path.exists(packed):
+              target = os.path.join(dst, "datapacks", "main")
+              with zipfile.ZipFile(packed) as inner:
+                  for name in inner.namelist():
+                      if name.endswith("/"):
+                          continue
+                      out = os.path.join(target, name)
+                      os.makedirs(os.path.dirname(out), exist_ok=True)
+                      with open(out, "wb") as handle:
+                          handle.write(inner.read(name))
+              os.remove(packed)
+              print("expanded datapacks/main.zip ->", sum(len(f) for _, _, f in os.walk(target)), "files")
           print("unpacked world entries:", sum(len(f) for _, _, f in os.walk(dst)))
           PY
           ls server-data/world
+          ls server-data/world/datapacks
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -79,7 +96,6 @@ jobs:
           # The world is bind-mounted read-only from the checkout, but the
           # server must write session.lock and level data. Copy it in with
           # docker cp instead of mounting, so ownership is the container user.
-          # The map's repeating command block runs parkour:reset for the headless bot.
           docker run -d --name mc-parkour \
             -p 25570:25565 \
             -v "$PWD/server-data:/seed" \

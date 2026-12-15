@@ -1,36 +1,32 @@
-"""Parkour probe: two real jumps in one server lifetime, no reset tricks.
+"""Parkour probe on a real third-party parkour map (Parkour Volcano, Hielke Maps).
 
-Course geometry verified by parsing `testdata/parkour/parkour-1.21.1.zip`
-chunk data directly (Anvil/NBT, all region files scanned):
+Course geometry is read out of the map's own chunk data (Anvil/NBT, all
+region files scanned), not invented:
 
-    start platform   blocks (0,-42,0) (1,-42,0) (0,-42,1) (1,-42,1)
-    first landing    block  (0,-42,3)  dark_prismarine
-    second landing   block  (2,-41,10) cyan_glazed_terracotta
-    third landing    block  (0,-40,13) cyan_concrete
+    start pad    feet cell (-1,147,85)  gravel / jungle_planks plaza
+    route        29 consecutive jumps over infested_stone and oak_leaves pads
+                 between x -6..26, y 141..158, z 60..89, gaps 1.0-2.16
+                 blocks, dy in {-2,-1,0,+1}
 
-These are the ONLY non-air blocks in the playable area: the course is a
-sequence of isolated pillars over the void, and the gap between the first
-landing (feet y=-41, z=3) and the second (feet y=-40, z=10) is 7 blocks of
-empty air. A vanilla sprint jump clears at most ~4 blocks of gap, so no
-route exists between them. That is a property of the map, not of the
-planner; the earlier "goal is not a standing position" error was the first
-symptom of an invented three-jump route, not a planner bug.
+Every waypoint below is a real feet-block cell whose two air blocks were
+verified in the map file and whose support block is solid. The route was
+extracted by scanning the world for standable cells, connecting pads that a
+sprint jump can actually cross (gap <= 3.6, dy in -2..+1, straight-line air
+clearance sampled through the jump arc) and taking a chain from the pad the
+map's own restart point drops the player on.
 
-What one server lifetime honestly proves, without inventing terrain and
-without touching the map's datapack:
-  attempt 1: start pad -> first landing (one-gap jump, 2 blocks centre to
-             centre), planned from loaded geometry, executed through the
-             Pilot/Executor physics, confirmed by the server's authoritative
-             position with two consecutive grounded samples.
-  attempt 2: first landing -> start pad (the same gap crossed in reverse).
-             The course is one-way over the void, so repeatability is proven
-             by jumping back; no relogin reset, no commands, no teleport.
+How the bot gets to the start: the map's datapack teleports every joining
+player to its lobby and offers a `restart` scoreboard trigger that does the
+same teleport as the map's own restart button. The probe fires that trigger
+once with the vanilla `/trigger restart set 1` chat command. No /give,
+/setblock, /tp or /locate is ever sent; the only server interaction is the
+map's own public trigger plus normal movement packets.
 
-Nothing here relaxes the acceptance: every landing still requires
-on_ground=true within 0.4/0.08/0.4 of the goal centre on two distinct ticks.
-The planner itself is untouched and fully generic: it receives whatever
-terrain the client has loaded and searches jump inputs from scratch, so the
-same code path serves survival navigation on any world.
+Acceptance is unchanged and strict: the daemon must plan and execute every
+leg through the generic Pilot/Executor, the route runner must arm all 28
+hand-offs itself, and the final landing must be confirmed by the server's
+authoritative position as on_ground=true within 0.4/0.08/0.4 of the last
+waypoint centre on two distinct ticks.
 """
 
 import json
@@ -51,16 +47,42 @@ USERNAME = "mcai_parkour"
 UUID = "00000000-0000-0000-0000-000000000057"
 BASE = f"http://127.0.0.1:{HTTP_PORT}"
 
-# Feet-block cells read out of the map's chunk data, not invented.
-START_FEET = (0, -41, 0)
-FIRST_JUMP_FEET = (0, -41, 3)
-# The reverse jump lands on the start pad's edge column at z=1: take-off at
-# z=3, one air column at z=2, landing on the (0,-42,1) gray_concrete block.
-REVERSE_FEET = (0, -41, 1)
+# Feet-block cell the map's own restart point drops the player on.
+START_FEET = (-1, 147, 85)
+# Lobby spawn the datapack teleports a joining player to.
+LOBBY_FEET = (0, 162, -1)
 
-COURSE = [
-    ("forward", FIRST_JUMP_FEET),
-    ("reverse", REVERSE_FEET),
+# Ordered feet-block waypoints read out of the map's chunk data.
+WAYPOINTS = [
+    (5, 148, 84),
+    (9, 147, 83),
+    (15, 146, 82),
+    (17, 147, 82),
+    (21, 146, 83),
+    (23, 145, 83),
+    (24, 145, 81),
+    (24, 145, 75),
+    (26, 143, 73),
+    (25, 143, 70),
+    (20, 143, 69),
+    (15, 143, 64),
+    (15, 143, 68),
+    (12, 143, 67),
+    (12, 143, 70),
+    (11, 143, 68),
+    (9, 144, 71),
+    (8, 143, 70),
+    (6, 143, 68),
+    (5, 143, 65),
+    (6, 143, 66),
+    (6, 144, 63),
+    (10, 142, 62),
+    (13, 142, 61),
+    (17, 141, 60),
+    (17, 142, 62),
+    (19, 142, 64),
+    (21, 143, 65),
+    (18, 144, 67),
 ]
 
 
@@ -92,27 +114,18 @@ def wait_ready(proc, deadline):
     raise SystemExit(f"daemon never got authoritative position: {last}")
 
 
-def on_start_pad(position):
+def near(position, cell, tol_h=1.2, tol_y=1.0):
     if not position:
         return False
+    cx, cy, cz = cell
     return (
-        abs(position[1] - (-41.0)) < 1.5
-        and -1.0 <= position[0] <= 2.5
-        and -1.0 <= position[2] <= 2.5
+        abs(position[0] - (cx + 0.5)) <= tol_h
+        and abs(position[1] - cy) <= tol_y
+        and abs(position[2] - (cz + 0.5)) <= tol_h
     )
 
 
-def on_first_landing(position):
-    if not position:
-        return False
-    return (
-        abs(position[1] - (-41.0)) < 1.5
-        and -1.0 <= position[0] <= 1.5
-        and 2.0 <= position[2] <= 4.5
-    )
-
-
-def wait_on_pad(proc, deadline, predicate, label):
+def wait_near(proc, deadline, cell, label, tol_h=1.2, tol_y=1.0):
     last = None
     while time.time() < deadline:
         if proc.poll() is not None:
@@ -120,110 +133,28 @@ def wait_on_pad(proc, deadline, predicate, label):
         try:
             observe = http("/observe", timeout=3)
             last = observe
-            position = observe["player"].get("position")
-            if predicate(position):
+            if near(observe["player"].get("position"), cell, tol_h, tol_y):
                 return observe
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             last = exc
         time.sleep(0.25)
     raise SystemExit(
-        f"bot never reached {label}; last position: "
+        f"bot never reached {label} {cell}; last position: "
         f"{(last or {}).get('player', {}).get('position') if isinstance(last, dict) else last}"
     )
 
 
-def confirm_chunks_loaded(radius=4, deadline_seconds=30):
-    survey_deadline = time.time() + deadline_seconds
-    while time.time() < survey_deadline:
+def confirm_chunks_loaded(radius=4, deadline_seconds=60):
+    deadline = time.time() + deadline_seconds
+    last = None
+    while time.time() < deadline:
         survey = http("/call", {"name": "survey_terrain", "arguments": {"radius": radius}})
         unknown = [c for c in survey["columns"] if c["kind"] == "unknown"]
+        last = unknown
         if not unknown:
             return survey
         time.sleep(0.5)
-    raise SystemExit(f"course chunks never fully loaded: {unknown[:4]}")
-
-
-def run_one_jump(label, feet, preflight):
-    """Plan, execute, and confirm one real jump. Returns the landing position."""
-    confirm_chunks_loaded()
-
-    goal = {"x": feet[0], "y": feet[1], "z": feet[2]}
-    if preflight:
-        preview = http("/call", {
-            "name": "preview_navigation",
-            "arguments": {**goal, "budget_ms": 1000},
-        })
-        print(f"{label} navigation preflight:", json.dumps({"goal": goal, "result": preview}, sort_keys=True))
-
-    accepted = http("/call", {"name": "navigate_to", "arguments": goal})
-    assert accepted.get("status") == "accepted", f"{label} navigate_to rejected: {accepted}"
-    print(f"{label} jump goal (feet block):", goal)
-
-    arrived = False
-    landed_samples = 0
-    last_diag = None
-    trace = []
-    last_sample_key = None
-    goal_centre = (goal["x"] + 0.5, float(goal["y"]), goal["z"] + 0.5)
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        health = http("/health", timeout=3)
-        diag = health.get("nav_diag")
-        if diag:
-            last_diag = diag
-        state = http("/observe", timeout=3)
-        player_state = state["player"]
-        position = player_state.get("position")
-        status = diag.get("status") if isinstance(diag, dict) else None
-        nav_tick = diag.get("tick") if isinstance(diag, dict) else None
-        health_tick = health.get("tick_count")
-        sample_key = (health_tick, status, nav_tick)
-        if diag and sample_key != last_sample_key:
-            trace.append({
-                "health_tick": health_tick,
-                "nav": diag,
-                "observed": {
-                    "position": position,
-                    "on_ground": player_state.get("on_ground"),
-                    "velocity": player_state.get("velocity"),
-                },
-            })
-            last_sample_key = sample_key
-            if len(trace) > 120:
-                trace.pop(0)
-        if diag and diag.get("status") == "failed":
-            post_failure_preview = http("/call", {
-                "name": "preview_navigation",
-                "arguments": {**goal, "budget_ms": 1500},
-            }, timeout=5)
-            raise SystemExit(
-                f"{label} parkour jump failed: {diag} (goal={goal}, "
-                f"post_failure_player={{'position': {position}, "
-                f"'on_ground': {player_state.get('on_ground')}, "
-                f"'velocity': {player_state.get('velocity')}}}, "
-                f"post_failure_preview={post_failure_preview}, "
-                f"trace={json.dumps(trace, sort_keys=True)})"
-            )
-        grounded_at_goal = (
-            position is not None
-            and player_state.get("on_ground") is True
-            and abs(position[0] - goal_centre[0]) < 0.4
-            and abs(position[1] - goal_centre[1]) < 0.08
-            and abs(position[2] - goal_centre[2]) < 0.4
-        )
-        landed_samples = landed_samples + 1 if grounded_at_goal else 0
-        if landed_samples >= 2:
-            arrived = True
-            break
-        time.sleep(0.05)
-
-    assert arrived, (
-        f"{label} bot did not land and remain grounded on the parkour target; "
-        f"last position: {position}, landed samples: {landed_samples}, "
-        f"last nav_diag: {last_diag}, trace: {json.dumps(trace, sort_keys=True)}"
-    )
-    print(f"{label} landing confirmed (two distinct grounded ticks):", position)
-    return position
+    raise SystemExit(f"course chunks never fully loaded: {last[:4]}")
 
 
 def main():
@@ -237,25 +168,124 @@ def main():
         print("first authoritative position:", observe["player"]["position"],
               "mode:", observe["player"].get("game_mode"))
 
-        # The map's datapack teleports a void-spawned player onto the start pad.
-        observe = wait_on_pad(proc, time.time() + 60, on_start_pad, "the start platform")
-        print("on course at:", observe["player"]["position"])
+        # The map's datapack moves every joining player into its lobby.
+        observe = wait_near(proc, time.time() + 90, LOBBY_FEET, "the map lobby", tol_h=4.0, tol_y=4.0)
+        print("in map lobby at:", observe["player"]["position"],
+              "mode:", observe["player"].get("game_mode"))
 
-        completed = []
-        for index, (label, feet) in enumerate(COURSE):
-            if index == 0:
-                # Start of the course: the bot must be standing on the start pad.
-                wait_on_pad(proc, time.time() + 30, on_start_pad, "the start platform before the forward jump")
-            else:
-                # Reverse jump begins from wherever the forward jump landed.
-                wait_on_pad(proc, time.time() + 30, on_first_landing, "the first landing pad before the reverse jump")
-            position = run_one_jump(label, feet, preflight=(index == 0))
-            completed.append({"jump": label, "goal_feet": list(feet), "landed_at": position})
+        # Use the map's own restart trigger to stand on the course start pad,
+        # exactly like its restart button. No /tp is sent by the probe.
+        triggered = http("/call", {
+            "name": "send_chat",
+            "arguments": {"message": "/trigger restart set 1"},
+        })
+        print("restart trigger:", json.dumps(triggered, sort_keys=True))
 
-        assert len(completed) == len(COURSE), (
-            f"not all parkour jumps were confirmed: {completed}"
+        observe = wait_near(proc, time.time() + 90, START_FEET, "the course start pad", tol_h=1.5, tol_y=1.2)
+        print("on course start at:", observe["player"]["position"],
+              "mode:", observe["player"].get("game_mode"))
+
+        confirm_chunks_loaded()
+
+        waypoints = [{"x": x, "y": y, "z": z} for (x, y, z) in WAYPOINTS]
+        first = waypoints[0]
+        preview = http("/call", {
+            "name": "preview_navigation",
+            "arguments": {**first, "budget_ms": 1500},
+        }, timeout=10)
+        print("first-leg navigation preflight:", json.dumps(preview, sort_keys=True))
+
+        accepted = http("/call", {
+            "name": "navigate_route",
+            "arguments": {"waypoints": waypoints},
+        })
+        assert accepted.get("status") == "accepted", f"navigate_route rejected: {accepted}"
+        print("route accepted:", json.dumps(accepted, sort_keys=True))
+
+        last_goal = WAYPOINTS[-1]
+        goal_centre = (last_goal[0] + 0.5, float(last_goal[1]), last_goal[2] + 0.5)
+        start_health = http("/health", timeout=3)
+        start_tick = start_health.get("tick_count") or 0
+
+        landed_samples = 0
+        last_diag = None
+        trace = []
+        leg_ticks = []
+        seen_armed = 0
+        last_sample_key = None
+        deadline = time.time() + 900
+        position = None
+        player_state = {}
+        while time.time() < deadline:
+            health = http("/health", timeout=3)
+            diag = health.get("nav_diag")
+            if diag:
+                last_diag = diag
+            armed = health.get("route_legs_armed") or 0
+            health_tick = health.get("tick_count")
+            status = diag.get("status") if isinstance(diag, dict) else None
+            sample_key = (health_tick, status, armed)
+            if sample_key != last_sample_key:
+                trace.append({
+                    "health_tick": health_tick,
+                    "status": status,
+                    "route_legs_armed": armed,
+                    "nav": diag,
+                })
+                last_sample_key = sample_key
+                if len(trace) > 200:
+                    trace.pop(0)
+            if armed > seen_armed:
+                leg_ticks.append({
+                    "legs_done": armed,
+                    "tick": health_tick,
+                    "nav": diag,
+                })
+                seen_armed = armed
+
+            state = http("/observe", timeout=3)
+            player_state = state["player"]
+            position = player_state.get("position")
+            if diag and diag.get("status") == "failed":
+                raise SystemExit(
+                    f"parkour route failed at leg {armed + 1}: {diag} "
+                    f"(position={position}, on_ground={player_state.get('on_ground')}, "
+                    f"velocity={player_state.get('velocity')}, "
+                    f"route_legs_armed={armed}, trace={json.dumps(trace, sort_keys=True)})"
+                )
+            grounded_at_goal = (
+                position is not None
+                and player_state.get("on_ground") is True
+                and abs(position[0] - goal_centre[0]) < 0.4
+                and abs(position[1] - goal_centre[1]) < 0.08
+                and abs(position[2] - goal_centre[2]) < 0.4
+            )
+            landed_samples = landed_samples + 1 if grounded_at_goal else 0
+            if landed_samples >= 2 and seen_armed >= len(WAYPOINTS) - 1:
+                break
+            time.sleep(0.05)
+        else:
+            raise SystemExit(
+                f"parkour route did not finish in time: legs_armed={seen_armed}/"
+                f"{len(WAYPOINTS) - 1}, position={position}, last_diag={last_diag}, "
+                f"trace={json.dumps(trace[-40:], sort_keys=True)}"
+            )
+
+        end_health = http("/health", timeout=3)
+        end_tick = end_health.get("tick_count") or 0
+        assert seen_armed == len(WAYPOINTS) - 1, (
+            f"route runner armed {seen_armed} hand-offs, expected {len(WAYPOINTS) - 1}"
         )
-        print("two-jump parkour probe OK:", json.dumps(completed, sort_keys=True))
+        print("parkour route OK:", json.dumps({
+            "map": "Parkour Volcano (Hielke Maps, DataVersion 3953)",
+            "start_feet": list(START_FEET),
+            "waypoints": len(WAYPOINTS),
+            "final_feet": list(last_goal),
+            "final_position": position,
+            "route_legs_armed": seen_armed,
+            "route_ticks": end_tick - start_tick,
+            "leg_samples": leg_ticks,
+        }, sort_keys=True))
     finally:
         proc.terminate()
         try:
