@@ -29,7 +29,7 @@ use mcagent_core::{
 use mcagent_nav::{
     BlockTable, BlockView, Bounds, Column, ColumnKind, OutlineTable, Physics, Pilot, PilotConfig,
     PilotStep, RayFace, RaycastOptions, TickInput,
-    astar::{MovementState, NavOptions, Navigator, Node, PathError},
+    astar::{MovementState, NavOptions, Navigator, Node, Path, PathError},
     bridge::SourceView,
     exec::{Executor, ExecutorConfig, Step},
     find_ranges_with_stats,
@@ -963,12 +963,52 @@ impl AgentSession {
             },
             ..PilotConfig::default()
         };
-        self.begin_navigation(goal, config)
+        // Exact-input jumps are too expensive for the 50 ms tick loop. Spend
+        // the HTTP request's wall-clock budget planning the whole route here,
+        // then hand the finished path to the pilot; on failure fall back to the
+        // ordinary sliced search, which reports an honest frontier exhaustion.
+        let preplanned = self.plan_parkour_offline(goal);
+        self.begin_navigation_with_candidates(goal, None, config, preplanned)
+    }
+
+    /// Synchronously plan a parkour route with the exact-input fallback.
+    /// `None` means the caller should use the normal tick-bound search; the
+    /// error is deliberately not surfaced here so the existing, well-tested
+    /// failure diagnostics remain the only verdict the probe sees.
+    fn plan_parkour_offline(&mut self, goal: Node) -> Option<Path> {
+        if !self.runtime.has_authoritative_position()
+            || self.runtime.state().world().world().is_none()
+        {
+            return None;
+        }
+        let movement = self.runtime.kinematics().movement;
+        let kinematics = self.runtime.kinematics();
+        let position = [movement.x, movement.y, movement.z];
+        let velocity = [
+            movement.velocity_x,
+            kinematics.velocity_y,
+            movement.velocity_z,
+        ];
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let on_ground =
+            movement.on_ground || Physics::new(&view, &self.block_table).supported(position);
+        let initial = MovementState::new(position, velocity, on_ground);
+        let options = NavOptions {
+            node_budget: 200_000,
+            max_fall: 4,
+            exact_jump_radius: 3,
+            ..NavOptions::default()
+        };
+        let mut navigator = Navigator::with_options(&view, &self.block_table, options);
+        navigator
+            .find_path_offline(initial, goal, std::time::Duration::from_millis(7500))
+            .ok()
     }
 
     /// Arm one exact-destination leg.
     fn begin_navigation(&mut self, goal: Node, config: PilotConfig) -> Result<(), AgentError> {
-        self.begin_navigation_with_candidates(goal, None, config)
+        self.begin_navigation_with_candidates(goal, None, config, None)
     }
 
     /// Arm one leg whose destination can be any legal standing cell in a region.
@@ -982,7 +1022,7 @@ impl AgentSession {
                 "no standable position is within mining reach".to_owned(),
             ));
         };
-        self.begin_navigation_with_candidates(first, Some(goals), config)
+        self.begin_navigation_with_candidates(first, Some(goals), config, None)
     }
 
     fn begin_navigation_with_candidates(
@@ -990,6 +1030,7 @@ impl AgentSession {
         goal: Node,
         candidates: Option<Vec<Node>>,
         config: PilotConfig,
+        preplanned: Option<Path>,
     ) -> Result<(), AgentError> {
         // A persistent A* frontier now advances a fixed batch per client tick.
         // Keep a finite budget only for synchronous preview helpers that reuse
@@ -1042,6 +1083,9 @@ impl AgentSession {
             }
         } else {
             pilot.set_goal(goal);
+        }
+        if let Some(path) = preplanned {
+            pilot.set_preplanned(path);
         }
         self.navigation = Some(NavigationTask {
             pilot,
