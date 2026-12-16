@@ -327,6 +327,69 @@ fn unloaded_terrain_is_not_walkable() {
 }
 
 #[test]
+fn a_search_waits_for_unloaded_chunks_and_resumes_from_its_breakpoint() {
+    let table = table();
+    let mut world = small_flat();
+    // A wall of columns the client has not received yet, spanning every
+    // standable height. Unloaded terrain is treated as solid, so the only
+    // route crosses it.
+    for z in -8..=8 {
+        for y in -1..=1 {
+            world.mark_unloaded(6, y, z);
+        }
+    }
+    let start = MovementState::new([0.5, 0.0, 0.5], [0.0; 3], true);
+    let goal = Node::new(10, 0, 0);
+    let mut navigator = Navigator::new(&world, &table);
+    let mut search = navigator
+        .begin_path_search_from_state(start, goal)
+        .expect("a valid start can begin a search even if the far side is unloaded");
+
+    let mut slices = 0usize;
+    while !search.is_waiting_for_world() {
+        slices += 1;
+        assert!(slices < 2_000, "the search never reached the unloaded boundary");
+        match navigator.advance_path_search(&mut search, 4) {
+            SearchProgress::Pending { .. } => {}
+            SearchProgress::Failed(error) => panic!(
+                "unloaded terrain must be a wait, not a verdict: {error}"
+            ),
+            SearchProgress::Complete(_) => {
+                panic!("no route exists while the middle columns are unloaded")
+            }
+        }
+    }
+    let expanded_while_waiting = search.expanded();
+
+    // The chunks arrive. The same search must pick up at the breakpoint
+    // instead of reporting NoPath or starting over from node zero.
+    drop(navigator);
+    for z in -8..=8 {
+        for y in -1..=1 {
+            world.mark_loaded(6, y, z);
+        }
+    }
+    let mut navigator = Navigator::new(&world, &table);
+    let path = loop {
+        match navigator.advance_path_search(&mut search, 4) {
+            SearchProgress::Pending { .. } => {}
+            SearchProgress::Complete(path) => break path,
+            SearchProgress::Failed(error) => panic!(
+                "the search must resume once the chunks arrive: {error}"
+            ),
+        }
+    };
+    assert_eq!(path.goal(), Some(goal));
+    assert_eq!(path.start(), Some(Node::new(0, 0, 0)));
+    assert!(
+        path.expanded >= expanded_while_waiting,
+        "the frontier was kept, not rebuilt: {} -> {}",
+        expanded_while_waiting,
+        path.expanded
+    );
+}
+
+#[test]
 fn a_one_block_tunnel_is_rejected_because_the_player_is_two_tall() {
     let table = table();
     let mut world = flat();

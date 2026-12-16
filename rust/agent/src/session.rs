@@ -929,6 +929,32 @@ impl AgentSession {
         self.begin_navigation(goal, PilotConfig::default())
     }
 
+    /// Start navigation with the parkour profile: exact input-space jumps for
+    /// gaps the named strategies cannot clear, a larger node budget, more
+    /// expansions per tick, and planning that starts walking the verified
+    /// prefix while the rest of the route is still being searched.
+    ///
+    /// One destination, one call. The pilot plans the whole route itself and
+    /// only replans when the world disagrees (correction, stuck, respawn).
+    pub fn start_navigation_parkour(&mut self, goal: Node) -> Result<(), AgentError> {
+        let config = PilotConfig {
+            goal_snap_radius: 0,
+            walk_while_planning: true,
+            expansions_per_tick: 24,
+            max_replans: 128,
+            nav: NavOptions {
+                exact_jump_fallback: true,
+                exact_jump_radius: 5,
+                node_budget: 200_000,
+                max_fall: 4,
+                time_budget: Some(std::time::Duration::from_millis(120)),
+                ..NavOptions::default()
+            },
+            ..PilotConfig::default()
+        };
+        self.begin_navigation(goal, config)
+    }
+
     /// Arm one exact-destination leg.
     fn begin_navigation(&mut self, goal: Node, config: PilotConfig) -> Result<(), AgentError> {
         self.begin_navigation_with_candidates(goal, None, config)
@@ -1438,11 +1464,20 @@ impl AgentSession {
                             }));
                         }
                         Ok(_) => {
+                            let stats = self
+                                .navigation
+                                .as_ref()
+                                .map(|task| task.pilot.stats())
+                                .unwrap_or_default();
                             self.navigation = None;
                             return Ok(json!({
                                 "status": "arrived",
                                 "at": node_json(at),
-                                "final_goal": node_json(final_goal)
+                                "final_goal": node_json(final_goal),
+                                "plans": stats.plans,
+                                "replans": stats.replans,
+                                "edges": stats.edges,
+                                "ticks": stats.ticks
                             }));
                         }
                         // Out of wall clock on this leg. The course is still
@@ -1473,8 +1508,20 @@ impl AgentSession {
                     self.navigation = None;
                     return self.finish_pending_mining().await;
                 }
+                let stats = self
+                    .navigation
+                    .as_ref()
+                    .map(|task| task.pilot.stats())
+                    .unwrap_or_default();
                 self.navigation = None;
-                Ok(json!({ "status": "arrived", "at": node_json(at) }))
+                Ok(json!({
+                    "status": "arrived",
+                    "at": node_json(at),
+                    "plans": stats.plans,
+                    "replans": stats.replans,
+                    "edges": stats.edges,
+                    "ticks": stats.ticks
+                }))
             }
             PilotStep::Failed => {
                 let (error, goal, remaining) = match self.navigation.as_ref() {
@@ -3734,8 +3781,24 @@ impl AgentSession {
                 let y = required_i32(arguments, "y")?;
                 let z = required_i32(arguments, "z")?;
                 let goal = Node::new(x, y, z);
-                self.start_navigation(goal)?;
-                Ok(json!({ "status": "accepted", "goal": node_json(goal) }))
+                let parkour = match arguments.get("profile") {
+                    None | Some(Value::Null) => false,
+                    Some(value) => match value.as_str() {
+                        Some("walk") => false,
+                        Some("parkour") => true,
+                        _ => return Err(AgentError::InvalidStringArgument("profile")),
+                    },
+                };
+                if parkour {
+                    self.start_navigation_parkour(goal)?;
+                } else {
+                    self.start_navigation(goal)?;
+                }
+                Ok(json!({
+                    "status": "accepted",
+                    "goal": node_json(goal),
+                    "profile": if parkour { "parkour" } else { "walk" }
+                }))
             }
             "navigate_course" => {
                 let x = required_i32(arguments, "x")?;
@@ -5087,13 +5150,18 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "navigate_to",
-                "description": "Navigate to a feet-block coordinate using loaded vanilla 1.21.1 world data. Unknown or unloaded terrain is not assumed to be air.",
+                "description": "Navigate to one feet-block destination using loaded vanilla 1.21.1 world data. Give only the destination: the A* planner finds the whole route itself, tick by tick, and keeps its frontier while waiting for unloaded chunks. It plans once and does not replan unless the server corrects the position, the player gets stuck, or the world changes. profile=parkour enables exact input-space jumps for gaps the named strategies cannot clear.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "x": { "type": "integer", "description": "Destination block X coordinate." },
                         "y": { "type": "integer", "description": "Destination feet-block Y coordinate." },
-                        "z": { "type": "integer", "description": "Destination block Z coordinate." }
+                        "z": { "type": "integer", "description": "Destination block Z coordinate." },
+                        "profile": {
+                            "type": "string",
+                            "enum": ["walk", "parkour"],
+                            "description": "walk (default) or parkour (exact jump search, plan while walking)."
+                        }
                     },
                     "required": ["x", "y", "z"],
                     "additionalProperties": false

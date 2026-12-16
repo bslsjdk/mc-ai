@@ -265,6 +265,35 @@ impl Path {
         self.nodes.last().copied()
     }
 
+    /// The part of this route that starts at `node`.
+    ///
+    /// Used when a verified prefix has already been walked and the rest of the
+    /// planned route is still valid: the executor continues with the remaining
+    /// edges instead of the search being thrown away and redone.
+    pub fn suffix_from(&self, node: Node) -> Option<Path> {
+        let index = self.nodes.iter().position(|candidate| *candidate == node)?;
+        if index == 0 || index >= self.edges.len() + 1 {
+            return None;
+        }
+        if index >= self.edges.len() {
+            return None;
+        }
+        let mut exact_inputs = HashMap::new();
+        for (edge_index, inputs) in &self.exact_inputs {
+            if *edge_index >= index {
+                exact_inputs.insert(edge_index - index, inputs.clone());
+            }
+        }
+        let ticks = self.edges[index..].iter().map(|edge| edge.ticks).sum();
+        Some(Path {
+            nodes: self.nodes[index..].to_vec(),
+            edges: self.edges[index..].to_vec(),
+            exact_inputs,
+            ticks,
+            expanded: self.expanded,
+        })
+    }
+
     /// Straight-line length of the route in blocks, ignoring vertical drops.
     pub fn horizontal_length(&self) -> f64 {
         self.nodes
@@ -339,6 +368,20 @@ pub struct PathSearch {
     initial: Option<MovementState>,
     expanded: usize,
     completed: Option<Path>,
+    /// Frontier nodes whose expansion ran into terrain the client has not
+    /// received yet. While the open heap is empty but this is not, the search
+    /// is waiting for chunks rather than reporting NoPath.
+    unloaded_boundary: Vec<Node>,
+    /// Block cells that answered `None` during expansion, re-probed each slice
+    /// so the search notices when the server streams the missing chunks.
+    unloaded_probes: Vec<(i32, i32, i32)>,
+    /// Times the frontier was re-opened after missing chunks arrived. Bounded
+    /// so a permanently unloaded neighbour cannot spin forever.
+    reopens: u32,
+    /// Slices spent with an empty heap waiting for chunks. Bounded so a
+    /// neighbour that never loads (world border, another dimension) ends as a
+    /// reported failure instead of an endless Pending.
+    wait_slices: u32,
 }
 
 impl PathSearch {
@@ -356,6 +399,175 @@ impl PathSearch {
 
     pub fn initial_state(&self) -> Option<MovementState> {
         self.initial
+    }
+
+    /// True while the only thing missing is terrain: the open heap is empty but
+    /// the frontier touched cells the client has not received yet. The search
+    /// keeps its costs and parent links and resumes from that breakpoint.
+    pub fn is_waiting_for_world(&self) -> bool {
+        self.open.is_empty()
+            && !self.unloaded_boundary.is_empty()
+            && self.reopens < MAX_WORLD_REOPENS
+    }
+
+    /// Continue a pending search from a node the caller has already reached.
+    ///
+    /// A tick loop walks the verified prefix while the frontier is still being
+    /// expanded. When the prefix ends, the search is re-rooted at the node the
+    /// player actually stands on instead of being restarted: costs, parent
+    /// links, the open heap and the missing-terrain boundary all survive, so
+    /// the next slice expands from the breakpoint. Nodes whose parent chain
+    /// does not pass through `node` are dropped, because their route is no
+    /// longer rooted at the player.
+    pub fn reroot(&mut self, node: Node) -> bool {
+        if self.completed.is_some() {
+            return false;
+        }
+        let Some(&node_cost) = self.cost_so_far.get(&node) else {
+            return false;
+        };
+        if node == self.start {
+            return true;
+        }
+        let mut verdicts: HashMap<Node, bool> = HashMap::new();
+        verdicts.insert(node, true);
+        let nodes: Vec<Node> = self.cost_so_far.keys().copied().collect();
+        let mut keep: HashSet<Node> = HashSet::new();
+        for candidate in nodes {
+            if self.reaches(candidate, node, &mut verdicts) {
+                keep.insert(candidate);
+            }
+        }
+        keep.insert(node);
+        self.cost_so_far.retain(|key, _| keep.contains(key));
+        for value in self.cost_so_far.values_mut() {
+            *value = value.saturating_sub(node_cost);
+        }
+        self.cost_so_far.insert(node, 0);
+        self.came_from
+            .retain(|target, _| keep.contains(target) && *target != node);
+        let mut heap = BinaryHeap::new();
+        for entry in self.open.iter() {
+            if !keep.contains(&entry.node) || entry.node == node {
+                continue;
+            }
+            heap.push(OpenEntry {
+                estimated_total: entry.estimated_total.saturating_sub(node_cost),
+                cost: entry.cost.saturating_sub(node_cost),
+                node: entry.node,
+            });
+        }
+        self.open = heap;
+        self.unloaded_boundary.retain(|candidate| keep.contains(candidate));
+        self.unloaded_probes.clear();
+        self.start = node;
+        // The original continuous initial state belongs to the old start cell.
+        self.initial = None;
+        true
+    }
+
+    /// True when `candidate`'s parent chain passes through `stop`.
+    fn reaches(
+        &self,
+        candidate: Node,
+        stop: Node,
+        verdicts: &mut HashMap<Node, bool>,
+    ) -> bool {
+        if let Some(known) = verdicts.get(&candidate) {
+            return *known;
+        }
+        let mut chain: Vec<Node> = Vec::new();
+        let mut cursor = candidate;
+        let mut result = false;
+        let mut steps = 0usize;
+        loop {
+            if let Some(known) = verdicts.get(&cursor) {
+                result = *known;
+                break;
+            }
+            if cursor == stop {
+                result = true;
+                break;
+            }
+            if cursor == self.start || steps > 200_000 {
+                result = false;
+                break;
+            }
+            chain.push(cursor);
+            let Some((previous, _, _)) = self.came_from.get(&cursor) else {
+                result = false;
+                break;
+            };
+            cursor = *previous;
+            steps += 1;
+        }
+        for node in chain {
+            verdicts.insert(node, result);
+        }
+        result
+    }
+
+    /// Verified prefix of a route that is not finished yet: the chain from the
+    /// search start to the frontier node the search would expand next (or, when
+    /// the search is waiting for chunks, to the furthest boundary node). A tick
+    /// loop can walk this prefix while the rest of the plan is still computed.
+    pub fn best_partial_path(&self) -> Option<Path> {
+        let mut target: Option<(u32, Node)> = None;
+        for entry in self.open.iter() {
+            let Some(&cost) = self.cost_so_far.get(&entry.node) else {
+                continue;
+            };
+            if entry.cost != cost || entry.node == self.start {
+                continue;
+            }
+            match target {
+                Some((best, _)) if best <= entry.estimated_total => {}
+                _ => target = Some((entry.estimated_total, entry.node)),
+            }
+        }
+        if target.is_none() {
+            for node in &self.unloaded_boundary {
+                if *node == self.start {
+                    continue;
+                }
+                let Some(&cost) = self.cost_so_far.get(node) else {
+                    continue;
+                };
+                match target {
+                    Some((best, _)) if best <= cost => {}
+                    _ => target = Some((cost, *node)),
+                }
+            }
+        }
+        let (_, target) = target?;
+        let mut nodes = vec![target];
+        let mut edges = Vec::new();
+        let mut inputs = Vec::new();
+        let mut cursor = target;
+        while cursor != self.start {
+            let (previous, edge, exact) = self.came_from.get(&cursor)?;
+            edges.push(*edge);
+            inputs.push(exact.clone());
+            nodes.push(*previous);
+            cursor = *previous;
+        }
+        nodes.reverse();
+        edges.reverse();
+        inputs.reverse();
+        let mut exact_inputs = HashMap::new();
+        for (index, sequence) in inputs.into_iter().enumerate() {
+            if let Some(sequence) = sequence {
+                exact_inputs.insert(index, sequence);
+            }
+        }
+        let ticks = edges.iter().map(|edge| edge.ticks).sum();
+        Some(Path {
+            nodes,
+            edges,
+            exact_inputs,
+            ticks,
+            expanded: self.expanded,
+        })
     }
 }
 
@@ -535,6 +747,15 @@ const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
 /// parkour search finite instead of turning every expansion into a second-long
 /// physics sweep.
 const EXACT_JUMP_CANDIDATES: usize = 12;
+
+/// How often a search may re-open its frontier because chunks it was waiting
+/// for finally arrived. Bounded so terrain that never loads (a world border,
+/// a neighbouring dimension) still ends as a reported failure.
+pub const MAX_WORLD_REOPENS: u32 = 64;
+
+/// Slices a search may sit on an empty frontier waiting for chunks before it
+/// reports NoPath. At 20 tps this is 60 seconds of wall time.
+pub const MAX_WORLD_WAIT_SLICES: u32 = 1200;
 
 /// Longest run of edges a shortcut may replace. Bounded so smoothing a long
 /// route stays linear instead of becoming a quadratic scan.
@@ -742,7 +963,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 elapsed_ms: 0,
             });
         }
-        if !self.is_standable(goal) {
+        if !self.is_standable(goal) && !self.node_unloaded(goal) {
+            // A goal in a chunk the client has not received yet is not a
+            // verdict. The search starts anyway and reaches it once it streams.
             return Err(PathError::GoalNotStanding(goal));
         }
         Ok(self.new_path_search(start, goal, Some(initial), None))
@@ -857,6 +1080,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             initial,
             expanded: 0,
             completed,
+            unloaded_boundary: Vec::new(),
+            unloaded_probes: Vec::new(),
+            reopens: 0,
+            wait_slices: 0,
         }
     }
 
@@ -875,6 +1102,30 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut expanded_this_call = 0usize;
         let started = Instant::now();
 
+        // The previous slice exhausted the open heap on terrain that had not
+        // streamed in. Re-probe those cells: if any of them arrived, the
+        // boundary nodes go back into the heap and the same search continues
+        // from its breakpoint instead of restarting or giving up.
+        if search.open.is_empty() && !search.unloaded_boundary.is_empty() {
+            self.refresh_unloaded_probes(search);
+        }
+        if search.open.is_empty()
+            && !search.unloaded_boundary.is_empty()
+            && !self.reopen_unloaded_boundary(search)
+        {
+            search.wait_slices = search.wait_slices.saturating_add(1);
+            if search.wait_slices >= MAX_WORLD_WAIT_SLICES {
+                return SearchProgress::Failed(PathError::NoPath {
+                    expanded: search.expanded,
+                    budget: search.budget,
+                });
+            }
+            return SearchProgress::Pending {
+                expanded: search.expanded,
+            };
+        }
+        search.wait_slices = 0;
+
         loop {
             if self
                 .options
@@ -886,6 +1137,21 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 };
             }
             let Some(entry) = search.open.pop() else {
+                if !search.unloaded_boundary.is_empty() && search.reopens < MAX_WORLD_REOPENS {
+                    search.wait_slices = search.wait_slices.saturating_add(1);
+                    if search.wait_slices >= MAX_WORLD_WAIT_SLICES {
+                        return SearchProgress::Failed(PathError::NoPath {
+                            expanded: search.expanded,
+                            budget: search.budget,
+                        });
+                    }
+                    // The only frontier left is terrain the client has not
+                    // received. That is not a verdict about the world: keep the
+                    // search and wait for the chunks.
+                    return SearchProgress::Pending {
+                        expanded: search.expanded,
+                    };
+                }
                 return SearchProgress::Failed(PathError::NoPath {
                     expanded: search.expanded,
                     budget: search.budget,
@@ -921,6 +1187,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
             search.expanded += 1;
             expanded_this_call += 1;
+            self.note_unloaded_neighbours(search, node);
             let (edges, exact) = if node == search.start && entry.cost == 0 {
                 self.edges_from_with_state(node, search.initial)
             } else {
@@ -1832,6 +2099,104 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             air_turn,
             exact: false,
         })
+    }
+
+    /// True when any cell a player standing at `node` occupies has not been
+    /// received from the server yet. Unloaded terrain is treated as solid by the
+    /// physics, which is safe, but it is not evidence that a route does not
+    /// exist - only that this part of the world is not visible yet.
+    pub fn node_unloaded(&self, node: Node) -> bool {
+        self.view.block_state(node.x, node.y, node.z).is_none()
+            || self.view.block_state(node.x, node.y + 1, node.z).is_none()
+            || self.view.block_state(node.x, node.y - 1, node.z).is_none()
+    }
+
+    /// Record a frontier node whose neighbourhood contains terrain the client
+    /// has not received. Re-expanding exactly these nodes is what lets a search
+    /// resume from its breakpoint once those chunks arrive.
+    fn note_unloaded_neighbours(&mut self, search: &mut PathSearch, node: Node) {
+        let mut touched = false;
+        for (dx, dz) in DIRECTIONS {
+            for dy in -1..=2 {
+                let x = node.x + dx;
+                let y = node.y + dy;
+                let z = node.z + dz;
+                if self.view.block_state(x, y, z).is_none() {
+                    touched = true;
+                    if search.unloaded_probes.len() < 256
+                        && !search.unloaded_probes.contains(&(x, y, z))
+                    {
+                        search.unloaded_probes.push((x, y, z));
+                    }
+                }
+            }
+        }
+        if touched
+            && search.unloaded_boundary.len() < 1024
+            && !search.unloaded_boundary.contains(&node)
+        {
+            search.unloaded_boundary.push(node);
+        }
+    }
+
+    /// Rebuild the missing-cell probe list from the frontier boundary. Needed
+    /// after a re-root clears the probes: the boundary node's own neighbourhood
+    /// is what must be watched for chunk arrival.
+    fn refresh_unloaded_probes(&self, search: &mut PathSearch) {
+        if !search.unloaded_probes.is_empty() {
+            return;
+        }
+        for node in search.unloaded_boundary.clone() {
+            for (dx, dz) in DIRECTIONS {
+                for dy in -1..=2 {
+                    let x = node.x + dx;
+                    let y = node.y + dy;
+                    let z = node.z + dz;
+                    if self.view.block_state(x, y, z).is_none()
+                        && search.unloaded_probes.len() < 256
+                        && !search.unloaded_probes.contains(&(x, y, z))
+                    {
+                        search.unloaded_probes.push((x, y, z));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Re-probe the cells that were missing. When any of them has arrived the
+    /// boundary nodes go back into the open heap with their old costs, so the
+    /// search continues from the breakpoint instead of starting over.
+    fn reopen_unloaded_boundary(&mut self, search: &mut PathSearch) -> bool {
+        let loaded = search
+            .unloaded_probes
+            .iter()
+            .any(|(x, y, z)| self.view.block_state(*x, *y, *z).is_some());
+        if !loaded {
+            return false;
+        }
+        search.reopens = search.reopens.saturating_add(1);
+        let boundary = std::mem::take(&mut search.unloaded_boundary);
+        search.unloaded_probes.clear();
+        let mut reopened = 0usize;
+        for node in boundary {
+            let Some(&cost) = search.cost_so_far.get(&node) else {
+                continue;
+            };
+            let heuristic = if let Some((min_x, max_x, min_z, max_z)) = search.goal_bounds {
+                self.heuristic_to_bounds(node, min_x, max_x, min_z, max_z)
+            } else {
+                self.heuristic(node, search.goal)
+            };
+            search.open.push(OpenEntry {
+                estimated_total: cost.saturating_add(heuristic),
+                cost,
+                node,
+            });
+            reopened += 1;
+        }
+        // Re-expanding the same cells is not new work against the node budget.
+        search.expanded = search.expanded.saturating_sub(reopened);
+        reopened > 0
     }
 
     fn touches_hazard(&self, node: Node) -> bool {

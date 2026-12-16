@@ -105,6 +105,12 @@ impl GridWorld {
         self
     }
 
+    /// Undo [`Self::mark_unloaded`]: the chunk arrived, the cells are readable.
+    pub fn mark_loaded(&mut self, x: i32, y: i32, z: i32) -> &mut Self {
+        self.unloaded.remove(&(x, y, z));
+        self
+    }
+
     /// Fill everything below `y` with stone and leave the rest as air, which is
     /// the shape most navigation tests want.
     pub fn flat(&mut self, ground_y: i32, stone: i32) -> &mut Self {

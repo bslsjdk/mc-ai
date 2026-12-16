@@ -353,6 +353,78 @@ fn a_goal_reached_after_the_world_changes_mid_route() {
 }
 
 #[test]
+fn a_long_route_is_planned_while_the_verified_prefix_is_already_walking() {
+    let table = table();
+    let world = flat();
+    let config = PilotConfig {
+        goal_snap_radius: 0,
+        walk_while_planning: true,
+        expansions_per_tick: 1,
+        ..PilotConfig::default()
+    };
+    let mut pilot = Pilot::new(config);
+    pilot.set_goal(Node::new(40, 0, 0));
+    let mut position = [0.5, 0.0, 0.5];
+    let mut velocity = [0.0; 3];
+    let mut moved_before_finish = false;
+    let mut arrived = false;
+    for _ in 0..8_000 {
+        match pilot.step_with_velocity(&world, &table, position, velocity, true) {
+            PilotStep::Move(tick) => {
+                if pilot.planning_expanded().is_some() {
+                    moved_before_finish = true;
+                }
+                position = simulate(&world, &table, position, &mut velocity, tick.input);
+            }
+            PilotStep::EdgeDone | PilotStep::Retrying => {}
+            PilotStep::Arrived(_) => {
+                arrived = true;
+                break;
+            }
+            PilotStep::Failed => panic!("pilot failed: {:?}", pilot.error()),
+        }
+    }
+    assert!(arrived, "the pilot must reach the far goal");
+    assert!(
+        moved_before_finish,
+        "the prefix must be walked while the frontier is still expanding"
+    );
+    assert_eq!(
+        pilot.stats().plans,
+        1,
+        "one destination is planned once, not per leg: {:?}",
+        pilot.stats()
+    );
+    assert!(position[0] > 38.0, "ended at x = {}", position[0]);
+}
+
+#[test]
+fn a_goal_in_unloaded_terrain_is_waited_for_not_rejected() {
+    let table = table();
+    let mut world = flat();
+    for x in 18..=22 {
+        for z in -3..=3 {
+            for y in -1..=1 {
+                world.mark_unloaded(x, y, z);
+            }
+        }
+    }
+    let config = PilotConfig {
+        goal_snap_radius: 2,
+        ..PilotConfig::default()
+    };
+    let mut pilot = Pilot::new(config);
+    pilot.set_goal(Node::new(20, 0, 0));
+    let step = pilot.step(&world, &table, [0.5, 0.0, 0.5], true);
+    assert_ne!(
+        step,
+        PilotStep::Failed,
+        "a goal whose chunk has not arrived is not a planning failure"
+    );
+    assert!(pilot.error().is_none(), "no error while waiting: {:?}", pilot.error());
+}
+
+#[test]
 fn an_invalidated_route_is_replanned_from_the_new_position() {
     // What a server correction does: the caller knows the player moved, the pilot
     // does not. `invalidate` is how that knowledge gets in.
