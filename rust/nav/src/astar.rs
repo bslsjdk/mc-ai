@@ -840,12 +840,17 @@ const RESCUE_SLICE_BUDGET: std::time::Duration = std::time::Duration::from_milli
 /// beam of a few thousand physics ticks fits in a few milliseconds, so each
 /// slice can actually finish several candidates and the rescue advances.
 fn rescue_jump_config() -> crate::jump::JumpSearchConfig {
-    // The coarse beam finished all 8 rescue rounds cleanly but never found a
-    // jump out of the breakpoint: 8 yaw samples and one attempt cannot hold
-    // the curving take-off a shrinking volcano ledge needs. Use the full
-    // search now that the resume cursor makes an over-budget candidate safe:
-    // a slow beam costs one long tick, not an infinite replay.
-    crate::jump::JumpSearchConfig::default()
+    // Middle ground: the coarse beam (32/8/1) completed all 8 rounds without
+    // finding a jump, the default (192/32/3/60) makes a tick long enough to
+    // kill the connection. This keeps the physics tick small enough for the
+    // 35ms rescue budget while holding a curving take-off in the beam.
+    crate::jump::JumpSearchConfig {
+        max_ticks: 40,
+        beam: 64,
+        yaw_samples: 16,
+        yaw_span: 12.0,
+        attempts: 2,
+    }
 }
 
 /// A node's outgoing edges: named-strategy edges plus exact input sequences.
@@ -2062,7 +2067,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     // cache key can describe, so it goes through the memoised
                     // search; a moving start is simulated once and not shared.
                     cache
-                        .get_or_search(self.view, self.table, initial.position, target, config)
+                        .get_or_search(
+                            self.view,
+                            self.table,
+                            initial.position,
+                            target,
+                            config,
+                        )
                         .cloned()
                 } else {
                     crate::jump::search_jump(
