@@ -442,6 +442,11 @@ pub struct PathSearch {
     rescued: HashSet<Node>,
     /// Completed rescue rounds.
     rescues: u32,
+    /// Memoised exact-jump searches. `Navigator` is rebuilt every client tick,
+    /// so a cache that lives on it makes a sliced rescue recompute the same
+    /// beam search forever. The frontier outlives the navigator, so the cache
+    /// belongs here.
+    jump_cache: crate::jump::JumpCache,
 }
 
 impl PathSearch {
@@ -811,6 +816,9 @@ const EXACT_JUMP_CANDIDATES: usize = 12;
 /// runs dry, and how many such rounds one search may pay for.
 const RESCUE_CANDIDATES: usize = 6;
 const MAX_RESCUES: u32 = 8;
+/// Exact jumps tried per rescued node. Four is enough for a corner-curving or
+/// delayed take-off; a full 24-candidate sweep would need a slice per attempt.
+const RESCUE_JUMP_ATTEMPTS: usize = 4;
 
 /// A node's outgoing edges: named-strategy edges plus exact input sequences.
 type EdgeSet = (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>);
@@ -1155,6 +1163,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             rescue_pending: Vec::new(),
             rescued: HashSet::new(),
             rescues: 0,
+            jump_cache: crate::jump::JumpCache::new(),
         }
     }
 
@@ -1230,7 +1239,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     let mut edges = named_set.0;
                     let named_len = edges.len();
                     let mut exact = Vec::new();
-                    let truncated = self.exact_edges(node, None, &mut edges, &mut exact);
+                    let truncated = self.exact_edges(
+                        node,
+                        None,
+                        &mut edges,
+                        &mut exact,
+                        &mut search.jump_cache,
+                        RESCUE_JUMP_ATTEMPTS,
+                    );
                     if truncated {
                         // The 60ms slice ended mid-search. Put this node back
                         // and resume next tick instead of holding the drive
@@ -1913,7 +1929,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
         let mut truncated = false;
         if self.options.exact_jump_fallback {
-            truncated = self.exact_edges(node, initial, &mut edges, &mut exact);
+            truncated = self.exact_edges(
+                node,
+                initial,
+                &mut edges,
+                &mut exact,
+                &mut self.jump_cache,
+                EXACT_JUMP_CANDIDATES * 2,
+            );
         }
         ((edges, exact), truncated)
     }
@@ -1932,6 +1955,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         initial: Option<MovementState>,
         edges: &mut Vec<Edge>,
         exact: &mut Vec<(Node, Vec<crate::jump::InputTick>)>,
+        cache: &mut crate::jump::JumpCache,
+        limit: usize,
     ) -> bool {
         let radius = self.options.exact_jump_radius;
         let initial = initial.unwrap_or_else(|| {
@@ -1964,7 +1989,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // the search can stop early on a small budget.
         candidates.sort_by_key(|candidate| candidate.distance_to(node).round() as i64);
         let mut searched = 0usize;
-        for candidate in candidates.into_iter().take(EXACT_JUMP_CANDIDATES * 2) {
+        for candidate in candidates.into_iter().take(limit) {
             // Always finish at least one candidate so the slice makes progress.
             if searched > 0
                 && self
@@ -1983,7 +2008,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     // A standing start is the common case and the only one the
                     // cache key can describe, so it goes through the memoised
                     // search; a moving start is simulated once and not shared.
-                    self.jump_cache
+                    cache
                         .get_or_search(
                             self.view,
                             self.table,
