@@ -325,6 +325,15 @@ pub enum PathError {
         reopens: u32,
         sample: Vec<Node>,
     },
+    /// A live persistent search exhausted its open heap on fully loaded
+    /// terrain. `nearest` is the closest cell the movement graph could reach,
+    /// so a caller can see exactly which jump the strategy table missed.
+    FrontierExhausted {
+        expanded: usize,
+        budget: usize,
+        nearest: Node,
+        distance_sq: u64,
+    },
 }
 
 impl std::fmt::Display for PathError {
@@ -374,6 +383,20 @@ impl std::fmt::Display for PathError {
                     shown.join(" ")
                 )
             }
+            Self::FrontierExhausted {
+                expanded,
+                budget,
+                nearest,
+                distance_sq,
+            } => write!(
+                formatter,
+                "frontier exhausted after {expanded} of {budget} nodes; \
+                 closest reachable cell ({},{},{}) is {:.2} blocks from the goal",
+                nearest.x,
+                nearest.y,
+                nearest.z,
+                (*distance_sq as f64).sqrt()
+            ),
         }
     }
 }
@@ -1181,10 +1204,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     }
                     return SearchProgress::Failed(self.unloaded_failure(search));
                 }
-                return SearchProgress::Failed(PathError::NoPath {
-                    expanded: search.expanded,
-                    budget: search.budget,
-                });
+                return SearchProgress::Failed(self.frontier_failure(search));
             };
             let node = entry.node;
             if entry.cost > *search.cost_so_far.get(&node).unwrap_or(&u32::MAX) {
@@ -2254,6 +2274,31 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // `expanded` stays a cumulative work counter: re-expanding the boundary
         // after the chunks arrive is real work and is charged to the budget.
         reopened > 0
+    }
+
+    /// Report a fully loaded frontier that ran dry, naming the cell closest to
+    /// the goal. That cell is the breakpoint: the jump leaving it is the one
+    /// the strategy table failed to generate.
+    fn frontier_failure(&self, search: &PathSearch) -> PathError {
+        let goal = search.goal;
+        let mut nearest = search.start;
+        let mut distance_sq = u64::MAX;
+        for node in search.cost_so_far.keys() {
+            let dx = (node.x - goal.x) as i64;
+            let dy = (node.y - goal.y) as i64;
+            let dz = (node.z - goal.z) as i64;
+            let d = (dx * dx + dy * dy + dz * dz) as u64;
+            if d < distance_sq {
+                distance_sq = d;
+                nearest = *node;
+            }
+        }
+        PathError::FrontierExhausted {
+            expanded: search.expanded,
+            budget: search.budget,
+            nearest,
+            distance_sq,
+        }
     }
 
     /// Describe an empty heap that is delimited by chunks the client never
