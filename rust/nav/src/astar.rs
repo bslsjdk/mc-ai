@@ -436,8 +436,10 @@ pub struct PathSearch {
     /// reported failure instead of an endless Pending.
     wait_slices: u32,
     /// Nodes selected for an exact-input rescue after the named strategies
-    /// exhausted the graph. One is handled per slice.
-    rescue_pending: Vec<Node>,
+    /// exhausted the graph, with the candidate index to resume from. One is
+    /// handled per slice, so an interrupted search continues instead of
+    /// replaying its first candidate forever.
+    rescue_pending: Vec<(Node, usize)>,
     /// Nodes already searched this way, so a round cannot repeat work.
     rescued: HashSet<Node>,
     /// Completed rescue rounds.
@@ -826,7 +828,11 @@ const RESCUE_CANDIDATES: usize = 6;
 const MAX_RESCUES: u32 = 8;
 /// Exact jumps tried per rescued node. Four is enough for a corner-curving or
 /// delayed take-off; a full 24-candidate sweep would need a slice per attempt.
-const RESCUE_JUMP_ATTEMPTS: usize = 4;
+/// Exact jumps considered per rescued node across all its slices.
+const RESCUE_JUMP_ATTEMPTS: usize = 12;
+/// A rescue gets its own wall-clock budget, independent of the A* slice
+/// deadline. The daemon tick is 50ms; 35ms leaves room for the rest of it.
+const RESCUE_SLICE_BUDGET: std::time::Duration = std::time::Duration::from_millis(35);
 /// A cheap beam used only for the sliced frontier rescue. The default search
 /// (beam 192 / 32 yaws / 3 attempts / 60 ticks) needs hundreds of milliseconds,
 /// which cannot fit inside the daemon's 50 ms tick: the slice deadline expires
@@ -1253,7 +1259,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     }
                     return SearchProgress::Failed(self.unloaded_failure(search));
                 }
-                if let Some(node) = self.next_rescue(search) {
+                if let Some((node, skip)) = self.next_rescue(search) {
                     let (named_set, _) = if node == search.start && search.initial.is_some() {
                         self.edges_from_with_state_bounded(node, search.initial)
                     } else {
@@ -1262,20 +1268,29 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     let mut edges = named_set.0;
                     let named_len = edges.len();
                     let mut exact = Vec::new();
+                    // The A* slice deadline was set at the start of this call
+                    // and is nearly spent by the time the open heap runs dry.
+                    // A rescue needs its own budget or the second candidate
+                    // always reports truncation and the same node is replayed
+                    // forever (jump cache stuck at one entry per node).
+                    self.slice_deadline = Some(Instant::now() + RESCUE_SLICE_BUDGET);
+                    let mut attempted = 0usize;
                     let truncated = self.exact_edges(
                         node,
                         None,
                         &mut edges,
                         &mut exact,
                         &mut search.jump_cache,
-                        RESCUE_JUMP_ATTEMPTS,
+                        RESCUE_JUMP_ATTEMPTS.saturating_sub(skip),
                         rescue_jump_config(),
+                        skip,
+                        &mut attempted,
                     );
                     if truncated {
-                        // The 60ms slice ended mid-search. Put this node back
-                        // and resume next tick instead of holding the drive
-                        // loop hostage (an exact beam search is expensive).
-                        search.rescue_pending.insert(0, node);
+                        let next = skip.saturating_add(attempted);
+                        if next < RESCUE_JUMP_ATTEMPTS {
+                            search.rescue_pending.insert(0, (node, next));
+                        }
                         return SearchProgress::Pending {
                             expanded: search.expanded,
                         };
@@ -1957,6 +1972,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // so the navigator-local cache is taken out for the call instead
             // of being borrowed a second time from `self`.
             let mut cache = std::mem::take(&mut self.jump_cache);
+            let mut ignored = 0usize;
             truncated = self.exact_edges(
                 node,
                 initial,
@@ -1965,6 +1981,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 &mut cache,
                 EXACT_JUMP_CANDIDATES * 2,
                 crate::jump::JumpSearchConfig::default(),
+                0,
+                &mut ignored,
             );
             self.jump_cache = cache;
         }
@@ -1988,6 +2006,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         cache: &mut crate::jump::JumpCache,
         limit: usize,
         config: crate::jump::JumpSearchConfig,
+        skip: usize,
+        attempted: &mut usize,
     ) -> bool {
         let radius = self.options.exact_jump_radius;
         let initial = initial.unwrap_or_else(|| {
@@ -2020,7 +2040,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // the search can stop early on a small budget.
         candidates.sort_by_key(|candidate| candidate.distance_to(node).round() as i64);
         let mut searched = 0usize;
-        for candidate in candidates.into_iter().take(limit) {
+        for candidate in candidates.into_iter().skip(skip).take(limit) {
+            // Counted before the deadline check so the caller's resume cursor
+            // always advances, even when the slice ends here.
+            *attempted += 1;
             // Always finish at least one candidate so the slice makes progress.
             if searched > 0
                 && self
@@ -2408,10 +2431,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// Pick the next cell for an exact-input rescue. Rounds are bounded and
     /// one node is returned per slice, so the expensive search never sits
     /// inside a single 50ms tick more than its share.
-    fn next_rescue(&self, search: &mut PathSearch) -> Option<Node> {
-        if let Some(node) = search.rescue_pending.first().copied() {
+    fn next_rescue(&self, search: &mut PathSearch) -> Option<(Node, usize)> {
+        if let Some(pair) = search.rescue_pending.first().copied() {
             search.rescue_pending.remove(0);
-            return Some(node);
+            return Some(pair);
         }
         if search.rescues >= MAX_RESCUES {
             return None;
@@ -2428,10 +2451,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         for node in &pick {
             search.rescued.insert(*node);
         }
-        search.rescue_pending = pick;
-        let node = search.rescue_pending.first().copied()?;
+        search.rescue_pending = pick.into_iter().map(|node| (node, 0)).collect();
+        let pair = search.rescue_pending.first().copied()?;
         search.rescue_pending.remove(0);
-        Some(node)
+        Some(pair)
     }
 
     /// Report a fully loaded frontier that ran dry, naming the cell closest to
