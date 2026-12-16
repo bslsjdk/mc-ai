@@ -952,12 +952,10 @@ impl AgentSession {
             expansions_per_tick: 128,
             max_replans: 128,
             nav: NavOptions {
-                // The named strategies alone exhaust the frontier after only
-                // ~2k nodes on this third-party course. The exact input search
-                // exists precisely for "a jump a player can clear but the
-                // three named strategies cannot"; with a persistent frontier
-                // and a 60ms slice budget it no longer runs inside one tick.
-                exact_jump_fallback: true,
+                // Named strategies (walk / jump / sprint-jump with air turns)
+                // already clear the pad-to-pad jumps; the exact input search is
+                // far too expensive to run inside a tick loop.
+                exact_jump_fallback: false,
                 node_budget: 200_000,
                 max_fall: 4,
                 time_budget: Some(std::time::Duration::from_millis(60)),
