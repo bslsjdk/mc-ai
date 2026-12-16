@@ -2373,10 +2373,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             search.rescued.insert(*node);
         }
         search.rescue_pending = pick;
-        search.rescue_pending.first().copied().map(|node| {
-            search.rescue_pending.remove(0);
-            node
-        })
+        let node = search.rescue_pending.first().copied()?;
+        search.rescue_pending.remove(0);
+        Some(node)
     }
 
     /// Report a fully loaded frontier that ran dry, naming the cell closest to
