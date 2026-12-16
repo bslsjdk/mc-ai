@@ -454,6 +454,14 @@ impl PathSearch {
         self.expanded
     }
 
+    /// Exact-input searches memoised so far. During a frontier rescue this is
+    /// the only work counter that grows: no A* node is expanded while the
+    /// beam search probes candidate jumps. A stall guard that only watches
+    /// `expanded` would kill a healthy rescue.
+    pub fn jump_cache_len(&self) -> usize {
+        self.jump_cache.len()
+    }
+
     pub fn start(&self) -> Node {
         self.start
     }
