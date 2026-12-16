@@ -1043,8 +1043,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         budget: std::time::Duration,
     ) -> Result<Path, PathError> {
         let saved = self.options.clone();
+        // Only the slice budget changes. Turning on `exact_jump_fallback`
+        // here would attach a beam search to *every* A* expansion (thousands
+        // of nodes), not just to the handful of frontier-rescue nodes that
+        // actually need it; the rescue branch calls `exact_edges` directly.
         self.options.time_budget = None;
-        self.options.exact_jump_fallback = true;
         let result = self.offline_search(initial, goal, budget);
         self.options = saved;
         self.slice_deadline = None;
