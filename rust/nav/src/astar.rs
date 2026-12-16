@@ -856,6 +856,16 @@ fn rescue_jump_config() -> crate::jump::JumpSearchConfig {
     }
 }
 
+/// How one `exact_edges` call is scoped: cache, candidate cap, beam settings
+/// and the resume cursor. Bundled so the method stays under clippy's argument
+/// limit while still making every rescue slice resumable.
+struct ExactPlan<'a> {
+    cache: &'a mut crate::jump::JumpCache,
+    limit: usize,
+    config: crate::jump::JumpSearchConfig,
+    skip: usize,
+}
+
 /// A node's outgoing edges: named-strategy edges plus exact input sequences.
 type EdgeSet = (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>);
 
@@ -1345,10 +1355,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         None,
                         &mut edges,
                         &mut exact,
-                        &mut search.jump_cache,
-                        RESCUE_JUMP_ATTEMPTS.saturating_sub(skip),
-                        rescue_jump_config(),
-                        skip,
+                        ExactPlan {
+                            cache: &mut search.jump_cache,
+                            limit: RESCUE_JUMP_ATTEMPTS.saturating_sub(skip),
+                            config: rescue_jump_config(),
+                            skip,
+                        },
                         &mut attempted,
                     );
                     if truncated {
@@ -2043,10 +2055,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 initial,
                 &mut edges,
                 &mut exact,
-                &mut cache,
-                EXACT_JUMP_CANDIDATES * 2,
-                crate::jump::JumpSearchConfig::default(),
-                0,
+                ExactPlan {
+                    cache: &mut cache,
+                    limit: EXACT_JUMP_CANDIDATES * 2,
+                    config: crate::jump::JumpSearchConfig::default(),
+                    skip: 0,
+                },
                 &mut ignored,
             );
             self.jump_cache = cache;
@@ -2068,12 +2082,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         initial: Option<MovementState>,
         edges: &mut Vec<Edge>,
         exact: &mut Vec<(Node, Vec<crate::jump::InputTick>)>,
-        cache: &mut crate::jump::JumpCache,
-        limit: usize,
-        config: crate::jump::JumpSearchConfig,
-        skip: usize,
+        plan: ExactPlan<'_>,
         attempted: &mut usize,
     ) -> bool {
+        let ExactPlan {
+            cache,
+            limit,
+            config,
+            skip,
+        } = plan;
         let radius = self.options.exact_jump_radius;
         let initial = initial.unwrap_or_else(|| {
             MovementState::new(self.start_position(node), [0.0, 0.0, 0.0], true)
