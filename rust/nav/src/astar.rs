@@ -822,11 +822,26 @@ const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
 const EXACT_JUMP_CANDIDATES: usize = 12;
 /// Cells probed with the exact input search each time a fully loaded frontier
 /// runs dry, and how many such rounds one search may pay for.
-const RESCUE_CANDIDATES: usize = 3;
-const MAX_RESCUES: u32 = 2;
+const RESCUE_CANDIDATES: usize = 6;
+const MAX_RESCUES: u32 = 8;
 /// Exact jumps tried per rescued node. Four is enough for a corner-curving or
 /// delayed take-off; a full 24-candidate sweep would need a slice per attempt.
 const RESCUE_JUMP_ATTEMPTS: usize = 4;
+/// A cheap beam used only for the sliced frontier rescue. The default search
+/// (beam 192 / 32 yaws / 3 attempts / 60 ticks) needs hundreds of milliseconds,
+/// which cannot fit inside the daemon's 50 ms tick: the slice deadline expires
+/// after the first candidate and the same node is replayed forever. A coarse
+/// beam of a few thousand physics ticks fits in a few milliseconds, so each
+/// slice can actually finish several candidates and the rescue advances.
+fn rescue_jump_config() -> crate::jump::JumpSearchConfig {
+    crate::jump::JumpSearchConfig {
+        max_ticks: 28,
+        beam: 32,
+        yaw_samples: 8,
+        yaw_span: 12.0,
+        attempts: 1,
+    }
+}
 
 /// A node's outgoing edges: named-strategy edges plus exact input sequences.
 type EdgeSet = (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>);
@@ -1254,6 +1269,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         &mut exact,
                         &mut search.jump_cache,
                         RESCUE_JUMP_ATTEMPTS,
+                        rescue_jump_config(),
                     );
                     if truncated {
                         // The 60ms slice ended mid-search. Put this node back
@@ -1948,6 +1964,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 &mut exact,
                 &mut cache,
                 EXACT_JUMP_CANDIDATES * 2,
+                crate::jump::JumpSearchConfig::default(),
             );
             self.jump_cache = cache;
         }
@@ -1970,6 +1987,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         exact: &mut Vec<(Node, Vec<crate::jump::InputTick>)>,
         cache: &mut crate::jump::JumpCache,
         limit: usize,
+        config: crate::jump::JumpSearchConfig,
     ) -> bool {
         let radius = self.options.exact_jump_radius;
         let initial = initial.unwrap_or_else(|| {
@@ -2027,7 +2045,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                             self.table,
                             initial.position,
                             target,
-                            crate::jump::JumpSearchConfig::default(),
+                            config,
                         )
                         .cloned()
                 } else {
@@ -2038,7 +2056,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         initial.velocity,
                         initial.on_ground,
                         target,
-                        crate::jump::JumpSearchConfig::default(),
+                        config,
                     )
                     .ok()
                 };
