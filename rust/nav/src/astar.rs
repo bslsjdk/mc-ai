@@ -1259,13 +1259,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                             .map(|(_, inputs)| inputs.clone());
                         search.cost_so_far.insert(edge.to, next_cost);
                         search.came_from.insert(edge.to, (node, edge, sequence));
-                        let heuristic = if let Some((min_x, max_x, min_z, max_z)) =
-                            search.goal_bounds
-                        {
-                            self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z)
-                        } else {
-                            self.heuristic(edge.to, search.goal)
-                        };
+                        let heuristic =
+                            if let Some((min_x, max_x, min_z, max_z)) = search.goal_bounds {
+                                self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z)
+                            } else {
+                                self.heuristic(edge.to, search.goal)
+                            };
                         search.open.push(OpenEntry {
                             estimated_total: next_cost.saturating_add(heuristic),
                             cost: next_cost,
