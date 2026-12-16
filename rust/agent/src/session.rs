@@ -939,8 +939,17 @@ impl AgentSession {
     pub fn start_navigation_parkour(&mut self, goal: Node) -> Result<(), AgentError> {
         let config = PilotConfig {
             goal_snap_radius: 0,
-            walk_while_planning: true,
-            expansions_per_tick: 16,
+            // A single destination is planned in full before any movement.
+            // `PathSearch` already survives across ticks, so there is no need
+            // to walk a greedy partial prefix while the frontier expands:
+            // the open-heap boundary is not guaranteed to be near the goal,
+            // and walking it drops the player off the course, then every
+            // reroot discards the frontier so `plans` never reaches 1.
+            walk_while_planning: false,
+            // A 200k-node frontier advanced 16 nodes per 50ms tick would need
+            // ~12500 ticks to finish, longer than any live acceptance run.
+            // The 60ms slice budget still bounds work inside one tick.
+            expansions_per_tick: 128,
             max_replans: 128,
             nav: NavOptions {
                 // Named strategies (walk / jump / sprint-jump with air turns)

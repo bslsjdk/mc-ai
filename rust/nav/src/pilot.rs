@@ -32,6 +32,9 @@ use crate::world::BlockView;
 
 /// Bound the amount of A* work performed in one 20 tps client update.
 const DEFAULT_PILOT_EXPANSIONS_PER_TICK: usize = 4;
+/// Consecutive verified prefixes allowed to end no closer to the goal. A
+/// detour is legitimate on a parkour course; a run of them is an orbit.
+const MAX_PREFIX_REGRESSIONS: u32 = 3;
 
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
@@ -54,6 +57,11 @@ pub struct PilotConfig {
     /// block that is inside a wall by accident. Snapping turns that into a nearby
     /// legal cell rather than a `GoalNotStanding` error. Zero disables it.
     pub goal_snap_radius: i32,
+    /// Consecutive ticks the player may be unfit to root an A* search before
+    /// the pilot gives up. An invalid live pose (embedded in a block, touching
+    /// a hazard) is a temporary condition, not a verdict about reachability:
+    /// the search must wait for a legal landing sample instead of failing.
+    pub max_unrootable_ticks: u32,
     /// Forwarded to the planner.
     pub nav: NavOptions,
     /// Forwarded to the executor.
@@ -67,6 +75,7 @@ impl Default for PilotConfig {
             walk_while_planning: false,
             expansions_per_tick: DEFAULT_PILOT_EXPANSIONS_PER_TICK,
             goal_snap_radius: 2,
+            max_unrootable_ticks: 60,
             nav: NavOptions::default(),
             exec: ExecutorConfig::default(),
         }
@@ -80,6 +89,12 @@ pub enum PilotError {
     NoPath(PathError),
     /// The replan budget ran out. The node is where the player was last seen.
     GaveUp { at: Node, replans: u32 },
+    /// The live pose never became a legal A* root within the wait budget.
+    /// Distinct from `NoPath`: the world was never searched from a valid start.
+    NoStandableStart { at: Node, ticks: u32 },
+    /// The pilot waited for a usable plan or a legal root for too long without
+    /// any executor to drive. Neither a reachability verdict nor a replan cap.
+    NoProgress { at: Node, ticks: u32 },
 }
 
 impl std::fmt::Display for PilotError {
@@ -89,6 +104,16 @@ impl std::fmt::Display for PilotError {
             Self::GaveUp { at, replans } => write!(
                 formatter,
                 "gave up at ({}, {}, {}) after {replans} replans",
+                at.x, at.y, at.z
+            ),
+            Self::NoStandableStart { at, ticks } => write!(
+                formatter,
+                "no standable start at ({}, {}, {}) after {ticks} ticks",
+                at.x, at.y, at.z
+            ),
+            Self::NoProgress { at, ticks } => write!(
+                formatter,
+                "no progress at ({}, {}, {}) after {ticks} waiting ticks",
                 at.x, at.y, at.z
             ),
         }
@@ -169,6 +194,15 @@ pub struct Pilot {
     /// at. When the prefix ends its un-walked suffix is reused instead of the
     /// whole search being redone.
     completed_route: Option<crate::astar::Path>,
+    /// Consecutive ticks whose pose could not root a search.
+    unrootable_ticks: u32,
+    /// Consecutive planning slices that produced no prefix worth walking.
+    stalled_ticks: u32,
+    /// Node count of the previous slice, to tell a slow-but-live frontier from
+    /// a genuine stall. A 200k-node search legitimately needs many ticks.
+    last_expanded: usize,
+    /// Consecutive verified prefixes whose end is not closer to the goal.
+    prefix_regressions: u32,
 }
 
 impl Pilot {
@@ -187,6 +221,10 @@ impl Pilot {
             last_position: None,
             planning_prefix: false,
             completed_route: None,
+            unrootable_ticks: 0,
+            stalled_ticks: 0,
+            last_expanded: 0,
+            prefix_regressions: 0,
         }
     }
 
@@ -208,6 +246,10 @@ impl Pilot {
         self.last_position = None;
         self.planning_prefix = false;
         self.completed_route = None;
+        self.unrootable_ticks = 0;
+        self.stalled_ticks = 0;
+        self.last_expanded = 0;
+        self.prefix_regressions = 0;
     }
 
     /// Request the cheapest reachable member of a set of legal standing goals.
@@ -227,6 +269,10 @@ impl Pilot {
         self.last_position = None;
         self.planning_prefix = false;
         self.completed_route = None;
+        self.unrootable_ticks = 0;
+        self.stalled_ticks = 0;
+        self.last_expanded = 0;
+        self.prefix_regressions = 0;
         true
     }
 
@@ -281,6 +327,10 @@ impl Pilot {
         self.settling = false;
         self.planning_prefix = false;
         self.completed_route = None;
+        self.unrootable_ticks = 0;
+        self.stalled_ticks = 0;
+        self.last_expanded = 0;
+        self.prefix_regressions = 0;
         // A teleport/correction is not player velocity. Start a new observation
         // window so the next sample cannot turn a position jump into a velocity.
         self.last_position = None;
@@ -545,6 +595,33 @@ impl Pilot {
         }
     }
 
+    /// Bound every "nothing to drive yet" wait. A pilot that waits forever is
+    /// indistinguishable from a stuck one except that it burns fewer packets.
+    ///
+    /// `expanded` is the live frontier's node count. As long as it grows the
+    /// search is healthy: a 200k-node parkour route legitimately needs many
+    /// 50ms ticks, and cutting that short would turn a slow plan into a fake
+    /// "no progress" verdict.
+    fn wait_too_long(&mut self, at: Node, expanded: Option<usize>) -> bool {
+        if let Some(now) = expanded
+            && now > self.last_expanded
+        {
+            self.last_expanded = now;
+            self.stalled_ticks = 0;
+            return false;
+        }
+        self.stalled_ticks = self.stalled_ticks.saturating_add(1);
+        let budget = self.config.max_unrootable_ticks.saturating_mul(20);
+        if self.stalled_ticks > budget {
+            self.error = Some(PilotError::NoProgress {
+                at,
+                ticks: self.stalled_ticks,
+            });
+            return true;
+        }
+        false
+    }
+
     /// Plan from `position` to `goal`, storing the executor.
     ///
     /// `on_ground` is the caller's real state and is passed straight through to the
@@ -594,8 +671,28 @@ impl Pilot {
                 navigator.begin_path_search_from_state(initial, resolved_goal)
             };
             match started {
-                Ok(search) => self.search = Some(search),
+                Ok(search) => {
+                    self.unrootable_ticks = 0;
+                    self.search = Some(search);
+                }
                 Err(PathError::TimedOut { .. }) => return PlanStatus::Pending,
+                Err(PathError::StartNotStanding(_)) => {
+                    // `validate_initial_state` rejected the live pose: the
+                    // player is embedded in a collider or touching a hazard.
+                    // No search has happened, so this is not a reachability
+                    // verdict. Emit a neutral movement sample (the settling
+                    // channel) until the authoritative pose is rootable again.
+                    self.unrootable_ticks = self.unrootable_ticks.saturating_add(1);
+                    if self.unrootable_ticks > self.config.max_unrootable_ticks {
+                        self.error = Some(PilotError::NoStandableStart {
+                            at: node_at(initial.position),
+                            ticks: self.unrootable_ticks,
+                        });
+                        return PlanStatus::Failed;
+                    }
+                    self.settling = true;
+                    return PlanStatus::Pending;
+                }
                 Err(error) => {
                     self.error = Some(PilotError::NoPath(error));
                     return PlanStatus::Failed;
@@ -623,19 +720,50 @@ impl Pilot {
                         self.search.as_ref().and_then(PathSearch::best_partial_path)
                     && !prefix.edges.is_empty()
                 {
-                    self.planning_prefix = true;
-                    self.executor = Some(Executor::start(
-                        self.config.exec.clone(),
-                        prefix,
-                        initial.position,
-                        initial.on_ground,
-                    ));
+                    // A greedy prefix is only worth walking if its end is
+                    // closer to the goal than the pose we are standing on.
+                    // Otherwise the pilot can orbit away from the destination
+                    // forever: each reroot discards the frontier, so a complete
+                    // route (and therefore a real `plans` count) never appears.
+                    let from = node_at(initial.position);
+                    let from_distance = node_distance_sq(from, goal);
+                    let closer = prefix
+                        .goal()
+                        .is_some_and(|end| node_distance_sq(end, goal) < from_distance);
+                    if closer {
+                        self.prefix_regressions = 0;
+                    } else {
+                        self.prefix_regressions = self.prefix_regressions.saturating_add(1);
+                    }
+                    if closer || self.prefix_regressions <= MAX_PREFIX_REGRESSIONS {
+                        self.planning_prefix = true;
+                        self.executor = Some(Executor::start(
+                            self.config.exec.clone(),
+                            prefix,
+                            initial.position,
+                            initial.on_ground,
+                        ));
+                    }
+                }
+                let expanded = self.search.as_ref().map(|search| search.expanded());
+                if self.executor.is_none()
+                    && self.wait_too_long(node_at(initial.position), expanded)
+                {
+                    return PlanStatus::Failed;
+                }
+                // A Retrying step must advance physics: the host only sees a new
+                // authoritative pose when a movement sample is submitted.
+                if self.executor.is_none() {
+                    self.settling = true;
                 }
                 PlanStatus::Pending
             }
             SearchProgress::Complete(path) => {
                 self.search = None;
                 self.planning_prefix = false;
+                self.stalled_ticks = 0;
+                self.last_expanded = 0;
+                self.prefix_regressions = 0;
                 let reached = path.goal().unwrap_or(goal);
                 self.goal = Some(reached);
                 self.resolved_goal = Some(reached);
@@ -663,7 +791,14 @@ impl Pilot {
                 // from the node the player actually stands on, a bounded number
                 // of times, before declaring the goal unreachable.
                 if self.stats.edges > 0 && self.stats.replans < self.config.max_replans {
+                    if self.wait_too_long(node_at(initial.position), None) {
+                        return PlanStatus::Failed;
+                    }
                     self.stats.replans = self.stats.replans.saturating_add(1);
+                    // A breakpoint is not a verdict, but waiting without a
+                    // movement sample would deadlock a client-authoritative
+                    // player. Advance physics until a fresh root is available.
+                    self.settling = true;
                     return PlanStatus::Pending;
                 }
                 self.error = Some(PilotError::NoPath(error));
@@ -671,6 +806,15 @@ impl Pilot {
             }
         }
     }
+}
+
+/// Squared block distance, used only to compare a greedy prefix's end with
+/// the pilot's current cell. No square root or floating point is needed.
+fn node_distance_sq(a: Node, b: Node) -> u64 {
+    let dx = (a.x - b.x) as i64;
+    let dy = (a.y - b.y) as i64;
+    let dz = (a.z - b.z) as i64;
+    (dx * dx + dy * dy + dz * dz) as u64
 }
 
 fn node_at(position: [f64; 3]) -> Node {
