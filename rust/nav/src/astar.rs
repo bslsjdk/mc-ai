@@ -2187,8 +2187,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             });
             reopened += 1;
         }
-        // Re-expanding the same cells is not new work against the node budget.
-        search.expanded = search.expanded.saturating_sub(reopened);
+        // `expanded` stays a cumulative work counter: re-expanding the boundary
+        // after the chunks arrive is real work and is charged to the budget.
         reopened > 0
     }
 

@@ -416,6 +416,7 @@ impl Pilot {
                         self.goal = Some(reached);
                         self.resolved_goal = Some(reached);
                     }
+                    self.stats.plans = self.stats.plans.saturating_add(1);
                     self.completed_route = Some(path);
                 }
                 SearchProgress::Failed(_) => {
