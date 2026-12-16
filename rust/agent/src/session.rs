@@ -940,14 +940,16 @@ impl AgentSession {
         let config = PilotConfig {
             goal_snap_radius: 0,
             walk_while_planning: true,
-            expansions_per_tick: 24,
+            expansions_per_tick: 16,
             max_replans: 128,
             nav: NavOptions {
-                exact_jump_fallback: true,
-                exact_jump_radius: 5,
+                // Named strategies (walk / jump / sprint-jump with air turns)
+                // already clear the pad-to-pad jumps; the exact input search is
+                // far too expensive to run inside a tick loop.
+                exact_jump_fallback: false,
                 node_budget: 200_000,
                 max_fall: 4,
-                time_budget: Some(std::time::Duration::from_millis(120)),
+                time_budget: Some(std::time::Duration::from_millis(60)),
                 ..NavOptions::default()
             },
             ..PilotConfig::default()
