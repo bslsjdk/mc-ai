@@ -57,6 +57,19 @@ def http(path, body=None, timeout=10):
         return json.loads(response.read().decode())
 
 
+def report(level, message):
+    """Publish an Actions annotation so failures are readable through the API."""
+    text = str(message)
+    print(text[:4000], flush=True)
+    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{level} title=parkour-probe::{escaped[:6000]}", flush=True)
+
+
+def fail(message):
+    report("error", message)
+    raise SystemExit(message)
+
+
 def wait_ready(proc, deadline):
     last = None
     while time.time() < deadline:
@@ -188,6 +201,11 @@ def main():
                 last_sample_key = sample_key
                 if len(trace) > 120:
                     trace.pop(0)
+                # The step log is not always reachable through the API; a small
+                # number of annotations carries the live state trace instead.
+                if len(trace) <= 25:
+                    report("notice", f"parkour state {status} at tick {health_tick}: "
+                           + json.dumps(diag, sort_keys=True)[:900])
 
             try:
                 state = http("/observe", timeout=10)
@@ -211,7 +229,7 @@ def main():
                     "at": diag.get("at"),
                 }
             if diag and diag.get("status") == "failed":
-                raise SystemExit(
+                fail(
                     f"parkour navigation failed: {diag} "
                     f"(last_http_error={last_http_error}) "
                     f"(position={position}, on_ground={player_state.get('on_ground')}, "
@@ -232,7 +250,7 @@ def main():
                 break
             time.sleep(0.05)
         else:
-            raise SystemExit(
+            fail(
                 f"parkour navigation did not finish in time: position={position}, "
                 f"arrived_reported={arrived_reported}, last_diag={last_diag}, "
                 f"navigation={json.dumps(nav_stats, sort_keys=True)}, "
@@ -251,7 +269,7 @@ def main():
         assert nav_stats.get("edges", 0) > 1, (
             f"the pilot walked only {nav_stats.get('edges')} edges, not a real route: {nav_stats}"
         )
-        print("parkour single-destination navigation OK:", json.dumps({
+        report("notice", "parkour single-destination navigation OK: " + json.dumps({
             "map": "Parkour Volcano (Hielke Maps, DataVersion 3953)",
             "start_feet": list(START_FEET),
             "destination": list(DESTINATION),
