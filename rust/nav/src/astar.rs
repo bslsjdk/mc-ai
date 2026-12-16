@@ -840,13 +840,12 @@ const RESCUE_SLICE_BUDGET: std::time::Duration = std::time::Duration::from_milli
 /// beam of a few thousand physics ticks fits in a few milliseconds, so each
 /// slice can actually finish several candidates and the rescue advances.
 fn rescue_jump_config() -> crate::jump::JumpSearchConfig {
-    crate::jump::JumpSearchConfig {
-        max_ticks: 28,
-        beam: 32,
-        yaw_samples: 8,
-        yaw_span: 12.0,
-        attempts: 1,
-    }
+    // The coarse beam finished all 8 rescue rounds cleanly but never found a
+    // jump out of the breakpoint: 8 yaw samples and one attempt cannot hold
+    // the curving take-off a shrinking volcano ledge needs. Use the full
+    // search now that the resume cursor makes an over-budget candidate safe:
+    // a slow beam costs one long tick, not an infinite replay.
+    crate::jump::JumpSearchConfig::default()
 }
 
 /// A node's outgoing edges: named-strategy edges plus exact input sequences.
