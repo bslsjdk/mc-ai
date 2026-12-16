@@ -203,6 +203,10 @@ pub struct Pilot {
     last_expanded: usize,
     /// Consecutive verified prefixes whose end is not closer to the goal.
     prefix_regressions: u32,
+    /// A route planned synchronously before the first tick. Expensive exact
+    /// jump searches cannot run inside the 50 ms tick loop, so a caller with a
+    /// whole HTTP request's worth of time hands the finished path in here.
+    preplanned: Option<crate::astar::Path>,
 }
 
 impl Pilot {
@@ -225,7 +229,15 @@ impl Pilot {
             stalled_ticks: 0,
             last_expanded: 0,
             prefix_regressions: 0,
+            preplanned: None,
         }
+    }
+
+    /// Supply a route planned outside the tick loop. Consumed on the first
+    /// `plan` call; the pilot's normal search, replanning and world-correction
+    /// behaviour is otherwise untouched.
+    pub fn set_preplanned(&mut self, path: crate::astar::Path) {
+        self.preplanned = Some(path);
     }
 
     /// Aim at `goal`. Any route in progress is discarded.
@@ -643,6 +655,27 @@ impl Pilot {
         initial: MovementState,
         goal: Node,
     ) -> PlanStatus {
+        if let Some(path) = self.preplanned.take() {
+            let reached = path.goal().unwrap_or(goal);
+            self.search = None;
+            self.goal = Some(reached);
+            self.resolved_goal = Some(reached);
+            self.goal_candidates = None;
+            self.planning_prefix = false;
+            if path.edges.is_empty() {
+                self.done = Some(reached);
+                return PlanStatus::Ready;
+            }
+            self.executor = Some(Executor::start(
+                self.config.exec.clone(),
+                path,
+                initial.position,
+                initial.on_ground,
+            ));
+            self.stats.plans = self.stats.plans.saturating_add(1);
+            return PlanStatus::Ready;
+        }
+
         let mut navigator = Navigator::with_options(world, table, self.config.nav.clone());
 
         if self.search.is_none() {
