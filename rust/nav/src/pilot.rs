@@ -459,17 +459,17 @@ impl Pilot {
                         // the node actually reached.
                         let mut continued = false;
                         let now = MovementState::new(position, velocity, grounded);
-                        if let Some(route) = self.completed_route.take() {
-                            if let Some(suffix) = route.suffix_from(at) {
-                                self.executor = Some(Executor::start(
-                                    self.config.exec.clone(),
-                                    suffix,
-                                    position,
-                                    grounded,
-                                ));
-                                self.planning_prefix = false;
-                                continued = true;
-                            }
+                        if let Some(route) = self.completed_route.take()
+                            && let Some(suffix) = route.suffix_from(at)
+                        {
+                            self.executor = Some(Executor::start(
+                                self.config.exec.clone(),
+                                suffix,
+                                position,
+                                grounded,
+                            ));
+                            self.planning_prefix = false;
+                            continued = true;
                         }
                         if !continued {
                             let rerooted =

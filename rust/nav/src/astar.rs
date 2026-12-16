@@ -272,10 +272,7 @@ impl Path {
     /// edges instead of the search being thrown away and redone.
     pub fn suffix_from(&self, node: Node) -> Option<Path> {
         let index = self.nodes.iter().position(|candidate| *candidate == node)?;
-        if index == 0 || index >= self.edges.len() + 1 {
-            return None;
-        }
-        if index >= self.edges.len() {
+        if index == 0 || index >= self.edges.len() {
             return None;
         }
         let mut exact_inputs = HashMap::new();
@@ -474,7 +471,7 @@ impl PathSearch {
         }
         let mut chain: Vec<Node> = Vec::new();
         let mut cursor = candidate;
-        let mut result = false;
+        let result;
         let mut steps = 0usize;
         loop {
             if let Some(known) = verdicts.get(&cursor) {
