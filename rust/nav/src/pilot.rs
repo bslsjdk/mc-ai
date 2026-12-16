@@ -54,6 +54,11 @@ pub struct PilotConfig {
     /// block that is inside a wall by accident. Snapping turns that into a nearby
     /// legal cell rather than a `GoalNotStanding` error. Zero disables it.
     pub goal_snap_radius: i32,
+    /// Consecutive ticks the player may be unfit to root an A* search before
+    /// the pilot gives up. An invalid live pose (embedded in a block, touching
+    /// a hazard) is a temporary condition, not a verdict about reachability:
+    /// the search must wait for a legal landing sample instead of failing.
+    pub max_unrootable_ticks: u32,
     /// Forwarded to the planner.
     pub nav: NavOptions,
     /// Forwarded to the executor.
@@ -67,6 +72,7 @@ impl Default for PilotConfig {
             walk_while_planning: false,
             expansions_per_tick: DEFAULT_PILOT_EXPANSIONS_PER_TICK,
             goal_snap_radius: 2,
+            max_unrootable_ticks: 60,
             nav: NavOptions::default(),
             exec: ExecutorConfig::default(),
         }
@@ -80,6 +86,9 @@ pub enum PilotError {
     NoPath(PathError),
     /// The replan budget ran out. The node is where the player was last seen.
     GaveUp { at: Node, replans: u32 },
+    /// The live pose never became a legal A* root within the wait budget.
+    /// Distinct from `NoPath`: the world was never searched from a valid start.
+    NoStandableStart { at: Node, ticks: u32 },
 }
 
 impl std::fmt::Display for PilotError {
@@ -89,6 +98,11 @@ impl std::fmt::Display for PilotError {
             Self::GaveUp { at, replans } => write!(
                 formatter,
                 "gave up at ({}, {}, {}) after {replans} replans",
+                at.x, at.y, at.z
+            ),
+            Self::NoStandableStart { at, ticks } => write!(
+                formatter,
+                "no standable start at ({}, {}, {}) after {ticks} ticks",
                 at.x, at.y, at.z
             ),
         }
@@ -169,6 +183,8 @@ pub struct Pilot {
     /// at. When the prefix ends its un-walked suffix is reused instead of the
     /// whole search being redone.
     completed_route: Option<crate::astar::Path>,
+    /// Consecutive ticks whose pose could not root a search.
+    unrootable_ticks: u32,
 }
 
 impl Pilot {
@@ -187,6 +203,7 @@ impl Pilot {
             last_position: None,
             planning_prefix: false,
             completed_route: None,
+            unrootable_ticks: 0,
         }
     }
 
@@ -208,6 +225,7 @@ impl Pilot {
         self.last_position = None;
         self.planning_prefix = false;
         self.completed_route = None;
+        self.unrootable_ticks = 0;
     }
 
     /// Request the cheapest reachable member of a set of legal standing goals.
@@ -227,6 +245,7 @@ impl Pilot {
         self.last_position = None;
         self.planning_prefix = false;
         self.completed_route = None;
+        self.unrootable_ticks = 0;
         true
     }
 
@@ -281,6 +300,7 @@ impl Pilot {
         self.settling = false;
         self.planning_prefix = false;
         self.completed_route = None;
+        self.unrootable_ticks = 0;
         // A teleport/correction is not player velocity. Start a new observation
         // window so the next sample cannot turn a position jump into a velocity.
         self.last_position = None;
@@ -594,8 +614,28 @@ impl Pilot {
                 navigator.begin_path_search_from_state(initial, resolved_goal)
             };
             match started {
-                Ok(search) => self.search = Some(search),
+                Ok(search) => {
+                    self.unrootable_ticks = 0;
+                    self.search = Some(search);
+                }
                 Err(PathError::TimedOut { .. }) => return PlanStatus::Pending,
+                Err(PathError::StartNotStanding(_)) => {
+                    // `validate_initial_state` rejected the live pose: the
+                    // player is embedded in a collider or touching a hazard.
+                    // No search has happened, so this is not a reachability
+                    // verdict. Emit a neutral movement sample (the settling
+                    // channel) until the authoritative pose is rootable again.
+                    self.unrootable_ticks = self.unrootable_ticks.saturating_add(1);
+                    if self.unrootable_ticks > self.config.max_unrootable_ticks {
+                        self.error = Some(PilotError::NoStandableStart {
+                            at: node_at(initial.position),
+                            ticks: self.unrootable_ticks,
+                        });
+                        return PlanStatus::Failed;
+                    }
+                    self.settling = true;
+                    return PlanStatus::Pending;
+                }
                 Err(error) => {
                     self.error = Some(PilotError::NoPath(error));
                     return PlanStatus::Failed;
@@ -664,6 +704,10 @@ impl Pilot {
                 // of times, before declaring the goal unreachable.
                 if self.stats.edges > 0 && self.stats.replans < self.config.max_replans {
                     self.stats.replans = self.stats.replans.saturating_add(1);
+                    // A breakpoint is not a verdict, but waiting without a
+                    // movement sample would deadlock a client-authoritative
+                    // player. Advance physics until a fresh root is available.
+                    self.settling = true;
                     return PlanStatus::Pending;
                 }
                 self.error = Some(PilotError::NoPath(error));
