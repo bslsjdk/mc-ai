@@ -1102,7 +1102,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let max_expansions = max_expansions.max(1);
         let mut expanded_this_call = 0usize;
         let started = Instant::now();
-        self.slice_deadline = self.options.time_budget.map(|budget| started + budget);
+        self.slice_deadline = self
+            .options
+            .time_budget
+            .map(|budget| started + budget);
 
         // The previous slice exhausted the open heap on terrain that had not
         // streamed in. Re-probe those cells: if any of them arrived, the
@@ -1188,7 +1191,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             }
 
             self.note_unloaded_neighbours(search, node);
-            let (edges, exact, truncated) = if node == search.start && entry.cost == 0 {
+            let ((edges, exact), truncated) = if node == search.start && entry.cost == 0 {
                 self.edges_from_with_state_bounded(node, search.initial)
             } else {
                 self.edges_from_bounded(node)
@@ -1359,7 +1362,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 });
             }
 
-            let (edges, exact, _) = if node == start && entry.cost == 0 {
+            let ((edges, exact), _) = if node == start && entry.cost == 0 {
                 self.edges_from_with_state_bounded(node, initial)
             } else {
                 self.edges_from_bounded(node)
