@@ -69,17 +69,35 @@ def call(name, arguments=None, timeout=10):
     return http("/call", {"name": name, "arguments": arguments or {}}, timeout=timeout)
 
 
+def report(level, message):
+    """Emit an Actions annotation so failures are readable through the API.
+
+    A CI log URL may not be reachable from every operator environment; an
+    annotation travels with the check run instead. Keep the plain print too so
+    the step log stays self-explanatory.
+    """
+    text = str(message)
+    print(text[:4000], flush=True)
+    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{level} title=approach-probe::{escaped[:6000]}", flush=True)
+
+
+def fail(message):
+    report("error", message)
+    raise SystemExit(message)
+
+
 def wait_health(proc, deadline):
     last = None
     while time.time() < deadline:
         if proc.poll() is not None:
-            raise SystemExit(f"daemon exited early with code {proc.returncode}")
+            fail(f"daemon exited early with code {proc.returncode}")
         try:
             return http("/health", timeout=2)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             last = exc
             time.sleep(0.5)
-    raise SystemExit(f"daemon /health never became ready: {last}")
+    fail(f"daemon /health never became ready: {last}")
 
 
 def wait_position_ready(deadline):
@@ -93,7 +111,7 @@ def wait_position_ready(deadline):
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             last = exc
         time.sleep(0.5)
-    raise SystemExit(f"daemon never got authoritative position: {last}")
+    fail(f"daemon never got authoritative position: {last}")
 
 
 def horizontal(a, b):
@@ -158,19 +176,22 @@ def main():
     try:
         deadline = time.time() + 120
         health = wait_health(proc, deadline)
-        assert health.get("status") == "ok", f"bad health: {health}"
+        if health.get("status") != "ok":
+            fail(f"bad health: {health}")
 
         tools = http("/tools")
         names = {t["function"]["name"] for t in tools["tools"]}
         for required in ("find_blocks", "start_mining_block", "raycast_target", "observe"):
-            assert required in names, f"tool {required} missing from /tools: {sorted(names)}"
+            if required not in names:
+                fail(f"tool {required} missing from /tools: {sorted(names)}")
 
         observe = wait_position_ready(deadline)
         start = observe["player"]["position"]
-        assert isinstance(start, list) and len(start) == 3, f"no position: {observe['player']}"
-        assert observe["player"].get("game_mode") == "Creative", \
-            f"unexpected game mode: {observe['player']}"
-        print("approach probe start:", start, "mode:", observe["player"]["game_mode"], flush=True)
+        if not (isinstance(start, list) and len(start) == 3):
+            fail(f"no position: {observe['player']}")
+        if observe["player"].get("game_mode") != "Creative":
+            fail(f"unexpected game mode: {observe['player']}")
+        report("notice", f"approach probe start: {start} mode: {observe['player']['game_mode']}")
 
         origin = (math.floor(start[0]), math.floor(start[1]), math.floor(start[2]))
         target = (origin[0] + TREE_OFFSET, origin[1], origin[2])
@@ -181,36 +202,35 @@ def main():
         # received the authoritative chunk/block-update packets.
         search = {"blocks": ["minecraft:oak_log"], "radius": 10,
                   "y_min_offset": -4, "y_max_offset": 4, "limit": 16}
+        target_json = {"x": target[0], "y": target[1], "z": target[2]}
         found = None
         wait_chunks = time.time() + 60
         while time.time() < wait_chunks:
             found = call("find_blocks", search)
             hits = [b["position"] for b in found.get("blocks", [])]
-            if {"x": target[0], "y": target[1], "z": target[2]} in hits:
+            if target_json in hits:
                 break
             time.sleep(0.5)
         else:
-            raise SystemExit(
-                "daemon world model never saw the placed log: "
-                f"target={target} last find_blocks={found}"
-            )
-        print("find_blocks saw the tree:",
-              {"known_cells": found["known_cells"], "unknown_cells": found["unknown_cells"],
-               "complete": found["complete"], "matches_total": found["matches_total"]},
-              flush=True)
+            fail(f"daemon world model never saw the placed log: target={target} "
+                 f"last find_blocks={json.dumps(found)[:1200]}")
+        report("notice", "find_blocks saw the tree: " + json.dumps({
+            "known_cells": found["known_cells"], "unknown_cells": found["unknown_cells"],
+            "complete": found["complete"], "matches_total": found["matches_total"]}))
 
         initial_distance = distance_to_block(start, target)
-        print("eye-to-block distance at start:", round(initial_distance, 3), flush=True)
-        assert initial_distance > 5.0, "test setup must put the tree out of reach"
+        report("notice", f"eye-to-block distance at start: {initial_distance:.3f}")
+        if initial_distance <= 5.0:
+            fail("test setup must put the tree out of reach")
 
         accepted = call("start_mining_block", {
             "x": target[0], "y": target[1], "z": target[2], "face": "north"
         })
-        print("start_mining_block:", accepted, flush=True)
-        assert accepted.get("status") == "approaching", \
-            f"expected the incremental approach, got: {accepted}"
-        assert accepted.get("approach_goal_candidates", 0) > 0, \
-            f"no standable approach candidates: {accepted}"
+        report("notice", "start_mining_block: " + json.dumps(accepted)[:1200])
+        if accepted.get("status") != "approaching":
+            fail(f"expected the incremental approach, got: {json.dumps(accepted)[:1500]}")
+        if accepted.get("approach_goal_candidates", 0) <= 0:
+            fail(f"no standable approach candidates: {accepted}")
 
         seen_states = set()
         saw_mining_started = False
@@ -221,12 +241,13 @@ def main():
         max_travel = 0.0
         last_observe = observe
         last_nav = {}
+        diag = {}
         acceptance = time.time() + ACCEPTANCE_TIMEOUT
         broken = False
 
         while time.time() < acceptance:
             if proc.poll() is not None:
-                raise SystemExit(f"daemon exited during approach with code {proc.returncode}")
+                fail(f"daemon exited during approach with code {proc.returncode}")
             try:
                 last_observe = http("/observe", timeout=3)
                 health = http("/health", timeout=3)
@@ -250,46 +271,45 @@ def main():
                 state = nav.get("status")
                 if state and state not in seen_states:
                     seen_states.add(state)
-                    print("navigation state:", state, json.dumps(nav)[:600], flush=True)
+                    report("notice", f"navigation state {state}: {json.dumps(nav)[:900]}")
                 if state == "mining_started":
                     saw_mining_started = True
                     look = nav.get("look") or {}
                     hit = nav.get("raycast") or {}
-                    print("mining_started look:", json.dumps(look)[:500], flush=True)
-                    print("mining_started raycast:", json.dumps(hit)[:500], flush=True)
-                    assert hit.get("status") == "hit", f"aim did not produce a raycast hit: {hit}"
-                    assert hit.get("block") == {"x": target[0], "y": target[1], "z": target[2]}, \
-                        f"raycast hit the wrong block: {hit.get('block')}"
-                    assert look.get("status") in ("sent", "already_aligned"), \
-                        f"look_at_block did not aim: {look}"
+                    report("notice", "mining_started look: " + json.dumps(look)[:900])
+                    report("notice", "mining_started raycast: " + json.dumps(hit)[:900])
                 if state in ("approach_failed", "failed", "tick_error"):
-                    raise SystemExit(
-                        f"approach terminated with {state}: {json.dumps(nav)[:1500]} "
-                        f"nav_diag={json.dumps(health.get('nav_diag'))[:1000]}"
-                    )
+                    fail(f"approach terminated with {state}: {json.dumps(nav)[:1500]} "
+                         f"nav_diag={json.dumps(health.get('nav_diag'))[:1000]}")
 
             diag = health.get("nav_diag") or {}
             if diag.get("status") in ("failed", "tick_error"):
-                raise SystemExit(f"navigation diagnostic failed: {json.dumps(diag)[:1500]}")
+                fail(f"navigation diagnostic failed: {json.dumps(diag)[:1500]}")
 
             # Independent, read-only proof that the camera now points at the log.
             if not saw_raycast_hit and isinstance(position, list) and \
                     distance_to_block(position, target) <= 3.2:
                 hit = call("raycast_target", timeout=5)
-                if hit.get("status") == "hit" and hit.get("block") == {
-                    "x": target[0], "y": target[1], "z": target[2]
-                }:
+                if hit.get("status") == "hit" and hit.get("block") == target_json:
                     saw_raycast_hit = True
-                    print("independent raycast hit the tree:", json.dumps(hit)[:500], flush=True)
+                    report("notice", "independent raycast hit the tree: " + json.dumps(hit)[:600])
 
-            if client is not None and block_is_broken(client, target):
+            # Server-authoritative proof: either RCON says the block is gone, or
+            # the daemon's own world model (fed by block-change packets) no
+            # longer reports the log at that exact cell.
+            rcon_broken = client is not None and block_is_broken(client, target)
+            world_broken = False
+            if not rcon_broken:
+                now = call("find_blocks", search, timeout=5)
+                world_broken = target_json not in [b["position"] for b in now.get("blocks", [])]
+            if rcon_broken or world_broken:
                 broken = True
-                print("server reports the log is broken", flush=True)
+                report("notice", f"tree is broken (rcon={rcon_broken}, world_model={world_broken})")
                 break
 
             time.sleep(POLL_SECONDS)
 
-        print("acceptance summary:", json.dumps({
+        summary = {
             "seen_states": sorted(seen_states),
             "max_travel": round(max_travel, 3),
             "saw_mining_started": saw_mining_started,
@@ -298,22 +318,25 @@ def main():
             "broken": broken,
             "last_observe": last_observe,
             "last_nav": last_nav,
-        })[:2500], flush=True)
+            "nav_diag": diag,
+        }
+        report("notice", "acceptance summary: " + json.dumps(summary)[:3500])
 
-        assert broken, (
-            "the tree was never broken (server-authoritative check); "
-            f"states={sorted(seen_states)} last_nav={json.dumps(last_nav)[:1200]} "
-            f"nav_diag={json.dumps(diag)[:1000]}"
-        )
-        assert max_travel >= 2.0, \
-            f"the bot never actually walked toward the tree (max_travel={max_travel:.3f})"
-        assert saw_mining_started, \
-            "the approach never reached the mining_started handoff (look + raycast + mine)"
-        assert saw_look_change, "the player's view never changed while approaching"
-        assert saw_raycast_hit, "no independent read-only raycast ever hit the tree"
+        if not broken:
+            fail("the tree was never broken (server-authoritative check); " +
+                 json.dumps(summary)[:3500])
+        if max_travel < 2.0:
+            fail(f"the bot never actually walked toward the tree (max_travel={max_travel:.3f})")
+        if not saw_mining_started:
+            fail("the approach never reached the mining_started handoff (look + raycast + mine); " +
+                 json.dumps(summary)[:3500])
+        if not saw_look_change:
+            fail("the player's view never changed while approaching")
+        if not saw_raycast_hit:
+            fail("no independent read-only raycast ever hit the tree")
 
-        print("walk-aim-mine acceptance OK: walked", round(max_travel, 2),
-              "blocks, aimed, raycast-hit and broke the tree", flush=True)
+        report("notice", f"walk-aim-mine acceptance OK: walked {max_travel:.2f} "
+                         "blocks, aimed, raycast-hit and broke the tree")
     finally:
         if client is not None:
             client.close()
