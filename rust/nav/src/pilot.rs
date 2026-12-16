@@ -745,9 +745,10 @@ impl Pilot {
                         ));
                     }
                 }
-                let progress = self.search.as_ref().map(|search| {
-                    search.expanded().saturating_add(search.jump_cache_len())
-                });
+                let progress = self
+                    .search
+                    .as_ref()
+                    .map(|search| search.expanded().saturating_add(search.jump_cache_len()));
                 if self.executor.is_none()
                     && self.wait_too_long(node_at(initial.position), progress)
                 {
