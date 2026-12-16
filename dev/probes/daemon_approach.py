@@ -201,7 +201,7 @@ def main():
         # A find_blocks hit on the freshly placed log also proves the daemon has
         # received the authoritative chunk/block-update packets.
         search = {"blocks": ["minecraft:oak_log"], "radius": 10,
-                  "y_min_offset": -4, "y_max_offset": 4, "limit": 16}
+                  "y_min_offset": -4, "y_max_offset": 4, "limit": 64}
         target_json = {"x": target[0], "y": target[1], "z": target[2]}
         found = None
         wait_chunks = time.time() + 60
@@ -239,6 +239,7 @@ def main():
         look_yaw = observe["player"].get("yaw")
         look_pitch = observe["player"].get("pitch")
         max_travel = 0.0
+        min_distance = initial_distance
         last_observe = observe
         last_nav = {}
         diag = {}
@@ -259,6 +260,7 @@ def main():
             position = last_observe["player"].get("position")
             if isinstance(position, list):
                 max_travel = max(max_travel, horizontal(position, start))
+                min_distance = min(min_distance, distance_to_block(position, target))
                 yaw = last_observe["player"].get("yaw")
                 pitch = last_observe["player"].get("pitch")
                 if (yaw is not None and look_yaw is not None and abs(yaw - look_yaw) > 0.01) or \
@@ -274,10 +276,6 @@ def main():
                     report("notice", f"navigation state {state}: {json.dumps(nav)[:900]}")
                 if state == "mining_started":
                     saw_mining_started = True
-                    look = nav.get("look") or {}
-                    hit = nav.get("raycast") or {}
-                    report("notice", "mining_started look: " + json.dumps(look)[:900])
-                    report("notice", "mining_started raycast: " + json.dumps(hit)[:900])
                 if state in ("approach_failed", "failed", "tick_error"):
                     fail(f"approach terminated with {state}: {json.dumps(nav)[:1500]} "
                          f"nav_diag={json.dumps(health.get('nav_diag'))[:1000]}")
@@ -285,6 +283,28 @@ def main():
             diag = health.get("nav_diag") or {}
             if diag.get("status") in ("failed", "tick_error"):
                 fail(f"navigation diagnostic failed: {json.dumps(diag)[:1500]}")
+
+            # The handoff is a single 50ms tick. Read the daemon's persisted
+            # diagnostic instead of hoping a poll lands on that exact frame.
+            adiag = health.get("approach_diag") or {}
+            astatus = adiag.get("status")
+            if astatus == "mining_started":
+                if not saw_mining_started:
+                    saw_mining_started = True
+                    report("notice", "persisted approach handoff: " + json.dumps(adiag)[:1600])
+                look = adiag.get("look") or {}
+                hit = adiag.get("raycast") or {}
+                if hit.get("status") != "hit":
+                    fail(f"aim did not produce a raycast hit: {json.dumps(hit)[:1200]}")
+                if hit.get("block") != target_json:
+                    fail(f"raycast hit the wrong block: {json.dumps(hit)[:1200]}")
+                if look.get("status") not in ("sent", "already_aligned"):
+                    fail(f"look_at_block did not aim: {json.dumps(look)[:1200]}")
+                if not saw_raycast_hit:
+                    saw_raycast_hit = True
+                    report("notice", "handoff raycast hit the tree: " + json.dumps(hit)[:600])
+            elif astatus == "approach_failed":
+                fail("persisted approach failure: " + json.dumps(adiag)[:1600])
 
             # Independent, read-only proof that the camera now points at the log.
             if not saw_raycast_hit and isinstance(position, list) and \
@@ -299,10 +319,12 @@ def main():
             # longer reports the log at that exact cell.
             rcon_broken = client is not None and block_is_broken(client, target)
             world_broken = False
-            if not rcon_broken:
-                now = call("find_blocks", search, timeout=5)
+            now = call("find_blocks", search, timeout=5)
+            if not now.get("truncated"):
                 world_broken = target_json not in [b["position"] for b in now.get("blocks", [])]
-            if rcon_broken or world_broken:
+            # Only accept a broken tree after the walk/aim/raycast handoff was
+            # observed; a lone RCON result can be a stale or unrelated answer.
+            if saw_mining_started and (rcon_broken or world_broken):
                 broken = True
                 report("notice", f"tree is broken (rcon={rcon_broken}, world_model={world_broken})")
                 break
@@ -312,6 +334,7 @@ def main():
         summary = {
             "seen_states": sorted(seen_states),
             "max_travel": round(max_travel, 3),
+            "min_distance": round(min_distance, 3),
             "saw_mining_started": saw_mining_started,
             "saw_raycast_hit": saw_raycast_hit,
             "saw_look_change": saw_look_change,
@@ -325,8 +348,11 @@ def main():
         if not broken:
             fail("the tree was never broken (server-authoritative check); " +
                  json.dumps(summary)[:3500])
-        if max_travel < 2.0:
+        if max_travel < 1.0:
             fail(f"the bot never actually walked toward the tree (max_travel={max_travel:.3f})")
+        if min_distance > 4.85:
+            fail(f"the bot never got within mining reach of the tree "
+                 f"(min_distance={min_distance:.3f}, reach minus margin=4.85)")
         if not saw_mining_started:
             fail("the approach never reached the mining_started handoff (look + raycast + mine); " +
                  json.dumps(summary)[:3500])
