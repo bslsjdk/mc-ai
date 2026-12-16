@@ -598,10 +598,10 @@ impl Pilot {
     /// Bound every "nothing to drive yet" wait. A pilot that waits forever is
     /// indistinguishable from a stuck one except that it burns fewer packets.
     ///
-    /// `expanded` is the live frontier's node count. As long as it grows the
-    /// search is healthy: a 200k-node parkour route legitimately needs many
-    /// 50ms ticks, and cutting that short would turn a slow plan into a fake
-    /// "no progress" verdict.
+    /// `expanded` is the search's total work counter: A* nodes plus memoised
+    /// exact-jump probes. As long as it grows the search is healthy: a 200k-node
+    /// parkour route legitimately needs many 50ms ticks, and cutting that short
+    /// would turn a slow plan into a fake "no progress" verdict.
     fn wait_too_long(&mut self, at: Node, expanded: Option<usize>) -> bool {
         if let Some(now) = expanded
             && now > self.last_expanded
@@ -745,9 +745,11 @@ impl Pilot {
                         ));
                     }
                 }
-                let expanded = self.search.as_ref().map(|search| search.expanded());
+                let progress = self.search.as_ref().map(|search| {
+                    search.expanded().saturating_add(search.jump_cache_len())
+                });
                 if self.executor.is_none()
-                    && self.wait_too_long(node_at(initial.position), expanded)
+                    && self.wait_too_long(node_at(initial.position), progress)
                 {
                     return PlanStatus::Failed;
                 }
