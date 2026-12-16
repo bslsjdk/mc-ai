@@ -749,6 +749,10 @@ pub struct Navigator<'a, V: BlockView + ?Sized> {
     /// between candidates so a single expansion cannot hold the tick loop for
     /// seconds; a truncated expansion is retried instead of committed.
     slice_deadline: Option<Instant>,
+    /// Frontier rescue is an offline-only facility. The live pilot must keep
+    /// its clean "frontier exhausted" verdict; only `find_path_offline` has a
+    /// wall-clock budget large enough to try exact-input jumps.
+    rescue_enabled: bool,
 }
 
 const DIRECTIONS: [(i32, i32); 8] = [
@@ -929,6 +933,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             move_cache: HashMap::new(),
             jump_cache: crate::jump::JumpCache::new(),
             slice_deadline: None,
+            rescue_enabled: false,
         }
     }
 
@@ -1060,8 +1065,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // here would also attach a beam search to every A* expansion
         // (thousands of nodes); the rescue branch calls `exact_edges` directly.
         self.options.time_budget = Some(budget);
+        self.rescue_enabled = true;
         let result = self.offline_search(initial, goal, budget);
         self.options = saved;
+        self.rescue_enabled = false;
         self.slice_deadline = None;
         result
     }
@@ -1328,7 +1335,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     }
                     return SearchProgress::Failed(self.unloaded_failure(search));
                 }
-                if let Some((node, skip)) = self.next_rescue(search) {
+                if self.rescue_enabled
+                    && let Some((node, skip)) = self.next_rescue(search)
+                {
                     let (named_set, _) = if node == search.start && search.initial.is_some() {
                         self.edges_from_with_state_bounded(node, search.initial)
                     } else {
