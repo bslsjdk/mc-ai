@@ -237,9 +237,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
                     let dx = f64::from(x - current.x);
                     let dz = f64::from(z - current.z);
                     let horizontal = (dx * dx + dz * dz).sqrt();
-                    if !(1.5..=4.0).contains(&horizontal)
-                        || (y - current.y).abs() > 1
-                    {
+                    if !(1.0..=7.0).contains(&horizontal) || (y - current.y).abs() > 2 {
                         return None;
                     }
                     // Prefer longer legs, but never treat a floor observation
