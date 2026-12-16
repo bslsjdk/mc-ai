@@ -1929,14 +1929,19 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
         let mut truncated = false;
         if self.options.exact_jump_fallback {
+            // `exact_edges` needs `&mut self` (standing queries are cached),
+            // so the navigator-local cache is taken out for the call instead
+            // of being borrowed a second time from `self`.
+            let mut cache = std::mem::take(&mut self.jump_cache);
             truncated = self.exact_edges(
                 node,
                 initial,
                 &mut edges,
                 &mut exact,
-                &mut self.jump_cache,
+                &mut cache,
                 EXACT_JUMP_CANDIDATES * 2,
             );
+            self.jump_cache = cache;
         }
         ((edges, exact), truncated)
     }
