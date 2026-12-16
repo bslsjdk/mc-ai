@@ -940,7 +940,10 @@ impl AgentSession {
         let config = PilotConfig {
             goal_snap_radius: 0,
             walk_while_planning: true,
-            expansions_per_tick: 16,
+            // A 200k-node frontier advanced 16 nodes per 50ms tick would need
+            // ~12500 ticks to finish, longer than any live acceptance run.
+            // The 60ms slice budget still bounds work inside one tick.
+            expansions_per_tick: 128,
             max_replans: 128,
             nav: NavOptions {
                 // Named strategies (walk / jump / sprint-jump with air turns)
