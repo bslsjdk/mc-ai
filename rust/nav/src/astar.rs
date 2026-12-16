@@ -315,6 +315,16 @@ pub enum PathError {
     /// The wall-clock budget ran out before the search finished. This is *not* a
     /// proof that no route exists: the same query may succeed with more time.
     TimedOut { expanded: usize, elapsed_ms: u128 },
+    /// The open heap emptied while the search was still fenced in by terrain
+    /// the client never received. Distinct from `NoPath`: the reachable
+    /// component was delimited by missing chunks, not by physics.
+    UnloadedBoundary {
+        expanded: usize,
+        boundary: usize,
+        wait_slices: u32,
+        reopens: u32,
+        sample: Vec<Node>,
+    },
 }
 
 impl std::fmt::Display for PathError {
@@ -344,6 +354,26 @@ impl std::fmt::Display for PathError {
                 "search timed out after {elapsed_ms} ms and {expanded} nodes; \
                  no conclusion about reachability"
             ),
+            Self::UnloadedBoundary {
+                expanded,
+                boundary,
+                wait_slices,
+                reopens,
+                sample,
+            } => {
+                let shown: Vec<String> = sample
+                    .iter()
+                    .take(6)
+                    .map(|node| format!("({},{},{})", node.x, node.y, node.z))
+                    .collect();
+                write!(
+                    formatter,
+                    "frontier fenced by unloaded terrain after {expanded} nodes: \
+                     {boundary} boundary cells, {wait_slices} wait slices, \
+                     {reopens} reopens, sample {}",
+                    shown.join(" ")
+                )
+            }
         }
     }
 }
@@ -1117,10 +1147,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         {
             search.wait_slices = search.wait_slices.saturating_add(1);
             if search.wait_slices >= MAX_WORLD_WAIT_SLICES {
-                return SearchProgress::Failed(PathError::NoPath {
-                    expanded: search.expanded,
-                    budget: search.budget,
-                });
+                return SearchProgress::Failed(self.unloaded_failure(search));
             }
             return SearchProgress::Pending {
                 expanded: search.expanded,
@@ -1139,20 +1166,20 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 };
             }
             let Some(entry) = search.open.pop() else {
-                if !search.unloaded_boundary.is_empty() && search.reopens < MAX_WORLD_REOPENS {
-                    search.wait_slices = search.wait_slices.saturating_add(1);
-                    if search.wait_slices >= MAX_WORLD_WAIT_SLICES {
-                        return SearchProgress::Failed(PathError::NoPath {
+                if !search.unloaded_boundary.is_empty() {
+                    if search.reopens < MAX_WORLD_REOPENS {
+                        search.wait_slices = search.wait_slices.saturating_add(1);
+                        if search.wait_slices >= MAX_WORLD_WAIT_SLICES {
+                            return SearchProgress::Failed(self.unloaded_failure(search));
+                        }
+                        // The only frontier left is terrain the client has not
+                        // received. That is not a verdict about the world: keep
+                        // the search and wait for the chunks.
+                        return SearchProgress::Pending {
                             expanded: search.expanded,
-                            budget: search.budget,
-                        });
+                        };
                     }
-                    // The only frontier left is terrain the client has not
-                    // received. That is not a verdict about the world: keep the
-                    // search and wait for the chunks.
-                    return SearchProgress::Pending {
-                        expanded: search.expanded,
-                    };
+                    return SearchProgress::Failed(self.unloaded_failure(search));
                 }
                 return SearchProgress::Failed(PathError::NoPath {
                     expanded: search.expanded,
@@ -2227,6 +2254,19 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // `expanded` stays a cumulative work counter: re-expanding the boundary
         // after the chunks arrive is real work and is charged to the budget.
         reopened > 0
+    }
+
+    /// Describe an empty heap that is delimited by chunks the client never
+    /// received. Keeping this separate from `NoPath` matters: one says the
+    /// physics graph was exhausted, the other says the world model was blind.
+    fn unloaded_failure(&self, search: &PathSearch) -> PathError {
+        PathError::UnloadedBoundary {
+            expanded: search.expanded,
+            boundary: search.unloaded_boundary.len(),
+            wait_slices: search.wait_slices,
+            reopens: search.reopens,
+            sample: search.unloaded_boundary.iter().take(6).copied().collect(),
+        }
     }
 
     fn touches_hazard(&self, node: Node) -> bool {
