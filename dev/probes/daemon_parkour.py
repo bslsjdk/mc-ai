@@ -161,12 +161,18 @@ def main():
         last_sample_key = None
         last_observe = None
         deadline = time.time() + 900
+        last_http_error = None
         position = None
         player_state = {}
         nav_stats = {}
         arrived_reported = False
         while time.time() < deadline:
-            health = http("/health", timeout=3)
+            try:
+                health = http("/health", timeout=10)
+            except (urllib.error.URLError, TimeoutError) as exc:
+                last_http_error = exc
+                time.sleep(0.2)
+                continue
             diag = health.get("nav_diag")
             if diag:
                 last_diag = diag
@@ -183,7 +189,12 @@ def main():
                 if len(trace) > 120:
                     trace.pop(0)
 
-            state = http("/observe", timeout=3)
+            try:
+                state = http("/observe", timeout=10)
+            except (urllib.error.URLError, TimeoutError) as exc:
+                last_http_error = exc
+                time.sleep(0.2)
+                continue
             last_observe = state
             player_state = state["player"]
             position = player_state.get("position")
@@ -202,6 +213,7 @@ def main():
             if diag and diag.get("status") == "failed":
                 raise SystemExit(
                     f"parkour navigation failed: {diag} "
+                    f"(last_http_error={last_http_error}) "
                     f"(position={position}, on_ground={player_state.get('on_ground')}, "
                     f"navigation={json.dumps(nav_stats, sort_keys=True)}, "
                     f"trace={json.dumps(trace[-30:], sort_keys=True)})"

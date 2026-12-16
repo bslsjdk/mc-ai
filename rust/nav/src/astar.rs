@@ -667,6 +667,10 @@ pub struct Navigator<'a, V: BlockView + ?Sized> {
     /// without this the input-space search runs again for every visit, which is
     /// where the planner's time goes on a map with real gaps.
     jump_cache: crate::jump::JumpCache,
+    /// Deadline of the current bounded slice. Exact jump searches check it
+    /// between candidates so a single expansion cannot hold the tick loop for
+    /// seconds; a truncated expansion is retried instead of committed.
+    slice_deadline: Option<Instant>,
 }
 
 const DIRECTIONS: [(i32, i32); 8] = [
@@ -800,6 +804,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             standing_cache: HashMap::new(),
             move_cache: HashMap::new(),
             jump_cache: crate::jump::JumpCache::new(),
+            slice_deadline: None,
         }
     }
 
@@ -1094,6 +1099,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let max_expansions = max_expansions.max(1);
         let mut expanded_this_call = 0usize;
         let started = Instant::now();
+        self.slice_deadline = self
+            .options
+            .time_budget
+            .map(|budget| started + budget);
 
         // The previous slice exhausted the open heap on terrain that had not
         // streamed in. Re-probe those cells: if any of them arrived, the
@@ -1178,14 +1187,23 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 });
             }
 
+            self.note_unloaded_neighbours(search, node);
+            let (edges, exact, truncated) = if node == search.start && entry.cost == 0 {
+                self.edges_from_with_state_bounded(node, search.initial)
+            } else {
+                self.edges_from_bounded(node)
+            };
+            if truncated {
+                // The slice ran out of wall clock in the middle of this node's
+                // exact jump candidates. Put the node back untouched and resume
+                // next tick: a partial edge set would hide routes.
+                search.open.push(entry);
+                return SearchProgress::Pending {
+                    expanded: search.expanded,
+                };
+            }
             search.expanded += 1;
             expanded_this_call += 1;
-            self.note_unloaded_neighbours(search, node);
-            let (edges, exact) = if node == search.start && entry.cost == 0 {
-                self.edges_from_with_state(node, search.initial)
-            } else {
-                self.edges_from(node)
-            };
             for edge in edges {
                 let next_cost = entry.cost.saturating_add(edge.ticks);
                 let better = match search.cost_so_far.get(&edge.to) {
@@ -1271,6 +1289,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         goal: Node,
         initial: Option<MovementState>,
     ) -> Result<Path, PathError> {
+        // The synchronous entry point bounds itself with the wall-clock budget
+        // at the top of the loop; there is no per-candidate slice deadline.
+        self.slice_deadline = None;
         let tolerance = self.options.goal_tolerance;
         let can_arrive_at_initial_node =
             initial.is_none_or(|state| state.on_ground || self.physics.in_liquid(state.position));
@@ -1338,10 +1359,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 });
             }
 
-            let (edges, exact) = if node == start && entry.cost == 0 {
-                self.edges_from_with_state(node, initial)
+            let (edges, exact, _) = if node == start && entry.cost == 0 {
+                self.edges_from_with_state_bounded(node, initial)
             } else {
-                self.edges_from(node)
+                self.edges_from_bounded(node)
             };
             for edge in edges {
                 let next_cost = entry.cost.saturating_add(edge.ticks);
@@ -1707,14 +1728,22 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     }
 
     fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
-        self.edges_from_with_state(node, None)
+        let (edges, exact, _) = self.edges_from_with_state_bounded(node, None);
+        (edges, exact)
     }
 
-    fn edges_from_with_state(
+    fn edges_from_bounded(
+        &mut self,
+        node: Node,
+    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>, bool) {
+        self.edges_from_with_state_bounded(node, None)
+    }
+
+    fn edges_from_with_state_bounded(
         &mut self,
         node: Node,
         initial: Option<MovementState>,
-    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>, bool) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
@@ -1770,10 +1799,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 }
             }
         }
+        let mut truncated = false;
         if self.options.exact_jump_fallback {
-            self.exact_edges(node, initial, &mut edges, &mut exact);
+            truncated = self.exact_edges(node, initial, &mut edges, &mut exact);
         }
-        (edges, exact)
+        (edges, exact, truncated)
     }
 
     /// Add edges found by searching the real input space.
@@ -1790,7 +1820,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         initial: Option<MovementState>,
         edges: &mut Vec<Edge>,
         exact: &mut Vec<(Node, Vec<crate::jump::InputTick>)>,
-    ) {
+    ) -> bool {
         let radius = self.options.exact_jump_radius;
         let initial = initial.unwrap_or_else(|| {
             MovementState::new(self.start_position(node), [0.0, 0.0, 0.0], true)
@@ -1817,11 +1847,21 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // Nearest first, so a cheap local jump is found before a distant one and
         // the search can stop early on a small budget.
         candidates.sort_by_key(|candidate| candidate.distance_to(node).round() as i64);
+        let mut searched = 0usize;
         for candidate in candidates.into_iter().take(EXACT_JUMP_CANDIDATES) {
+            // Always finish at least one candidate so the slice makes progress.
+            if searched > 0
+                && self
+                    .slice_deadline
+                    .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                return true;
+            }
             if !self.is_standable(candidate) {
                 continue;
             }
             let target = self.start_position(candidate);
+            searched += 1;
             let solution =
                 if initial.on_ground && initial.velocity.iter().all(|value| *value == 0.0) {
                     // A standing start is the common case and the only one the
@@ -1875,6 +1915,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             });
             exact.push((candidate, solution.ticks));
         }
+        false
     }
 
     /// Run a canonical cell-centre move for ordinary A* expansions.
