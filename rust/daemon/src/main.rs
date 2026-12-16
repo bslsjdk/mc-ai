@@ -84,6 +84,13 @@ struct Status {
     /// Persistent navigation diagnostic. PilotStep::Failed only survives one
     /// 50ms tick, so the reason must outlive the tick that produced it.
     nav_diag: Value,
+    /// Persistent mining-approach handoff diagnostic. The `approaching` ->
+    /// `mining_started` transition (look_at_block + exact outline raycast +
+    /// mining handoff) lasts a single 50ms tick, so a brain polling /health
+    /// would otherwise never see whether the bot walked to the target and
+    /// aimed at it. Keeps the last non-idle handoff result until the next
+    /// approach starts.
+    approach_diag: Value,
     /// Monotonic count of completed drive-loop ticks (liveness proof).
     tick_count: u64,
     /// How many times the active route armed its own next leg since the
@@ -468,8 +475,26 @@ async fn drive(bot: &SharedBot, status: &SharedStatus) {
                                 | "moving"
                                 | "planning"
                                 | "settling"
+                                | "mining_started"
+                                | "approach_failed"
                         ) {
                             published.nav_diag = nav.clone();
+                        }
+                        // The mining-approach handoff is a one-tick event.
+                        // Persist it separately so an external brain can read
+                        // the look/raycast evidence after the tick has passed.
+                        if matches!(
+                            state,
+                            "approaching"
+                                | "mining_started"
+                                | "approach_failed"
+                                | "waiting_for_player_state"
+                                | "waiting_for_world"
+                                | "waiting_for_target"
+                                | "waiting_for_inventory"
+                                | "target_changed"
+                        ) {
+                            published.approach_diag = nav.clone();
                         }
                     }
                     published.last_tick = value;
@@ -1015,6 +1040,16 @@ async fn dispatch_tool(
                 });
                 published.route_legs_armed = 0;
             }
+            // A new mining approach must clear the previous handoff evidence,
+            // then publish its own acceptance synchronously with the reply.
+            if name == "start_mining_block" {
+                let mut published = status.lock().await;
+                published.approach_diag = json!({
+                    "status": value["status"],
+                    "tool": name,
+                    "result": value,
+                });
+            }
             Ok(value)
         }
         Err(error) => Err(error.to_string()),
@@ -1370,6 +1405,7 @@ async fn handle(bot: &SharedBot, status: &SharedStatus, request: &HttpRequest) -
                 "tick_count": published.tick_count,
                 "route_legs_armed": published.route_legs_armed,
                 "nav_diag": published.nav_diag,
+                "approach_diag": published.approach_diag,
             });
             HttpResponse::json(response.to_string())
         }
@@ -1493,6 +1529,7 @@ async fn main() {
         perception: json!({ "status": "unavailable" }),
         threats: json!({ "status": "unavailable", "level": "unknown", "nearby": [] }),
         nav_diag: json!({ "status": "none" }),
+        approach_diag: json!({ "status": "none" }),
         tick_count: 0,
         route_legs_armed: 0,
         mcp_sessions: HashMap::new(),
