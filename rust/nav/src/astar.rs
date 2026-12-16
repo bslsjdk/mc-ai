@@ -2515,3 +2515,5 @@ impl PartialOrd for OpenEntry {
         Some(self.cmp(other))
     }
 }
+
+// Persistent-frontier rescue keeps its exact-jump cache alongside the open heap.
