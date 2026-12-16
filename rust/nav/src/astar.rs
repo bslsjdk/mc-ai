@@ -745,6 +745,9 @@ const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
 /// physics sweep.
 const EXACT_JUMP_CANDIDATES: usize = 12;
 
+/// A node's outgoing edges: named-strategy edges plus exact input sequences.
+type EdgeSet = (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>);
+
 /// How often a search may re-open its frontier because chunks it was waiting
 /// for finally arrived. Bounded so terrain that never loads (a world border,
 /// a neighbouring dimension) still ends as a reported failure.
@@ -1099,7 +1102,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let max_expansions = max_expansions.max(1);
         let mut expanded_this_call = 0usize;
         let started = Instant::now();
-        self.slice_deadline = self.options.time_budget.map(|budget| started + budget);
+        self.slice_deadline = self
+            .options
+            .time_budget
+            .map(|budget| started + budget);
 
         // The previous slice exhausted the open heap on terrain that had not
         // streamed in. Re-probe those cells: if any of them arrived, the
@@ -1724,15 +1730,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         (from.distance_to(to) * 3.5) as u32
     }
 
-    fn edges_from(&mut self, node: Node) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>) {
+    fn edges_from(&mut self, node: Node) -> EdgeSet {
         let (edges, exact, _) = self.edges_from_with_state_bounded(node, None);
         (edges, exact)
     }
 
-    fn edges_from_bounded(
-        &mut self,
-        node: Node,
-    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>, bool) {
+    fn edges_from_bounded(&mut self, node: Node) -> (EdgeSet, bool) {
         self.edges_from_with_state_bounded(node, None)
     }
 
@@ -1740,7 +1743,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         &mut self,
         node: Node,
         initial: Option<MovementState>,
-    ) -> (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>, bool) {
+    ) -> (EdgeSet, bool) {
         let mut edges = Vec::new();
         let mut exact: Vec<(Node, Vec<crate::jump::InputTick>)> = Vec::new();
         for (direction_index, direction) in DIRECTIONS.iter().enumerate() {
@@ -1829,7 +1832,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 if dx == 0 && dz == 0 {
                     continue;
                 }
-                if dx.abs() + dz.abs() > radius {
+                if dx.abs() > radius || dz.abs() > radius {
                     continue;
                 }
                 for dy in -2..=1 {
@@ -1837,7 +1840,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     if reached.contains(&candidate) {
                         continue;
                     }
-                    candidates.push(candidate);
+                    // Filter before the cap: the nearest cells are usually air,
+                    // and letting them occupy the budget hides the real pad.
+                    if self.is_standable(candidate) {
+                        candidates.push(candidate);
+                    }
                 }
             }
         }
@@ -1845,7 +1852,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // the search can stop early on a small budget.
         candidates.sort_by_key(|candidate| candidate.distance_to(node).round() as i64);
         let mut searched = 0usize;
-        for candidate in candidates.into_iter().take(EXACT_JUMP_CANDIDATES) {
+        for candidate in candidates.into_iter().take(EXACT_JUMP_CANDIDATES * 2) {
             // Always finish at least one candidate so the slice makes progress.
             if searched > 0
                 && self
