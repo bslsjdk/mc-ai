@@ -198,6 +198,9 @@ pub struct Pilot {
     unrootable_ticks: u32,
     /// Consecutive planning slices that produced no prefix worth walking.
     stalled_ticks: u32,
+    /// Node count of the previous slice, to tell a slow-but-live frontier from
+    /// a genuine stall. A 200k-node search legitimately needs many ticks.
+    last_expanded: usize,
     /// Consecutive verified prefixes whose end is not closer to the goal.
     prefix_regressions: u32,
 }
@@ -220,6 +223,7 @@ impl Pilot {
             completed_route: None,
             unrootable_ticks: 0,
             stalled_ticks: 0,
+            last_expanded: 0,
             prefix_regressions: 0,
         }
     }
@@ -244,6 +248,7 @@ impl Pilot {
         self.completed_route = None;
         self.unrootable_ticks = 0;
         self.stalled_ticks = 0;
+        self.last_expanded = 0;
         self.prefix_regressions = 0;
     }
 
@@ -266,6 +271,7 @@ impl Pilot {
         self.completed_route = None;
         self.unrootable_ticks = 0;
         self.stalled_ticks = 0;
+        self.last_expanded = 0;
         self.prefix_regressions = 0;
         true
     }
@@ -323,6 +329,7 @@ impl Pilot {
         self.completed_route = None;
         self.unrootable_ticks = 0;
         self.stalled_ticks = 0;
+        self.last_expanded = 0;
         self.prefix_regressions = 0;
         // A teleport/correction is not player velocity. Start a new observation
         // window so the next sample cannot turn a position jump into a velocity.
@@ -590,9 +597,21 @@ impl Pilot {
 
     /// Bound every "nothing to drive yet" wait. A pilot that waits forever is
     /// indistinguishable from a stuck one except that it burns fewer packets.
-    fn wait_too_long(&mut self, at: Node) -> bool {
+    ///
+    /// `expanded` is the live frontier's node count. As long as it grows the
+    /// search is healthy: a 200k-node parkour route legitimately needs many
+    /// 50ms ticks, and cutting that short would turn a slow plan into a fake
+    /// "no progress" verdict.
+    fn wait_too_long(&mut self, at: Node, expanded: Option<usize>) -> bool {
+        if let Some(now) = expanded
+            && now > self.last_expanded
+        {
+            self.last_expanded = now;
+            self.stalled_ticks = 0;
+            return false;
+        }
         self.stalled_ticks = self.stalled_ticks.saturating_add(1);
-        let budget = self.config.max_unrootable_ticks.saturating_mul(4);
+        let budget = self.config.max_unrootable_ticks.saturating_mul(20);
         if self.stalled_ticks > budget {
             self.error = Some(PilotError::NoProgress {
                 at,
@@ -726,7 +745,10 @@ impl Pilot {
                         ));
                     }
                 }
-                if self.executor.is_none() && self.wait_too_long(node_at(initial.position)) {
+                let expanded = self.search.as_ref().map(|search| search.expanded());
+                if self.executor.is_none()
+                    && self.wait_too_long(node_at(initial.position), expanded)
+                {
                     return PlanStatus::Failed;
                 }
                 // A Retrying step must advance physics: the host only sees a new
@@ -740,6 +762,7 @@ impl Pilot {
                 self.search = None;
                 self.planning_prefix = false;
                 self.stalled_ticks = 0;
+                self.last_expanded = 0;
                 self.prefix_regressions = 0;
                 let reached = path.goal().unwrap_or(goal);
                 self.goal = Some(reached);
@@ -768,7 +791,7 @@ impl Pilot {
                 // from the node the player actually stands on, a bounded number
                 // of times, before declaring the goal unreachable.
                 if self.stats.edges > 0 && self.stats.replans < self.config.max_replans {
-                    if self.wait_too_long(node_at(initial.position)) {
+                    if self.wait_too_long(node_at(initial.position), None) {
                         return PlanStatus::Failed;
                     }
                     self.stats.replans = self.stats.replans.saturating_add(1);
