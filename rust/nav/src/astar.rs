@@ -2067,13 +2067,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     // cache key can describe, so it goes through the memoised
                     // search; a moving start is simulated once and not shared.
                     cache
-                        .get_or_search(
-                            self.view,
-                            self.table,
-                            initial.position,
-                            target,
-                            config,
-                        )
+                        .get_or_search(self.view, self.table, initial.position, target, config)
                         .cloned()
                 } else {
                     crate::jump::search_jump(
