@@ -1053,11 +1053,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         budget: std::time::Duration,
     ) -> Result<Path, PathError> {
         let saved = self.options.clone();
-        // Only the slice budget changes. Turning on `exact_jump_fallback`
-        // here would attach a beam search to *every* A* expansion (thousands
-        // of nodes), not just to the handful of frontier-rescue nodes that
-        // actually need it; the rescue branch calls `exact_edges` directly.
-        self.options.time_budget = None;
+        // Bound each slice as well as the whole call: with `time_budget = None`
+        // a single `advance_path_search` can run for the entire HTTP request,
+        // and the probe's 10 s client timeout turns that into a socket error
+        // instead of a navigation verdict. Turning on `exact_jump_fallback`
+        // here would also attach a beam search to every A* expansion
+        // (thousands of nodes); the rescue branch calls `exact_edges` directly.
+        self.options.time_budget = Some(budget);
         let result = self.offline_search(initial, goal, budget);
         self.options = saved;
         self.slice_deadline = None;
