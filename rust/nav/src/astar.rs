@@ -333,6 +333,7 @@ pub enum PathError {
         budget: usize,
         nearest: Node,
         distance_sq: u64,
+        rescues: u32,
     },
 }
 
@@ -388,9 +389,11 @@ impl std::fmt::Display for PathError {
                 budget,
                 nearest,
                 distance_sq,
+                rescues,
             } => write!(
                 formatter,
-                "frontier exhausted after {expanded} of {budget} nodes; \
+                "frontier exhausted after {expanded} of {budget} nodes and \
+                 {rescues} exact-input rescue rounds; \
                  closest reachable cell ({},{},{}) is {:.2} blocks from the goal",
                 nearest.x,
                 nearest.y,
@@ -432,6 +435,13 @@ pub struct PathSearch {
     /// neighbour that never loads (world border, another dimension) ends as a
     /// reported failure instead of an endless Pending.
     wait_slices: u32,
+    /// Nodes selected for an exact-input rescue after the named strategies
+    /// exhausted the graph. One is handled per slice.
+    rescue_pending: Vec<Node>,
+    /// Nodes already searched this way, so a round cannot repeat work.
+    rescued: HashSet<Node>,
+    /// Completed rescue rounds.
+    rescues: u32,
 }
 
 impl PathSearch {
@@ -797,6 +807,10 @@ const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
 /// parkour search finite instead of turning every expansion into a second-long
 /// physics sweep.
 const EXACT_JUMP_CANDIDATES: usize = 12;
+/// Cells probed with the exact input search each time a fully loaded frontier
+/// runs dry, and how many such rounds one search may pay for.
+const RESCUE_CANDIDATES: usize = 6;
+const MAX_RESCUES: u32 = 8;
 
 /// A node's outgoing edges: named-strategy edges plus exact input sequences.
 type EdgeSet = (Vec<Edge>, Vec<(Node, Vec<crate::jump::InputTick>)>);
@@ -1138,6 +1152,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             unloaded_probes: Vec::new(),
             reopens: 0,
             wait_slices: 0,
+            rescue_pending: Vec::new(),
+            rescued: HashSet::new(),
+            rescues: 0,
         }
     }
 
@@ -1203,6 +1220,63 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         };
                     }
                     return SearchProgress::Failed(self.unloaded_failure(search));
+                }
+                if let Some(node) = self.next_rescue(search) {
+                    let (named_set, _) = if node == search.start && search.initial.is_some() {
+                        self.edges_from_with_state_bounded(node, search.initial)
+                    } else {
+                        (self.edges_from_bounded(node).0, false)
+                    };
+                    let mut edges = named_set.0;
+                    let named_len = edges.len();
+                    let mut exact = Vec::new();
+                    let truncated = self.exact_edges(node, None, &mut edges, &mut exact);
+                    if truncated {
+                        // The 60ms slice ended mid-search. Put this node back
+                        // and resume next tick instead of holding the drive
+                        // loop hostage (an exact beam search is expensive).
+                        search.rescue_pending.insert(0, node);
+                        return SearchProgress::Pending {
+                            expanded: search.expanded,
+                        };
+                    }
+                    let Some(&base_cost) = search.cost_so_far.get(&node) else {
+                        return SearchProgress::Failed(self.frontier_failure(search));
+                    };
+                    let mut added = 0usize;
+                    for edge in edges.into_iter().skip(named_len) {
+                        let next_cost = base_cost.saturating_add(edge.ticks);
+                        if search
+                            .cost_so_far
+                            .get(&edge.to)
+                            .is_some_and(|existing| next_cost >= *existing)
+                        {
+                            continue;
+                        }
+                        let sequence = exact
+                            .iter()
+                            .find(|(to, _)| *to == edge.to)
+                            .map(|(_, inputs)| inputs.clone());
+                        search.cost_so_far.insert(edge.to, next_cost);
+                        search.came_from.insert(edge.to, (node, edge, sequence));
+                        let heuristic = if let Some((min_x, max_x, min_z, max_z)) =
+                            search.goal_bounds
+                        {
+                            self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z)
+                        } else {
+                            self.heuristic(edge.to, search.goal)
+                        };
+                        search.open.push(OpenEntry {
+                            estimated_total: next_cost.saturating_add(heuristic),
+                            cost: next_cost,
+                            node: edge.to,
+                        });
+                        added += 1;
+                    }
+                    let _ = added;
+                    return SearchProgress::Pending {
+                        expanded: search.expanded,
+                    };
                 }
                 return SearchProgress::Failed(self.frontier_failure(search));
             };
@@ -2276,6 +2350,36 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         reopened > 0
     }
 
+    /// Pick the next cell for an exact-input rescue. Rounds are bounded and
+    /// one node is returned per slice, so the expensive search never sits
+    /// inside a single 50ms tick more than its share.
+    fn next_rescue(&self, search: &mut PathSearch) -> Option<Node> {
+        if let Some(node) = search.rescue_pending.first().copied() {
+            search.rescue_pending.remove(0);
+            return Some(node);
+        }
+        if search.rescues >= MAX_RESCUES {
+            return None;
+        }
+        search.rescues = search.rescues.saturating_add(1);
+        let mut nodes: Vec<Node> = search
+            .cost_so_far
+            .keys()
+            .copied()
+            .filter(|node| !search.rescued.contains(node))
+            .collect();
+        nodes.sort_by_key(|node| node.distance_to(search.goal).round() as i64);
+        let pick: Vec<Node> = nodes.into_iter().take(RESCUE_CANDIDATES).collect();
+        for node in &pick {
+            search.rescued.insert(*node);
+        }
+        search.rescue_pending = pick;
+        search.rescue_pending.first().copied().map(|node| {
+            search.rescue_pending.remove(0);
+            node
+        })
+    }
+
     /// Report a fully loaded frontier that ran dry, naming the cell closest to
     /// the goal. That cell is the breakpoint: the jump leaving it is the one
     /// the strategy table failed to generate.
@@ -2298,6 +2402,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             budget: search.budget,
             nearest,
             distance_sq,
+            rescues: search.rescues,
         }
     }
 
