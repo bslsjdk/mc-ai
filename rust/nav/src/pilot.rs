@@ -624,9 +624,10 @@ impl Pilot {
         self.stalled_ticks = self.stalled_ticks.saturating_add(1);
         let budget = self.config.max_unrootable_ticks.saturating_mul(20);
         if self.stalled_ticks > budget {
-            let breakdown = self.search.as_ref().map(|search| {
-                (search.expanded(), search.jump_cache_len())
-            });
+            let breakdown = self
+                .search
+                .as_ref()
+                .map(|search| (search.expanded(), search.jump_cache_len()));
             self.error = Some(PilotError::NoProgress {
                 at,
                 ticks: self.stalled_ticks,
