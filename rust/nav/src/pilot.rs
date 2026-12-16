@@ -94,7 +94,12 @@ pub enum PilotError {
     NoStandableStart { at: Node, ticks: u32 },
     /// The pilot waited for a usable plan or a legal root for too long without
     /// any executor to drive. Neither a reachability verdict nor a replan cap.
-    NoProgress { at: Node, ticks: u32 },
+    NoProgress {
+        at: Node,
+        ticks: u32,
+        expanded: Option<usize>,
+        cache: Option<usize>,
+    },
 }
 
 impl std::fmt::Display for PilotError {
@@ -111,10 +116,16 @@ impl std::fmt::Display for PilotError {
                 "no standable start at ({}, {}, {}) after {ticks} ticks",
                 at.x, at.y, at.z
             ),
-            Self::NoProgress { at, ticks } => write!(
+            Self::NoProgress {
+                at,
+                ticks,
+                expanded,
+                cache,
+            } => write!(
                 formatter,
-                "no progress at ({}, {}, {}) after {ticks} waiting ticks",
-                at.x, at.y, at.z
+                "no progress at ({}, {}, {}) after {ticks} waiting ticks \
+                 (expanded {:?}, jump cache {:?})",
+                at.x, at.y, at.z, expanded, cache
             ),
         }
     }
@@ -613,9 +624,14 @@ impl Pilot {
         self.stalled_ticks = self.stalled_ticks.saturating_add(1);
         let budget = self.config.max_unrootable_ticks.saturating_mul(20);
         if self.stalled_ticks > budget {
+            let breakdown = self.search.as_ref().map(|search| {
+                (search.expanded(), search.jump_cache_len())
+            });
             self.error = Some(PilotError::NoProgress {
                 at,
                 ticks: self.stalled_ticks,
+                expanded: breakdown.map(|(expanded, _)| expanded),
+                cache: breakdown.map(|(_, cache)| cache),
             });
             return true;
         }
