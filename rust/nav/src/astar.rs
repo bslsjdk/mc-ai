@@ -735,8 +735,13 @@ const STRATEGIES: [Strategy; 3] = [Strategy::Walk, Strategy::Jump, Strategy::Spr
 /// A jump takes off along `yaw` and can then turn, because vanilla air
 /// acceleration follows the current facing. Without these the planner can only
 /// jump dead straight, so a platform that is reachable by curving in the air —
-/// the single most common parkour move — looks unreachable.
-const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
+/// the single most common parkour move — looks unreachable. A shrinking ledge
+/// (one-cell-wide corner of a sloped course) needs a sharper turn than 45
+/// degrees, so the +/-67.5 and 90 offsets are part of the named strategy table
+/// rather than an expensive exact-input search.
+const AIR_TURN_DEGREES: [f64; 8] = [
+    0.0, 22.5, -22.5, 45.0, -45.0, 67.5, -67.5, 90.0,
+];
 
 /// How many nearby cells the exact jump search is allowed to try per node.
 ///
