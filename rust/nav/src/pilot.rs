@@ -448,7 +448,9 @@ impl Pilot {
                 }
                 Step::Arrived { at } => {
                     self.executor = None;
-                    if (self.planning_prefix || self.search.is_some() || self.completed_route.is_some())
+                    if (self.planning_prefix
+                        || self.search.is_some()
+                        || self.completed_route.is_some())
                         && self.goal != Some(at)
                     {
                         // End of a verified prefix, not the goal. Continue from
@@ -470,10 +472,8 @@ impl Pilot {
                             }
                         }
                         if !continued {
-                            let rerooted = self
-                                .search
-                                .as_mut()
-                                .is_some_and(|search| search.reroot(at));
+                            let rerooted =
+                                self.search.as_mut().is_some_and(|search| search.reroot(at));
                             if !rerooted {
                                 self.search = None;
                                 match self.plan(world, table, now, goal) {
@@ -607,10 +607,7 @@ impl Pilot {
                 self.error = Some(PilotError::NoPath(PathError::GoalNotStanding(goal)));
                 return PlanStatus::Failed;
             };
-            navigator.advance_path_search(
-                        search,
-                        self.config.expansions_per_tick.max(1),
-                    )
+            navigator.advance_path_search(search, self.config.expansions_per_tick.max(1))
         };
 
         match progress {
@@ -621,10 +618,8 @@ impl Pilot {
                 // stays alive to extend the route from that breakpoint.
                 if self.config.walk_while_planning
                     && self.executor.is_none()
-                    && let Some(prefix) = self
-                        .search
-                        .as_ref()
-                        .and_then(PathSearch::best_partial_path)
+                    && let Some(prefix) =
+                        self.search.as_ref().and_then(PathSearch::best_partial_path)
                     && !prefix.edges.is_empty()
                 {
                     self.planning_prefix = true;

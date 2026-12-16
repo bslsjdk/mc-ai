@@ -458,7 +458,8 @@ impl PathSearch {
             });
         }
         self.open = heap;
-        self.unloaded_boundary.retain(|candidate| keep.contains(candidate));
+        self.unloaded_boundary
+            .retain(|candidate| keep.contains(candidate));
         self.unloaded_probes.clear();
         self.start = node;
         // The original continuous initial state belongs to the old start cell.
@@ -467,12 +468,7 @@ impl PathSearch {
     }
 
     /// True when `candidate`'s parent chain passes through `stop`.
-    fn reaches(
-        &self,
-        candidate: Node,
-        stop: Node,
-        verdicts: &mut HashMap<Node, bool>,
-    ) -> bool {
+    fn reaches(&self, candidate: Node, stop: Node, verdicts: &mut HashMap<Node, bool>) -> bool {
         if let Some(known) = verdicts.get(&candidate) {
             return *known;
         }

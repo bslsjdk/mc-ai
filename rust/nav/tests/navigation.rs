@@ -348,12 +348,15 @@ fn a_search_waits_for_unloaded_chunks_and_resumes_from_its_breakpoint() {
     let mut slices = 0usize;
     while !search.is_waiting_for_world() {
         slices += 1;
-        assert!(slices < 2_000, "the search never reached the unloaded boundary");
+        assert!(
+            slices < 2_000,
+            "the search never reached the unloaded boundary"
+        );
         match navigator.advance_path_search(&mut search, 4) {
             SearchProgress::Pending { .. } => {}
-            SearchProgress::Failed(error) => panic!(
-                "unloaded terrain must be a wait, not a verdict: {error}"
-            ),
+            SearchProgress::Failed(error) => {
+                panic!("unloaded terrain must be a wait, not a verdict: {error}")
+            }
             SearchProgress::Complete(_) => {
                 panic!("no route exists while the middle columns are unloaded")
             }
@@ -374,9 +377,9 @@ fn a_search_waits_for_unloaded_chunks_and_resumes_from_its_breakpoint() {
         match navigator.advance_path_search(&mut search, 4) {
             SearchProgress::Pending { .. } => {}
             SearchProgress::Complete(path) => break path,
-            SearchProgress::Failed(error) => panic!(
-                "the search must resume once the chunks arrive: {error}"
-            ),
+            SearchProgress::Failed(error) => {
+                panic!("the search must resume once the chunks arrive: {error}")
+            }
         }
     };
     assert_eq!(path.goal(), Some(goal));

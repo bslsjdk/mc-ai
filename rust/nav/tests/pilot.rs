@@ -421,7 +421,11 @@ fn a_goal_in_unloaded_terrain_is_waited_for_not_rejected() {
         PilotStep::Failed,
         "a goal whose chunk has not arrived is not a planning failure"
     );
-    assert!(pilot.error().is_none(), "no error while waiting: {:?}", pilot.error());
+    assert!(
+        pilot.error().is_none(),
+        "no error while waiting: {:?}",
+        pilot.error()
+    );
 }
 
 #[test]
