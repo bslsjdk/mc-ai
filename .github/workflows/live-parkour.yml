@@ -174,7 +174,8 @@ jobs:
           python dev/probes/daemon_parkour.py 2>&1 | tee /tmp/parkour.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
-            tail -70 /tmp/parkour.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | while read -r line; do echo "::error::$line"; done
+            grep -E 'Error|Exception|Timeout|timed out|refused|reset|assert|Traceback|raise' /tmp/parkour.log | tail -25 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | while read -r line; do echo "::error::$line"; done
+            echo "::error::TAIL: $(tail -25 /tmp/parkour.log | tr '\n' '|' | sed -e 's/%/%25/g')"
           fi
           exit "$status"
 
