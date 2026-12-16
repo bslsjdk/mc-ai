@@ -111,7 +111,13 @@ jobs:
           git push origin HEAD:"$target_branch"
 
       - name: Clippy
-        run: cargo clippy --manifest-path rust/nav/Cargo.toml --all-targets -- -D warnings
+        run: |
+          cargo clippy --manifest-path rust/nav/Cargo.toml --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            tail -50 /tmp/clippy.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | while read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
 
       # Every suite runs even when an earlier one fails, so one red suite cannot
       # hide the output of another. The step still fails if anything failed.
