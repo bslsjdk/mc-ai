@@ -822,8 +822,8 @@ const AIR_TURN_DEGREES: [f64; 4] = [0.0, 22.5, -22.5, 45.0];
 const EXACT_JUMP_CANDIDATES: usize = 12;
 /// Cells probed with the exact input search each time a fully loaded frontier
 /// runs dry, and how many such rounds one search may pay for.
-const RESCUE_CANDIDATES: usize = 6;
-const MAX_RESCUES: u32 = 8;
+const RESCUE_CANDIDATES: usize = 3;
+const MAX_RESCUES: u32 = 2;
 /// Exact jumps tried per rescued node. Four is enough for a corner-curving or
 /// delayed take-off; a full 24-candidate sweep would need a slice per attempt.
 const RESCUE_JUMP_ATTEMPTS: usize = 4;
