@@ -1002,7 +1002,7 @@ impl AgentSession {
         };
         let mut navigator = Navigator::with_options(&view, &self.block_table, options);
         navigator
-            .find_path_offline(initial, goal, std::time::Duration::from_millis(7500))
+            .find_path_offline(initial, goal, std::time::Duration::from_millis(2500))
             .ok()
     }
 
