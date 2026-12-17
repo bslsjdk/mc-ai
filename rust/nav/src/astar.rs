@@ -446,6 +446,16 @@ impl PathSearch {
         self.initial
     }
 
+    /// Record the continuous state the player actually has at `node`.
+    ///
+    /// A re-rooted search must expand from where the player really landed, not
+    /// from the slightly different endpoint the planner predicted. A parkour
+    /// hop does not need to stop on the cell centre; it only needs to land on
+    /// something standable and keep going from there.
+    pub fn set_state(&mut self, node: Node, state: MovementState) {
+        self.states.insert(node, state);
+    }
+
     /// True while the only thing missing is terrain: the open heap is empty but
     /// the frontier touched cells the client has not received yet. The search
     /// keeps its costs and parent links and resumes from that breakpoint.
@@ -1311,7 +1321,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // edge produced. `initial` is now only the seed for that map, kept
             // for `smooth_path` and for a caller that inspects the search.
             let node_state = search.states.get(&node).copied();
-            let ((edges, exact), truncated) = self.edges_from_with_state_bounded(node, node_state);
+            let ((edges, exact), truncated) =
+                self.edges_from_with_state_bounded(node, node_state);
             if truncated {
                 // The slice ran out of wall clock in the middle of this node's
                 // exact jump candidates. Put the node back untouched and resume
