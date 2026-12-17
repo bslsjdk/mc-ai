@@ -605,9 +605,7 @@ fn real_volcano_geometry_route() {
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
             "::error title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(),
-            path.nodes.len(),
-            path.expanded
+            path.edges.len(), path.nodes.len(), path.expanded
         ),
         Err(error) => println!("::error title=volcano-diag::no route: {error:?}"),
     }
@@ -615,3 +613,42 @@ fn real_volcano_geometry_route() {
 
 // Real-geometry diagnostic fixture lives beside this suite.
 // CI: surface the real-geometry verdict via annotations.
+
+/// Which exact single step of the BFS-reachable course does the named edge
+/// table fail to produce? Each pair is one +1 rise on the real geometry.
+#[test]
+fn real_volcano_single_step_edges() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    let steps: &[(i32, i32, i32, i32, i32, i32)] = &[
+        (4, 147, 84, 5, 148, 84),
+        (6, 148, 84, 6, 149, 85),
+        (6, 149, 85, 7, 150, 85),
+        (7, 150, 85, 8, 151, 85),
+        (12, 151, 85, 13, 152, 85),
+        (16, 152, 85, 16, 153, 86),
+        (16, 153, 86, 17, 154, 86),
+        (18, 154, 86, 19, 155, 86),
+        (23, 155, 86, 23, 156, 87),
+    ];
+    for &(ax, ay, az, bx, by, bz) in steps {
+        let a = Node::new(ax, ay, az);
+        let b = Node::new(bx, by, bz);
+        let mut navigator = Navigator::new(&world, &table);
+        let verdict = match navigator.find_path(a, b) {
+            Ok(path) => format!("OK edges={} expanded={}", path.edges.len(), path.expanded),
+            Err(error) => format!("ERR {error:?}"),
+        };
+        println!("::error title=volcano-step::({ax},{ay},{az})->({bx},{by},{bz}): {verdict}");
+    }
+}
