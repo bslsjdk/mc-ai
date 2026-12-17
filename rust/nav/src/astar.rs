@@ -2206,11 +2206,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 // every downhill step fail while uphill step-ups worked.
                 // Only a genuinely standable new cell completes the move;
                 // otherwise keep simulating until gravity finishes the fall.
-                // Keep the original termination for level and uphill moves:
-                // those edges are the ones the whole existing suite asserts on.
-                // Only a landing in a *lower* cell can be the transient
-                // footprint-overhang state described above.
-                if landed != from && (landed.y >= from.y || self.is_standable(landed)) {
+                if landed != from && self.is_standable(landed) {
                     // A jump strategy must actually have left the ground;
                     // otherwise it is just a walk and the walk edge already
                     // covers it, at a lower cost.
