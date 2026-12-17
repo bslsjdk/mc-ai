@@ -729,7 +729,7 @@ impl Default for NavOptions {
             water_penalty: 24,
             hazard_penalty: 400,
             fall_penalty_per_block: 3,
-            airborne_penalty: 8,
+            airborne_penalty: 2,
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
@@ -2416,7 +2416,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if hazard {
             cost = cost.saturating_add(self.options.hazard_penalty);
         }
-        if jumped {
+        // Penalise any edge that leaves the ground, not only deliberate jumps.
+        // Charging `jumped` alone made a fall-and-climb-back route cheaper than
+        // the honest jump, so A* walked off the pads to avoid the fee.
+        if saw_air {
             cost = cost.saturating_add(self.options.airborne_penalty);
         }
 
