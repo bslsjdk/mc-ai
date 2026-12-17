@@ -137,7 +137,12 @@ jobs:
           MCAI_RCON_HOST: 127.0.0.1
           MCAI_RCON_PORT: "25580"
           MCAI_RCON_PASSWORD: mcagent
-        run: cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation -- --nocapture
+        run: |
+          set -o pipefail
+          cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation -- --nocapture 2>&1 | tee /tmp/live_nav.log
+          status=${PIPESTATUS[0]}
+          grep -nE 'panicked|assertion|FAILED|test result|thread|left:|right:|timeout|stuck|nav|position' /tmp/live_nav.log | tail -60 | sed -e 's/%/%25/g' | while read -r line; do echo "::error title=live-navigation::$line"; done
+          exit "$status"
 
       - name: Run natural-terrain navigation probe (no RCON floor, no teleport)
         env:
