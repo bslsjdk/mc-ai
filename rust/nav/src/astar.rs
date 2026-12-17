@@ -729,7 +729,10 @@ impl Default for NavOptions {
             water_penalty: 24,
             hazard_penalty: 400,
             fall_penalty_per_block: 3,
-            airborne_penalty: 2,
+            // Off by default: default-config callers (including the unit
+            // suites) must keep the exact edge costs they were validated with.
+            // The parkour profile opts in explicitly.
+            airborne_penalty: 0,
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
