@@ -670,6 +670,12 @@ pub struct NavOptions {
     pub hazard_penalty: u32,
     /// Extra ticks charged per block of fall distance.
     pub fall_penalty_per_block: u32,
+    /// Extra ticks charged for leaving the ground. A sprint-jump covers flat
+    /// ground in fewer ticks than a walk, so without this the A* chooses a
+    /// hop over level terrain instead of walking it. Real players only jump
+    /// when a walk edge does not exist; the penalty keeps the search honest
+    /// without changing any edge's physical `duration`.
+    pub airborne_penalty: u32,
     /// Refuse edges that land on or next to a hazard.
     pub forbid_hazard: bool,
     /// Refuse edges that pass through water.
@@ -723,6 +729,7 @@ impl Default for NavOptions {
             water_penalty: 24,
             hazard_penalty: 400,
             fall_penalty_per_block: 3,
+            airborne_penalty: 8,
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
@@ -2408,6 +2415,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
         if hazard {
             cost = cost.saturating_add(self.options.hazard_penalty);
+        }
+        if jumped {
+            cost = cost.saturating_add(self.options.airborne_penalty);
         }
 
         Some(Edge {
