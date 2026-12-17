@@ -750,3 +750,37 @@ fn real_volcano_downhill_edges() {
         println!("::error title=downhill-diag::{a:?}->{b:?}: {verdict}");
     }
 }
+
+/// Ground truth: what does the shared physics do when we simply hold forward
+/// toward the descending tail? No strategy, no termination rules.
+#[test]
+fn real_volcano_hold_forward_trace() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    for node in [
+        Node::new(25, 155, 87),
+        Node::new(26, 154, 87),
+        Node::new(27, 153, 87),
+    ] {
+        let mut navigator = Navigator::new(&world, &table);
+        let trace = navigator.diagnose_move_trace(node, (1, 0));
+        let brief: Vec<String> = trace
+            .iter()
+            .enumerate()
+            .map(|(i, (p, g))| {
+                format!("{}:({:.2},{:.2},{:.2}){}", i, p[0], p[1], p[2], if *g { "G" } else { "a" })
+            })
+            .collect();
+        println!("::error title=trace-diag::{node:?}: {}", brief.join(" "));
+    }
+}
