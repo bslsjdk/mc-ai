@@ -1789,6 +1789,18 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         self.edges_from_with_state_bounded(node, None)
     }
 
+    /// Read-only view of the physically verified outgoing edges of one cell.
+    /// Diagnostics and tooling use this to ask "which move exists from here?"
+    /// without running a whole search; it does not change the search state.
+    pub fn edge_destinations(&mut self, node: Node) -> Vec<(Node, u32)> {
+        let (edges, _) = self.edges_from_bounded(node);
+        edges
+            .0
+            .iter()
+            .map(|edge| (edge.to, edge.forward_ticks))
+            .collect()
+    }
+
     fn edges_from_with_state_bounded(
         &mut self,
         node: Node,
