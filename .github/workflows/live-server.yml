@@ -138,6 +138,9 @@ jobs:
           MCAI_RCON_PORT: "25580"
           MCAI_RCON_PASSWORD: mcagent
         run: |
+          # GitHub's default bash invocation uses -e, which would abort this
+          # step on the failing cargo pipeline before the diagnostics below run.
+          set +e
           set -o pipefail
           cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation -- --nocapture 2>&1 | tee /tmp/live_nav.log
           status=${PIPESTATUS[0]}
