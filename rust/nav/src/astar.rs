@@ -817,11 +817,7 @@ struct MoveVariant {
 
 impl MoveVariant {
     const fn plain() -> Self {
-        Self {
-            air_turn: 0.0,
-            forward_ticks: 0,
-            brake_ticks: 0,
-        }
+        Self { air_turn: 0.0, forward_ticks: 0, brake_ticks: 0 }
     }
 }
 
@@ -1834,6 +1830,25 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// Read-only view of the physically verified outgoing edges of one cell.
     /// Diagnostics and tooling use this to ask "which move exists from here?"
     /// without running a whole search; it does not change the search state.
+    /// Diagnostic: simulate one brake-drop variant and report where the
+    /// physics actually puts the player. Used to understand a direction whose
+    /// whole variant set was rejected, without running a full search.
+    pub fn diagnose_brake_drop(
+        &mut self,
+        from: Node,
+        direction: (i32, i32),
+        forward_ticks: u32,
+        brake_ticks: u32,
+    ) -> Option<Node> {
+        self.simulate_move(
+            from,
+            direction,
+            Strategy::BrakeDrop,
+            MoveVariant { air_turn: 0.0, forward_ticks, brake_ticks },
+        )
+        .map(|edge| edge.to)
+    }
+
     pub fn edge_destinations(&mut self, node: Node) -> Vec<(Node, u32)> {
         let (edges, _) = self.edges_from_bounded(node);
         edges
@@ -1914,8 +1929,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         match self.move_cache.get(&key).copied() {
                             Some(value) => value,
                             None => {
-                                let value =
-                                    self.simulate_move(node, *direction, *strategy, variant);
+                                let value = self.simulate_move(
+                                    node,
+                                    *direction,
+                                    *strategy,
+                                    variant,
+                                );
                                 self.move_cache.insert(key, value);
                                 value
                             }
