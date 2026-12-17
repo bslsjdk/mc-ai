@@ -2196,7 +2196,17 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
             if on_ground {
                 let landed = node_at(position);
-                if landed != from {
+                // Crossing an integer cell boundary is not the same event as
+                // landing. The player's footprint is 0.6 wide, so after their
+                // centre enters the next cell they stay supported by the
+                // *previous* cell's floor for a few ticks. On a descending
+                // staircase `node_at` therefore briefly reports a floating
+                // cell above the lower floor, and `is_standable` correctly
+                // says it is not a place to stand. Ending the move there made
+                // every downhill step fail while uphill step-ups worked.
+                // Only a genuinely standable new cell completes the move;
+                // otherwise keep simulating until gravity finishes the fall.
+                if landed != from && self.is_standable(landed) {
                     // A jump strategy must actually have left the ground;
                     // otherwise it is just a walk and the walk edge already
                     // covers it, at a lower cost.
