@@ -333,7 +333,9 @@ impl Executor {
         // The planner calls an edge arrived when the player lands in the target
         // *block*, not within a radius of its centre. Both rules must agree or
         // the executor keeps driving past a landing the planner already counted.
-        let in_target_block = node_at(self.position) == active_edge.to;
+        let landed = node_at(self.position);
+        let can_land = physics.standable(landed.x, landed.y, landed.z);
+        let in_target_block = landed == active_edge.to && can_land;
 
         // When the session supplies authoritative samples, only an already
         // observed arrival can advance the path. The simulated next position is
@@ -346,7 +348,7 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            if (distance <= tolerance || in_target_block) && can_arrive {
+            if ((distance <= tolerance && can_land) || in_target_block) && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
@@ -448,8 +450,10 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            let in_target_block = node_at(self.position) == active_edge.to;
-            if (distance <= tolerance || in_target_block) && can_arrive {
+            let landed = node_at(self.position);
+            let can_land = physics.standable(landed.x, landed.y, landed.z);
+            let in_target_block = landed == active_edge.to && can_land;
+            if ((distance <= tolerance && can_land) || in_target_block) && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
