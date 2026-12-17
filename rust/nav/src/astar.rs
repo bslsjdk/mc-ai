@@ -115,12 +115,6 @@ pub struct Edge {
     pub forward_ticks: u32,
     /// Reverse ticks after release; see `MovePlan::brake_ticks`.
     pub brake_ticks: u32,
-    /// Continuous world position where the simulated move came to rest.
-    /// A* expands graph nodes from cell centres, but an executor replays from
-    /// the *observed* position. Aiming at the centre instead of this position
-    /// accumulates up to half a block of drift per hop. `calibrate_path`
-    /// rewrites this field from a full continuous replay of the finished route.
-    pub landing: [f64; 3],
 }
 
 impl Edge {
@@ -1193,9 +1187,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         max_expansions: usize,
     ) -> SearchProgress {
         if let Some(path) = search.completed.take() {
-            let initial = search.initial;
-            let smoothed = self.smooth_path(path, initial);
-            return SearchProgress::Complete(self.calibrate_path(smoothed, initial));
+            return SearchProgress::Complete(self.smooth_path(path, search.initial));
         }
         let max_expansions = max_expansions.max(1);
         let mut expanded_this_call = 0usize;
@@ -1276,9 +1268,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     entry.cost,
                     search.expanded,
                 );
-                let initial = search.initial;
-            let smoothed = self.smooth_path(path, initial);
-            return SearchProgress::Complete(self.calibrate_path(smoothed, initial));
+                return SearchProgress::Complete(self.smooth_path(path, search.initial));
             }
             if search.expanded >= search.budget {
                 return SearchProgress::Failed(PathError::NoPath {
@@ -1380,8 +1370,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return Err(PathError::GoalNotStanding(goal));
         }
         let path = self.search(start, goal, initial)?;
-        let smoothed = self.smooth_path(path, initial);
-        Ok(self.calibrate_path(smoothed, initial))
+        Ok(self.smooth_path(path, initial))
     }
 
     fn search(
@@ -1561,12 +1550,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
         let plan = edge.plan();
         let mut jumped = false;
-        // Replay toward the edge's measured landing, not the geometric cell
-        // centre. This is the same target the executor uses, so the state
-        // advancing through a smoothed prefix matches what the executor will
-        // actually do.
-        let target_x = edge.landing[0];
-        let target_z = edge.landing[2];
+        let (target_x, target_z) = edge.to.block_center();
         let mut best_distance = {
             let dx = position[0] - target_x;
             let dz = position[2] - target_z;
@@ -1620,47 +1604,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         }
 
         None
-    }
-
-    /// Make a finished path a single self-consistent continuous trajectory.
-    ///
-    /// A* expands each graph node from its cell centre, so every edge's input
-    /// sequence was verified from a canonical position. The executor, however,
-    /// replays edge N+1 from wherever edge N actually left the player. Without
-    /// this pass those two positions diverge by up to half a block per hop and
-    /// a chain of one-cell pads drifts off the course.
-    ///
-    /// Replay the whole route with the executor's own edge hand-off and
-    /// velocity rules, starting from the real initial state, and record where
-    /// each edge really lands. The executor then aims at those recorded points,
-    /// so its arrival sample is exactly the state the next edge was replayed
-    /// from. `replay_edge_state` cannot reproduce an edge (a world change, a
-    /// route that was already marginal) leaves that edge's planner landing
-    /// untouched: the caller still gets a usable path, just an uncalibrated hop.
-    pub(crate) fn calibrate_path(&mut self, mut path: Path, initial: Option<MovementState>) -> Path {
-        if path.edges.is_empty() {
-            return path;
-        }
-        let mut state = initial.unwrap_or_else(|| {
-            MovementState::new(self.start_position(path.nodes[0]), [0.0, 0.0, 0.0], true)
-        });
-        for index in 0..path.edges.len() {
-            let edge = path.edges[index];
-            let Some(end) = self.replay_edge_state(&path, index, state) else {
-                // Do not invent a state from a failed replay. Fall back to the
-                // canonical centre so the remaining hops are still replayed
-                // from a defined position.
-                state = MovementState::new(
-                    [f64::from(edge.to.x) + 0.5, f64::from(edge.to.y), f64::from(edge.to.z) + 0.5],
-                    [0.0, 0.0, 0.0],
-                    true,
-                );
-                continue;
-            };
-            path.edges[index].landing = end.position;
-            state = end;
-        }
-        path
     }
 
     fn smooth_path(&mut self, path: Path, initial: Option<MovementState>) -> Path {
@@ -1824,7 +1767,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         run_up: 0,
                         forward_ticks: 0,
                         brake_ticks: 0,
-                        landing: position,
                     },
                     MovementState::new(position, velocity, on_ground),
                 ));
@@ -2152,7 +2094,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 run_up: 0,
                 forward_ticks: 0,
                 brake_ticks: 0,
-                landing: [f64::from(candidate.x) + 0.5, f64::from(candidate.y), f64::from(candidate.z) + 0.5],
             });
             exact.push((candidate, solution.ticks));
         }
@@ -2393,7 +2334,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             run_up: if jumped { strategy.run_up() } else { 0 },
             forward_ticks: variant.forward_ticks,
             brake_ticks: variant.brake_ticks,
-            landing: position,
         })
     }
 
