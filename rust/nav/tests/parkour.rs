@@ -112,7 +112,6 @@ fn move_tick_carries_the_executor_state_for_a_rest_started_jump() {
         brake_ticks: 0,
         exact: false,
         air_turn: 0.0,
-        landing: [0.5, 0.0, 0.5],
     };
     let path = Path {
         nodes: vec![start, goal],
@@ -654,8 +653,8 @@ fn diagnose_chain_of_gaps_replay() {
     };
     println!("chain::ROUTE nodes={:?}", path.nodes);
     for (i, e) in path.edges.iter().enumerate() {
-        println!("chain::EDGE {i} to={:?} dur={} jump={} landing=({:.3},{:.3},{:.3})",
-            e.to, e.duration, e.jump, e.landing[0], e.landing[1], e.landing[2]);
+        println!("chain::EDGE {i} to={:?} dur={} ticks={} jump={} exact={} fwd={} brake={} air={}",
+            e.to, e.duration, e.ticks, e.jump, e.exact, e.forward_ticks, e.brake_ticks, e.airborne);
     }
     let start_position = [0.5, 0.0, 0.5];
     let mut executor = Executor::start(Default::default(), path, start_position, true);
