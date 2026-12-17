@@ -334,6 +334,16 @@ impl Executor {
         // *block*, not within a radius of its centre. Both rules must agree or
         // the executor keeps driving past a landing the planner already counted.
         let in_target_block = node_at(self.position) == active_edge.to;
+        let landed = node_at(self.position);
+        let from_node = self.path.nodes.get(self.edge_index).copied();
+        // The planner reads an edge's endpoint off the physics; it does not
+        // require the player to stop on a pre-named cell centre. If the live
+        // player has come to rest on a *different, standable* cell, that move
+        // is finished and the pilot continues from the real node. Requiring
+        // `landed == edge.to` made a hop that overshot its predicted cell fly
+        // past every remaining edge until it fell off the course.
+        let landed_new_cell = from_node.is_none_or(|node| node != landed)
+            && physics.standable(landed.x, landed.y, landed.z);
 
         // When the session supplies authoritative samples, only an already
         // observed arrival can advance the path. The simulated next position is
@@ -346,8 +356,8 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            if (distance <= tolerance || in_target_block) && can_arrive {
-                let to = active_edge.to;
+            if (distance <= tolerance || in_target_block || landed_new_cell) && can_arrive {
+                let to = landed;
                 self.edge_index += 1;
                 self.begin_edge();
                 return if self.finished {
@@ -449,8 +459,11 @@ impl Executor {
                 self.on_ground
             };
             let in_target_block = node_at(self.position) == active_edge.to;
-            if (distance <= tolerance || in_target_block) && can_arrive {
-                let to = active_edge.to;
+            let landed_after_tick = node_at(self.position);
+            let landed_new_cell = from_node.is_none_or(|node| node != landed_after_tick)
+                && physics.standable(landed_after_tick.x, landed_after_tick.y, landed_after_tick.z);
+            if (distance <= tolerance || in_target_block || landed_new_cell) && can_arrive {
+                let to = landed_after_tick;
                 self.edge_index += 1;
                 self.begin_edge();
                 return if self.finished {
