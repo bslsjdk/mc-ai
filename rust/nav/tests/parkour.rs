@@ -709,12 +709,18 @@ fn diagnose_chain_of_gaps_replay() {
             }
             Step::Arrived { at } => {
                 println!("chain::ARRIVED t{t} at={at:?}");
-                println!("chain::VERDICT ARRIVED at={at:?} t{t} pos=({:.3},{:.3},{:.3})", position[0], position[1], position[2]);
+                println!(
+                    "chain::VERDICT ARRIVED at={at:?} t{t} pos=({:.3},{:.3},{:.3})",
+                    position[0], position[1], position[2]
+                );
                 break;
             }
             Step::Stuck { at, edge, ticks } => {
                 println!("chain::STUCK t{t} edge={edge} at={at:?} ticks={ticks}");
-                println!("chain::VERDICT STUCK edge={edge} at={at:?} pos=({:.3},{:.3},{:.3})", position[0], position[1], position[2]);
+                println!(
+                    "chain::VERDICT STUCK edge={edge} at={at:?} pos=({:.3},{:.3},{:.3})",
+                    position[0], position[1], position[2]
+                );
                 break;
             }
         }

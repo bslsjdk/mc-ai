@@ -1311,8 +1311,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             // edge produced. `initial` is now only the seed for that map, kept
             // for `smooth_path` and for a caller that inspects the search.
             let node_state = search.states.get(&node).copied();
-            let ((edges, exact), truncated) =
-                self.edges_from_with_state_bounded(node, node_state);
+            let ((edges, exact), truncated) = self.edges_from_with_state_bounded(node, node_state);
             if truncated {
                 // The slice ran out of wall clock in the middle of this node's
                 // exact jump candidates. Put the node back untouched and resume
