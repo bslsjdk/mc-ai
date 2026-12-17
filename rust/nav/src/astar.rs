@@ -706,6 +706,11 @@ pub struct NavOptions {
     /// every cell centre and a diagonal route zigzags, which is exactly the
     /// "one tick here, one tick there" gait the caller notices.
     pub smooth_paths: bool,
+    /// How many mid-air steering angles a named jump tries. Four is the full
+    /// table; two keeps the straight and one turned option. On a map whose
+    /// gaps are mostly axial, the wider angles add physics work without adding
+    /// reachable cells, and a live 50 ms tick loop pays for every simulation.
+    pub air_turn_variants: usize,
 }
 
 impl Default for NavOptions {
@@ -725,6 +730,7 @@ impl Default for NavOptions {
             exact_jump_radius: 5,
             time_budget: None,
             smooth_paths: true,
+            air_turn_variants: AIR_TURN_DEGREES.len(),
         }
     }
 }
@@ -2003,7 +2009,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 let variants = if brake {
                     BRAKE_FORWARD_TICKS.len() * BRAKE_REVERSE_TICKS.len()
                 } else if strategy.jumps() {
-                    AIR_TURN_DEGREES.len()
+                    self.options
+                        .air_turn_variants
+                        .clamp(1, AIR_TURN_DEGREES.len())
                 } else {
                     1
                 };
