@@ -669,8 +669,11 @@ fn diagnose_chain_of_gaps_replay() {
     println!("chain::ROUTE nodes={:?}", path.nodes);
     for (i, e) in path.edges.iter().enumerate() {
         println!(
-            "chain::EDGE {i} to={:?} dur={} ticks={} jump={} exact={} fwd={} brake={} air={}",
-            e.to, e.duration, e.ticks, e.jump, e.exact, e.forward_ticks, e.brake_ticks, e.airborne
+            "chain::EDGE {i} to={:?} dur={} jump={} end=({:.3},{:.3},{:.3}) vel=({:.3},{:.3},{:.3}) g{}",
+            e.to, e.duration, e.jump,
+            e.end_state.position[0], e.end_state.position[1], e.end_state.position[2],
+            e.end_state.velocity[0], e.end_state.velocity[1], e.end_state.velocity[2],
+            e.end_state.on_ground
         );
     }
     let start_position = [0.5, 0.0, 0.5];
@@ -702,8 +705,8 @@ fn diagnose_chain_of_gaps_replay() {
             }
             Step::EdgeDone { to } => {
                 println!(
-                    "chain::DONE t{t} to={to:?} pos=({:.2},{:.2},{:.2})",
-                    position[0], position[1], position[2]
+                    "chain::DONE t{t} to={to:?} pos=({:.3},{:.3},{:.3}) vel=({:.3},{:.3},{:.3})",
+                    position[0], position[1], position[2], velocity[0], velocity[1], velocity[2]
                 );
                 executor.sync_authoritative_state(position, velocity, on_ground);
             }
