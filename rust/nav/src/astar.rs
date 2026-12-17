@@ -817,11 +817,7 @@ struct MoveVariant {
 
 impl MoveVariant {
     const fn plain() -> Self {
-        Self {
-            air_turn: 0.0,
-            forward_ticks: 0,
-            brake_ticks: 0,
-        }
+        Self { air_turn: 0.0, forward_ticks: 0, brake_ticks: 0 }
     }
 }
 
@@ -1831,10 +1827,6 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         self.edges_from_with_state_bounded(node, None)
     }
 
-    /// Read-only view of the physically verified outgoing edges of one cell.
-    /// Diagnostics and tooling use this to ask "which move exists from here?"
-    /// without running a whole search; it does not change the search state.
-
     fn edges_from_with_state_bounded(
         &mut self,
         node: Node,
@@ -1906,8 +1898,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         match self.move_cache.get(&key).copied() {
                             Some(value) => value,
                             None => {
-                                let value =
-                                    self.simulate_move(node, *direction, *strategy, variant);
+                                let value = self.simulate_move(
+                                    node,
+                                    *direction,
+                                    *strategy,
+                                    variant,
+                                );
                                 self.move_cache.insert(key, value);
                                 value
                             }
