@@ -605,9 +605,7 @@ fn real_volcano_geometry_route() {
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
             "::error title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(),
-            path.nodes.len(),
-            path.expanded
+            path.edges.len(), path.nodes.len(), path.expanded
         ),
         Err(error) => println!("::error title=volcano-diag::no route: {error:?}"),
     }
@@ -673,20 +671,10 @@ fn real_volcano_route_prefixes() {
     let table = table();
     let start = Node::new(-1, 147, 85);
     let prefix: &[(i32, i32, i32)] = &[
-        (0, 147, 85),
-        (1, 147, 85),
-        (2, 147, 85),
-        (3, 147, 85),
-        (4, 147, 85),
-        (4, 147, 84),
-        (5, 148, 84),
-        (6, 148, 84),
-        (6, 149, 85),
-        (7, 150, 85),
-        (8, 151, 85),
-        (13, 152, 85),
-        (19, 155, 86),
-        (28, 150, 87),
+        (0, 147, 85), (1, 147, 85), (2, 147, 85), (3, 147, 85),
+        (4, 147, 85), (4, 147, 84), (5, 148, 84), (6, 148, 84),
+        (6, 149, 85), (7, 150, 85), (8, 151, 85), (13, 152, 85),
+        (19, 155, 86), (28, 150, 87),
     ];
     for &(x, y, z) in prefix {
         let goal = Node::new(x, y, z);
@@ -698,4 +686,55 @@ fn real_volcano_route_prefixes() {
         println!("::error title=volcano-prefix::start->({x},{y},{z}): {verdict}");
     }
 }
-// Prefix diagnostic.
+
+/// Where exactly does the A* frontier stop on the real course geometry?
+/// `best_partial_path` reports the closest-to-goal prefix the search managed
+/// to verify, which is the one number `NoPath { expanded: 132 }` cannot give.
+#[test]
+fn real_volcano_frontier_stop() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    let initial = MovementState::new([-0.5, 147.0, 85.5], [0.0, 0.0, 0.0], true);
+    let goal = Node::new(28, 150, 87);
+    let mut navigator = Navigator::new(&world, &table);
+    let mut search = navigator
+        .begin_path_search_from_state(initial, goal)
+        .expect("starts from a legal standing cell");
+    let mut outcome = String::from("pending");
+    for _ in 0..2000 {
+        match navigator.advance_path_search(&mut search, usize::MAX) {
+            SearchProgress::Complete(path) => {
+                outcome = format!("COMPLETE edges={} expanded={}", path.edges.len(), path.expanded);
+                break;
+            }
+            SearchProgress::Failed(error) => {
+                outcome = format!("FAILED {error:?}");
+                break;
+            }
+            SearchProgress::Pending { .. } => {}
+        }
+    }
+    let prefix = search.best_partial_path();
+    println!("::error title=volcano-frontier::outcome={outcome}");
+    match prefix {
+        Some(path) => println!(
+            "::error title=volcano-frontier::closest prefix end={:?} edges={} nodes={}",
+            path.goal(), path.edges.len(), path.nodes.len()
+        ),
+        None => println!("::error title=volcano-frontier::no verified prefix at all"),
+    }
+    println!(
+        "::error title=volcano-frontier::search expanded={} waiting={}",
+        search.expanded(), search.is_waiting_for_world()
+    );
+}
