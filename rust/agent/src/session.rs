@@ -1001,9 +1001,23 @@ impl AgentSession {
             ..NavOptions::default()
         };
         let mut navigator = Navigator::with_options(&view, &self.block_table, options);
-        navigator
-            .find_path_offline(initial, goal, std::time::Duration::from_millis(2500))
-            .ok()
+        let budget = std::time::Duration::from_millis(6000);
+        let begun = std::time::Instant::now();
+        let result = navigator.find_path_offline(initial, goal, budget);
+        match &result {
+            Ok(path) => eprintln!(
+                "[offline-plan] route found: edges={} start={:?} goal={:?} elapsed_ms={}",
+                path.edges.len(),
+                path.start(),
+                path.goal(),
+                begun.elapsed().as_millis()
+            ),
+            Err(error) => eprintln!(
+                "[offline-plan] no route: {error:?} elapsed_ms={}",
+                begun.elapsed().as_millis()
+            ),
+        }
+        result.ok()
     }
 
     /// Arm one exact-destination leg.
