@@ -606,7 +606,9 @@ fn real_volcano_geometry_route() {
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
             "::notice title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(), path.nodes.len(), path.expanded
+            path.edges.len(),
+            path.nodes.len(),
+            path.expanded
         ),
         Err(error) => println!("::notice title=volcano-diag::no route: {error:?}"),
     }
@@ -640,7 +642,8 @@ fn real_volcano_geometry_is_reachable() {
         .unwrap_or_else(|error| panic!("no route over the real Volcano course: {error}"));
     println!(
         "::notice title=volcano::route edges={} expanded={}",
-        path.edges.len(), path.expanded
+        path.edges.len(),
+        path.expanded
     );
     let (at, ticks) = drive(&world, &table, start, goal);
     assert_eq!(at, goal, "executor did not land on the real goal cell");
