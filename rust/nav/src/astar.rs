@@ -784,12 +784,11 @@ impl Strategy {
     }
 }
 
-const STRATEGIES: [Strategy; 5] = [
+const STRATEGIES: [Strategy; 4] = [
     Strategy::Walk,
     Strategy::Jump,
     Strategy::SprintJump,
     Strategy::ShortSprintJump,
-    Strategy::BrakeDrop,
 ];
 
 /// How long to hold forward before releasing it, for `Strategy::BrakeDrop`.
