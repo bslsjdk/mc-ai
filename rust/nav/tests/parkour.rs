@@ -714,3 +714,39 @@ fn real_volcano_brake_grid() {
         );
     }
 }
+
+/// Is a plain one-block step *down* even a verified edge? The course's tail
+/// is a descending staircase; if the simulator cannot produce these, no
+/// input-shape variant can reach the goal cell.
+#[test]
+fn real_volcano_downhill_edges() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    let pairs: &[(Node, Node)] = &[
+        (Node::new(24, 155, 87), Node::new(25, 155, 87)),
+        (Node::new(25, 155, 87), Node::new(26, 154, 87)),
+        (Node::new(26, 154, 87), Node::new(27, 153, 87)),
+        (Node::new(27, 153, 87), Node::new(28, 150, 87)),
+        (Node::new(23, 156, 87), Node::new(24, 155, 87)),
+    ];
+    for &(a, b) in pairs {
+        let mut navigator = Navigator::new(&world, &table);
+        let verdict = match navigator.find_path(a, b) {
+            Ok(path) => format!("OK edges={} expanded={}", path.edges.len(), path.expanded),
+            Err(error) => format!("ERR {error:?}"),
+        };
+        let edges = Navigator::new(&world, &table);
+        let _ = edges;
+        println!("::error title=downhill-diag::{a:?}->{b:?}: {verdict}");
+    }
+}
