@@ -939,12 +939,12 @@ impl AgentSession {
     pub fn start_navigation_parkour(&mut self, goal: Node) -> Result<(), AgentError> {
         let config = PilotConfig {
             goal_snap_radius: 0,
-            // Keep the frontier alive while its verified prefix is walked.
-            // With the search rooted in real continuous states, a completed
-            // route carries the un-walked suffix: walking a prefix no longer
-            // discards the frontier on every arrival, so the 60ms slice's
-            // expansion work accumulates instead of restarting at each pad.
-            walk_while_planning: true,
+            // A single destination is planned in full before any movement.
+            // Verified on the real parkour map: walking a greedy open-heap
+            // prefix produced plans=0, replans=17, edges=44 and drifted to
+            // (34.79, 142.51, 86.43) instead of the goal (28, 150, 87).
+            // Every arrival rerooted the frontier, so no route ever completed.
+            walk_while_planning: false,
             // A 200k-node frontier advanced 16 nodes per 50ms tick would need
             // ~12500 ticks to finish, longer than any live acceptance run.
             // The 60ms slice budget still bounds work inside one tick.
