@@ -105,6 +105,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         air_turn: 0.0,
         run_up: 0,
         forward_ticks: 0,
+        brake_ticks: 0,
         exact: true,
     };
     let exact_path = Path {
@@ -142,6 +143,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
     let named_edge = Edge {
         run_up: 0,
         forward_ticks: 0,
+        brake_ticks: 0,
         exact: false,
         ..exact_edge
     };
@@ -224,6 +226,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         air_turn: 0.0,
         run_up: 0,
         forward_ticks: 0,
+        brake_ticks: 0,
         exact: false,
     };
     let later_exact_edge = Edge {
