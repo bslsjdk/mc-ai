@@ -1047,8 +1047,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if !initial.is_finite()
             || !self.physics.free(initial.position)
             || (initial.on_ground && !self.physics.supported(initial.position))
-            || (self.options.forbid_hazard && self.touches_hazard(start))
         {
+            return Err(PathError::StartNotStanding(start));
+        }
+        // A grounded player already occupies this cell: that is an observed
+        // fact, not a candidate move. `forbid_hazard` decides which *edges*
+        // the search may generate, so it must not veto the starting pose —
+        // otherwise a bot that lands next to lava can never plan its way out.
+        if self.options.forbid_hazard && !initial.on_ground && self.touches_hazard(start) {
             return Err(PathError::StartNotStanding(start));
         }
         if !initial.on_ground && !self.physics.in_liquid(initial.position) && start == goal {
@@ -1134,8 +1140,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if !initial.is_finite()
             || !self.physics.free(initial.position)
             || (initial.on_ground && !self.physics.supported(initial.position))
-            || (self.options.forbid_hazard && self.touches_hazard(start))
         {
+            return Err(PathError::StartNotStanding(start));
+        }
+        // A grounded player already occupies this cell: that is an observed
+        // fact, not a candidate move. `forbid_hazard` decides which *edges*
+        // the search may generate, so it must not veto the starting pose —
+        // otherwise a bot that lands next to lava can never plan its way out.
+        if self.options.forbid_hazard && !initial.on_ground && self.touches_hazard(start) {
             return Err(PathError::StartNotStanding(start));
         }
         Ok(())
