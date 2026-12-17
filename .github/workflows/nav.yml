@@ -126,7 +126,8 @@ jobs:
           run() {
             echo "::group::$*"
             local log=/tmp/suite.log
-            cargo test --release --manifest-path rust/nav/Cargo.toml "$@" -- --nocapture 2>&1 | tee "$log" || status=1
+            cargo test --release --manifest-path rust/nav/Cargo.toml "$@" -- --nocapture 2>&1 | tee "$log"
+            [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
             grep -A2 -nE 'panicked|FAILED|test result: FAILED|assertion|left:|right:|thread .* panicked|parkour edge' "$log" | head -60 | sed -e 's/%/%25/g' | while read -r line; do echo "::error title=suite::$*: $line"; done
             echo "::endgroup::"
           }
@@ -134,8 +135,8 @@ jobs:
           for suite in physics_live_numbers collision_shapes execution pilot navigation water_diagnostics smoothing parkour; do
             run --test "$suite"
           done
-          cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour real_volcano_geometry_is_reachable -- --nocapture 2>&1 | tee /tmp/acc.log || true
-          grep -nE 'panicked|FAILED|test result|thread|assertion|parkour edge|route never finished|left:|right:|stuck' /tmp/acc.log | head -40 | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
+          cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour diagnose_chain_of_gaps_replay -- --nocapture 2>&1 | tee /tmp/acc.log || true
+          grep 'chain::' /tmp/acc.log | tail -50 | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
           exit $status
 
       # Guard: a committed build directory would be rebuilt against itself and
