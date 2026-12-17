@@ -112,6 +112,7 @@ fn move_tick_carries_the_executor_state_for_a_rest_started_jump() {
         brake_ticks: 0,
         exact: false,
         air_turn: 0.0,
+        end_state: MovementState::new([0.5, 0.0, 0.5], [0.0, 0.0, 0.0], true),
     };
     let path = Path {
         nodes: vec![start, goal],
