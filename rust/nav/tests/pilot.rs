@@ -655,9 +655,17 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
     }
     let movement = movement.expect("the supported spawn should eventually produce movement");
 
+    // The point of this test is the grounded classification after an absolute
+    // position correction, not which shortcut the A* cost model prefers. With
+    // continuous-state edges the first expansion is a plain walk; demanding a
+    // sprint here would only assert an edge-choice detail.
     assert!(
-        movement.input.sprint,
-        "the collision-supported spawn must use the grounded sprint shortcut"
+        movement.on_ground,
+        "the collision-supported spawn must be treated as grounded, not airborne"
+    );
+    assert!(
+        movement.input.forward > 0.0,
+        "the grounded spawn must actually start walking toward the goal"
     );
 }
 
