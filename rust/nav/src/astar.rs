@@ -107,6 +107,10 @@ pub struct Edge {
     /// the endpoints: two jumps with the same start and end can differ in the
     /// curve that got them there, and replaying the wrong one lands short.
     pub air_turn: f64,
+    /// Forward ticks held before the jump was pressed. Stored so `plan()`
+    /// rebuilds exactly the inputs the physics simulation used, for both the
+    /// four-tick and the ledge-sized sprint-jump.
+    pub run_up: u32,
 }
 
 impl Edge {
@@ -142,7 +146,7 @@ impl Edge {
                 yaw: self.yaw,
                 sprint: true,
                 jumps: true,
-                run_up: SPRINT_RUN_UP,
+                run_up: self.run_up,
                 air_yaw: self.turned_yaw(),
             }
         } else {
@@ -183,6 +187,9 @@ pub struct MovePlan {
 
 /// Forward ticks before the jump in a sprint-jump: enough to reach sprint speed.
 pub const SPRINT_RUN_UP: u32 = 4;
+/// Forward ticks before a ledge-sized sprint-jump: one tick is enough to start
+/// sprinting without walking off a single-block platform.
+pub const SHORT_SPRINT_RUN_UP: u32 = 1;
 
 impl MovePlan {
     /// Input for one tick of this move.
@@ -692,6 +699,12 @@ enum Strategy {
     Jump,
     /// Short run-up then jump: crosses wider gaps.
     SprintJump,
+    /// Minimal run-up then sprint-jump. A one-cell-wide parkour ledge has no
+    /// room for the four-tick `SprintJump` approach: walking forward that long
+    /// walks off the ledge before the jump is pressed, so the edge never exists.
+    /// Starting the sprint almost at the take-off keeps the move inside the
+    /// platform while still giving the jump sprint speed.
+    ShortSprintJump,
 }
 
 impl Strategy {
@@ -700,6 +713,7 @@ impl Strategy {
             Self::Walk => 0,
             Self::Jump => 1,
             Self::SprintJump => 2,
+            Self::ShortSprintJump => 3,
         }
     }
 
@@ -709,14 +723,19 @@ impl Strategy {
             Self::Walk => 0,
             Self::Jump => 0,
             Self::SprintJump => SPRINT_RUN_UP,
+            Self::ShortSprintJump => SHORT_SPRINT_RUN_UP,
         }
+    }
+
+    const fn is_sprint(self) -> bool {
+        matches!(self, Self::SprintJump | Self::ShortSprintJump)
     }
 
     /// The shared input plan for this strategy at a given yaw.
     const fn plan(self, yaw: f64) -> MovePlan {
         MovePlan {
             yaw,
-            sprint: matches!(self, Self::SprintJump),
+            sprint: self.is_sprint(),
             jumps: !matches!(self, Self::Walk),
             run_up: self.run_up(),
             air_yaw: None,
@@ -728,7 +747,12 @@ impl Strategy {
     }
 }
 
-const STRATEGIES: [Strategy; 3] = [Strategy::Walk, Strategy::Jump, Strategy::SprintJump];
+const STRATEGIES: [Strategy; 4] = [
+    Strategy::Walk,
+    Strategy::Jump,
+    Strategy::SprintJump,
+    Strategy::ShortSprintJump,
+];
 
 /// Mid-air yaw offsets, in degrees, tried on jump edges.
 ///
@@ -1672,6 +1696,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         airborne: false,
                         air_turn: 0.0,
                         exact: false,
+                        run_up: 0,
                     },
                     MovementState::new(position, velocity, on_ground),
                 ));
@@ -1908,6 +1933,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 airborne: solution.ticks.iter().any(|input| input.jump),
                 air_turn: 0.0,
                 exact: true,
+                run_up: 0,
             });
             exact.push((candidate, solution.ticks));
         }
@@ -2122,12 +2148,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             to: landed,
             yaw,
             jump: jumped,
-            sprint: matches!(strategy, Strategy::SprintJump),
+            sprint: strategy.is_sprint(),
             ticks: cost,
             duration: ticks,
             airborne: saw_air,
             air_turn,
             exact: false,
+            run_up: if jumped { strategy.run_up() } else { 0 },
         })
     }
 
