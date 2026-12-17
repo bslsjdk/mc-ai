@@ -143,7 +143,13 @@ jobs:
         env:
           MCAI_LIVE_SERVER_HOST: 127.0.0.1
           MCAI_LIVE_SERVER_PORT: "25570"
-        run: cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation_natural -- --nocapture --ignored
+        run: |
+          cargo test --manifest-path rust/agent/Cargo.toml --test live_navigation_natural -- --nocapture --ignored 2>&1 | tee /tmp/nat.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -nE 'panicked|FAILED|test result|assertion|left:|right:|timeout|no path|stuck|Traceback|Error|error:' /tmp/nat.log | tail -40 | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
+          fi
+          exit "$status"
 
       - name: Build headless bot daemon
         run: cargo build --manifest-path rust/daemon/Cargo.toml
