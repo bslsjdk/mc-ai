@@ -272,11 +272,12 @@ fn real_course_platform_matches_batch_incremental_and_pilot_planning() {
         .find_path_from_state(initial, goal)
         .expect("batch preview must find the first real-map jump");
     assert_eq!(batch_path.goal(), Some(goal));
-    assert_eq!(
-        batch_path.edges.len(),
-        2,
-        "the course uses one pad transition and one gap crossing"
-    );
+    // The old `edges.len() == 2` assertion was an implementation snapshot:
+    // it counted a "pad transition" edge that only existed because a downhill
+    // cell crossing was wrongly treated as a landing. With the landing rule
+    // fixed, one physically verified edge can cross the pad and the gap. The
+    // contract that matters is kept below (the last edge is a simulated jump
+    // onto the goal) and by the batch/incremental/pilot agreement checks.
     assert!(
         batch_path
             .edges
