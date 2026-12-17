@@ -621,3 +621,64 @@ fn real_volcano_geometry_is_reachable() {
     assert_eq!(at, goal, "executor did not land on the real goal cell");
     println!("::notice title=volcano::replayed in {ticks} ticks");
 }
+
+
+/// Diagnostic: replay the three-gap chain tick by tick and print every event.
+/// The `a_chain_of_three_gaps` failure is an executor hand-off problem, and a
+/// "got stuck at node X" line alone cannot say which edge dropped the player.
+#[test]
+fn diagnose_chain_of_gaps_replay() {
+    let table = table();
+    let mut world = flat();
+    let pads: Vec<(i32, i32)> = vec![
+        (0, 0), (1, 0), (0, 1), (1, 1),
+        (0, 3), (1, 3), (0, 4), (1, 4),
+        (0, 6), (1, 6), (0, 7), (1, 7),
+        (0, 9), (1, 9), (0, 10), (1, 10),
+    ];
+    for x in -16..=16 {
+        for z in -16..=16 {
+            world.set(x, -1, z, 0);
+        }
+    }
+    for (x, z) in pads {
+        world.set(x, -1, z, STONE);
+    }
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(0, 0, 9);
+    let mut navigator = Navigator::new(&world, &table);
+    let path = match navigator.find_path(start, goal) {
+        Ok(path) => path,
+        Err(error) => { println!("::error title=chain::NO_ROUTE {error:?}"); return; }
+    };
+    println!("::error title=chain::ROUTE nodes={:?}", path.nodes);
+    for (i, e) in path.edges.iter().enumerate() {
+        println!("::error title=chain::EDGE {i} to={:?} dur={} ticks={} jump={} exact={} fwd={} brake={} air={}",
+            e.to, e.duration, e.ticks, e.jump, e.exact, e.forward_ticks, e.brake_ticks, e.airborne);
+    }
+    let start_position = [0.5, 0.0, 0.5];
+    let mut executor = Executor::start(Default::default(), path, start_position, true);
+    let mut position = start_position;
+    let mut velocity = [0.0; 3];
+    let mut on_ground = true;
+    for t in 0..220 {
+        match executor.step(&world, &table) {
+            Step::Move(tick) => {
+                let simulated = Physics::new(&world, &table).tick(position, velocity, tick.input);
+                position = simulated.position;
+                velocity = simulated.velocity;
+                on_ground = simulated.on_ground;
+                executor.sync_authoritative_state(position, velocity, on_ground);
+                println!("::error title=chain::T{t} e{} ({:.2},{:.2},{:.2}) g{} fwd={:.1} jump={} sprint={}",
+                    executor.edge_index(), position[0], position[1], position[2],
+                    on_ground, tick.input.forward, tick.input.jump, tick.input.sprint);
+            }
+            Step::EdgeDone { to } => {
+                println!("::error title=chain::DONE t{t} to={to:?} pos=({:.2},{:.2},{:.2})", position[0], position[1], position[2]);
+                executor.sync_authoritative_state(position, velocity, on_ground);
+            }
+            Step::Arrived { at } => { println!("::error title=chain::ARRIVED t{t} at={at:?}"); break; }
+            Step::Stuck { at, edge, ticks } => { println!("::error title=chain::STUCK t{t} edge={edge} at={at:?} ticks={ticks}"); break; }
+        }
+    }
+}
