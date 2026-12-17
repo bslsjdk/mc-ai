@@ -620,9 +620,12 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
         (movement.input.yaw - centre_yaw).abs() > 1.0,
         "the yaw must reflect the live offset, not the canonical cell centre"
     );
+    // The first expansion heads for a neighbouring cell, so it is a plain
+    // walk rather than the old ten-block sprint shortcut. Sprint shortcuts
+    // still exist on longer verified spans; this test is about the live pose.
     assert!(
-        movement.input.sprint,
-        "the open route should use a sprint shortcut"
+        !movement.input.sprint,
+        "the first single-cell expansion is a walk, not a shortcut"
     );
 }
 
