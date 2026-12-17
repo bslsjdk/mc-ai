@@ -607,9 +607,7 @@ fn real_volcano_geometry_route() {
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
             "::notice title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(),
-            path.nodes.len(),
-            path.expanded
+            path.edges.len(), path.nodes.len(), path.expanded
         ),
         Err(error) => println!("::notice title=volcano-diag::no route: {error:?}"),
     }
@@ -643,8 +641,7 @@ fn real_volcano_geometry_is_reachable() {
         .unwrap_or_else(|error| panic!("no route over the real Volcano course: {error}"));
     println!(
         "::notice title=volcano::route edges={} expanded={}",
-        path.edges.len(),
-        path.expanded
+        path.edges.len(), path.expanded
     );
     let (at, ticks) = drive(&world, &table, start, goal);
     assert_eq!(at, goal, "executor did not land on the real goal cell");
@@ -677,15 +674,43 @@ fn real_volcano_brake_edges() {
         let mut navigator = Navigator::new(&world, &table);
         let edges = navigator.edge_destinations(node);
         let brake: Vec<_> = edges.iter().filter(|(_, f)| *f > 0).collect();
-        let to_goal: Vec<_> = edges
-            .iter()
-            .filter(|(n, _)| *n == Node::new(28, 150, 87))
-            .collect();
+        let to_goal: Vec<_> = edges.iter().filter(|(n, _)| *n == Node::new(28, 150, 87)).collect();
         println!(
             "::error title=brake-diag::{node:?}: total={} brake={:?} to_goal={:?}",
-            edges.len(),
-            brake,
-            to_goal
+            edges.len(), brake, to_goal
+        );
+    }
+}
+
+/// Why were all brake-drop variants rejected from the last two cells?
+/// Print the physical landing of every (forward, reverse) combination.
+#[test]
+fn real_volcano_brake_grid() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    for node in [Node::new(26, 154, 87), Node::new(27, 153, 87)] {
+        let mut hits = Vec::new();
+        for forward in [1, 2, 3, 4, 5, 6, 8, 10, 12] {
+            for reverse in [0, 2, 4, 6, 8] {
+                let mut navigator = Navigator::new(&world, &table);
+                if let Some(to) = navigator.diagnose_brake_drop(node, (1, 0), forward, reverse) {
+                    hits.push((forward, reverse, to));
+                }
+            }
+        }
+        println!(
+            "::error title=brake-grid::{node:?}: hits={} {:?}",
+            hits.len(), hits
         );
     }
 }
