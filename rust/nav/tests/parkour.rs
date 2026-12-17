@@ -604,12 +604,10 @@ fn real_volcano_geometry_route() {
     let mut navigator = Navigator::new(&world, &table);
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
-            "::notice title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(),
-            path.nodes.len(),
-            path.expanded
+            "::error title=volcano-diag::route found edges={} nodes={} expanded={}",
+            path.edges.len(), path.nodes.len(), path.expanded
         ),
-        Err(error) => println!("::notice title=volcano-diag::no route: {error:?}"),
+        Err(error) => println!("::error title=volcano-diag::no route: {error:?}"),
     }
 }
 
