@@ -107,6 +107,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         forward_ticks: 0,
         brake_ticks: 0,
         exact: true,
+        landing: [0.5, 0.0, 0.5],
     };
     let exact_path = Path {
         nodes: vec![start, target],
@@ -228,6 +229,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         forward_ticks: 0,
         brake_ticks: 0,
         exact: false,
+        landing: [0.5, 0.0, 0.5],
     };
     let later_exact_edge = Edge {
         to: final_node,
