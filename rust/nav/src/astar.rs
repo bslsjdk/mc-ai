@@ -1830,6 +1830,35 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// Read-only view of the physically verified outgoing edges of one cell.
     /// Diagnostics and tooling use this to ask "which move exists from here?"
     /// without running a whole search; it does not change the search state.
+    /// Diagnostic: the first ticks of one physically simulated move, with no
+    /// strategy termination rules applied. This is the ground truth for "what
+    /// would the player do if we just held forward toward that cell", and is
+    /// how a missing edge is distinguished from a rejected edge.
+    pub fn diagnose_move_trace(
+        &mut self,
+        from: Node,
+        direction: (i32, i32),
+    ) -> Vec<([f64; 3], bool)> {
+        let start = self.start_position(from);
+        let target_x = f64::from(from.x + direction.0) + 0.5;
+        let target_z = f64::from(from.z + direction.1) + 0.5;
+        let yaw = yaw_towards_delta(target_x - start[0], target_z - start[2]);
+        let plan = MovePlan { yaw, sprint: false, jumps: false, run_up: 0,
+                              forward_ticks: 0, brake_ticks: 0, air_yaw: None };
+        let mut position = start;
+        let mut velocity = [0.0, 0.0, 0.0];
+        let mut jumped = false;
+        let mut out = Vec::new();
+        for tick in 0..20 {
+            let input = plan.input(tick, &mut jumped, false);
+            let step = self.physics.tick(position, velocity, input);
+            position = step.position;
+            velocity = step.velocity;
+            out.push((position, step.on_ground));
+        }
+        out
+    }
+
     /// Diagnostic: simulate one brake-drop variant and report where the
     /// physics actually puts the player. Used to understand a direction whose
     /// whole variant set was rejected, without running a full search.
