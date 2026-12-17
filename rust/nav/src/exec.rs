@@ -487,7 +487,11 @@ impl Executor {
 
 /// Where an edge is trying to get to, on the horizontal plane.
 fn edge_target(edge: Edge) -> (f64, f64) {
-    (f64::from(edge.to.x) + 0.5, f64::from(edge.to.z) + 0.5)
+    // The planner recorded where its simulation actually came to rest. Aim at
+    // that point, not at the integer cell centre: the player is replayed from
+    // an observed continuous position, and judging it against a centre up to
+    // half a block away passes the drift on to the next edge.
+    (edge.landing[0], edge.landing[2])
 }
 
 fn distance_xz(position: [f64; 3], target: (f64, f64)) -> f64 {
