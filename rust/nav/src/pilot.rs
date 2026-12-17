@@ -256,6 +256,23 @@ impl Pilot {
         self.search.as_ref().map(PathSearch::expanded)
     }
 
+    /// Why planning is not finishing: frontier counts plus whether an executor
+    /// is armed. Serialized as an array for the live probe's diagnostics.
+    pub fn planning_frontier(&self) -> Option<(usize, u32, usize, usize, u32, bool)> {
+        self.search.as_ref().map(|search| {
+            let (expanded, wait_slices, open, boundary, reopens) =
+                search.frontier_diagnostics();
+            (
+                expanded,
+                wait_slices,
+                open,
+                boundary,
+                reopens,
+                self.executor.is_some(),
+            )
+        })
+    }
+
     /// True when the pilot is inside its goal cell while still airborne.
     ///
     /// The caller must send one neutral movement sample per tick until the
