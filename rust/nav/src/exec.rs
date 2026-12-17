@@ -487,7 +487,10 @@ impl Executor {
 
 /// Where an edge is trying to get to, on the horizontal plane.
 fn edge_target(edge: Edge) -> (f64, f64) {
-    (f64::from(edge.to.x) + 0.5, f64::from(edge.to.z) + 0.5)
+    // The planner expanded the next node from this edge's simulated endpoint,
+    // so the executor must aim at that same point. Judging arrival against the
+    // cell centre instead is what made a jump chain accumulate drift.
+    (edge.end_state.position[0], edge.end_state.position[2])
 }
 
 fn distance_xz(position: [f64; 3], target: (f64, f64)) -> f64 {
