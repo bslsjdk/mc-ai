@@ -771,7 +771,7 @@ impl Strategy {
     }
 }
 
-const STRATEGIES: [Strategy; 4] = [
+const STRATEGIES: [Strategy; 5] = [
     Strategy::Walk,
     Strategy::Jump,
     Strategy::SprintJump,
