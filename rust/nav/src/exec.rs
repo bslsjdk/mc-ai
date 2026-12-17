@@ -341,8 +341,8 @@ impl Executor {
         // there made downhill routes replay from a mid-air state and stick.
         // This is the same predicate `simulate_move_from_state` uses.
         let landed = node_at(self.position);
-        let in_target_block = landed == active_edge.to
-            && physics.standable(landed.x, landed.y, landed.z);
+        let can_land = physics.standable(landed.x, landed.y, landed.z);
+        let in_target_block = landed == active_edge.to && can_land;
 
         // When the session supplies authoritative samples, only an already
         // observed arrival can advance the path. The simulated next position is
@@ -355,7 +355,7 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            if (distance <= tolerance || in_target_block) && can_arrive {
+            if ((distance <= tolerance && can_land) || in_target_block) && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
@@ -458,9 +458,9 @@ impl Executor {
                 self.on_ground
             };
             let landed = node_at(self.position);
-            let in_target_block = landed == active_edge.to
-                && physics.standable(landed.x, landed.y, landed.z);
-            if (distance <= tolerance || in_target_block) && can_arrive {
+            let can_land = physics.standable(landed.x, landed.y, landed.z);
+            let in_target_block = landed == active_edge.to && can_land;
+            if ((distance <= tolerance && can_land) || in_target_block) && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
