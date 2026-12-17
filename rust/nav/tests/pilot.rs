@@ -603,13 +603,22 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
     }
     let movement = movement.expect("the live-pose plan should eventually produce movement");
 
-    let dx = f64::from(goal.x) + 0.5 - position[0];
-    let dz = f64::from(goal.z) + 0.5 - position[2];
+    // The first A* edge heads for the neighbouring +X cell, not the distant
+    // goal: the graph is expanded from the live continuous pose, so the yaw is
+    // computed toward that edge's take-off cell. Aiming straight at a goal ten
+    // blocks away would be the old single-leap behaviour, not a player walking.
+    let dx = 1.5 - position[0];
+    let dz = 0.5 - position[2];
     let expected_yaw = (-dx).atan2(dz).to_degrees();
+    let centre_yaw = (-1.0_f64).atan2(0.0_f64).to_degrees();
     assert!(
         (movement.input.yaw - expected_yaw).abs() < 1.0e-6,
-        "Pilot's first command must aim from the observed continuous position: {} vs {expected_yaw}",
+        "Pilot's first command must aim from the observed continuous position toward its first edge: {} vs {expected_yaw}",
         movement.input.yaw
+    );
+    assert!(
+        (movement.input.yaw - centre_yaw).abs() > 1.0,
+        "the yaw must reflect the live offset, not the canonical cell centre"
     );
     assert!(
         movement.input.sprint,
