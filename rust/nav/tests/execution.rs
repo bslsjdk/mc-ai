@@ -76,7 +76,7 @@ fn drive(
 fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() {
     use std::collections::HashMap;
 
-    use mcagent_nav::astar::{Edge, Path};
+    use mcagent_nav::astar::{Edge, MovementState, Path};
     use mcagent_nav::jump::InputTick;
     use mcagent_nav::{Physics, TickInput};
 
@@ -107,6 +107,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         forward_ticks: 0,
         brake_ticks: 0,
         exact: true,
+        end_state: MovementState::new([0.5, 0.0, 0.5], [0.0, 0.0, 0.0], true),
     };
     let exact_path = Path {
         nodes: vec![start, target],
@@ -228,6 +229,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         forward_ticks: 0,
         brake_ticks: 0,
         exact: false,
+        end_state: MovementState::new([1.5, 0.0, 0.5], [0.0, 0.0, 0.0], true),
     };
     let later_exact_edge = Edge {
         to: final_node,
