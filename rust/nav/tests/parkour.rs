@@ -605,7 +605,9 @@ fn real_volcano_geometry_route() {
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
             "::error title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(), path.nodes.len(), path.expanded
+            path.edges.len(),
+            path.nodes.len(),
+            path.expanded
         ),
         Err(error) => println!("::error title=volcano-diag::no route: {error:?}"),
     }
