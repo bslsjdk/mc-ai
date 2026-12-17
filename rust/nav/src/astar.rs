@@ -729,10 +729,12 @@ impl Default for NavOptions {
             water_penalty: 24,
             hazard_penalty: 400,
             fall_penalty_per_block: 3,
-            // Off by default: default-config callers (including the unit
-            // suites) must keep the exact edge costs they were validated with.
-            // The parkour profile opts in explicitly.
-            airborne_penalty: 0,
+            // A small fee for leaving the ground: a sprint-jump covers three
+            // flat cells in fewer ticks than three separate walk edges, so
+            // without it A* hops across level ground instead of walking it.
+            // Kept small so extended searches still pick a real jump when the
+            // walk edge genuinely does not exist. The parkour profile raises it.
+            airborne_penalty: 1,
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
