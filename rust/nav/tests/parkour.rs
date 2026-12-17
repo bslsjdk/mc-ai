@@ -686,3 +686,4 @@ fn real_volcano_route_prefixes() {
         println!("::error title=volcano-prefix::start->({x},{y},{z}): {verdict}");
     }
 }
+// Prefix diagnostic.
