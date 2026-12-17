@@ -649,11 +649,11 @@ fn diagnose_chain_of_gaps_replay() {
     let mut navigator = Navigator::new(&world, &table);
     let path = match navigator.find_path(start, goal) {
         Ok(path) => path,
-        Err(error) => { println!("::error title=chain::NO_ROUTE {error:?}"); return; }
+        Err(error) => { println!("chain::NO_ROUTE {error:?}"); return; }
     };
-    println!("::error title=chain::ROUTE nodes={:?}", path.nodes);
+    println!("chain::ROUTE nodes={:?}", path.nodes);
     for (i, e) in path.edges.iter().enumerate() {
-        println!("::error title=chain::EDGE {i} to={:?} dur={} ticks={} jump={} exact={} fwd={} brake={} air={}",
+        println!("chain::EDGE {i} to={:?} dur={} ticks={} jump={} exact={} fwd={} brake={} air={}",
             e.to, e.duration, e.ticks, e.jump, e.exact, e.forward_ticks, e.brake_ticks, e.airborne);
     }
     let start_position = [0.5, 0.0, 0.5];
@@ -669,16 +669,18 @@ fn diagnose_chain_of_gaps_replay() {
                 velocity = simulated.velocity;
                 on_ground = simulated.on_ground;
                 executor.sync_authoritative_state(position, velocity, on_ground);
-                println!("::error title=chain::T{t} e{} ({:.2},{:.2},{:.2}) g{} fwd={:.1} jump={} sprint={}",
-                    executor.edge_index(), position[0], position[1], position[2],
-                    on_ground, tick.input.forward, tick.input.jump, tick.input.sprint);
+                if t % 3 == 0 || t > 25 {
+                    println!("chain::T{t} e{} ({:.2},{:.2},{:.2}) g{} fwd={:.1} jump={} sprint={}",
+                        executor.edge_index(), position[0], position[1], position[2],
+                        on_ground, tick.input.forward, tick.input.jump, tick.input.sprint);
+                }
             }
             Step::EdgeDone { to } => {
-                println!("::error title=chain::DONE t{t} to={to:?} pos=({:.2},{:.2},{:.2})", position[0], position[1], position[2]);
+                println!("chain::DONE t{t} to={to:?} pos=({:.2},{:.2},{:.2})", position[0], position[1], position[2]);
                 executor.sync_authoritative_state(position, velocity, on_ground);
             }
-            Step::Arrived { at } => { println!("::error title=chain::ARRIVED t{t} at={at:?}"); break; }
-            Step::Stuck { at, edge, ticks } => { println!("::error title=chain::STUCK t{t} edge={edge} at={at:?} ticks={ticks}"); break; }
+            Step::Arrived { at } => { println!("chain::ARRIVED t{t} at={at:?}"); break; }
+            Step::Stuck { at, edge, ticks } => { println!("chain::STUCK t{t} edge={edge} at={at:?} ticks={ticks}"); break; }
         }
     }
 }
