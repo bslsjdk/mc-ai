@@ -342,7 +342,11 @@ impl Executor {
         // is finished and the pilot continues from the real node. Requiring
         // `landed == edge.to` made a hop that overshot its predicted cell fly
         // past every remaining edge until it fell off the course.
-        let landed_new_cell = from_node.is_none_or(|node| node != landed)
+        // Only once the edge's own verified input sequence has been replayed:
+        // every walked cell is a standable "landing", so accepting one earlier
+        // would end a 13-tick jump after a single step.
+        let landed_new_cell = active_ticks_now >= active_edge.duration
+            && from_node.is_none_or(|node| node != landed)
             && physics.standable(landed.x, landed.y, landed.z);
 
         // When the session supplies authoritative samples, only an already
@@ -460,7 +464,8 @@ impl Executor {
             };
             let in_target_block = node_at(self.position) == active_edge.to;
             let landed_after_tick = node_at(self.position);
-            let landed_new_cell = from_node.is_none_or(|node| node != landed_after_tick)
+            let landed_new_cell = active_ticks_now >= active_edge.duration
+                && from_node.is_none_or(|node| node != landed_after_tick)
                 && physics.standable(landed_after_tick.x, landed_after_tick.y, landed_after_tick.z);
             if (distance <= tolerance || in_target_block || landed_new_cell) && can_arrive {
                 let to = landed_after_tick;
