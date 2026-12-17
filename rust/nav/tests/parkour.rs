@@ -738,3 +738,4 @@ fn real_volcano_frontier_stop() {
         search.expanded(), search.is_waiting_for_world()
     );
 }
+// Frontier-stop diagnostic.
