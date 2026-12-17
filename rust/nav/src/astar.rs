@@ -115,6 +115,15 @@ pub struct Edge {
     pub forward_ticks: u32,
     /// Reverse ticks after release; see `MovePlan::brake_ticks`.
     pub brake_ticks: u32,
+    /// The continuous kinematic state when this move finished.
+    ///
+    /// A* used to expand every graph node from `start_position(node)` (the cell
+    /// centre, at horizontal rest), while the executor replayed edge N+1 from
+    /// wherever edge N actually left the player. Those two models disagreed by
+    /// up to half a block per hop, so a chain of one-cell pads drifted off the
+    /// course. Recording the simulated endpoint here lets the search expand
+    /// each node from the state its incoming edge really produced.
+    pub end_state: MovementState,
 }
 
 impl Edge {
@@ -395,6 +404,10 @@ pub struct PathSearch {
     open: BinaryHeap<OpenEntry>,
     cost_so_far: HashMap<Node, u32>,
     came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)>,
+    /// Continuous state each node was reached with. Expansion uses this rather
+    /// than the canonical cell centre, so the A* graph and the executor share
+    /// one movement model at every hop, not just the first.
+    states: HashMap<Node, MovementState>,
     goals: Option<HashSet<Node>>,
     goal_bounds: Option<(i32, i32, i32, i32)>,
     initial: Option<MovementState>,
@@ -478,6 +491,10 @@ impl PathSearch {
         self.cost_so_far.insert(node, 0);
         self.came_from
             .retain(|target, _| keep.contains(target) && *target != node);
+        // The continuous states belong to the same parent chains. Dropping
+        // them with the stale nodes is what makes a re-rooted search expand
+        // from the state the player actually has at the new start.
+        self.states.retain(|key, _| keep.contains(key));
         let mut heap = BinaryHeap::new();
         for entry in self.open.iter() {
             if !keep.contains(&entry.node) || entry.node == node {
@@ -1140,6 +1157,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         };
         let mut open = BinaryHeap::new();
         let mut cost_so_far = HashMap::new();
+        let mut states: HashMap<Node, MovementState> = HashMap::new();
+        states.insert(
+            start,
+            initial.unwrap_or_else(|| {
+                MovementState::new(self.start_position(start), [0.0, 0.0, 0.0], true)
+            }),
+        );
         let completed = if already_arrived {
             Some(Path {
                 nodes: vec![start],
@@ -1170,6 +1194,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             open,
             cost_so_far,
             came_from: HashMap::new(),
+            states,
             goals,
             goal_bounds,
             initial,
@@ -1282,11 +1307,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             }
 
             self.note_unloaded_neighbours(search, node);
-            let ((edges, exact), truncated) = if node == search.start && entry.cost == 0 {
-                self.edges_from_with_state_bounded(node, search.initial)
-            } else {
-                self.edges_from_bounded(node)
-            };
+            // Every node is expanded from the continuous state its incoming
+            // edge produced. `initial` is now only the seed for that map, kept
+            // for `smooth_path` and for a caller that inspects the search.
+            let node_state = search.states.get(&node).copied();
+            let ((edges, exact), truncated) =
+                self.edges_from_with_state_bounded(node, node_state);
             if truncated {
                 // The slice ran out of wall clock in the middle of this node's
                 // exact jump candidates. Put the node back untouched and resume
@@ -1312,6 +1338,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     .find(|(to, _)| *to == edge.to)
                     .map(|(_, inputs)| inputs.clone());
                 search.cost_so_far.insert(edge.to, next_cost);
+                search.states.insert(edge.to, edge.end_state);
                 search.came_from.insert(edge.to, (node, edge, sequence));
                 let heuristic = if let Some((min_x, max_x, min_z, max_z)) = search.goal_bounds {
                     self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z)
@@ -1411,8 +1438,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
         let mut came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)> =
             HashMap::new();
+        let mut states: HashMap<Node, MovementState> = HashMap::new();
         let mut expanded = 0usize;
 
+        states.insert(
+            start,
+            initial.unwrap_or_else(|| {
+                MovementState::new(self.start_position(start), [0.0, 0.0, 0.0], true)
+            }),
+        );
         cost_so_far.insert(start, 0);
         open.push(OpenEntry {
             estimated_total: self.heuristic(start, goal),
@@ -1453,11 +1487,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 });
             }
 
-            let ((edges, exact), _) = if node == start && entry.cost == 0 {
-                self.edges_from_with_state_bounded(node, initial)
-            } else {
-                self.edges_from_bounded(node)
-            };
+            let node_state = states.get(&node).copied();
+            let ((edges, exact), _) = self.edges_from_with_state_bounded(node, node_state);
             for edge in edges {
                 let next_cost = entry.cost.saturating_add(edge.ticks);
                 let better = match cost_so_far.get(&edge.to) {
@@ -1474,6 +1505,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     .find(|(to, _)| *to == edge.to)
                     .map(|(_, inputs)| inputs.clone());
                 cost_so_far.insert(edge.to, next_cost);
+                states.insert(edge.to, edge.end_state);
                 came_from.insert(edge.to, (node, edge, sequence));
                 open.push(OpenEntry {
                     estimated_total: next_cost.saturating_add(self.heuristic(edge.to, goal)),
@@ -1554,7 +1586,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
         let plan = edge.plan();
         let mut jumped = false;
-        let (target_x, target_z) = edge.to.block_center();
+        // Aim at the position the planner's simulation actually ended at,
+        // not the geometric centre of the target cell: that is the same
+        // target the executor uses for this edge.
+        let target_x = edge.end_state.position[0];
+        let target_z = edge.end_state.position[2];
         let mut best_distance = {
             let dx = position[0] - target_x;
             let dz = position[2] - target_z;
@@ -1771,6 +1807,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         run_up: 0,
                         forward_ticks: 0,
                         brake_ticks: 0,
+                        end_state: MovementState::new(position, velocity, on_ground),
                     },
                     MovementState::new(position, velocity, on_ground),
                 ));
@@ -2105,6 +2142,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 run_up: 0,
                 forward_ticks: 0,
                 brake_ticks: 0,
+                // The exact jump search reports its landing position; the
+                // executor replays its input sequence verbatim from there.
+                end_state: MovementState::new(solution.landing, [0.0, 0.0, 0.0], true),
             });
             exact.push((candidate, solution.ticks));
         }
@@ -2345,6 +2385,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             run_up: if jumped { strategy.run_up() } else { 0 },
             forward_ticks: variant.forward_ticks,
             brake_ticks: variant.brake_ticks,
+            end_state: MovementState::new(position, velocity, on_ground),
         })
     }
 
