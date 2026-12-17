@@ -610,3 +610,5 @@ fn real_volcano_geometry_route() {
         Err(error) => println!("::notice title=volcano-diag::no route: {error:?}"),
     }
 }
+
+// Real-geometry diagnostic fixture lives beside this suite.
