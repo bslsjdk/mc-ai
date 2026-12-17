@@ -582,3 +582,31 @@ fn the_planner_falls_back_to_exact_inputs_for_a_curving_jump() {
         "every exact edge must carry its input sequence, or the executor cannot replay it"
     );
 }
+
+/// Diagnostic on the real Parkour Volcano geometry (see volcano_fixture.json).
+/// A BFS over the same terrain reaches the goal in 30-34 cells with nine +1
+/// steps; the live pilot exhausts ~2160 A* nodes without a route.
+#[test]
+fn real_volcano_geometry_route() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        let x = cell[0].as_i64().unwrap() as i32;
+        let y = cell[1].as_i64().unwrap() as i32;
+        let z = cell[2].as_i64().unwrap() as i32;
+        let state = cell[3].as_i64().unwrap() as i32;
+        world.set(x, y, z, state);
+    }
+    let table = table();
+    let start = Node::new(-1, 147, 85);
+    let goal = Node::new(28, 150, 87);
+    let mut navigator = Navigator::new(&world, &table);
+    match navigator.find_path(start, goal) {
+        Ok(path) => println!(
+            "::notice title=volcano-diag::route found edges={} nodes={} expanded={}",
+            path.edges.len(), path.nodes.len(), path.expanded
+        ),
+        Err(error) => println!("::notice title=volcano-diag::no route: {error:?}"),
+    }
+}
