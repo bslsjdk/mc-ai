@@ -1403,6 +1403,7 @@ impl AgentSession {
                 "status": "planning",
                 "goal": self.navigation.as_ref().map(|task| node_json(task.pilot.goal().unwrap_or(task.goal))),
                 "expanded": self.navigation.as_ref().and_then(|task| task.pilot.planning_expanded()),
+                "frontier": self.navigation.as_ref().and_then(|task| task.pilot.planning_frontier()),
                 "tick": self.navigation_ticks
             })),
             PilotStep::Arrived(at) => {
