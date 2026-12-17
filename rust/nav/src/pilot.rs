@@ -33,6 +33,13 @@ use crate::world::BlockView;
 /// Bound the amount of A* work performed in one 20 tps client update.
 const DEFAULT_PILOT_EXPANSIONS_PER_TICK: usize = 4;
 
+/// Consecutive ticks an airborne, unplannable pose is allowed to fall before
+/// the pilot reports a failure. A parkour hop only needs to land somewhere
+/// standable; until gravity produces that sample there is no A* start node.
+/// Bounded so a bot that fell into the void reports a reason instead of
+/// waiting forever (the same rule as the finite replan budget).
+const MAX_UNSTABLE_POSE_TICKS: u32 = 40;
+
 /// How the pilot behaves. The defaults walk a 20 tps server without surprises.
 #[derive(Debug, Clone)]
 pub struct PilotConfig {
@@ -156,6 +163,8 @@ pub struct Pilot {
     /// advance one neutral physics tick rather than waiting for a packet that
     /// can never arrive on its own.
     settling: bool,
+    /// Ticks spent falling through a pose the planner cannot start from.
+    unstable_pose_ticks: u32,
     error: Option<PilotError>,
     stats: PilotStats,
     /// Last caller-supplied player position, used to estimate observed velocity
@@ -182,6 +191,7 @@ impl Pilot {
             executor: None,
             done: None,
             settling: false,
+            unstable_pose_ticks: 0,
             error: None,
             stats: PilotStats::default(),
             last_position: None,
@@ -203,6 +213,7 @@ impl Pilot {
         self.executor = None;
         self.done = None;
         self.settling = false;
+        self.unstable_pose_ticks = 0;
         self.error = None;
         self.stats = PilotStats::default();
         self.last_position = None;
@@ -222,6 +233,7 @@ impl Pilot {
         self.search = None;
         self.executor = None;
         self.done = None;
+        self.unstable_pose_ticks = 0;
         self.error = None;
         self.stats = PilotStats::default();
         self.last_position = None;
@@ -279,6 +291,7 @@ impl Pilot {
         self.resolved_goal = None;
         self.done = None;
         self.settling = false;
+        self.unstable_pose_ticks = 0;
         self.planning_prefix = false;
         self.completed_route = None;
         // A teleport/correction is not player velocity. Start a new observation
@@ -604,8 +617,25 @@ impl Pilot {
                 navigator.begin_path_search_from_state(initial, resolved_goal)
             };
             match started {
-                Ok(search) => self.search = Some(search),
+                Ok(search) => {
+                    self.unstable_pose_ticks = 0;
+                    self.search = Some(search);
+                }
                 Err(PathError::TimedOut { .. }) => return PlanStatus::Pending,
+                // A falling player is not a legal A* start. That is a pose,
+                // not a verdict about the world: let gravity produce the next
+                // authoritative sample and try again. `settling` makes the host
+                // send a neutral movement tick, which is what advances gravity
+                // for a client that only steps physics on movement packets.
+                Err(PathError::StartNotStanding(node)) if !initial.on_ground => {
+                    self.unstable_pose_ticks = self.unstable_pose_ticks.saturating_add(1);
+                    if self.unstable_pose_ticks > MAX_UNSTABLE_POSE_TICKS {
+                        self.error = Some(PilotError::NoPath(PathError::StartNotStanding(node)));
+                        return PlanStatus::Failed;
+                    }
+                    self.settling = true;
+                    return PlanStatus::Pending;
+                }
                 Err(error) => {
                     self.error = Some(PilotError::NoPath(error));
                     return PlanStatus::Failed;
