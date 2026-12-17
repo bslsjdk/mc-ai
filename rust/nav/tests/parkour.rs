@@ -107,6 +107,7 @@ fn move_tick_carries_the_executor_state_for_a_rest_started_jump() {
         ticks: 4,
         duration: 4,
         airborne: true,
+        run_up: 0,
         exact: false,
         air_turn: 0.0,
     };
