@@ -127,6 +127,9 @@ jobs:
           for suite in physics_live_numbers collision_shapes execution pilot navigation water_diagnostics smoothing; do
             run --test "$suite"
           done
+          # Surface the real-geometry diagnostic verdict as annotations.
+          cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour -- --nocapture 2>&1 | tee /tmp/volcano.log || true
+          grep 'volcano-diag' /tmp/volcano.log | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
           exit $status
 
       # Guard: a committed build directory would be rebuilt against itself and
