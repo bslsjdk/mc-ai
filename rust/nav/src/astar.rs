@@ -115,6 +115,13 @@ pub struct Edge {
     pub forward_ticks: u32,
     /// Reverse ticks after release; see `MovePlan::brake_ticks`.
     pub brake_ticks: u32,
+    /// Where the simulated player actually came to rest, in continuous world
+    /// coordinates. The graph node is the integer cell containing it, but an
+    /// executor replays from the *observed* position, not from the cell centre.
+    /// Aiming the next edge at the centre accumulates up to half a block of
+    /// drift per hop, enough to miss a one-cell landing pad. Carrying the
+    /// measured landing keeps planner and executor on one movement model.
+    pub landing: [f64; 3],
 }
 
 impl Edge {
@@ -1767,6 +1774,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         run_up: 0,
                         forward_ticks: 0,
                         brake_ticks: 0,
+                        landing: position,
                     },
                     MovementState::new(position, velocity, on_ground),
                 ));
@@ -2094,6 +2102,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 run_up: 0,
                 forward_ticks: 0,
                 brake_ticks: 0,
+                landing: [f64::from(candidate.x) + 0.5, f64::from(candidate.y), f64::from(candidate.z) + 0.5],
             });
             exact.push((candidate, solution.ticks));
         }
@@ -2334,6 +2343,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             run_up: if jumped { strategy.run_up() } else { 0 },
             forward_ticks: variant.forward_ticks,
             brake_ticks: variant.brake_ticks,
+            landing: position,
         })
     }
 
