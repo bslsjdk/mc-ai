@@ -958,6 +958,7 @@ impl AgentSession {
                 exact_jump_fallback: false,
                 node_budget: 200_000,
                 max_fall: 4,
+                air_turn_variants: 2,
                 time_budget: Some(std::time::Duration::from_millis(60)),
                 ..NavOptions::default()
             },
