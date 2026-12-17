@@ -2205,13 +2205,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 // every downhill step fail while uphill step-ups worked.
                 // Only a genuinely standable new cell completes the move;
                 // otherwise keep simulating until gravity finishes the fall.
-                // Jumps must keep the original "centre entered a new cell"
-                // termination: their landing cell is the precise target and the
-                // exact-input search depends on that boundary. The footprint
-                // overhang problem only affects walking *down* a staircase,
-                // where the centre crosses into a lower cell before the body
-                // has anything to stand on.
-                if landed != from && (strategy.jumps() || self.is_standable(landed)) {
+                if landed != from && self.is_standable(landed) {
                     // A jump strategy must actually have left the ground;
                     // otherwise it is just a walk and the walk edge already
                     // covers it, at a lower cost.
