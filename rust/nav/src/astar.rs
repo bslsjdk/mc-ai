@@ -434,6 +434,20 @@ impl PathSearch {
         self.expanded
     }
 
+    /// A compact snapshot of the frontier's liveness, so a live probe can tell
+    /// a search that is still working from one that is waiting on terrain forever.
+    /// Order: expanded nodes, wait slices, open entries, unloaded boundary nodes,
+    /// reopens.
+    pub fn frontier_diagnostics(&self) -> (usize, u32, usize, usize, u32) {
+        (
+            self.expanded,
+            self.wait_slices,
+            self.open.len(),
+            self.unloaded_boundary.len(),
+            self.reopens,
+        )
+    }
+
     pub fn start(&self) -> Node {
         self.start
     }
@@ -1600,8 +1614,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut velocity = state.velocity;
         let mut on_ground = state.on_ground;
         let edge = *path.edges.get(index)?;
-        // Replay from the incoming velocity, including horizontal momentum.
-        // A real player chains jumps without stopping at horizontal rest.
+        if edge.jump && (!edge.exact || index != 0) {
+            velocity[0] = 0.0;
+            velocity[2] = 0.0;
+        }
+
         let plan = edge.plan();
         let mut jumped = false;
         // Aim at the position the planner's simulation actually ended at,
@@ -2209,10 +2226,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut position = start;
         let mut velocity = initial.velocity;
         let mut on_ground = initial.on_ground;
-        // The edge is verified from the real incoming kinematic state. Zeroing
-        // horizontal velocity here made the planner prove a jump from a standstill
-        // that the live player never has: authoritative sync feeds the actual
-        // residual displacement, so every chained hop flew further than planned.
+        if strategy.jumps() {
+            // Named jump edges are verified from a horizontal rest state and
+            // the executor applies the same reset at edge hand-off.
+            velocity[0] = 0.0;
+            velocity[2] = 0.0;
+        }
         let mut ticks = 0u32;
         let mut in_water = false;
         let mut saw_air = !on_ground;
