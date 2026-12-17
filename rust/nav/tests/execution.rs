@@ -73,7 +73,7 @@ fn drive(
 }
 
 #[test]
-fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() {
+fn every_edge_hand_off_preserves_the_live_initial_velocity() {
     use std::collections::HashMap;
 
     use mcagent_nav::astar::{Edge, MovementState, Path};
@@ -159,7 +159,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
     named_executor.sync_authoritative_state(position, velocity, true);
     let expected_named = Physics::new(&world, &table).tick(
         position,
-        [0.0, 0.0, 0.0],
+        velocity,
         TickInput {
             forward: 1.0,
             strafe: 0.0,
@@ -177,12 +177,12 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
     assert_eq!(
         named_executor.position(),
         expected_named.position,
-        "a named jump must replay its first tick from the horizontal rest state it was verified with"
+        "a named jump must replay its first tick from the authoritative velocity, like a real player"
     );
     assert_eq!(named_executor.velocity(), expected_named.velocity);
 
-    // The rest-state hand-off is a one-tick boundary condition, not a per-tick
-    // velocity clamp. After take-off, the jump must accumulate horizontal momentum.
+    // No edge normalizes the incoming velocity. After take-off, the jump must
+    // accumulate horizontal momentum on top of whatever the player carried in.
     let expected_named_second = Physics::new(&world, &table).tick(
         expected_named.position,
         expected_named.velocity,
@@ -211,9 +211,9 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
         "subsequent jump velocity must not be reset to rest again"
     );
 
-    // Exact jumps discovered after the first A* expansion are still searched
-    // from a canonical cell state. Their executor hand-off must therefore reset
-    // momentum even though the edge itself carries an exact input sequence.
+    // Exact jumps discovered after the first A* expansion carry a verbatim
+    // input sequence, but the hand-off still starts from the real player
+    // velocity. Zeroing it here would prove a jump nobody can reproduce.
     let middle = Node::new(1, 0, 0);
     let final_node = Node::new(2, 0, 0);
     let walk_edge = Edge {
@@ -272,7 +272,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
     later_executor.sync_authoritative_state(later_position, later_velocity, true);
     let expected_later = later_physics.tick(
         later_position,
-        [0.0, 0.0, 0.0],
+        later_velocity,
         TickInput {
             forward: input.forward,
             strafe: input.strafe,
@@ -290,7 +290,7 @@ fn exact_jump_replay_preserves_live_initial_velocity_but_named_jump_resets_it() 
     assert_eq!(
         later_executor.position(),
         expected_later.position,
-        "an exact jump after the first graph edge must reset to its canonical search velocity"
+        "an exact jump after the first graph edge must start from the live velocity too"
     );
 }
 
