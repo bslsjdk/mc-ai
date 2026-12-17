@@ -803,6 +803,24 @@ const BRAKE_FORWARD_TICKS: [u32; 4] = [2, 4, 6, 8];
 /// cheaper than an input-space beam attached to every A* expansion.
 const BRAKE_REVERSE_TICKS: [u32; 3] = [0, 2, 4];
 
+/// The input-shape knobs of one simulated move.
+///
+/// Kept in one value so the simulation signature stays small and, more
+/// importantly, so a variant cannot be half-applied: the air-steer angle and
+/// the release/brake timing are chosen together and must be replayed together.
+#[derive(Debug, Clone, Copy)]
+struct MoveVariant {
+    air_turn: f64,
+    forward_ticks: u32,
+    brake_ticks: u32,
+}
+
+impl MoveVariant {
+    const fn plain() -> Self {
+        Self { air_turn: 0.0, forward_ticks: 0, brake_ticks: 0 }
+    }
+}
+
 /// Mid-air yaw offsets, in degrees, tried on jump edges.
 ///
 /// A jump takes off along `yaw` and can then turn, because vanilla air
@@ -1856,18 +1874,21 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     1
                 };
                 for variant_index in 0..variants {
-                    let air_turn = if brake || !strategy.jumps() {
-                        0.0
+                    let variant = if brake {
+                        MoveVariant {
+                            air_turn: 0.0,
+                            forward_ticks: BRAKE_FORWARD_TICKS
+                                [variant_index / BRAKE_REVERSE_TICKS.len()],
+                            brake_ticks: BRAKE_REVERSE_TICKS
+                                [variant_index % BRAKE_REVERSE_TICKS.len()],
+                        }
+                    } else if strategy.jumps() {
+                        MoveVariant {
+                            air_turn: AIR_TURN_DEGREES[variant_index],
+                            ..MoveVariant::plain()
+                        }
                     } else {
-                        AIR_TURN_DEGREES[variant_index]
-                    };
-                    let (forward_ticks, brake_ticks) = if brake {
-                        (
-                            BRAKE_FORWARD_TICKS[variant_index / BRAKE_REVERSE_TICKS.len()],
-                            BRAKE_REVERSE_TICKS[variant_index % BRAKE_REVERSE_TICKS.len()],
-                        )
-                    } else {
-                        (0, 0)
+                        MoveVariant::plain()
                     };
                     let key = (
                         node,
@@ -1882,9 +1903,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                             node,
                             *direction,
                             *strategy,
-                            air_turn,
-                            forward_ticks,
-                            brake_ticks,
+                            variant,
                             initial_state,
                         )
                     } else {
@@ -1895,9 +1914,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                                     node,
                                     *direction,
                                     *strategy,
-                                    air_turn,
-                                    forward_ticks,
-                                    brake_ticks,
+                                    variant,
                                 );
                                 self.move_cache.insert(key, value);
                                 value
@@ -2042,20 +2059,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         from: Node,
         direction: (i32, i32),
         strategy: Strategy,
-        air_turn: f64,
-        forward_ticks: u32,
-        brake_ticks: u32,
+        variant: MoveVariant,
     ) -> Option<Edge> {
         let state = MovementState::new(self.start_position(from), [0.0, 0.0, 0.0], true);
-        self.simulate_move_from_state(
-            from,
-            direction,
-            strategy,
-            air_turn,
-            forward_ticks,
-            brake_ticks,
-            state,
-        )
+        self.simulate_move_from_state(from, direction, strategy, variant, state)
     }
 
     /// Run one move from a supplied continuous kinematic state.
@@ -2064,9 +2071,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         from: Node,
         direction: (i32, i32),
         strategy: Strategy,
-        air_turn: f64,
-        forward_ticks: u32,
-        brake_ticks: u32,
+        variant: MoveVariant,
         initial: MovementState,
     ) -> Option<Edge> {
         let start = initial.position;
@@ -2109,10 +2114,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // `air_turn` is a curving jump: take off along `yaw`, then hold the
         // turned heading once airborne.
         let mut plan = strategy.plan(yaw);
-        plan.forward_ticks = forward_ticks;
-        plan.brake_ticks = brake_ticks;
-        if air_turn != 0.0 {
-            plan.air_yaw = Some(yaw + air_turn);
+        plan.forward_ticks = variant.forward_ticks;
+        plan.brake_ticks = variant.brake_ticks;
+        if variant.air_turn != 0.0 {
+            plan.air_yaw = Some(yaw + variant.air_turn);
         }
 
         while ticks < max_ticks {
@@ -2267,11 +2272,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             ticks: cost,
             duration: ticks,
             airborne: saw_air,
-            air_turn,
+            air_turn: variant.air_turn,
             exact: false,
             run_up: if jumped { strategy.run_up() } else { 0 },
-            forward_ticks,
-            brake_ticks,
+            forward_ticks: variant.forward_ticks,
+            brake_ticks: variant.brake_ticks,
         })
     }
 
