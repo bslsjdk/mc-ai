@@ -1637,7 +1637,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     /// from. `replay_edge_state` cannot reproduce an edge (a world change, a
     /// route that was already marginal) leaves that edge's planner landing
     /// untouched: the caller still gets a usable path, just an uncalibrated hop.
-    fn calibrate_path(&mut self, mut path: Path, initial: Option<MovementState>) -> Path {
+    pub(crate) fn calibrate_path(&mut self, mut path: Path, initial: Option<MovementState>) -> Path {
         if path.edges.is_empty() {
             return path;
         }
