@@ -113,6 +113,8 @@ pub struct Edge {
     pub run_up: u32,
     /// Forward ticks held before release; see `MovePlan::forward_ticks`.
     pub forward_ticks: u32,
+    /// Reverse ticks after release; see `MovePlan::brake_ticks`.
+    pub brake_ticks: u32,
 }
 
 impl Edge {
@@ -142,6 +144,7 @@ impl Edge {
                 jumps: false,
                 run_up: 0,
                 forward_ticks: self.forward_ticks,
+                brake_ticks: self.brake_ticks,
                 air_yaw: None,
             }
         } else if self.sprint {
@@ -151,6 +154,7 @@ impl Edge {
                 jumps: true,
                 run_up: self.run_up,
                 forward_ticks: self.forward_ticks,
+                brake_ticks: self.brake_ticks,
                 air_yaw: self.turned_yaw(),
             }
         } else {
@@ -160,6 +164,7 @@ impl Edge {
                 jumps: true,
                 run_up: 0,
                 forward_ticks: self.forward_ticks,
+                brake_ticks: self.brake_ticks,
                 air_yaw: self.turned_yaw(),
             }
         }
@@ -184,6 +189,11 @@ pub struct MovePlan {
     /// carries horizontal speed into the fall and lands past the target cell.
     /// This is the one input dimension the strategy table was missing.
     pub forward_ticks: u32,
+    /// Ticks of *reverse* forward input after the release. A player can cancel
+    /// the horizontal speed carried off a ledge by pressing back; that is what
+    /// makes a near-vertical drop onto a one-cell landing possible. Zero means
+    /// coast, which is the pre-existing behaviour of every other strategy.
+    pub brake_ticks: u32,
     /// True for a jump or sprint-jump edge; false for a plain walk.
     pub jumps: bool,
     /// Ticks of forward travel before the jump is pressed.
@@ -247,6 +257,8 @@ impl MovePlan {
         TickInput {
             forward: if self.forward_ticks == 0 || tick < self.forward_ticks {
                 1.0
+            } else if tick < self.forward_ticks + self.brake_ticks {
+                -1.0
             } else {
                 0.0
             },
@@ -762,6 +774,7 @@ impl Strategy {
             jumps: self.jumps(),
             run_up: self.run_up(),
             forward_ticks: 0,
+            brake_ticks: 0,
             air_yaw: None,
         }
     }
@@ -784,6 +797,11 @@ const STRATEGIES: [Strategy; 5] = [
 /// horizontal speed that overshoots. Four values cover the useful range
 /// without multiplying the search by a full input-space beam.
 const BRAKE_FORWARD_TICKS: [u32; 4] = [2, 4, 6, 8];
+/// Reverse ticks after that release. Zero is a plain coast; two and four are
+/// the useful braking strengths. Combined with the four release times this is
+/// twelve physically verified fall-off variants per direction, still far
+/// cheaper than an input-space beam attached to every A* expansion.
+const BRAKE_REVERSE_TICKS: [u32; 3] = [0, 2, 4];
 
 /// Mid-air yaw offsets, in degrees, tried on jump edges.
 ///
@@ -1682,6 +1700,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             jumps: false,
             run_up: 0,
             forward_ticks: 0,
+            brake_ticks: 0,
             air_yaw: None,
         };
         let mut jumped = false;
@@ -1730,6 +1749,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         exact: false,
                         run_up: 0,
                         forward_ticks: 0,
+                        brake_ticks: 0,
                     },
                     MovementState::new(position, velocity, on_ground),
                 ));
@@ -1827,24 +1847,27 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 // The fourth cache-key slot is the variant index, so a
                 // brake-drop edge can never be served from a jump edge's cache
                 // entry (or from a different release time).
-                let variants = if matches!(strategy, Strategy::BrakeDrop) {
-                    BRAKE_FORWARD_TICKS.len()
+                let brake = matches!(strategy, Strategy::BrakeDrop);
+                let variants = if brake {
+                    BRAKE_FORWARD_TICKS.len() * BRAKE_REVERSE_TICKS.len()
                 } else if strategy.jumps() {
                     AIR_TURN_DEGREES.len()
                 } else {
                     1
                 };
                 for variant_index in 0..variants {
-                    let brake = matches!(strategy, Strategy::BrakeDrop);
                     let air_turn = if brake || !strategy.jumps() {
                         0.0
                     } else {
                         AIR_TURN_DEGREES[variant_index]
                     };
-                    let forward_ticks = if brake {
-                        BRAKE_FORWARD_TICKS[variant_index]
+                    let (forward_ticks, brake_ticks) = if brake {
+                        (
+                            BRAKE_FORWARD_TICKS[variant_index / BRAKE_REVERSE_TICKS.len()],
+                            BRAKE_REVERSE_TICKS[variant_index % BRAKE_REVERSE_TICKS.len()],
+                        )
                     } else {
-                        0
+                        (0, 0)
                     };
                     let key = (
                         node,
@@ -1861,6 +1884,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                             *strategy,
                             air_turn,
                             forward_ticks,
+                            brake_ticks,
                             initial_state,
                         )
                     } else {
@@ -1873,6 +1897,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                                     *strategy,
                                     air_turn,
                                     forward_ticks,
+                                    brake_ticks,
                                 );
                                 self.move_cache.insert(key, value);
                                 value
@@ -2004,6 +2029,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 exact: true,
                 run_up: 0,
                 forward_ticks: 0,
+                brake_ticks: 0,
             });
             exact.push((candidate, solution.ticks));
         }
@@ -2018,9 +2044,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         strategy: Strategy,
         air_turn: f64,
         forward_ticks: u32,
+        brake_ticks: u32,
     ) -> Option<Edge> {
         let state = MovementState::new(self.start_position(from), [0.0, 0.0, 0.0], true);
-        self.simulate_move_from_state(from, direction, strategy, air_turn, forward_ticks, state)
+        self.simulate_move_from_state(
+            from, direction, strategy, air_turn, forward_ticks, brake_ticks, state,
+        )
     }
 
     /// Run one move from a supplied continuous kinematic state.
@@ -2031,6 +2060,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         strategy: Strategy,
         air_turn: f64,
         forward_ticks: u32,
+        brake_ticks: u32,
         initial: MovementState,
     ) -> Option<Edge> {
         let start = initial.position;
@@ -2074,6 +2104,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // turned heading once airborne.
         let mut plan = strategy.plan(yaw);
         plan.forward_ticks = forward_ticks;
+        plan.brake_ticks = brake_ticks;
         if air_turn != 0.0 {
             plan.air_yaw = Some(yaw + air_turn);
         }
@@ -2118,9 +2149,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 // A new live initial position can carry momentum opposite to
                 // the requested heading. Do not confuse the first braking ticks
                 // with a wall collision; require sustained lack of progress.
+                // A brake-drop deliberately stops making progress before the
+                // fall: releasing and reversing forward is the move, not a
+                // collision. Judging it by the walk's stall rule rejects the
+                // only input shape that can land near-vertically.
                 if grounded_ticks >= 4
                     && stall_ticks >= INITIAL_MOVE_STALL_TICKS
                     && !strategy.jumps()
+                    && !matches!(strategy, Strategy::BrakeDrop)
                 {
                     return None;
                 }
@@ -2229,6 +2265,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             exact: false,
             run_up: if jumped { strategy.run_up() } else { 0 },
             forward_ticks,
+            brake_ticks,
         })
     }
 
