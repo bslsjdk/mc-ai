@@ -136,7 +136,8 @@ jobs:
             run --test "$suite"
           done
           cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour diagnose_chain_of_gaps_replay -- --nocapture 2>&1 | tee /tmp/acc.log || true
-          grep 'chain::' /tmp/acc.log | tail -50 | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
+          i=0
+          grep 'chain::' /tmp/acc.log | tail -45 | sed -e 's/%/%25/g' | while read -r line; do i=$((i+1)); echo "::error title=chaindiag-$i::$line"; done
           exit $status
 
       # Guard: a committed build directory would be rebuilt against itself and
