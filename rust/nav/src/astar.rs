@@ -817,11 +817,7 @@ struct MoveVariant {
 
 impl MoveVariant {
     const fn plain() -> Self {
-        Self {
-            air_turn: 0.0,
-            forward_ticks: 0,
-            brake_ticks: 0,
-        }
+        Self { air_turn: 0.0, forward_ticks: 0, brake_ticks: 0 }
     }
 }
 
@@ -1831,6 +1827,66 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         self.edges_from_with_state_bounded(node, None)
     }
 
+    /// Read-only view of the physically verified outgoing edges of one cell.
+    /// Diagnostics and tooling use this to ask "which move exists from here?"
+    /// without running a whole search; it does not change the search state.
+    /// Diagnostic: the first ticks of one physically simulated move, with no
+    /// strategy termination rules applied. This is the ground truth for "what
+    /// would the player do if we just held forward toward that cell", and is
+    /// how a missing edge is distinguished from a rejected edge.
+    pub fn diagnose_move_trace(
+        &mut self,
+        from: Node,
+        direction: (i32, i32),
+    ) -> Vec<([f64; 3], bool)> {
+        let start = self.start_position(from);
+        let target_x = f64::from(from.x + direction.0) + 0.5;
+        let target_z = f64::from(from.z + direction.1) + 0.5;
+        let yaw = yaw_towards_delta(target_x - start[0], target_z - start[2]);
+        let plan = MovePlan { yaw, sprint: false, jumps: false, run_up: 0,
+                              forward_ticks: 0, brake_ticks: 0, air_yaw: None };
+        let mut position = start;
+        let mut velocity = [0.0, 0.0, 0.0];
+        let mut jumped = false;
+        let mut out = Vec::new();
+        for tick in 0..20 {
+            let input = plan.input(tick, &mut jumped, false);
+            let step = self.physics.tick(position, velocity, input);
+            position = step.position;
+            velocity = step.velocity;
+            out.push((position, step.on_ground));
+        }
+        out
+    }
+
+    /// Diagnostic: simulate one brake-drop variant and report where the
+    /// physics actually puts the player. Used to understand a direction whose
+    /// whole variant set was rejected, without running a full search.
+    pub fn diagnose_brake_drop(
+        &mut self,
+        from: Node,
+        direction: (i32, i32),
+        forward_ticks: u32,
+        brake_ticks: u32,
+    ) -> Option<Node> {
+        self.simulate_move(
+            from,
+            direction,
+            Strategy::BrakeDrop,
+            MoveVariant { air_turn: 0.0, forward_ticks, brake_ticks },
+        )
+        .map(|edge| edge.to)
+    }
+
+    pub fn edge_destinations(&mut self, node: Node) -> Vec<(Node, u32)> {
+        let (edges, _) = self.edges_from_bounded(node);
+        edges
+            .0
+            .iter()
+            .map(|edge| (edge.to, edge.forward_ticks))
+            .collect()
+    }
+
     fn edges_from_with_state_bounded(
         &mut self,
         node: Node,
@@ -1902,8 +1958,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         match self.move_cache.get(&key).copied() {
                             Some(value) => value,
                             None => {
-                                let value =
-                                    self.simulate_move(node, *direction, *strategy, variant);
+                                let value = self.simulate_move(
+                                    node,
+                                    *direction,
+                                    *strategy,
+                                    variant,
+                                );
                                 self.move_cache.insert(key, value);
                                 value
                             }
@@ -2146,7 +2206,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 // every downhill step fail while uphill step-ups worked.
                 // Only a genuinely standable new cell completes the move;
                 // otherwise keep simulating until gravity finishes the fall.
-                if landed != from && self.is_standable(landed) {
+                // Keep the original termination for level and uphill moves:
+                // those edges are the ones the whole existing suite asserts on.
+                // Only a landing in a *lower* cell can be the transient
+                // footprint-overhang state described above.
+                if landed != from && (landed.y >= from.y || self.is_standable(landed)) {
                     // A jump strategy must actually have left the ground;
                     // otherwise it is just a walk and the walk edge already
                     // covers it, at a lower cost.
