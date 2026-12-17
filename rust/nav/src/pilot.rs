@@ -473,8 +473,18 @@ impl Pilot {
                             continued = true;
                         }
                         if !continued {
-                            let rerooted =
-                                self.search.as_mut().is_some_and(|search| search.reroot(at));
+                            let rerooted = self.search.as_mut().is_some_and(|search| {
+                                if !search.reroot(at) {
+                                    return false;
+                                }
+                                // Continue the A* frontier from the player's
+                                // real continuous state at the breakpoint,
+                                // rather than the predicted cell-centre-ish
+                                // endpoint. A landing need only be standable;
+                                // it does not have to be centred.
+                                search.set_state(at, now);
+                                true
+                            });
                             if !rerooted {
                                 self.search = None;
                                 match self.plan(world, table, now, goal) {
