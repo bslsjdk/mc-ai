@@ -2048,7 +2048,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
     ) -> Option<Edge> {
         let state = MovementState::new(self.start_position(from), [0.0, 0.0, 0.0], true);
         self.simulate_move_from_state(
-            from, direction, strategy, air_turn, forward_ticks, brake_ticks, state,
+            from,
+            direction,
+            strategy,
+            air_turn,
+            forward_ticks,
+            brake_ticks,
+            state,
         )
     }
 

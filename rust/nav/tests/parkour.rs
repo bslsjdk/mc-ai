@@ -607,7 +607,9 @@ fn real_volcano_geometry_route() {
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
             "::notice title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(), path.nodes.len(), path.expanded
+            path.edges.len(),
+            path.nodes.len(),
+            path.expanded
         ),
         Err(error) => println!("::notice title=volcano-diag::no route: {error:?}"),
     }
@@ -641,7 +643,8 @@ fn real_volcano_geometry_is_reachable() {
         .unwrap_or_else(|error| panic!("no route over the real Volcano course: {error}"));
     println!(
         "::notice title=volcano::route edges={} expanded={}",
-        path.edges.len(), path.expanded
+        path.edges.len(),
+        path.expanded
     );
     let (at, ticks) = drive(&world, &table, start, goal);
     assert_eq!(at, goal, "executor did not land on the real goal cell");
@@ -674,10 +677,15 @@ fn real_volcano_brake_edges() {
         let mut navigator = Navigator::new(&world, &table);
         let edges = navigator.edge_destinations(node);
         let brake: Vec<_> = edges.iter().filter(|(_, f)| *f > 0).collect();
-        let to_goal: Vec<_> = edges.iter().filter(|(n, _)| *n == Node::new(28, 150, 87)).collect();
+        let to_goal: Vec<_> = edges
+            .iter()
+            .filter(|(n, _)| *n == Node::new(28, 150, 87))
+            .collect();
         println!(
             "::error title=brake-diag::{node:?}: total={} brake={:?} to_goal={:?}",
-            edges.len(), brake, to_goal
+            edges.len(),
+            brake,
+            to_goal
         );
     }
 }
