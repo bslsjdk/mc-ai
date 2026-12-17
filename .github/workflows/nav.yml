@@ -133,7 +133,7 @@ jobs:
             run --test "$suite"
           done
           cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour real_volcano_geometry_is_reachable -- --nocapture 2>&1 | tee /tmp/acc.log || true
-          grep -E 'panicked|FAILED|test result|volcano::|assertion|route edges' /tmp/acc.log | head -30 | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
+          grep -nE 'panicked|FAILED|test result|thread|assertion|parkour edge|route never finished|left:|right:|stuck' /tmp/acc.log | head -40 | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
           exit $status
 
       # Guard: a committed build directory would be rebuilt against itself and
