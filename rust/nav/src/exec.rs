@@ -333,9 +333,7 @@ impl Executor {
         // The planner calls an edge arrived when the player lands in the target
         // *block*, not within a radius of its centre. Both rules must agree or
         // the executor keeps driving past a landing the planner already counted.
-        let landed = node_at(self.position);
-        let can_land = physics.standable(landed.x, landed.y, landed.z);
-        let in_target_block = landed == active_edge.to && can_land;
+        let in_target_block = node_at(self.position) == active_edge.to;
 
         // When the session supplies authoritative samples, only an already
         // observed arrival can advance the path. The simulated next position is
@@ -348,7 +346,7 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            if ((distance <= tolerance && can_land) || in_target_block) && can_arrive {
+            if (distance <= tolerance || in_target_block) && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
@@ -450,10 +448,8 @@ impl Executor {
             } else {
                 self.on_ground
             };
-            let landed = node_at(self.position);
-            let can_land = physics.standable(landed.x, landed.y, landed.z);
-            let in_target_block = landed == active_edge.to && can_land;
-            if ((distance <= tolerance && can_land) || in_target_block) && can_arrive {
+            let in_target_block = node_at(self.position) == active_edge.to;
+            if (distance <= tolerance || in_target_block) && can_arrive {
                 let to = active_edge.to;
                 self.edge_index += 1;
                 self.begin_edge();
@@ -491,11 +487,7 @@ impl Executor {
 
 /// Where an edge is trying to get to, on the horizontal plane.
 fn edge_target(edge: Edge) -> (f64, f64) {
-    // The planner recorded where its simulation actually came to rest. Aim at
-    // that point, not at the integer cell centre: the player is replayed from
-    // an observed continuous position, and judging it against a centre up to
-    // half a block away passes the drift on to the next edge.
-    (edge.landing[0], edge.landing[2])
+    (f64::from(edge.to.x) + 0.5, f64::from(edge.to.z) + 0.5)
 }
 
 fn distance_xz(position: [f64; 3], target: (f64, f64)) -> f64 {
