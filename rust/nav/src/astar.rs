@@ -817,7 +817,11 @@ struct MoveVariant {
 
 impl MoveVariant {
     const fn plain() -> Self {
-        Self { air_turn: 0.0, forward_ticks: 0, brake_ticks: 0 }
+        Self {
+            air_turn: 0.0,
+            forward_ticks: 0,
+            brake_ticks: 0,
+        }
     }
 }
 
@@ -1898,12 +1902,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         match self.move_cache.get(&key).copied() {
                             Some(value) => value,
                             None => {
-                                let value = self.simulate_move(
-                                    node,
-                                    *direction,
-                                    *strategy,
-                                    variant,
-                                );
+                                let value =
+                                    self.simulate_move(node, *direction, *strategy, variant);
                                 self.move_cache.insert(key, value);
                                 value
                             }
