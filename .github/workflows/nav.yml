@@ -132,8 +132,8 @@ jobs:
           for suite in physics_live_numbers collision_shapes execution pilot navigation water_diagnostics smoothing parkour; do
             run --test "$suite"
           done
-          cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour real_volcano_brake_grid -- --nocapture 2>&1 | tee /tmp/grid.log || true
-          grep -E 'brake-grid|downhill-diag|trace-diag' /tmp/grid.log | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
+          cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour real_volcano_geometry_is_reachable -- --nocapture 2>&1 | tee /tmp/acc.log || true
+          grep -E 'panicked|FAILED|test result|volcano::|assertion|route edges' /tmp/acc.log | head -30 | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
           exit $status
 
       # Guard: a committed build directory would be rebuilt against itself and
