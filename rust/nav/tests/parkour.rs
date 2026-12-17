@@ -107,6 +107,8 @@ fn move_tick_carries_the_executor_state_for_a_rest_started_jump() {
         ticks: 4,
         duration: 4,
         airborne: true,
+        run_up: 0,
+        forward_ticks: 0,
         exact: false,
         air_turn: 0.0,
     };
@@ -580,4 +582,67 @@ fn the_planner_falls_back_to_exact_inputs_for_a_curving_jump() {
         path.exact_inputs.len(),
         "every exact edge must carry its input sequence, or the executor cannot replay it"
     );
+}
+
+/// Diagnostic on the real Parkour Volcano geometry (see volcano_fixture.json).
+/// A BFS over the same terrain reaches the goal in 30-34 cells with nine +1
+/// steps; the live pilot exhausts ~2160 A* nodes without a route.
+#[test]
+fn real_volcano_geometry_route() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        let x = cell[0].as_i64().unwrap() as i32;
+        let y = cell[1].as_i64().unwrap() as i32;
+        let z = cell[2].as_i64().unwrap() as i32;
+        let state = cell[3].as_i64().unwrap() as i32;
+        world.set(x, y, z, state);
+    }
+    let table = table();
+    let start = Node::new(-1, 147, 85);
+    let goal = Node::new(28, 150, 87);
+    let mut navigator = Navigator::new(&world, &table);
+    match navigator.find_path(start, goal) {
+        Ok(path) => println!(
+            "::notice title=volcano-diag::route found edges={} nodes={} expanded={}",
+            path.edges.len(), path.nodes.len(), path.expanded
+        ),
+        Err(error) => println!("::notice title=volcano-diag::no route: {error:?}"),
+    }
+}
+
+/// Acceptance on the real Parkour Volcano geometry, read from its Anvil chunks.
+///
+/// A BFS over the same terrain reaches the goal in ~34 cells with nine +1
+/// steps, then a descending tail whose last move drops three blocks onto a
+/// one-cell landing. Holding forward the whole way overshoots that cell, so
+/// the strategy table needs a verified "release forward, then fall" edge.
+#[test]
+fn real_volcano_geometry_is_reachable() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    let start = Node::new(-1, 147, 85);
+    let goal = Node::new(28, 150, 87);
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(start, goal)
+        .unwrap_or_else(|error| panic!("no route over the real Volcano course: {error}"));
+    println!(
+        "::notice title=volcano::route edges={} expanded={}",
+        path.edges.len(), path.expanded
+    );
+    let (at, ticks) = drive(&world, &table, start, goal);
+    assert_eq!(at, goal, "executor did not land on the real goal cell");
+    println!("::notice title=volcano::replayed in {ticks} ticks");
 }
