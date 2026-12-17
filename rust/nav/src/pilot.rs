@@ -550,13 +550,26 @@ impl Pilot {
                 }
                 Step::Stuck { at, .. } => {
                     self.executor = None;
-                    // The route the stuck edge belonged to is no longer valid
-                    // from where the player actually is: drop the frontier too
-                    // and plan again from the live pose.
-                    self.search = None;
                     self.completed_route = None;
                     self.planning_prefix = false;
-                    self.stats.replans = self.stats.replans.saturating_add(1);
+                    // A stuck *edge* is an observation about one replay, not a
+                    // verdict about the route. When an A* frontier is still
+                    // alive, continue it from the pose the player actually has:
+                    // costs, parent links and the open heap survive, and the
+                    // next bounded slice expands from that breakpoint. Restarting
+                    // the whole search here is what makes a quiet walk replan
+                    // once per leg, which the finite replan budget exists to stop.
+                    let rerooted = self.search.as_mut().is_some_and(|search| {
+                        if !search.reroot(at) {
+                            return false;
+                        }
+                        search.set_state(at, initial);
+                        true
+                    });
+                    if !rerooted {
+                        self.search = None;
+                        self.stats.replans = self.stats.replans.saturating_add(1);
+                    }
                     if self.stats.replans > self.config.max_replans {
                         self.error = Some(PilotError::GaveUp {
                             at,
