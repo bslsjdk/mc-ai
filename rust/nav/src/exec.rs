@@ -226,7 +226,6 @@ impl Executor {
         on_ground: bool,
     ) {
         self.position = position;
-        let mut velocity = velocity;
         self.velocity = velocity;
         self.on_ground = on_ground;
         self.authoritative_state = true;
