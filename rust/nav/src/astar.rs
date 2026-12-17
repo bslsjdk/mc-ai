@@ -1193,7 +1193,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         max_expansions: usize,
     ) -> SearchProgress {
         if let Some(path) = search.completed.take() {
-            return SearchProgress::Complete(self.calibrate_path(self.smooth_path(path, search.initial), search.initial));
+            let initial = search.initial;
+            let smoothed = self.smooth_path(path, initial);
+            return SearchProgress::Complete(self.calibrate_path(smoothed, initial));
         }
         let max_expansions = max_expansions.max(1);
         let mut expanded_this_call = 0usize;
@@ -1274,7 +1276,9 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     entry.cost,
                     search.expanded,
                 );
-                return SearchProgress::Complete(self.calibrate_path(self.smooth_path(path, search.initial), search.initial));
+                let initial = search.initial;
+            let smoothed = self.smooth_path(path, initial);
+            return SearchProgress::Complete(self.calibrate_path(smoothed, initial));
             }
             if search.expanded >= search.budget {
                 return SearchProgress::Failed(PathError::NoPath {
@@ -1376,7 +1380,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             return Err(PathError::GoalNotStanding(goal));
         }
         let path = self.search(start, goal, initial)?;
-        Ok(self.calibrate_path(self.smooth_path(path, initial), initial))
+        let smoothed = self.smooth_path(path, initial);
+        Ok(self.calibrate_path(smoothed, initial))
     }
 
     fn search(
