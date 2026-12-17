@@ -487,11 +487,7 @@ impl Executor {
 
 /// Where an edge is trying to get to, on the horizontal plane.
 fn edge_target(edge: Edge) -> (f64, f64) {
-    // Aim at the position the planner's continuous replay actually landed on,
-    // not the integer cell centre. Replaying from an observed position while
-    // judging arrival against a centre up to half a block away is what made a
-    // jump chain accumulate drift and miss its pads.
-    (edge.landing[0], edge.landing[2])
+    (f64::from(edge.to.x) + 0.5, f64::from(edge.to.z) + 0.5)
 }
 
 fn distance_xz(position: [f64; 3], target: (f64, f64)) -> f64 {
