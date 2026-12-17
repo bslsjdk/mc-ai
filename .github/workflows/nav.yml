@@ -125,7 +125,9 @@ jobs:
           status=0
           run() {
             echo "::group::$*"
-            cargo test --release --manifest-path rust/nav/Cargo.toml "$@" -- --nocapture || status=1
+            local log=/tmp/suite.log
+            cargo test --release --manifest-path rust/nav/Cargo.toml "$@" -- --nocapture 2>&1 | tee "$log" || status=1
+            grep -nE 'panicked|FAILED|test result: FAILED|assertion|left:|right:|thread .* panicked' "$log" | head -25 | sed -e 's/%/%25/g' | while read -r line; do echo "::error title=suite::$*: $line"; done
             echo "::endgroup::"
           }
           run --lib
