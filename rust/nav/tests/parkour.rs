@@ -613,7 +613,8 @@ fn real_volcano_geometry_is_reachable() {
         .unwrap_or_else(|error| panic!("no route over the real Volcano course: {error}"));
     println!(
         "::notice title=volcano::route edges={} expanded={}",
-        path.edges.len(), path.expanded
+        path.edges.len(),
+        path.expanded
     );
     let (at, ticks) = drive(&world, &table, start, goal);
     assert_eq!(at, goal, "executor did not land on the real goal cell");
