@@ -127,8 +127,8 @@ jobs:
             run --test "$suite"
           done
           # Surface the real-geometry diagnostic verdict as annotations.
-          cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour real_volcano_frontier_stop -- --nocapture 2>&1 | tee /tmp/volcano.log || true
-          grep 'volcano-frontier' /tmp/volcano.log | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
+          cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour real_volcano_reachable_set -- --nocapture 2>&1 | tee /tmp/volcano.log || true
+          grep 'volcano-reach' /tmp/volcano.log | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
           exit $status
 
       # Guard: a committed build directory would be rebuilt against itself and
