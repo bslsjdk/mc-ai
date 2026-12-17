@@ -605,7 +605,9 @@ fn real_volcano_geometry_route() {
     match navigator.find_path(start, goal) {
         Ok(path) => println!(
             "::error title=volcano-diag::route found edges={} nodes={} expanded={}",
-            path.edges.len(), path.nodes.len(), path.expanded
+            path.edges.len(),
+            path.nodes.len(),
+            path.expanded
         ),
         Err(error) => println!("::error title=volcano-diag::no route: {error:?}"),
     }
@@ -671,10 +673,20 @@ fn real_volcano_route_prefixes() {
     let table = table();
     let start = Node::new(-1, 147, 85);
     let prefix: &[(i32, i32, i32)] = &[
-        (0, 147, 85), (1, 147, 85), (2, 147, 85), (3, 147, 85),
-        (4, 147, 85), (4, 147, 84), (5, 148, 84), (6, 148, 84),
-        (6, 149, 85), (7, 150, 85), (8, 151, 85), (13, 152, 85),
-        (19, 155, 86), (28, 150, 87),
+        (0, 147, 85),
+        (1, 147, 85),
+        (2, 147, 85),
+        (3, 147, 85),
+        (4, 147, 85),
+        (4, 147, 84),
+        (5, 148, 84),
+        (6, 148, 84),
+        (6, 149, 85),
+        (7, 150, 85),
+        (8, 151, 85),
+        (13, 152, 85),
+        (19, 155, 86),
+        (28, 150, 87),
     ];
     for &(x, y, z) in prefix {
         let goal = Node::new(x, y, z);
