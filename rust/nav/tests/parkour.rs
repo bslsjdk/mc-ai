@@ -652,3 +652,4 @@ fn real_volcano_single_step_edges() {
         println!("::error title=volcano-step::({ax},{ay},{az})->({bx},{by},{bz}): {verdict}");
     }
 }
+// Single-step diagnostic over the real course geometry.
