@@ -107,7 +107,11 @@ fn every_edge_hand_off_preserves_the_live_initial_velocity() {
         forward_ticks: 0,
         brake_ticks: 0,
         exact: true,
-        end_state: MovementState::new([0.5, 0.0, 0.5], [0.0, 0.0, 0.0], true),
+        // The executor aims at this measured landing, so it must lie on the
+        // edge's target block. A decimal position inside that cell is fine;
+        // putting it back on the start cell would make the replay "arrive"
+        // without moving at all.
+        end_state: MovementState::new([1.5, 0.0, 0.5], [0.0, 0.0, 0.0], true),
     };
     let exact_path = Path {
         nodes: vec![start, target],
@@ -233,6 +237,7 @@ fn every_edge_hand_off_preserves_the_live_initial_velocity() {
     };
     let later_exact_edge = Edge {
         to: final_node,
+        end_state: MovementState::new([2.5, 0.0, 0.5], [0.0, 0.0, 0.0], true),
         ..exact_edge
     };
     let later_path = Path {
