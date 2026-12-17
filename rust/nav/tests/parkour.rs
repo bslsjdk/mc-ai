@@ -109,6 +109,7 @@ fn move_tick_carries_the_executor_state_for_a_rest_started_jump() {
         airborne: true,
         run_up: 0,
         forward_ticks: 0,
+        brake_ticks: 0,
         exact: false,
         air_turn: 0.0,
     };
@@ -673,9 +674,10 @@ fn real_volcano_brake_edges() {
         let mut navigator = Navigator::new(&world, &table);
         let edges = navigator.edge_destinations(node);
         let brake: Vec<_> = edges.iter().filter(|(_, f)| *f > 0).collect();
+        let to_goal: Vec<_> = edges.iter().filter(|(n, _)| *n == Node::new(28, 150, 87)).collect();
         println!(
-            "::error title=brake-diag::{node:?}: total={} brake={:?} all={:?}",
-            edges.len(), brake, edges
+            "::error title=brake-diag::{node:?}: total={} brake={:?} to_goal={:?}",
+            edges.len(), brake, to_goal
         );
     }
 }
