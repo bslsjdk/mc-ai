@@ -466,7 +466,11 @@ impl Executor {
             let landed_after_tick = node_at(self.position);
             let landed_new_cell = active_ticks_now >= active_edge.duration
                 && from_node.is_none_or(|node| node != landed_after_tick)
-                && physics.standable(landed_after_tick.x, landed_after_tick.y, landed_after_tick.z);
+                && physics.standable(
+                    landed_after_tick.x,
+                    landed_after_tick.y,
+                    landed_after_tick.z,
+                );
             if (distance <= tolerance || in_target_block || landed_new_cell) && can_arrive {
                 let to = landed_after_tick;
                 self.edge_index += 1;

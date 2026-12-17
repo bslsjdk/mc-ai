@@ -670,9 +670,15 @@ fn diagnose_chain_of_gaps_replay() {
     for (i, e) in path.edges.iter().enumerate() {
         println!(
             "chain::EDGE {i} to={:?} dur={} jump={} end=({:.3},{:.3},{:.3}) vel=({:.3},{:.3},{:.3}) g{}",
-            e.to, e.duration, e.jump,
-            e.end_state.position[0], e.end_state.position[1], e.end_state.position[2],
-            e.end_state.velocity[0], e.end_state.velocity[1], e.end_state.velocity[2],
+            e.to,
+            e.duration,
+            e.jump,
+            e.end_state.position[0],
+            e.end_state.position[1],
+            e.end_state.position[2],
+            e.end_state.velocity[0],
+            e.end_state.velocity[1],
+            e.end_state.velocity[2],
             e.end_state.on_ground
         );
     }
