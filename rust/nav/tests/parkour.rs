@@ -612,3 +612,4 @@ fn real_volcano_geometry_route() {
 }
 
 // Real-geometry diagnostic fixture lives beside this suite.
+// CI: surface the real-geometry verdict via annotations.
