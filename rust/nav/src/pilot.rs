@@ -623,12 +623,6 @@ impl Pilot {
                         self.search.as_ref().and_then(PathSearch::best_partial_path)
                     && !prefix.edges.is_empty()
                 {
-                    // A prefix is a real route too: its edges were expanded from
-                    // cell centres, so they need the same continuous replay
-                    // calibration a completed path gets. Without this the live
-                    // tick loop drives an uncalibrated prefix while the executor
-                    // aims at calibrated landings, and every hop replans.
-                    let prefix = navigator.calibrate_path(prefix, Some(initial));
                     self.planning_prefix = true;
                     self.executor = Some(Executor::start(
                         self.config.exec.clone(),
