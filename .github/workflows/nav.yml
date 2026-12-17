@@ -133,7 +133,7 @@ jobs:
             run --test "$suite"
           done
           cargo test --release --manifest-path rust/nav/Cargo.toml --test parkour real_volcano_brake_grid -- --nocapture 2>&1 | tee /tmp/grid.log || true
-          grep -E 'brake-grid|downhill-diag' /tmp/grid.log | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
+          grep -E 'brake-grid|downhill-diag|trace-diag' /tmp/grid.log | sed -e 's/%/%25/g' | while read -r line; do echo "::error::$line"; done
           exit $status
 
       # Guard: a committed build directory would be rebuilt against itself and
