@@ -686,7 +686,7 @@ fn diagnose_chain_of_gaps_replay() {
                 velocity = simulated.velocity;
                 on_ground = simulated.on_ground;
                 executor.sync_authoritative_state(position, velocity, on_ground);
-                if t % 3 == 0 || t > 25 {
+                if false {
                     println!(
                         "chain::T{t} e{} ({:.2},{:.2},{:.2}) g{} fwd={:.1} jump={} sprint={}",
                         executor.edge_index(),
@@ -709,10 +709,12 @@ fn diagnose_chain_of_gaps_replay() {
             }
             Step::Arrived { at } => {
                 println!("chain::ARRIVED t{t} at={at:?}");
+                println!("chain::VERDICT ARRIVED at={at:?} t{t} pos=({:.3},{:.3},{:.3})", position[0], position[1], position[2]);
                 break;
             }
             Step::Stuck { at, edge, ticks } => {
                 println!("chain::STUCK t{t} edge={edge} at={at:?} ticks={ticks}");
+                println!("chain::VERDICT STUCK edge={edge} at={at:?} pos=({:.3},{:.3},{:.3})", position[0], position[1], position[2]);
                 break;
             }
         }
