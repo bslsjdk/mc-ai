@@ -1356,10 +1356,18 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     // candidate list in one slice. In the live loop the A*
                     // slice budget is nearly spent by now, so the rescue gets
                     // a small independent one instead.
-                    self.slice_deadline = self
-                        .options
-                        .time_budget
-                        .map(|_| Instant::now() + RESCUE_SLICE_BUDGET);
+                    self.slice_deadline = if self.rescue_enabled {
+                        // Offline: `advance_path_search` already set the
+                        // absolute slice deadline to the whole remaining
+                        // request budget. Do not shrink it to the live tick's
+                        // 35 ms, or every offline rescue still gets one
+                        // candidate per slice and never reaches the jumps.
+                        self.slice_deadline
+                    } else {
+                        self.options
+                            .time_budget
+                            .map(|_| Instant::now() + RESCUE_SLICE_BUDGET)
+                    };
                     let mut attempted = 0usize;
                     let truncated = self.exact_edges(
                         node,
