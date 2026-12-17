@@ -816,7 +816,11 @@ struct MoveVariant {
 
 impl MoveVariant {
     const fn plain() -> Self {
-        Self { air_turn: 0.0, forward_ticks: 0, brake_ticks: 0 }
+        Self {
+            air_turn: 0.0,
+            forward_ticks: 0,
+            brake_ticks: 0,
+        }
     }
 }
 
@@ -1842,8 +1846,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let target_x = f64::from(from.x + direction.0) + 0.5;
         let target_z = f64::from(from.z + direction.1) + 0.5;
         let yaw = yaw_towards_delta(target_x - start[0], target_z - start[2]);
-        let plan = MovePlan { yaw, sprint: false, jumps: false, run_up: 0,
-                              forward_ticks: 0, brake_ticks: 0, air_yaw: None };
+        let plan = MovePlan {
+            yaw,
+            sprint: false,
+            jumps: false,
+            run_up: 0,
+            forward_ticks: 0,
+            brake_ticks: 0,
+            air_yaw: None,
+        };
         let mut position = start;
         let mut velocity = [0.0, 0.0, 0.0];
         let mut jumped = false;
@@ -1872,7 +1883,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             from,
             direction,
             Strategy::BrakeDrop,
-            MoveVariant { air_turn: 0.0, forward_ticks, brake_ticks },
+            MoveVariant {
+                air_turn: 0.0,
+                forward_ticks,
+                brake_ticks,
+            },
         )
         .map(|edge| edge.to)
     }
@@ -1957,12 +1972,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         match self.move_cache.get(&key).copied() {
                             Some(value) => value,
                             None => {
-                                let value = self.simulate_move(
-                                    node,
-                                    *direction,
-                                    *strategy,
-                                    variant,
-                                );
+                                let value =
+                                    self.simulate_move(node, *direction, *strategy, variant);
                                 self.move_cache.insert(key, value);
                                 value
                             }
