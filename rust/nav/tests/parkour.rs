@@ -738,3 +738,55 @@ fn real_volcano_frontier_stop() {
         search.expanded(), search.is_waiting_for_world()
     );
 }
+
+/// Scan every standable cell of the real course geometry with the public
+/// `find_path` API and report how far the A* graph actually reaches.
+#[test]
+fn real_volcano_reachable_set() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    let start = Node::new(-1, 147, 85);
+    let mut cells = Vec::new();
+    for x in -4..33 {
+        for z in 82..93 {
+            for y in 146..160 {
+                let node = Node::new(x, y, z);
+                let mut navigator = Navigator::new(&world, &table);
+                if navigator.is_standable(node) {
+                    cells.push(node);
+                }
+            }
+        }
+    }
+    let mut reachable = Vec::new();
+    let mut blocked = Vec::new();
+    for node in &cells {
+        let mut navigator = Navigator::new(&world, &table);
+        if navigator.find_path(start, *node).is_ok() {
+            reachable.push(*node);
+        } else {
+            blocked.push(*node);
+        }
+    }
+    println!(
+        "::error title=volcano-reach::standable={} reachable={} blocked={}",
+        cells.len(), reachable.len(), blocked.len()
+    );
+    reachable.sort_by_key(|n| (n.x, n.z, n.y));
+    println!("::error title=volcano-reach::max reachable x={:?}",
+        reachable.iter().map(|n| n.x).max());
+    println!("::error title=volcano-reach::first blocked={:?}",
+        blocked.iter().take(12).collect::<Vec<_>>());
+    println!("::error title=volcano-reach::reachable high-y={:?}",
+        reachable.iter().filter(|n| n.y >= 150).take(12).collect::<Vec<_>>());
+}
