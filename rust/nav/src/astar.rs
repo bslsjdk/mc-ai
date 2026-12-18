@@ -729,12 +729,12 @@ impl Default for NavOptions {
             water_penalty: 24,
             hazard_penalty: 400,
             fall_penalty_per_block: 3,
-            // A small fee for leaving the ground: a sprint-jump covers three
-            // flat cells in fewer ticks than three separate walk edges, so
-            // without it A* hops across level ground instead of walking it.
-            // Kept small so extended searches still pick a real jump when the
-            // walk edge genuinely does not exist. The parkour profile raises it.
-            airborne_penalty: 1,
+            // Fee for leaving the ground: a sprint-jump covers 3-4 flat cells
+            // in ~12-13 ticks versus ~12-16 ticks walking, so a small fee like
+            // 1-2 still lets A* bunny-hop across level ground. Charging 8 ticks
+            // keeps level terrain walkable while still taking real jumps when
+            // no walk edge exists.
+            airborne_penalty: 8,
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
