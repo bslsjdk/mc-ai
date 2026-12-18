@@ -260,8 +260,7 @@ impl Pilot {
     /// is armed. Serialized as an array for the live probe's diagnostics.
     pub fn planning_frontier(&self) -> Option<(usize, u32, usize, usize, u32, bool)> {
         self.search.as_ref().map(|search| {
-            let (expanded, wait_slices, open, boundary, reopens) =
-                search.frontier_diagnostics();
+            let (expanded, wait_slices, open, boundary, reopens) = search.frontier_diagnostics();
             (
                 expanded,
                 wait_slices,
