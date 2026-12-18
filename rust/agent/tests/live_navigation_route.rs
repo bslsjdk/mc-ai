@@ -310,7 +310,7 @@ async fn an_auto_run_route_reaches_the_last_waypoint() {
                 // and sent nothing. On a real server a distant leg can exceed the
                 // budget, so this is a normal retry: keep ticking. It must not be
                 // confused with `failed`, which is the planner's verdict.
-                "moving" | "edge_done" | "planning" => {}
+                "moving" | "edge_done" | "planning" | "settling" => {}
                 // A waypoint tick is the whole point: the bot armed the next leg
                 // itself, with no second tool call from the brain.
                 "waypoint" => {

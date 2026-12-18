@@ -78,8 +78,8 @@ pub struct MoveTick {
     /// The exact position produced by the executor's physics step.
     ///
     /// The client adapter must send this state rather than running a second
-    /// physics simulation: edge hand-offs (for example, jumps planned from
-    /// horizontal rest) may intentionally normalize the incoming velocity.
+    /// physics simulation, so the replay and the authoritative player sample
+    /// come from one movement model.
     pub position: [f64; 3],
     /// Velocity paired with the position, from the same single simulation step.
     pub velocity: [f64; 3],
@@ -117,13 +117,6 @@ struct Active {
     best_distance: f64,
     /// Ticks since `best_distance` last improved.
     idle: u32,
-    /// True while this edge must be simulated from a horizontal standstill.
-    ///
-    /// A planned jump was verified from rest. The authoritative sync feeds the
-    /// server's real velocity back in on every tick, so zeroing it once when the
-    /// edge starts is undone immediately; the suppression has to happen where the
-    /// simulation reads the velocity.
-    from_rest: bool,
 }
 
 /// Replays a path against a world supplied per tick.
@@ -233,18 +226,6 @@ impl Executor {
         on_ground: bool,
     ) {
         self.position = position;
-        let mut velocity = velocity;
-        // Named jump edges are planned from horizontal rest. Reapply that same
-        // hand-off rule when the first authoritative sample arrives; otherwise
-        // the sync would immediately undo begin_edge's reset and invalidate the
-        // verified jump trajectory. Exact-input jumps retain their searched
-        // initial velocity and must not be reset here.
-        if self.active.as_ref().is_some_and(|active| {
-            active.edge.jump && (!active.edge.exact || self.edge_index != 0) && active.ticks == 0
-        }) {
-            velocity[0] = 0.0;
-            velocity[2] = 0.0;
-        }
         self.velocity = velocity;
         self.on_ground = on_ground;
         self.authoritative_state = true;
@@ -266,15 +247,6 @@ impl Executor {
             self.finished = true;
             return;
         };
-        // A planned jump was verified from rest, so it must start from rest.
-        // Carrying the previous edge's momentum into it made a chain of jumps
-        // land off-target and report itself stuck, which looked like a planning
-        // bug but was an initial-condition mismatch.
-        // A planned jump is replayed from the standstill the planner verified it
-        // from. Enforced at simulation time (see `Active::from_rest`) rather than
-        // here, because the authoritative sync rewrites `self.velocity` on every
-        // tick and would immediately undo a reset performed once.
-        let from_rest = edge.jump && (!edge.exact || self.edge_index != 0);
         let target = edge_target(edge);
         let exact = self.path.exact_inputs.get(&self.edge_index).cloned();
         self.active = Some(Active {
@@ -285,7 +257,6 @@ impl Executor {
             jumped: false,
             best_distance: distance_xz(self.position, target),
             idle: 0,
-            from_rest,
         });
     }
 
@@ -320,7 +291,6 @@ impl Executor {
         let active_jumped = active.jumped;
         let active_plan = active.plan;
         let active_exact = active.exact.clone();
-        let from_rest = active.from_rest;
 
         let mut physics = Physics::new(world, table);
         let in_liquid_before_tick = physics.in_liquid(self.position);
@@ -334,6 +304,12 @@ impl Executor {
         // *block*, not within a radius of its centre. Both rules must agree or
         // the executor keeps driving past a landing the planner already counted.
         let in_target_block = node_at(self.position) == active_edge.to;
+        // Standing *on the target block* is what finishes an edge. The
+        // continuous position can be anywhere inside that cell — a real
+        // player lands at decimals, not on the 0.5 centre — but a different
+        // cell is a different block, not "close enough". The distance check
+        // above aims at the planner's measured continuous landing, so it
+        // accepts decimals while `in_target_block` keeps the block identity.
 
         // When the session supplies authoritative samples, only an already
         // observed arrival can advance the path. The simulated next position is
@@ -421,15 +397,7 @@ impl Executor {
             }
         };
 
-        let sim_velocity = if from_rest && active_ticks_now == 0 {
-            // Rest is the jump's initial condition, not a per-tick velocity clamp.
-            // Once the first tick has run, preserve the momentum accumulated by
-            // the jump trajectory even when authoritative samples arrive each tick.
-            [0.0, self.velocity[1], 0.0]
-        } else {
-            self.velocity
-        };
-        let tick = physics.tick(self.position, sim_velocity, input);
+        let tick = physics.tick(self.position, self.velocity, input);
         self.apply(tick);
 
         if let Some(active) = self.active.as_mut() {
@@ -487,7 +455,10 @@ impl Executor {
 
 /// Where an edge is trying to get to, on the horizontal plane.
 fn edge_target(edge: Edge) -> (f64, f64) {
-    (f64::from(edge.to.x) + 0.5, f64::from(edge.to.z) + 0.5)
+    // The planner expanded the next node from this edge's simulated endpoint,
+    // so the executor must aim at that same point. Judging arrival against the
+    // cell centre instead is what made a jump chain accumulate drift.
+    (edge.end_state.position[0], edge.end_state.position[2])
 }
 
 fn distance_xz(position: [f64; 3], target: (f64, f64)) -> f64 {

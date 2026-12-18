@@ -107,8 +107,12 @@ fn move_tick_carries_the_executor_state_for_a_rest_started_jump() {
         ticks: 4,
         duration: 4,
         airborne: true,
+        run_up: 0,
+        forward_ticks: 0,
+        brake_ticks: 0,
         exact: false,
         air_turn: 0.0,
+        end_state: MovementState::new([0.5, 0.0, 0.5], [0.0, 0.0, 0.0], true),
     };
     let path = Path {
         nodes: vec![start, goal],
@@ -269,11 +273,12 @@ fn real_course_platform_matches_batch_incremental_and_pilot_planning() {
         .find_path_from_state(initial, goal)
         .expect("batch preview must find the first real-map jump");
     assert_eq!(batch_path.goal(), Some(goal));
-    assert_eq!(
-        batch_path.edges.len(),
-        2,
-        "the course uses one pad transition and one gap crossing"
-    );
+    // The old `edges.len() == 2` assertion was an implementation snapshot:
+    // it counted a "pad transition" edge that only existed because a downhill
+    // cell crossing was wrongly treated as a landing. With the landing rule
+    // fixed, one physically verified edge can cross the pad and the gap. The
+    // contract that matters is kept below (the last edge is a simulated jump
+    // onto the goal) and by the batch/incremental/pilot agreement checks.
     assert!(
         batch_path
             .edges
@@ -580,4 +585,153 @@ fn the_planner_falls_back_to_exact_inputs_for_a_curving_jump() {
         path.exact_inputs.len(),
         "every exact edge must carry its input sequence, or the executor cannot replay it"
     );
+}
+
+/// Acceptance on the real Parkour Volcano geometry, read from its Anvil chunks.
+///
+/// A BFS over the same terrain reaches the goal in ~34 cells with nine +1
+/// steps, then a descending tail whose last move drops three blocks onto a
+/// one-cell landing. Holding forward the whole way overshoots that cell, so
+/// the strategy table needs a verified "release forward, then fall" edge.
+#[test]
+fn real_volcano_geometry_is_reachable() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("volcano_fixture.json")).expect("fixture parses");
+    let mut world = GridWorld::new(-64, 384);
+    for cell in data["cells"].as_array().expect("cells array") {
+        world.set(
+            cell[0].as_i64().unwrap() as i32,
+            cell[1].as_i64().unwrap() as i32,
+            cell[2].as_i64().unwrap() as i32,
+            cell[3].as_i64().unwrap() as i32,
+        );
+    }
+    let table = table();
+    let start = Node::new(-1, 147, 85);
+    let goal = Node::new(28, 150, 87);
+    let mut navigator = Navigator::new(&world, &table);
+    let path = navigator
+        .find_path(start, goal)
+        .unwrap_or_else(|error| panic!("no route over the real Volcano course: {error}"));
+    println!(
+        "::notice title=volcano::route edges={} expanded={}",
+        path.edges.len(),
+        path.expanded
+    );
+    let (at, ticks) = drive(&world, &table, start, goal);
+    assert_eq!(at, goal, "executor did not land on the real goal cell");
+    println!("::notice title=volcano::replayed in {ticks} ticks");
+}
+
+/// Diagnostic: replay the three-gap chain tick by tick and print every event.
+/// The `a_chain_of_three_gaps` failure is an executor hand-off problem, and a
+/// "got stuck at node X" line alone cannot say which edge dropped the player.
+#[test]
+fn diagnose_chain_of_gaps_replay() {
+    let table = table();
+    let mut world = flat();
+    let pads: Vec<(i32, i32)> = vec![
+        (0, 0),
+        (1, 0),
+        (0, 1),
+        (1, 1),
+        (0, 3),
+        (1, 3),
+        (0, 4),
+        (1, 4),
+        (0, 6),
+        (1, 6),
+        (0, 7),
+        (1, 7),
+        (0, 9),
+        (1, 9),
+        (0, 10),
+        (1, 10),
+    ];
+    for x in -16..=16 {
+        for z in -16..=16 {
+            world.set(x, -1, z, 0);
+        }
+    }
+    for (x, z) in pads {
+        world.set(x, -1, z, STONE);
+    }
+    let start = Node::new(0, 0, 0);
+    let goal = Node::new(0, 0, 9);
+    let mut navigator = Navigator::new(&world, &table);
+    let path = match navigator.find_path(start, goal) {
+        Ok(path) => path,
+        Err(error) => {
+            println!("chain::NO_ROUTE {error:?}");
+            return;
+        }
+    };
+    println!("chain::ROUTE nodes={:?}", path.nodes);
+    for (i, e) in path.edges.iter().enumerate() {
+        println!(
+            "chain::EDGE {i} to={:?} dur={} jump={} end=({:.3},{:.3},{:.3}) vel=({:.3},{:.3},{:.3}) g{}",
+            e.to,
+            e.duration,
+            e.jump,
+            e.end_state.position[0],
+            e.end_state.position[1],
+            e.end_state.position[2],
+            e.end_state.velocity[0],
+            e.end_state.velocity[1],
+            e.end_state.velocity[2],
+            e.end_state.on_ground
+        );
+    }
+    let start_position = [0.5, 0.0, 0.5];
+    let mut executor = Executor::start(Default::default(), path, start_position, true);
+    let mut position = start_position;
+    let mut velocity = [0.0; 3];
+    let mut on_ground = true;
+    for t in 0..220 {
+        match executor.step(&world, &table) {
+            Step::Move(tick) => {
+                let simulated = Physics::new(&world, &table).tick(position, velocity, tick.input);
+                position = simulated.position;
+                velocity = simulated.velocity;
+                on_ground = simulated.on_ground;
+                executor.sync_authoritative_state(position, velocity, on_ground);
+                if false {
+                    println!(
+                        "chain::T{t} e{} ({:.2},{:.2},{:.2}) g{} fwd={:.1} jump={} sprint={}",
+                        executor.edge_index(),
+                        position[0],
+                        position[1],
+                        position[2],
+                        on_ground,
+                        tick.input.forward,
+                        tick.input.jump,
+                        tick.input.sprint
+                    );
+                }
+            }
+            Step::EdgeDone { to } => {
+                println!(
+                    "chain::DONE t{t} to={to:?} pos=({:.3},{:.3},{:.3}) vel=({:.3},{:.3},{:.3})",
+                    position[0], position[1], position[2], velocity[0], velocity[1], velocity[2]
+                );
+                executor.sync_authoritative_state(position, velocity, on_ground);
+            }
+            Step::Arrived { at } => {
+                println!("chain::ARRIVED t{t} at={at:?}");
+                println!(
+                    "chain::VERDICT ARRIVED at={at:?} t{t} pos=({:.3},{:.3},{:.3})",
+                    position[0], position[1], position[2]
+                );
+                break;
+            }
+            Step::Stuck { at, edge, ticks } => {
+                println!("chain::STUCK t{t} edge={edge} at={at:?} ticks={ticks}");
+                println!(
+                    "chain::VERDICT STUCK edge={edge} at={at:?} pos=({:.3},{:.3},{:.3})",
+                    position[0], position[1], position[2]
+                );
+                break;
+            }
+        }
+    }
 }

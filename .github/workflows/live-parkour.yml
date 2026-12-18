@@ -170,7 +170,13 @@ jobs:
           MCAI_LIVE_SERVER_PORT: "25570"
           MCAI_DAEMON_BIN: rust/daemon/target/debug/mcagent-daemon
           MCAI_DAEMON_HTTP_PORT: "25592"
-        run: python dev/probes/daemon_parkour.py
+        run: |
+          set +e
+          python dev/probes/daemon_parkour.py 2>&1 | tee /tmp/parkour.log
+          status=${PIPESTATUS[0]}
+          echo "::notice title=diag::parkour log bytes: $(wc -c < /tmp/parkour.log), status: $status"
+          tail -35 /tmp/parkour.log | sed -e 's/%/%25/g' | while read -r line; do echo "::notice title=parkour:: $line"; done
+          exit "$status"
 
       - name: Show server log after parkour probe failure
         if: failure()

@@ -268,7 +268,7 @@ async fn natural_terrain_navigation_moves_the_player() {
             last = tick.clone();
             match tick["status"].as_str().unwrap_or("") {
                 "moving" => saw_moving = true,
-                "edge_done" => {}
+                "edge_done" | "settling" => {}
                 // The live first-state expansion may exceed its first 250 ms
                 // budget on a cold natural chunk view. Pilot retries with an
                 // exponentially larger, bounded budget; only the deadline or a

@@ -603,17 +603,29 @@ fn pilot_plans_its_first_move_from_the_live_pose_and_velocity() {
     }
     let movement = movement.expect("the live-pose plan should eventually produce movement");
 
-    let dx = f64::from(goal.x) + 0.5 - position[0];
-    let dz = f64::from(goal.z) + 0.5 - position[2];
+    // The first A* edge heads for the neighbouring +X cell, not the distant
+    // goal: the graph is expanded from the live continuous pose, so the yaw is
+    // computed toward that edge's take-off cell. Aiming straight at a goal ten
+    // blocks away would be the old single-leap behaviour, not a player walking.
+    let dx = 1.5 - position[0];
+    let dz = 0.5 - position[2];
     let expected_yaw = (-dx).atan2(dz).to_degrees();
+    let centre_yaw = (-1.0_f64).atan2(0.0_f64).to_degrees();
     assert!(
         (movement.input.yaw - expected_yaw).abs() < 1.0e-6,
-        "Pilot's first command must aim from the observed continuous position: {} vs {expected_yaw}",
+        "Pilot's first command must aim from the observed continuous position toward its first edge: {} vs {expected_yaw}",
         movement.input.yaw
     );
     assert!(
-        movement.input.sprint,
-        "the open route should use a sprint shortcut"
+        (movement.input.yaw - centre_yaw).abs() > 1.0,
+        "the yaw must reflect the live offset, not the canonical cell centre"
+    );
+    // The first expansion heads for a neighbouring cell, so it is a plain
+    // walk rather than the old ten-block sprint shortcut. Sprint shortcuts
+    // still exist on longer verified spans; this test is about the live pose.
+    assert!(
+        !movement.input.sprint,
+        "the first single-cell expansion is a walk, not a shortcut"
     );
 }
 
@@ -643,9 +655,17 @@ fn pilot_treats_supported_spawn_as_grounded_after_absolute_position_correction()
     }
     let movement = movement.expect("the supported spawn should eventually produce movement");
 
+    // The point of this test is the grounded classification after an absolute
+    // position correction, not which shortcut the A* cost model prefers. With
+    // continuous-state edges the first expansion is a plain walk; demanding a
+    // sprint here would only assert an edge-choice detail.
     assert!(
-        movement.input.sprint,
-        "the collision-supported spawn must use the grounded sprint shortcut"
+        movement.on_ground,
+        "the collision-supported spawn must be treated as grounded, not airborne"
+    );
+    assert!(
+        movement.input.forward > 0.0,
+        "the grounded spawn must actually start walking toward the goal"
     );
 }
 

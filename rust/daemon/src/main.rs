@@ -479,6 +479,29 @@ async fn drive(bot: &SharedBot, status: &SharedStatus) {
                                 | "approach_failed"
                         ) {
                             published.nav_diag = nav.clone();
+                        } else if state == "idle"
+                            && is_active_nav_status(
+                                published.nav_diag.get("status").and_then(Value::as_str),
+                            )
+                        {
+                            // Navigation disappeared without emitting `arrived` or `failed`
+                            // (for example, the player died and `maybe_request_respawn`
+                            // dropped the active task). Surface the drop instead of
+                            // leaving `/health` frozen on a stale `planning` snapshot.
+                            let respawned = value
+                                .get("respawn_requested")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let reason = if respawned {
+                                "player died and navigation was cleared"
+                            } else {
+                                "navigation cleared before completion (player died or state reset)"
+                            };
+                            published.nav_diag = json!({
+                                "status": "failed",
+                                "error": reason,
+                                "previous": published.nav_diag.clone(),
+                            });
                         }
                         // The mining-approach handoff is a one-tick event.
                         // Persist it separately so an external brain can read
@@ -515,6 +538,13 @@ async fn drive(bot: &SharedBot, status: &SharedStatus) {
             refresh_perception(bot, status).await;
         }
     }
+}
+
+fn is_active_nav_status(status: Option<&str>) -> bool {
+    matches!(
+        status,
+        Some("accepted" | "waypoint" | "edge_done" | "moving" | "planning" | "settling")
+    )
 }
 
 /// One parsed HTTP request: method, path, headers and body.
@@ -1039,6 +1069,9 @@ async fn dispatch_tool(
                     "result": value,
                 });
                 published.route_legs_armed = 0;
+            } else if name == "cancel_navigation" && value["status"] == "cancelled" {
+                let mut published = status.lock().await;
+                published.nav_diag = json!({ "status": "cancelled" });
             }
             // A new mining approach must clear the previous handoff evidence,
             // then publish its own acceptance synchronously with the reply.

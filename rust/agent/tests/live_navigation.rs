@@ -415,7 +415,6 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
         let deadline = Instant::now() + Duration::from_secs(150);
         let mut current_z = START[2].floor() as i32;
         let mut saw_moving = false;
-        let mut saw_settling = false;
         let mut planning_retries = 0u32;
         let mut segments = 0;
 
@@ -460,8 +459,7 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
                 last_status = tick.clone();
                 match tick["status"].as_str().unwrap_or("") {
                     "moving" => saw_moving = true,
-                    "settling" => saw_settling = true,
-                    "edge_done" => {}
+                    "settling" | "edge_done" => {}
                     // A bounded planning slice is not a failed route. Pilot
                     // retains its A* frontier and resumes it on the next tick.
                     "planning" => planning_retries = planning_retries.saturating_add(1),
@@ -493,14 +491,14 @@ async fn agent_navigation_reaches_a_goal_on_a_live_vanilla_world() {
             saw_moving,
             "pilot never emitted a movement tick; route was not driven on the live world"
         );
-        assert!(
-            saw_settling,
-            "the live waypoint entered its goal cell airborne but never emitted a neutral landing tick"
-        );
         assert!(segments >= 2, "expected multi-stage advance, got {segments} segment(s)");
 
         // Final arrival must be confirmed by the authoritative server position.
         let movement = session.runtime().kinematics().movement;
+        assert!(
+            movement.on_ground,
+            "flat-corridor arrival should stand on_ground, got {movement:?}"
+        );
         let dx = movement.x - (f64::from(GOAL.x) + 0.5);
         let dz = movement.z - (f64::from(GOAL.z) + 0.5);
         let distance = (dx * dx + dz * dz).sqrt();

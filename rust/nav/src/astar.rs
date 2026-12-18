@@ -107,6 +107,23 @@ pub struct Edge {
     /// the endpoints: two jumps with the same start and end can differ in the
     /// curve that got them there, and replaying the wrong one lands short.
     pub air_turn: f64,
+    /// Forward ticks held before the jump was pressed. Stored so `plan()`
+    /// rebuilds exactly the inputs the physics simulation used, for both the
+    /// four-tick and the ledge-sized sprint-jump.
+    pub run_up: u32,
+    /// Forward ticks held before release; see `MovePlan::forward_ticks`.
+    pub forward_ticks: u32,
+    /// Reverse ticks after release; see `MovePlan::brake_ticks`.
+    pub brake_ticks: u32,
+    /// The continuous kinematic state when this move finished.
+    ///
+    /// A* used to expand every graph node from `start_position(node)` (the cell
+    /// centre, at horizontal rest), while the executor replayed edge N+1 from
+    /// wherever edge N actually left the player. Those two models disagreed by
+    /// up to half a block per hop, so a chain of one-cell pads drifted off the
+    /// course. Recording the simulated endpoint here lets the search expand
+    /// each node from the state its incoming edge really produced.
+    pub end_state: MovementState,
 }
 
 impl Edge {
@@ -135,6 +152,8 @@ impl Edge {
                 sprint: self.sprint,
                 jumps: false,
                 run_up: 0,
+                forward_ticks: self.forward_ticks,
+                brake_ticks: self.brake_ticks,
                 air_yaw: None,
             }
         } else if self.sprint {
@@ -142,7 +161,9 @@ impl Edge {
                 yaw: self.yaw,
                 sprint: true,
                 jumps: true,
-                run_up: SPRINT_RUN_UP,
+                run_up: self.run_up,
+                forward_ticks: self.forward_ticks,
+                brake_ticks: self.brake_ticks,
                 air_yaw: self.turned_yaw(),
             }
         } else {
@@ -151,6 +172,8 @@ impl Edge {
                 sprint: false,
                 jumps: true,
                 run_up: 0,
+                forward_ticks: self.forward_ticks,
+                brake_ticks: self.brake_ticks,
                 air_yaw: self.turned_yaw(),
             }
         }
@@ -168,6 +191,18 @@ impl Edge {
 pub struct MovePlan {
     pub yaw: f64,
     pub sprint: bool,
+    /// Hold forward for this many ticks, then release it and let friction and
+    /// gravity decide the landing. Zero means "hold forward for the whole
+    /// move", which is every pre-existing strategy. A planned drop onto a
+    /// one-cell platform is not reachable by holding forward: the player
+    /// carries horizontal speed into the fall and lands past the target cell.
+    /// This is the one input dimension the strategy table was missing.
+    pub forward_ticks: u32,
+    /// Ticks of *reverse* forward input after the release. A player can cancel
+    /// the horizontal speed carried off a ledge by pressing back; that is what
+    /// makes a near-vertical drop onto a one-cell landing possible. Zero means
+    /// coast, which is the pre-existing behaviour of every other strategy.
+    pub brake_ticks: u32,
     /// True for a jump or sprint-jump edge; false for a plain walk.
     pub jumps: bool,
     /// Ticks of forward travel before the jump is pressed.
@@ -183,6 +218,9 @@ pub struct MovePlan {
 
 /// Forward ticks before the jump in a sprint-jump: enough to reach sprint speed.
 pub const SPRINT_RUN_UP: u32 = 4;
+/// Forward ticks before a ledge-sized sprint-jump: one tick is enough to start
+/// sprinting without walking off a single-block platform.
+pub const SHORT_SPRINT_RUN_UP: u32 = 1;
 
 impl MovePlan {
     /// Input for one tick of this move.
@@ -226,7 +264,13 @@ impl MovePlan {
             self.yaw
         };
         TickInput {
-            forward: 1.0,
+            forward: if self.forward_ticks == 0 || tick < self.forward_ticks {
+                1.0
+            } else if tick < self.forward_ticks + self.brake_ticks {
+                -1.0
+            } else {
+                0.0
+            },
             strafe: 0.0,
             yaw,
             jump: press,
@@ -360,6 +404,10 @@ pub struct PathSearch {
     open: BinaryHeap<OpenEntry>,
     cost_so_far: HashMap<Node, u32>,
     came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)>,
+    /// Continuous state each node was reached with. Expansion uses this rather
+    /// than the canonical cell centre, so the A* graph and the executor share
+    /// one movement model at every hop, not just the first.
+    states: HashMap<Node, MovementState>,
     goals: Option<HashSet<Node>>,
     goal_bounds: Option<(i32, i32, i32, i32)>,
     initial: Option<MovementState>,
@@ -386,6 +434,20 @@ impl PathSearch {
         self.expanded
     }
 
+    /// A compact snapshot of the frontier's liveness, so a live probe can tell
+    /// a search that is still working from one that is waiting on terrain forever.
+    /// Order: expanded nodes, wait slices, open entries, unloaded boundary nodes,
+    /// reopens.
+    pub fn frontier_diagnostics(&self) -> (usize, u32, usize, usize, u32) {
+        (
+            self.expanded,
+            self.wait_slices,
+            self.open.len(),
+            self.unloaded_boundary.len(),
+            self.reopens,
+        )
+    }
+
     pub fn start(&self) -> Node {
         self.start
     }
@@ -396,6 +458,16 @@ impl PathSearch {
 
     pub fn initial_state(&self) -> Option<MovementState> {
         self.initial
+    }
+
+    /// Record the continuous state the player actually has at `node`.
+    ///
+    /// A re-rooted search must expand from where the player really landed, not
+    /// from the slightly different endpoint the planner predicted. A parkour
+    /// hop does not need to stop on the cell centre; it only needs to land on
+    /// something standable and keep going from there.
+    pub fn set_state(&mut self, node: Node, state: MovementState) {
+        self.states.insert(node, state);
     }
 
     /// True while the only thing missing is terrain: the open heap is empty but
@@ -443,6 +515,10 @@ impl PathSearch {
         self.cost_so_far.insert(node, 0);
         self.came_from
             .retain(|target, _| keep.contains(target) && *target != node);
+        // The continuous states belong to the same parent chains. Dropping
+        // them with the stale nodes is what makes a re-rooted search expand
+        // from the state the player actually has at the new start.
+        self.states.retain(|key, _| keep.contains(key));
         let mut heap = BinaryHeap::new();
         for entry in self.open.iter() {
             if !keep.contains(&entry.node) || entry.node == node {
@@ -594,6 +670,12 @@ pub struct NavOptions {
     pub hazard_penalty: u32,
     /// Extra ticks charged per block of fall distance.
     pub fall_penalty_per_block: u32,
+    /// Extra ticks charged for leaving the ground. A sprint-jump covers flat
+    /// ground in fewer ticks than a walk, so without this the A* chooses a
+    /// hop over level terrain instead of walking it. Real players only jump
+    /// when a walk edge does not exist; the penalty keeps the search honest
+    /// without changing any edge's physical `duration`.
+    pub airborne_penalty: u32,
     /// Refuse edges that land on or next to a hazard.
     pub forbid_hazard: bool,
     /// Refuse edges that pass through water.
@@ -630,6 +712,11 @@ pub struct NavOptions {
     /// every cell centre and a diagonal route zigzags, which is exactly the
     /// "one tick here, one tick there" gait the caller notices.
     pub smooth_paths: bool,
+    /// How many mid-air steering angles a named jump tries. Four is the full
+    /// table; two keeps the straight and one turned option. On a map whose
+    /// gaps are mostly axial, the wider angles add physics work without adding
+    /// reachable cells, and a live 50 ms tick loop pays for every simulation.
+    pub air_turn_variants: usize,
 }
 
 impl Default for NavOptions {
@@ -642,6 +729,12 @@ impl Default for NavOptions {
             water_penalty: 24,
             hazard_penalty: 400,
             fall_penalty_per_block: 3,
+            // Fee for leaving the ground: a sprint-jump covers 3-4 flat cells
+            // in ~12-13 ticks versus ~12-16 ticks walking, so a small fee like
+            // 1-2 still lets A* bunny-hop across level ground. Charging 8 ticks
+            // keeps level terrain walkable while still taking real jumps when
+            // no walk edge exists.
+            airborne_penalty: 8,
             forbid_hazard: true,
             forbid_water: false,
             max_fall: 3,
@@ -649,6 +742,7 @@ impl Default for NavOptions {
             exact_jump_radius: 5,
             time_budget: None,
             smooth_paths: true,
+            air_turn_variants: AIR_TURN_DEGREES.len(),
         }
     }
 }
@@ -692,6 +786,17 @@ enum Strategy {
     Jump,
     /// Short run-up then jump: crosses wider gaps.
     SprintJump,
+    /// Minimal run-up then sprint-jump. A one-cell-wide parkour ledge has no
+    /// room for the four-tick `SprintJump` approach: walking forward that long
+    /// walks off the ledge before the jump is pressed, so the edge never exists.
+    /// Starting the sprint almost at the take-off keeps the move inside the
+    /// platform while still giving the jump sprint speed.
+    ShortSprintJump,
+    /// Walk off a ledge but release forward early, so the fall is close to
+    /// vertical and lands on the cell below the lip. `BRAKE_FORWARD_TICKS`
+    /// supplies several release times; each becomes a separately simulated,
+    /// physically verified edge, exactly like `AIR_TURN_DEGREES` does for jumps.
+    BrakeDrop,
 }
 
 impl Strategy {
@@ -700,6 +805,8 @@ impl Strategy {
             Self::Walk => 0,
             Self::Jump => 1,
             Self::SprintJump => 2,
+            Self::ShortSprintJump => 3,
+            Self::BrakeDrop => 4,
         }
     }
 
@@ -709,26 +816,72 @@ impl Strategy {
             Self::Walk => 0,
             Self::Jump => 0,
             Self::SprintJump => SPRINT_RUN_UP,
+            Self::ShortSprintJump => SHORT_SPRINT_RUN_UP,
+            Self::BrakeDrop => 0,
         }
+    }
+
+    const fn is_sprint(self) -> bool {
+        matches!(self, Self::SprintJump | Self::ShortSprintJump)
     }
 
     /// The shared input plan for this strategy at a given yaw.
     const fn plan(self, yaw: f64) -> MovePlan {
         MovePlan {
             yaw,
-            sprint: matches!(self, Self::SprintJump),
-            jumps: !matches!(self, Self::Walk),
+            sprint: self.is_sprint(),
+            jumps: self.jumps(),
             run_up: self.run_up(),
+            forward_ticks: 0,
+            brake_ticks: 0,
             air_yaw: None,
         }
     }
 
     const fn jumps(self) -> bool {
-        !matches!(self, Self::Walk)
+        matches!(self, Self::Jump | Self::SprintJump | Self::ShortSprintJump)
     }
 }
 
-const STRATEGIES: [Strategy; 3] = [Strategy::Walk, Strategy::Jump, Strategy::SprintJump];
+const STRATEGIES: [Strategy; 4] = [
+    Strategy::Walk,
+    Strategy::Jump,
+    Strategy::SprintJump,
+    Strategy::ShortSprintJump,
+];
+
+/// How long to hold forward before releasing it, for `Strategy::BrakeDrop`.
+/// A short hold barely crosses the lip; a long hold starts to build the
+/// horizontal speed that overshoots. Four values cover the useful range
+/// without multiplying the search by a full input-space beam.
+const BRAKE_FORWARD_TICKS: [u32; 4] = [2, 4, 6, 8];
+/// Reverse ticks after that release. Zero is a plain coast; two and four are
+/// the useful braking strengths. Combined with the four release times this is
+/// twelve physically verified fall-off variants per direction, still far
+/// cheaper than an input-space beam attached to every A* expansion.
+const BRAKE_REVERSE_TICKS: [u32; 3] = [0, 2, 4];
+
+/// The input-shape knobs of one simulated move.
+///
+/// Kept in one value so the simulation signature stays small and, more
+/// importantly, so a variant cannot be half-applied: the air-steer angle and
+/// the release/brake timing are chosen together and must be replayed together.
+#[derive(Debug, Clone, Copy)]
+struct MoveVariant {
+    air_turn: f64,
+    forward_ticks: u32,
+    brake_ticks: u32,
+}
+
+impl MoveVariant {
+    const fn plain() -> Self {
+        Self {
+            air_turn: 0.0,
+            forward_ticks: 0,
+            brake_ticks: 0,
+        }
+    }
+}
 
 /// Mid-air yaw offsets, in degrees, tried on jump edges.
 ///
@@ -926,8 +1079,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if !initial.is_finite()
             || !self.physics.free(initial.position)
             || (initial.on_ground && !self.physics.supported(initial.position))
-            || (self.options.forbid_hazard && self.touches_hazard(start))
         {
+            return Err(PathError::StartNotStanding(start));
+        }
+        // A grounded player already occupies this cell: that is an observed
+        // fact, not a candidate move. `forbid_hazard` decides which *edges*
+        // the search may generate, so it must not veto the starting pose —
+        // otherwise a bot that lands next to lava can never plan its way out.
+        if self.options.forbid_hazard && !initial.on_ground && self.touches_hazard(start) {
             return Err(PathError::StartNotStanding(start));
         }
         if !initial.on_ground && !self.physics.in_liquid(initial.position) && start == goal {
@@ -1013,8 +1172,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if !initial.is_finite()
             || !self.physics.free(initial.position)
             || (initial.on_ground && !self.physics.supported(initial.position))
-            || (self.options.forbid_hazard && self.touches_hazard(start))
         {
+            return Err(PathError::StartNotStanding(start));
+        }
+        // A grounded player already occupies this cell: that is an observed
+        // fact, not a candidate move. `forbid_hazard` decides which *edges*
+        // the search may generate, so it must not veto the starting pose —
+        // otherwise a bot that lands next to lava can never plan its way out.
+        if self.options.forbid_hazard && !initial.on_ground && self.touches_hazard(start) {
             return Err(PathError::StartNotStanding(start));
         }
         Ok(())
@@ -1046,6 +1211,13 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         };
         let mut open = BinaryHeap::new();
         let mut cost_so_far = HashMap::new();
+        let mut states: HashMap<Node, MovementState> = HashMap::new();
+        states.insert(
+            start,
+            initial.unwrap_or_else(|| {
+                MovementState::new(self.start_position(start), [0.0, 0.0, 0.0], true)
+            }),
+        );
         let completed = if already_arrived {
             Some(Path {
                 nodes: vec![start],
@@ -1076,6 +1248,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             open,
             cost_so_far,
             came_from: HashMap::new(),
+            states,
             goals,
             goal_bounds,
             initial,
@@ -1188,11 +1361,11 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             }
 
             self.note_unloaded_neighbours(search, node);
-            let ((edges, exact), truncated) = if node == search.start && entry.cost == 0 {
-                self.edges_from_with_state_bounded(node, search.initial)
-            } else {
-                self.edges_from_bounded(node)
-            };
+            // Every node is expanded from the continuous state its incoming
+            // edge produced. `initial` is now only the seed for that map, kept
+            // for `smooth_path` and for a caller that inspects the search.
+            let node_state = search.states.get(&node).copied();
+            let ((edges, exact), truncated) = self.edges_from_with_state_bounded(node, node_state);
             if truncated {
                 // The slice ran out of wall clock in the middle of this node's
                 // exact jump candidates. Put the node back untouched and resume
@@ -1218,6 +1391,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     .find(|(to, _)| *to == edge.to)
                     .map(|(_, inputs)| inputs.clone());
                 search.cost_so_far.insert(edge.to, next_cost);
+                search.states.insert(edge.to, edge.end_state);
                 search.came_from.insert(edge.to, (node, edge, sequence));
                 let heuristic = if let Some((min_x, max_x, min_z, max_z)) = search.goal_bounds {
                     self.heuristic_to_bounds(edge.to, min_x, max_x, min_z, max_z)
@@ -1317,8 +1491,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut cost_so_far: HashMap<Node, u32> = HashMap::new();
         let mut came_from: HashMap<Node, (Node, Edge, Option<Vec<crate::jump::InputTick>>)> =
             HashMap::new();
+        let mut states: HashMap<Node, MovementState> = HashMap::new();
         let mut expanded = 0usize;
 
+        states.insert(
+            start,
+            initial.unwrap_or_else(|| {
+                MovementState::new(self.start_position(start), [0.0, 0.0, 0.0], true)
+            }),
+        );
         cost_so_far.insert(start, 0);
         open.push(OpenEntry {
             estimated_total: self.heuristic(start, goal),
@@ -1359,11 +1540,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 });
             }
 
-            let ((edges, exact), _) = if node == start && entry.cost == 0 {
-                self.edges_from_with_state_bounded(node, initial)
-            } else {
-                self.edges_from_bounded(node)
-            };
+            let node_state = states.get(&node).copied();
+            let ((edges, exact), _) = self.edges_from_with_state_bounded(node, node_state);
             for edge in edges {
                 let next_cost = entry.cost.saturating_add(edge.ticks);
                 let better = match cost_so_far.get(&edge.to) {
@@ -1380,6 +1558,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                     .find(|(to, _)| *to == edge.to)
                     .map(|(_, inputs)| inputs.clone());
                 cost_so_far.insert(edge.to, next_cost);
+                states.insert(edge.to, edge.end_state);
                 came_from.insert(edge.to, (node, edge, sequence));
                 open.push(OpenEntry {
                     estimated_total: next_cost.saturating_add(self.heuristic(edge.to, goal)),
@@ -1453,14 +1632,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut velocity = state.velocity;
         let mut on_ground = state.on_ground;
         let edge = *path.edges.get(index)?;
-        if edge.jump && (!edge.exact || index != 0) {
-            velocity[0] = 0.0;
-            velocity[2] = 0.0;
-        }
-
+        // Replay from the incoming velocity, including horizontal momentum.
+        // A real player chains jumps without stopping at horizontal rest.
         let plan = edge.plan();
         let mut jumped = false;
-        let (target_x, target_z) = edge.to.block_center();
+        // Aim at the position the planner's simulation actually ended at,
+        // not the geometric centre of the target cell: that is the same
+        // target the executor uses for this edge.
+        let target_x = edge.end_state.position[0];
+        let target_z = edge.end_state.position[2];
         let mut best_distance = {
             let dx = position[0] - target_x;
             let dz = position[2] - target_z;
@@ -1626,6 +1806,8 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
             sprint: true,
             jumps: false,
             run_up: 0,
+            forward_ticks: 0,
+            brake_ticks: 0,
             air_yaw: None,
         };
         let mut jumped = false;
@@ -1672,6 +1854,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                         airborne: false,
                         air_turn: 0.0,
                         exact: false,
+                        run_up: 0,
+                        forward_ticks: 0,
+                        brake_ticks: 0,
+                        end_state: MovementState::new(position, velocity, on_ground),
                     },
                     MovementState::new(position, velocity, on_ground),
                 ));
@@ -1731,6 +1917,77 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         self.edges_from_with_state_bounded(node, None)
     }
 
+    /// Read-only view of the physically verified outgoing edges of one cell.
+    /// Diagnostics and tooling use this to ask "which move exists from here?"
+    /// without running a whole search; it does not change the search state.
+    /// Diagnostic: the first ticks of one physically simulated move, with no
+    /// strategy termination rules applied. This is the ground truth for "what
+    /// would the player do if we just held forward toward that cell", and is
+    /// how a missing edge is distinguished from a rejected edge.
+    pub fn diagnose_move_trace(
+        &mut self,
+        from: Node,
+        direction: (i32, i32),
+    ) -> Vec<([f64; 3], bool)> {
+        let start = self.start_position(from);
+        let target_x = f64::from(from.x + direction.0) + 0.5;
+        let target_z = f64::from(from.z + direction.1) + 0.5;
+        let yaw = yaw_towards_delta(target_x - start[0], target_z - start[2]);
+        let plan = MovePlan {
+            yaw,
+            sprint: false,
+            jumps: false,
+            run_up: 0,
+            forward_ticks: 0,
+            brake_ticks: 0,
+            air_yaw: None,
+        };
+        let mut position = start;
+        let mut velocity = [0.0, 0.0, 0.0];
+        let mut jumped = false;
+        let mut out = Vec::new();
+        for tick in 0..20 {
+            let input = plan.input(tick, &mut jumped, false);
+            let step = self.physics.tick(position, velocity, input);
+            position = step.position;
+            velocity = step.velocity;
+            out.push((position, step.on_ground));
+        }
+        out
+    }
+
+    /// Diagnostic: simulate one brake-drop variant and report where the
+    /// physics actually puts the player. Used to understand a direction whose
+    /// whole variant set was rejected, without running a full search.
+    pub fn diagnose_brake_drop(
+        &mut self,
+        from: Node,
+        direction: (i32, i32),
+        forward_ticks: u32,
+        brake_ticks: u32,
+    ) -> Option<Node> {
+        self.simulate_move(
+            from,
+            direction,
+            Strategy::BrakeDrop,
+            MoveVariant {
+                air_turn: 0.0,
+                forward_ticks,
+                brake_ticks,
+            },
+        )
+        .map(|edge| edge.to)
+    }
+
+    pub fn edge_destinations(&mut self, node: Node) -> Vec<(Node, u32)> {
+        let (edges, _) = self.edges_from_bounded(node);
+        edges
+            .0
+            .iter()
+            .map(|edge| (edge.to, edge.forward_ticks))
+            .collect()
+    }
+
     fn edges_from_with_state_bounded(
         &mut self,
         node: Node,
@@ -1752,18 +2009,43 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 &STRATEGIES[..]
             };
             for strategy in strategies {
-                // A walk has no air phase, so it only needs the straight variant.
-                let turns: &[f64] = if strategy.jumps() {
-                    &AIR_TURN_DEGREES
+                // One loop over "variants": air-steer angles for jumps,
+                // release times for a brake-drop, a single plain walk otherwise.
+                // The fourth cache-key slot is the variant index, so a
+                // brake-drop edge can never be served from a jump edge's cache
+                // entry (or from a different release time).
+                let brake = matches!(strategy, Strategy::BrakeDrop);
+                let variants = if brake {
+                    BRAKE_FORWARD_TICKS.len() * BRAKE_REVERSE_TICKS.len()
+                } else if strategy.jumps() {
+                    self.options
+                        .air_turn_variants
+                        .clamp(1, AIR_TURN_DEGREES.len())
                 } else {
-                    &AIR_TURN_DEGREES[..1]
+                    1
                 };
-                for (turn_index, turn) in turns.iter().enumerate() {
+                for variant_index in 0..variants {
+                    let variant = if brake {
+                        MoveVariant {
+                            air_turn: 0.0,
+                            forward_ticks: BRAKE_FORWARD_TICKS
+                                [variant_index / BRAKE_REVERSE_TICKS.len()],
+                            brake_ticks: BRAKE_REVERSE_TICKS
+                                [variant_index % BRAKE_REVERSE_TICKS.len()],
+                        }
+                    } else if strategy.jumps() {
+                        MoveVariant {
+                            air_turn: AIR_TURN_DEGREES[variant_index],
+                            ..MoveVariant::plain()
+                        }
+                    } else {
+                        MoveVariant::plain()
+                    };
                     let key = (
                         node,
                         direction_index as u8,
                         strategy.index(),
-                        turn_index as u8,
+                        variant_index as u8,
                     );
                     let resolved = if let Some(initial_state) = initial {
                         // Initial-state edges are not cacheable by Node alone:
@@ -1772,14 +2054,15 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                             node,
                             *direction,
                             *strategy,
-                            *turn,
+                            variant,
                             initial_state,
                         )
                     } else {
                         match self.move_cache.get(&key).copied() {
                             Some(value) => value,
                             None => {
-                                let value = self.simulate_move(node, *direction, *strategy, *turn);
+                                let value =
+                                    self.simulate_move(node, *direction, *strategy, variant);
                                 self.move_cache.insert(key, value);
                                 value
                             }
@@ -1908,6 +2191,12 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 airborne: solution.ticks.iter().any(|input| input.jump),
                 air_turn: 0.0,
                 exact: true,
+                run_up: 0,
+                forward_ticks: 0,
+                brake_ticks: 0,
+                // The exact jump search reports its landing position; the
+                // executor replays its input sequence verbatim from there.
+                end_state: MovementState::new(solution.landing, [0.0, 0.0, 0.0], true),
             });
             exact.push((candidate, solution.ticks));
         }
@@ -1920,10 +2209,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         from: Node,
         direction: (i32, i32),
         strategy: Strategy,
-        air_turn: f64,
+        variant: MoveVariant,
     ) -> Option<Edge> {
         let state = MovementState::new(self.start_position(from), [0.0, 0.0, 0.0], true);
-        self.simulate_move_from_state(from, direction, strategy, air_turn, state)
+        self.simulate_move_from_state(from, direction, strategy, variant, state)
     }
 
     /// Run one move from a supplied continuous kinematic state.
@@ -1932,7 +2221,7 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         from: Node,
         direction: (i32, i32),
         strategy: Strategy,
-        air_turn: f64,
+        variant: MoveVariant,
         initial: MovementState,
     ) -> Option<Edge> {
         let start = initial.position;
@@ -1954,12 +2243,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         let mut position = start;
         let mut velocity = initial.velocity;
         let mut on_ground = initial.on_ground;
-        if strategy.jumps() {
-            // Named jump edges are verified from a horizontal rest state and
-            // the executor applies the same reset at edge hand-off.
-            velocity[0] = 0.0;
-            velocity[2] = 0.0;
-        }
+        // The edge is verified from the real incoming kinematic state. Zeroing
+        // horizontal velocity here made the planner prove a jump from a standstill
+        // that the live player never has: authoritative sync feeds the actual
+        // residual displacement, so every chained hop flew further than planned.
         let mut ticks = 0u32;
         let mut in_water = false;
         let mut saw_air = !on_ground;
@@ -1975,8 +2262,10 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         // `air_turn` is a curving jump: take off along `yaw`, then hold the
         // turned heading once airborne.
         let mut plan = strategy.plan(yaw);
-        if air_turn != 0.0 {
-            plan.air_yaw = Some(yaw + air_turn);
+        plan.forward_ticks = variant.forward_ticks;
+        plan.brake_ticks = variant.brake_ticks;
+        if variant.air_turn != 0.0 {
+            plan.air_yaw = Some(yaw + variant.air_turn);
         }
 
         while ticks < max_ticks {
@@ -2007,7 +2296,17 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
 
             if on_ground {
                 let landed = node_at(position);
-                if landed != from {
+                // Crossing an integer cell boundary is not the same event as
+                // landing. The player's footprint is 0.6 wide, so after their
+                // centre enters the next cell they stay supported by the
+                // *previous* cell's floor for a few ticks. On a descending
+                // staircase `node_at` therefore briefly reports a floating
+                // cell above the lower floor, and `is_standable` correctly
+                // says it is not a place to stand. Ending the move there made
+                // every downhill step fail while uphill step-ups worked.
+                // Only a genuinely standable new cell completes the move;
+                // otherwise keep simulating until gravity finishes the fall.
+                if landed != from && self.is_standable(landed) {
                     // A jump strategy must actually have left the ground;
                     // otherwise it is just a walk and the walk edge already
                     // covers it, at a lower cost.
@@ -2019,9 +2318,14 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
                 // A new live initial position can carry momentum opposite to
                 // the requested heading. Do not confuse the first braking ticks
                 // with a wall collision; require sustained lack of progress.
+                // A brake-drop deliberately stops making progress before the
+                // fall: releasing and reversing forward is the move, not a
+                // collision. Judging it by the walk's stall rule rejects the
+                // only input shape that can land near-vertically.
                 if grounded_ticks >= 4
                     && stall_ticks >= INITIAL_MOVE_STALL_TICKS
                     && !strategy.jumps()
+                    && !matches!(strategy, Strategy::BrakeDrop)
                 {
                     return None;
                 }
@@ -2117,17 +2421,27 @@ impl<'a, V: BlockView + ?Sized> Navigator<'a, V> {
         if hazard {
             cost = cost.saturating_add(self.options.hazard_penalty);
         }
+        // Penalise any edge that leaves the ground, not only deliberate jumps.
+        // Charging `jumped` alone made a fall-and-climb-back route cheaper than
+        // the honest jump, so A* walked off the pads to avoid the fee.
+        if saw_air {
+            cost = cost.saturating_add(self.options.airborne_penalty);
+        }
 
         Some(Edge {
             to: landed,
             yaw,
             jump: jumped,
-            sprint: matches!(strategy, Strategy::SprintJump),
+            sprint: strategy.is_sprint(),
             ticks: cost,
             duration: ticks,
             airborne: saw_air,
-            air_turn,
+            air_turn: variant.air_turn,
             exact: false,
+            run_up: if jumped { strategy.run_up() } else { 0 },
+            forward_ticks: variant.forward_ticks,
+            brake_ticks: variant.brake_ticks,
+            end_state: MovementState::new(position, velocity, on_ground),
         })
     }
 

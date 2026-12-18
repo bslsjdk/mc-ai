@@ -940,11 +940,10 @@ impl AgentSession {
         let config = PilotConfig {
             goal_snap_radius: 0,
             // A single destination is planned in full before any movement.
-            // `PathSearch` already survives across ticks, so there is no need
-            // to walk a greedy partial prefix while the frontier expands:
-            // the open-heap boundary is not guaranteed to be near the goal,
-            // and walking it drops the player off the course, then every
-            // reroot discards the frontier so `plans` never reaches 1.
+            // Verified on the real parkour map: walking a greedy open-heap
+            // prefix produced plans=0, replans=17, edges=44 and drifted to
+            // (34.79, 142.51, 86.43) instead of the goal (28, 150, 87).
+            // Every arrival rerooted the frontier, so no route ever completed.
             walk_while_planning: false,
             // A 200k-node frontier advanced 16 nodes per 50ms tick would need
             // ~12500 ticks to finish, longer than any live acceptance run.
@@ -958,6 +957,8 @@ impl AgentSession {
                 exact_jump_fallback: false,
                 node_budget: 200_000,
                 max_fall: 4,
+                air_turn_variants: 2,
+                airborne_penalty: 2,
                 time_budget: Some(std::time::Duration::from_millis(60)),
                 ..NavOptions::default()
             },
@@ -1403,6 +1404,7 @@ impl AgentSession {
                 "status": "planning",
                 "goal": self.navigation.as_ref().map(|task| node_json(task.pilot.goal().unwrap_or(task.goal))),
                 "expanded": self.navigation.as_ref().and_then(|task| task.pilot.planning_expanded()),
+                "frontier": self.navigation.as_ref().and_then(|task| task.pilot.planning_frontier()),
                 "tick": self.navigation_ticks
             })),
             PilotStep::Arrived(at) => {
