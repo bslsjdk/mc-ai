@@ -308,8 +308,8 @@ pub enum AgentError {
     OutlineTable(String),
     #[error("vanilla outline raycast failed: {0}")]
     BlockRaycast(String),
-    #[error("block raycast requires a complete synchronized player inventory")]
-    RaycastInventoryUnavailable,
+    #[error("block raycast inventory context unavailable: {0}")]
+    RaycastInventoryUnavailable(String),
     #[error("held item ID {0} exceeds the supported Vanilla outline registry range")]
     RaycastItemIdOutOfRange(i32),
     #[error("tool argument '{0}' is missing or is not a valid integer")]
@@ -1944,20 +1944,34 @@ impl AgentSession {
 
         let inventory = self.runtime.state().inventory();
         if !inventory.player_inventory_synced() {
-            return Err(AgentError::RaycastInventoryUnavailable);
+            return Err(AgentError::RaycastInventoryUnavailable(
+                "window 0 has not received a complete authoritative snapshot".into(),
+            ));
         }
         let selected_slot = self
             .runtime
             .state()
             .player()
             .selected_hotbar_slot()
-            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+            .ok_or_else(|| {
+                AgentError::RaycastInventoryUnavailable(
+                    "the server-selected hotbar slot is unknown".into(),
+                )
+            })?;
         let main_stack = inventory
             .hotbar_slot(selected_slot)
-            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+            .ok_or_else(|| {
+                AgentError::RaycastInventoryUnavailable(format!(
+                    "selected hotbar slot {selected_slot} is absent from the player inventory"
+                ))
+            })?;
         let off_stack = inventory
             .offhand()
-            .ok_or(AgentError::RaycastInventoryUnavailable)?;
+            .ok_or_else(|| {
+                AgentError::RaycastInventoryUnavailable(
+                    "the offhand slot is absent from the player inventory".into(),
+                )
+            })?;
         let registries = self.runtime.state().world().registries();
         let options = RaycastOptions {
             main_hand_item_id: vanilla_outline_held_item_id(main_stack, registries)?,
@@ -2516,7 +2530,7 @@ impl AgentSession {
 
         let hit = match self.raycast_target() {
             Ok(value) => value,
-            Err(AgentError::RaycastInventoryUnavailable) => {
+            Err(AgentError::RaycastInventoryUnavailable(_)) => {
                 return Ok(json!({
                     "status": "waiting_for_inventory",
                     "target": block_pos_json(pending.position),
@@ -3746,6 +3760,7 @@ impl AgentSession {
 
         json!({
             "player_inventory_synced": inventory.player_inventory_synced(),
+            "selected_hotbar_slot": self.runtime.state().player().selected_hotbar_slot(),
             "player_slots": player_slots,
             "hotbar": hotbar,
             "offhand": inventory.offhand().map(|stack| item_stack_json(stack, registries)),
@@ -4402,7 +4417,12 @@ fn vanilla_outline_held_item_id(
     }
     let entry = registries
         .registry_entry("minecraft:item", stack.item_id)
-        .ok_or(AgentError::RaycastInventoryUnavailable)?;
+        .ok_or_else(|| {
+            AgentError::RaycastInventoryUnavailable(format!(
+                "held item registry has no entry for server item ID {}",
+                stack.item_id
+            ))
+        })?;
     let Some(path) = entry.key.strip_prefix("minecraft:") else {
         return Ok(None);
     };
@@ -6608,7 +6628,7 @@ mod tests {
         );
         assert!(matches!(
             vanilla_outline_held_item_id(&ItemStack::new(99, 1, 64), &registries),
-            Err(AgentError::RaycastInventoryUnavailable)
+            Err(AgentError::RaycastInventoryUnavailable(_))
         ));
     }
 
