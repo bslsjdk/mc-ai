@@ -1166,11 +1166,10 @@ impl InventoryRuntime {
     /// Predict a click with the synchronized recipe snapshot available.
     ///
     /// The ordinary inventory predictor deliberately has no recipe dependency.
-    /// This contextual entry point handles only the standard 3x3 crafting
-    /// result slot; every other click retains the existing inventory path.
-    /// Crafting inputs, the visible player tail, the canonical player inventory,
-    /// and the carried cursor are updated together in a cloned snapshot. The
-    /// server still owns recipe side effects and the authoritative result slot.
+    /// This contextual entry point handles the standard 2x2 player and 3x3
+    /// crafting result slots; every other click retains the existing inventory
+    /// path. Crafting inputs, player inventory, and cursor are updated together
+    /// in a cloned snapshot. The server remains authoritative.
     pub(crate) fn predict_click_with_crafting(
         &self,
         slot: i16,
@@ -1180,6 +1179,106 @@ impl InventoryRuntime {
         quick_move_targets: &[usize],
         context: CraftingPredictionContext<'_>,
     ) -> Result<(Self, ClickPacket), InventoryRuntimeError> {
+        let is_player_result_slot = self.opened_window.is_none()
+            && slot == 0
+            && self
+                .player
+                .slots
+                .first()
+                .is_some_and(|stack| !stack.is_empty());
+        if is_player_result_slot {
+            if action != SlotClickAction::Pickup || !matches!(button, 0 | 1) || creative {
+                return Err(InventoryRuntimeError::CraftingResultPredictionUnavailable);
+            }
+            let selected_hotbar_slot = context
+                .selected_hotbar_slot
+                .ok_or(InventoryRuntimeError::MissingSelectedHotbarSlot)?;
+            if selected_hotbar_slot > 8 {
+                return Err(CraftingTakeError::InvalidSelectedHotbarSlot.into());
+            }
+            let before_slots = self.player.slots.clone();
+            let mut normalized_grid = vec![ItemStack::empty(); 9];
+            for (slot, cell) in [1usize, 2, 3, 4].into_iter().zip([0usize, 1, 3, 4]) {
+                normalized_grid[cell] = before_slots[slot].clone();
+            }
+            let current_output = before_slots[0].clone();
+            let plan = context.recipes.plan_crafting_result_take(
+                &normalized_grid,
+                &current_output,
+                &self.player.cursor,
+                &self.player_inventory_snapshot(),
+                usize::from(selected_hotbar_slot),
+                if button == 0 {
+                    CraftingTakeButton::Left
+                } else {
+                    CraftingTakeButton::Right
+                },
+            )?;
+            let Some(plan) = plan else {
+                return Ok((
+                    self.clone(),
+                    ClickPacket {
+                        sync_id: 0,
+                        revision: self.player.revision,
+                        slot,
+                        button,
+                        action,
+                        changed_slots: Vec::new(),
+                        cursor: self.player.cursor.clone(),
+                    },
+                ));
+            };
+            if !context
+                .recipes
+                .crafting_grid_prediction_safe(&plan.crafting_grid)
+            {
+                return Err(CraftingTakeError::RecipeMatchUnavailable.into());
+            }
+            let next_output = match context
+                .recipes
+                .matching_crafting_recipes(&plan.crafting_grid)
+                .as_slice()
+            {
+                [] => ItemStack::empty(),
+                [recipe] => recipe.result().clone(),
+                _ => return Err(CraftingTakeError::RecipeMatchUnavailable.into()),
+            };
+            let mut predicted = self.clone();
+            predicted.player.slots[0] = next_output;
+            for (cell, player_slot) in [(0usize, 1usize), (1, 2), (3, 3), (4, 4)] {
+                predicted.player.slots[player_slot] = plan.crafting_grid[cell].clone();
+            }
+            for (inventory_index, stack) in plan.player_inventory.iter().enumerate() {
+                predicted.player.slots[player_inventory_window_zero_slot(inventory_index)] =
+                    stack.clone();
+            }
+            predicted.player.cursor = plan.cursor.clone();
+            predicted.cursor = plan.cursor.clone();
+            predicted.player.pending_drops.extend(plan.world_drops);
+            let changed_slots = before_slots
+                .iter()
+                .zip(&predicted.player.slots)
+                .enumerate()
+                .filter(|(_, (before, after))| before != after)
+                .map(|(index, (_, after))| ChangedSlot {
+                    slot: index as i16,
+                    stack: after.clone(),
+                })
+                .collect();
+            let cursor = predicted.player.cursor.clone();
+            return Ok((
+                predicted,
+                ClickPacket {
+                    sync_id: 0,
+                    revision: self.player.revision,
+                    slot,
+                    button,
+                    action,
+                    changed_slots,
+                    cursor,
+                },
+            ));
+        }
         let is_result_slot = self
             .opened_window
             .and_then(|window_id| self.windows.get(&window_id))
@@ -3302,6 +3401,14 @@ impl InventoryRuntime {
     #[inline]
     pub fn window(&self, window_id: u8) -> Option<&InventoryWindow> {
         self.windows.get(&window_id)
+    }
+
+    /// The authoritative 46-slot player screen, including its 2x2 crafting
+    /// grid and result slot. This remains available when no container screen
+    /// is open; vanilla uses window 0 for inventory clicks in that state.
+    #[inline]
+    pub fn player_screen_slots(&self) -> &[ItemStack] {
+        &self.player.slots
     }
 
     #[inline]

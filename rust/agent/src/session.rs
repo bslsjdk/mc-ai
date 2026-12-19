@@ -106,17 +106,22 @@ fn plan_crafting_click(
     task: &CraftingTask,
     remaining_crafts: u32,
 ) -> CraftingClick {
-    let Some(window) = inventory.window(task.window_id) else {
+    let Some(slots) = crafting_window_slots(inventory, task.window_id) else {
         return CraftingClick::Fail("crafting_window_unavailable");
     };
-    let slots = &window.container.slots;
     if slots.len() != CRAFTING_MENU_SLOTS {
         return CraftingClick::Fail("crafting_window_layout");
     }
     let cursor = inventory.cursor();
     if !cursor.is_empty() {
         if cursor.item_id == task.result_item_id {
-            for (slot, stack) in slots.iter().enumerate().take(CRAFTING_MENU_SLOTS).skip(10) {
+            let (inventory_start, inventory_end) = crafting_inventory_bounds(task.window_id);
+            for (slot, stack) in slots
+                .iter()
+                .enumerate()
+                .take(inventory_end)
+                .skip(inventory_start)
+            {
                 let room = if stack.is_empty() {
                     64
                 } else if stack.item_id == cursor.item_id {
@@ -137,16 +142,25 @@ fn plan_crafting_click(
             if planned != &Some(cursor.item_id) {
                 continue;
             }
-            let target = &slots[cell + 1];
+            let Some(slot) = crafting_grid_slot(task.window_id, cell) else {
+                continue;
+            };
+            let target = &slots[slot];
             if target.is_empty() || target.item_id == cursor.item_id {
                 let wanted = remaining_crafts.min(target.max_count.max(1) as u32) as i32;
                 if target.count < wanted {
-                    return CraftingClick::ClickSlot((cell + 1) as i16);
+                    return CraftingClick::ClickSlot(slot as i16);
                 }
             }
         }
         // Nothing more is needed in the grid: park the rest in the inventory.
-        for (slot, stack) in slots.iter().enumerate().take(CRAFTING_MENU_SLOTS).skip(10) {
+        let (inventory_start, inventory_end) = crafting_inventory_bounds(task.window_id);
+        for (slot, stack) in slots
+            .iter()
+            .enumerate()
+            .take(inventory_end)
+            .skip(inventory_start)
+        {
             if stack.is_empty()
                 || (stack.item_id == cursor.item_id
                     && stack.count + cursor.count <= stack.max_count)
@@ -157,8 +171,8 @@ fn plan_crafting_click(
         return CraftingClick::Fail("carried_item_no_room");
     }
 
-    let grid = &slots[1..10];
-    let matches = recipes.matching_crafting_recipes(grid);
+    let grid = crafting_grid_snapshot(slots, task.window_id);
+    let matches = recipes.matching_crafting_recipes(&grid);
     let grid_ready = matches.len() == 1
         && matches[0].result().item_id == task.result_item_id
         && !slots[0].is_empty();
@@ -169,7 +183,10 @@ fn plan_crafting_click(
     // Refill the first planned cell that still needs items.
     for (cell, planned) in task.cell_items.iter().enumerate() {
         let Some(item_id) = planned else { continue };
-        let target = &slots[cell + 1];
+        let Some(slot) = crafting_grid_slot(task.window_id, cell) else {
+            return CraftingClick::Fail("recipe_does_not_fit_player_grid");
+        };
+        let target = &slots[slot];
         if !target.is_empty() && target.item_id != *item_id {
             return CraftingClick::Fail("unexpected_grid_item");
         }
@@ -177,7 +194,13 @@ fn plan_crafting_click(
         if target.count >= wanted {
             continue;
         }
-        for (slot, stack) in slots.iter().enumerate().take(CRAFTING_MENU_SLOTS).skip(10) {
+        let (inventory_start, inventory_end) = crafting_inventory_bounds(task.window_id);
+        for (slot, stack) in slots
+            .iter()
+            .enumerate()
+            .take(inventory_end)
+            .skip(inventory_start)
+        {
             if stack.item_id == *item_id && stack.count > 0 {
                 return CraftingClick::ClickSlot(slot as i16);
             }
@@ -190,6 +213,89 @@ fn plan_crafting_click(
         return CraftingClick::Wait;
     }
     CraftingClick::Fail("grid_mismatch")
+}
+
+fn crafting_window_slots(inventory: &InventoryRuntime, window_id: u8) -> Option<&[ItemStack]> {
+    if window_id == 0 {
+        Some(inventory.player_screen_slots())
+    } else {
+        inventory
+            .window(window_id)
+            .map(|window| window.container.slots.as_slice())
+    }
+}
+
+fn crafting_inventory_bounds(window_id: u8) -> (usize, usize) {
+    if window_id == 0 {
+        // Window 0: main inventory 9..35 and hotbar 36..44. Keep armor,
+        // crafting inputs and offhand out of ingredient/output routing.
+        (9, 45)
+    } else {
+        // Crafting-table screen: player inventory 10..45.
+        (10, CRAFTING_MENU_SLOTS)
+    }
+}
+
+fn crafting_grid_slot(window_id: u8, cell: usize) -> Option<usize> {
+    if window_id == 0 {
+        match cell {
+            0 => Some(1),
+            1 => Some(2),
+            3 => Some(3),
+            4 => Some(4),
+            _ => None,
+        }
+    } else if cell < 9 {
+        Some(cell + 1)
+    } else {
+        None
+    }
+}
+
+fn crafting_grid_snapshot(slots: &[ItemStack], window_id: u8) -> Vec<ItemStack> {
+    let mut grid = vec![ItemStack::empty(); 9];
+    for (cell, stack) in grid.iter_mut().enumerate() {
+        if let Some(slot) = crafting_grid_slot(window_id, cell)
+            && let Some(source) = slots.get(slot)
+        {
+            *stack = source.clone();
+        }
+    }
+    grid
+}
+
+fn player_crafting_placement(
+    recipe: &CraftingRecipe,
+    placement: Vec<Vec<i32>>,
+) -> Option<Vec<Vec<i32>>> {
+    const PLAYER_GRID_CELLS: [usize; 4] = [0, 1, 3, 4];
+    let fits_as_is = placement
+        .iter()
+        .enumerate()
+        .all(|(cell, ingredients)| ingredients.is_empty() || PLAYER_GRID_CELLS.contains(&cell));
+    if fits_as_is {
+        return Some(placement);
+    }
+
+    // Shapeless recipes are initially laid out across the 3x3 grid. Pack up
+    // to four ingredients into the 2x2 cells, then ask the recipe itself to
+    // validate the candidate so a shaped 3x3 recipe is never mis-arranged.
+    let ingredients: Vec<Vec<i32>> = placement
+        .into_iter()
+        .filter(|cell| !cell.is_empty())
+        .collect();
+    if ingredients.len() > PLAYER_GRID_CELLS.len() {
+        return None;
+    }
+    let mut candidate = vec![Vec::new(); 9];
+    let mut preview = vec![ItemStack::empty(); 9];
+    for (cell, ingredient) in PLAYER_GRID_CELLS.into_iter().zip(ingredients) {
+        let item_id = *ingredient.first()?;
+        preview[cell].item_id = item_id;
+        preview[cell].count = 1;
+        candidate[cell] = ingredient;
+    }
+    recipe.matches_grid(&preview).then_some(candidate)
 }
 
 /// Errors at the agent/runtime boundary.
@@ -341,8 +447,10 @@ pub enum AgentError {
     LookTargetCoincident,
     #[error("look target or player eye position is non-finite")]
     InvalidLookCoordinates,
-    #[error("crafting requires an open vanilla crafting table window")]
+    #[error("crafting requires a synchronized player inventory or an open vanilla crafting table")]
     CraftingWindowUnavailable,
+    #[error("recipe {0} does not fit the player's 2x2 crafting grid")]
+    CraftingRecipeDoesNotFitPlayerGrid(String),
     #[error("the server has not synchronized crafting recipes yet")]
     CraftingKnowledgeUnavailable,
     #[error("crafting is unavailable in spectator or unknown game mode")]
@@ -529,7 +637,8 @@ struct CraftingTask {
     /// was armed; progress is the increase over this baseline.
     baseline_inventory_count: i32,
     window_id: u8,
-    /// Planned item ID for each of the nine grid cells, row-major.
+    /// Planned item ID for each 3x3 recipe cell, row-major. For window 0,
+    /// cells 0, 1, 3 and 4 map to the player's 2x2 crafting slots 1..=4.
     cell_items: [Option<i32>; 9],
     clicks: u32,
     last_click_at: Option<std::time::Instant>,
@@ -3007,51 +3116,56 @@ impl AgentSession {
             .or_else(|| vanilla_item_id(path))
     }
 
-    /// Resolve the crafting-table window the session is currently looking at.
+    /// Resolve the active crafting surface: the always-present player 2x2 grid
+    /// when no container is open, or an opened vanilla crafting table.
     fn crafting_window(&self) -> Option<u8> {
         let inventory = self.runtime.state().inventory();
-        let window_id = inventory.opened_window()?;
-        let window = inventory.window(window_id)?;
-        (window.inventory_type_key.as_deref() == Some("minecraft:crafting")
-            && window.container.slots.len() == CRAFTING_MENU_SLOTS)
-            .then_some(window_id)
+        if let Some(window_id) = inventory.opened_window() {
+            let window = inventory.window(window_id)?;
+            return (window.inventory_type_key.as_deref() == Some("minecraft:crafting")
+                && window.container.slots.len() == CRAFTING_MENU_SLOTS)
+                .then_some(window_id);
+        }
+        (inventory.player_inventory_synced()
+            && inventory.player_screen_slots().len() == CRAFTING_MENU_SLOTS)
+        .then_some(0)
     }
 
     /// Count one item across the 36 visible player slots of an open crafting
     /// window (10..=36 main inventory, 37..=45 hotbar).
     fn crafting_window_item_count(&self, window_id: u8, item_id: i32) -> i32 {
         let inventory = self.runtime.state().inventory();
-        inventory
-            .window(window_id)
-            .map(|window| {
-                window.container.slots[10..CRAFTING_MENU_SLOTS]
-                    .iter()
-                    .filter(|stack| stack.item_id == item_id)
-                    .map(|stack| stack.count)
-                    .sum()
-            })
-            .unwrap_or(0)
+        let Some(slots) = crafting_window_slots(inventory, window_id) else {
+            return 0;
+        };
+        let (start, end) = crafting_inventory_bounds(window_id);
+        slots[start..end]
+            .iter()
+            .filter(|stack| stack.item_id == item_id)
+            .map(|stack| stack.count)
+            .sum()
     }
 
-    /// Count one item across the 36 visible player slots and the 3x3 grid.
+    /// Count one item across the visible player slots and crafting grid.
     fn crafting_window_available(&self, window_id: u8, item_id: i32) -> i32 {
         let inventory = self.runtime.state().inventory();
-        inventory
-            .window(window_id)
-            .map(|window| {
-                window.container.slots[1..CRAFTING_MENU_SLOTS]
-                    .iter()
-                    .filter(|stack| stack.item_id == item_id)
-                    .map(|stack| stack.count)
-                    .sum()
-            })
-            .unwrap_or(0)
+        let Some(slots) = crafting_window_slots(inventory, window_id) else {
+            return 0;
+        };
+        let grid_end = if window_id == 0 { 5 } else { 10 };
+        let (inventory_start, inventory_end) = crafting_inventory_bounds(window_id);
+        slots[1..grid_end]
+            .iter()
+            .chain(slots[inventory_start..inventory_end].iter())
+            .filter(|stack| stack.item_id == item_id)
+            .map(|stack| stack.count)
+            .sum()
     }
 
-    /// Arm a high-level craft request against the currently open vanilla
-    /// crafting table. The work is driven one click per client tick by
-    /// `tick_crafting`, so the host can keep draining server updates between
-    /// clicks and every click carries the current ScreenHandler state id.
+    /// Arm a high-level craft request against the player inventory grid or an
+    /// open vanilla crafting table. The work is driven one click per client
+    /// tick by `tick_crafting`, so the host can keep draining server updates
+    /// between clicks and every click carries the current ScreenHandler state id.
     pub fn start_crafting(
         &mut self,
         item: &str,
@@ -3123,11 +3237,19 @@ impl AgentSession {
                 },
             };
             let result = selected.result().clone();
+            let placement = selected.placement_grid();
+            let placement = if window_id == 0 {
+                player_crafting_placement(selected, placement).ok_or_else(|| {
+                    AgentError::CraftingRecipeDoesNotFitPlayerGrid(selected.id().to_owned())
+                })?
+            } else {
+                placement
+            };
             (
                 selected.id().to_owned(),
                 result.item_id,
                 result.count.max(1),
-                selected.placement_grid(),
+                placement,
             )
         };
         let crafts_target = count.div_ceil(result_per_craft as u32);
@@ -3152,11 +3274,18 @@ impl AgentSession {
         // unpredictable; refuse instead of clearing someone else's grid.
         {
             let inventory = self.runtime.state().inventory();
-            let window = inventory
-                .window(window_id)
+            let slots = crafting_window_slots(inventory, window_id)
                 .ok_or(AgentError::CraftingWindowUnavailable)?;
             for (cell, planned) in cell_items.iter().enumerate() {
-                let stack = &window.container.slots[cell + 1];
+                let Some(slot) = crafting_grid_slot(window_id, cell) else {
+                    if planned.is_some() {
+                        return Err(AgentError::CraftingRecipeDoesNotFitPlayerGrid(
+                            selected_id.clone(),
+                        ));
+                    }
+                    continue;
+                };
+                let stack = &slots[slot];
                 if !stack.is_empty() && planned != &Some(stack.item_id) {
                     return Err(AgentError::CraftingGridOccupied);
                 }
@@ -3199,6 +3328,7 @@ impl AgentSession {
             "result_per_craft": result_per_craft,
             "crafts_target": crafts_target,
             "window_id": window_id,
+            "grid_size": if window_id == 0 { 2 } else { 3 },
             "grid_plan": placement,
             "follow_up": "keep calling tick() and next_update(); one click is sent per tick until done or failed"
         }))
@@ -3376,12 +3506,13 @@ impl AgentSession {
                 None
             } else {
                 let cursor = inventory.cursor().clone();
-                let window = inventory
-                    .window(task.window_id)
+                let slots = crafting_window_slots(inventory, task.window_id)
                     .ok_or(AgentError::CraftingWindowUnavailable)?;
-                (10..CRAFTING_MENU_SLOTS)
+                let (inventory_start, inventory_end) =
+                    crafting_inventory_bounds(task.window_id);
+                (inventory_start..inventory_end)
                     .find(|slot| {
-                        let stack = &window.container.slots[*slot];
+                        let stack = &slots[*slot];
                         stack.is_empty()
                             || (stack.item_id == cursor.item_id
                                 && stack.count + cursor.count <= stack.max_count)
@@ -3440,10 +3571,12 @@ impl AgentSession {
 
         let leftover = {
             let inventory = self.runtime.state().inventory();
-            let window = inventory
-                .window(task.window_id)
+            let slots = crafting_window_slots(inventory, task.window_id)
                 .ok_or(AgentError::CraftingWindowUnavailable)?;
-            (1..10).find(|index| !window.container.slots[*index].is_empty())
+            (0..9).find_map(|cell| {
+                let slot = crafting_grid_slot(task.window_id, cell)?;
+                (!slots[slot].is_empty()).then_some(slot)
+            })
         };
         let Some(index) = leftover else {
             self.crafting = None;
@@ -3475,7 +3608,14 @@ impl AgentSession {
             }));
         }
         let slot = index as i16;
-        if let Err(error) = self.runtime.quick_move_inventory_slot(slot).await {
+        let cleanup = if task.window_id == 0 {
+            self.runtime
+                .click_inventory(slot, 0, SlotClickAction::Pickup, false, &[])
+                .await
+        } else {
+            self.runtime.quick_move_inventory_slot(slot).await
+        };
+        if let Err(error) = cleanup {
             self.crafting = None;
             return Ok(json!({
                 "status": "failed",
@@ -5584,7 +5724,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "craft_item",
-                "description": "Craft an item at the currently open vanilla crafting table using the server-synchronized recipe snapshot. Supply the result item name (for example minecraft:oak_planks), how many result items are wanted, and optionally a recipe id when several recipes produce that item. The call validates the plan against the live 3x3 grid and visible player inventory, then returns accepted; keep calling tick() and next_update() until the crafting field reports done or failed. One Click Container is sent per tick so the server stays authoritative. Spectator and unknown game modes, a non-empty cursor, an occupied grid the plan does not expect, navigation or mining tasks, and a closed crafting window are rejected instead of guessed.",
+                "description": "Craft an item using the always-available player 2x2 grid when the recipe fits, or the currently open vanilla crafting table for larger recipes. Uses the server-synchronized recipe snapshot. Supply the result item name (for example minecraft:oak_planks), how many result items are wanted, and optionally a recipe id when several recipes produce that item. The call validates the plan against the live grid and visible player inventory, then returns accepted; keep calling tick() and next_update() until the crafting field reports done or failed. One Click Container is sent per tick so the server stays authoritative. Spectator and unknown game modes, a non-empty cursor, an occupied grid the plan does not expect, navigation or mining tasks, and an unsynchronized inventory or closed crafting table are rejected instead of guessed.",
                 "parameters": {
                     "type": "object",
                     "properties": {
