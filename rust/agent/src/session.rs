@@ -14,7 +14,7 @@ use mcagent_core::{
         interaction::{
             BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
         },
-        inventory::{ItemStack, SlotClickAction, is_vanilla_item_id, vanilla_item_id},
+        inventory::{ItemStack, SlotClickAction, is_vanilla_item_id, vanilla_item_id, vanilla_item_name},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
             InventoryRuntime,
@@ -2107,8 +2107,8 @@ impl AgentSession {
     /// Observe nearby tracked entities from synchronized vanilla 1.21.1 Play
     /// packets. Read-only: sends no packets and makes no movement decision.
     ///
-    /// Entity type names come from the server-synchronized entity_type registry
-    /// (never guessed from numeric ids). Distances are horizontal block
+    /// Entity type names come from the synchronized registry, with the pinned
+    /// Vanilla item-entity ID as fallback. Distances are horizontal block
     /// distances from the local player; bearings are world-axis directions
     /// (north = -Z, south = +Z, west = -X, east = +X, matching vanilla), so the
     /// calling brain gets an unambiguous 方位 without depending on view yaw.
@@ -2145,7 +2145,12 @@ impl AgentSession {
 
             let type_name = registries
                 .registry_entry("minecraft:entity_type", entity.entity_type)
-                .map(|entry| entry.key.as_str());
+                .map(|entry| entry.key.as_str())
+                .or_else(|| {
+                    (entity.entity_type
+                        == mcagent_core::entity_runtime::VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID)
+                        .then_some("minecraft:item")
+                });
             let hostile = type_name.is_some_and(is_hostile_entity_name);
             if hostiles_only && !hostile {
                 continue;
@@ -2162,7 +2167,8 @@ impl AgentSession {
                 "position": position,
                 "velocity": entity.transform.velocity,
                 "head_yaw": entity.transform.head_yaw,
-                "on_ground": entity.transform.on_ground
+                "on_ground": entity.transform.on_ground,
+                "item_stack": entity.item_stack.as_ref().map(|stack| item_stack_json(stack, registries))
             }));
         }
 
@@ -4996,7 +5002,8 @@ fn item_stack_json(stack: &ItemStack, registries: &RegistryStore) -> Value {
     } else {
         registries
             .registry_entry("minecraft:item", stack.item_id)
-            .map(|entry| entry.key.as_str())
+            .map(|entry| entry.key.clone())
+            .or_else(|| vanilla_item_name(stack.item_id))
     };
     json!({
         "item_id": if stack.is_empty() { Value::Null } else { json!(stack.item_id) },
@@ -5220,7 +5227,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "observe_entities",
-                "description": "Read nearby entities tracked from vanilla 1.21.1 Play packets. Read-only: sends no packets and makes no movement decision. Type names come from the server-synchronized entity_type registry, never guessed from numeric ids. Reports exact distance, world-axis bearing (north=-Z, south=+Z, west=-X, east=+X), height delta, position, velocity and a hostile hint. Set hostiles_only=true to return only known hostile mobs, sorted nearest-first. Use this to watch for approaching mobs such as creepers while navigating.",
+                "description": "Read nearby entities tracked from vanilla 1.21.1 Play packets. Read-only: sends no packets and makes no movement decision. Reports type/name, position, distance, bearing, velocity and hostile hint. Item entities include their dropped item stack and item name when known, so the caller can decide which drops to approach. Set hostiles_only=true to return only known hostile mobs, sorted nearest-first.",
                 "parameters": {
                     "type": "object",
                     "properties": {

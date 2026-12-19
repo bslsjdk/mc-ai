@@ -18,8 +18,32 @@ use thiserror::Error;
 // per decoded stack instead of scanning the JSON array for every slot packet.
 static ITEM_MAX_STACK_SIZES: OnceLock<HashMap<i32, i32>> = OnceLock::new();
 static ITEM_IDS_BY_NAME: OnceLock<HashMap<String, i32>> = OnceLock::new();
+static ITEM_NAMES_BY_ID: OnceLock<HashMap<i32, String>> = OnceLock::new();
 
 /// Resolve a Vanilla 1.21.1 item registry ID from its namespaced path.
+/// Resolve a Vanilla 1.21.1 item registry ID to its namespaced item key.
+pub fn vanilla_item_name(item_id: i32) -> Option<String> {
+    let names = ITEM_NAMES_BY_ID.get_or_init(|| {
+        let items: Value =
+            serde_json::from_str(include_str!("../../../mcagent/data/pc/1.21.1/items.json"))
+                .expect("checked-in Minecraft 1.21.1 item catalog must be valid JSON");
+        items
+            .as_array()
+            .expect("Minecraft 1.21.1 item catalog must be an array")
+            .iter()
+            .filter_map(|item| {
+                let name = item.get("name").and_then(Value::as_str)?.to_owned();
+                let id = item
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .and_then(|value| i32::try_from(value).ok())?;
+                Some((id, format!("minecraft:{name}")))
+            })
+            .collect()
+    });
+    names.get(&item_id).cloned()
+}
+
 pub fn vanilla_item_id(name: &str) -> Option<i32> {
     let item_ids = ITEM_IDS_BY_NAME.get_or_init(|| {
         let items: Value =
