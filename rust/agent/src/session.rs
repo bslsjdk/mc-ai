@@ -2170,7 +2170,7 @@ impl AgentSession {
                 "velocity": entity.transform.velocity,
                 "head_yaw": entity.transform.head_yaw,
                 "on_ground": entity.transform.on_ground,
-                "item_stack": entity.item_stack.as_ref().map(|stack| item_stack_json(stack, registries))
+                "item_stack": entity.item_stack.as_ref().map(|stack| item_entity_stack_json(stack, registries))
             }));
         }
 
@@ -5005,7 +5005,6 @@ fn item_stack_json(stack: &ItemStack, registries: &RegistryStore) -> Value {
         registries
             .registry_entry("minecraft:item", stack.item_id)
             .map(|entry| entry.key.clone())
-            .or_else(|| vanilla_item_name(stack.item_id))
     };
     json!({
         "item_id": if stack.is_empty() { Value::Null } else { json!(stack.item_id) },
@@ -5016,6 +5015,14 @@ fn item_stack_json(stack: &ItemStack, registries: &RegistryStore) -> Value {
         "added_components": &stack.added_components,
         "removed_components": stack.removed_components.iter().collect::<Vec<_>>()
     })
+}
+
+fn item_entity_stack_json(stack: &ItemStack, registries: &RegistryStore) -> Value {
+    let mut value = item_stack_json(stack, registries);
+    if !stack.is_empty() && value["item_name"].is_null() {
+        value["item_name"] = vanilla_item_name(stack.item_id).map_or(Value::Null, Value::String);
+    }
+    value
 }
 
 fn inventory_action_event_json(event: InventoryActionEvent) -> Value {
