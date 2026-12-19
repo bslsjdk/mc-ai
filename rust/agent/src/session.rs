@@ -394,6 +394,8 @@ pub enum AgentError {
     PlacementClickedBlockIsAir,
     #[error("entity target {0} is not present in the current synchronized entity table")]
     EntityTargetUnavailable(i32),
+    #[error("entity target {0} is not a synchronized dropped item")]
+    ItemEntityUnavailable(i32),
     #[error("the local player cannot interact with its own entity")]
     EntityTargetIsSelf,
     #[error("entity target is outside interaction reach: {distance:.3} >= {reach:.3}")]
@@ -1044,6 +1046,115 @@ impl AgentSession {
     /// chunks from ClientWorld and treats unknown/unloaded terrain as blocked.
     pub fn start_navigation(&mut self, goal: Node) -> Result<(), AgentError> {
         self.begin_navigation(goal, PilotConfig::default())
+    }
+
+    /// Approach a synchronized dropped item through any standable cell close
+    /// enough for Vanilla to collect it. Item entities float at their own
+    /// coordinates and can sit over air, so treating the entity coordinate as
+    /// an exact feet-block goal often produces an accepted route that cannot
+    /// be rooted by the navigator.
+    pub fn start_navigation_to_item(&mut self, entity_id: i32) -> Result<Value, AgentError> {
+        let store = self.runtime.state().entities().store();
+        let Some(entity) = store.get(entity_id) else {
+            return Err(AgentError::EntityTargetUnavailable(entity_id));
+        };
+        if entity.entity_type
+            != mcagent_core::entity_runtime::VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID
+            || entity.item_stack.as_ref().is_none_or(ItemStack::is_empty)
+        {
+            return Err(AgentError::ItemEntityUnavailable(entity_id));
+        }
+        let position = entity.transform.position;
+        let stack = entity.item_stack.as_ref().expect("validated item stack");
+        let stack_json = item_entity_stack_json(stack, self.runtime.state().world().registries());
+        let goals = self.item_pickup_goals(position)?;
+        let candidate_count = goals.len();
+        let Some(goal) = goals.first().copied() else {
+            return Err(AgentError::MiningApproachUnavailable(
+                "no standable cell is within item pickup range".to_owned(),
+            ));
+        };
+
+        // A short, bounded drop can be the only route into a shallow item
+        // pocket. Permit up to eight blocks only while the synchronized health
+        // snapshot leaves room for that fall; otherwise retain normal limits.
+        let max_fall = if self
+            .runtime
+            .state()
+            .player()
+            .health()
+            .is_some_and(|health| health >= 10.0)
+        {
+            8
+        } else {
+            NavOptions::default().max_fall
+        };
+        let config = PilotConfig {
+            nav: NavOptions {
+                max_fall,
+                ..NavOptions::default()
+            },
+            ..PilotConfig::default()
+        };
+        self.begin_navigation_to_any(goals, config)?;
+        Ok(json!({
+            "status": "approaching_item",
+            "entity_id": entity_id,
+            "item_stack": stack_json,
+            "item_position": position,
+            "approach_goal": node_json(goal),
+            "approach_goal_candidates": candidate_count,
+            "goal_strategy": "reachable_standable_pickup_cells",
+            "max_fall": max_fall,
+            "follow_up": "keep calling tick() and next_update() until navigation completes, then verify pickup with inventory_status"
+        }))
+    }
+
+    /// Find loaded, standable feet cells within the nearby pickup envelope of
+    /// an item entity. Navigation still applies its hazard limit and a
+    /// health-gated maximum fall; this only replaces the invalid exact
+    /// entity-coordinate goal.
+    fn item_pickup_goals(&self, position: [f64; 3]) -> Result<Vec<Node>, AgentError> {
+        if !position.iter().all(|component| component.is_finite()) {
+            return Err(AgentError::InvalidLookCoordinates);
+        }
+        let source = ClientWorldSource::new(self.runtime.state().world());
+        let view = SourceView::new(&source);
+        let mut navigator = Navigator::new(&view, &self.block_table);
+        let base = [position[0].floor(), position[1].floor(), position[2].floor()];
+        if base
+            .iter()
+            .any(|value| *value < i32::MIN as f64 + 2.0 || *value > i32::MAX as f64 - 2.0)
+        {
+            return Err(AgentError::InvalidLookCoordinates);
+        }
+
+        let mut goals = Vec::new();
+        for y_offset in -1..=1 {
+            for z_offset in -1..=1 {
+                for x_offset in -1..=1 {
+                    let goal = Node::new(
+                        base[0] as i32 + x_offset,
+                        base[1] as i32 + y_offset,
+                        base[2] as i32 + z_offset,
+                    );
+                    let dx = goal.x as f64 + 0.5 - position[0];
+                    let dy = goal.y as f64 + 0.9 - position[1];
+                    let dz = goal.z as f64 + 0.5 - position[2];
+                    // The player can collect an item beside or slightly above
+                    // the feet cell; reject farther cells to avoid a false
+                    // "arrived" result that leaves the item behind.
+                    if dx * dx + dz * dz > 1.5 * 1.5 || !(-0.8..=1.8).contains(&dy) {
+                        continue;
+                    }
+                    if navigator.is_standable(goal) {
+                        goals.push((dx * dx + dy * dy + dz * dz, goal));
+                    }
+                }
+            }
+        }
+        goals.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Ok(goals.into_iter().map(|(_, goal)| goal).collect())
     }
 
     /// Start navigation with the parkour profile: exact input-space jumps for
@@ -3936,6 +4047,10 @@ impl AgentSession {
                     .unwrap_or(false);
                 self.observe_entities(radius, hostiles_only)
             }
+            "navigate_to_item" => {
+                let entity_id = required_i32(arguments, "entity_id")?;
+                self.start_navigation_to_item(entity_id)
+            }
             "survey_terrain" => {
                 let radius = optional_survey_radius(arguments)?;
                 self.survey_terrain(radius)
@@ -5253,6 +5368,24 @@ pub fn tool_definitions() -> Vec<Value> {
                             "description": "When true, return only known hostile mobs."
                         }
                     },
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "navigate_to_item",
+                "description": "Approach a dropped item reported by observe_entities. Plans toward any reachable standable cell within the pickup envelope instead of treating the floating item coordinate as a feet-block destination. It may allow a fall of up to eight blocks when synchronized health is at least 10 health points; otherwise the standard three-block limit applies. Verify the pickup afterward with inventory_status.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "entity_id": {
+                            "type": "integer",
+                            "description": "entity_id of a dropped item from the latest observe_entities snapshot."
+                        }
+                    },
+                    "required": ["entity_id"],
                     "additionalProperties": false
                 }
             }
