@@ -14,7 +14,7 @@ use mcagent_core::{
         interaction::{
             BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
         },
-        inventory::{ItemStack, SlotClickAction, vanilla_item_id},
+        inventory::{ItemStack, SlotClickAction, is_vanilla_item_id, vanilla_item_id},
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
             InventoryRuntime,
@@ -4411,14 +4411,29 @@ fn vanilla_outline_held_item_id(
     if stack.is_empty() {
         return Ok(None);
     }
-    let entry = registries
-        .registry_entry("minecraft:item", stack.item_id)
-        .ok_or_else(|| {
-            AgentError::RaycastInventoryUnavailable(format!(
-                "held item registry has no entry for server item ID {}",
-                stack.item_id
-            ))
-        })?;
+    let item_registry = registries.registry("minecraft:item");
+    let entry = match item_registry.and_then(|registry| registry.entry(stack.item_id)) {
+        Some(entry) => entry,
+        None if item_registry.is_none() && is_vanilla_item_id(stack.item_id) => {
+            // Vanilla 1.21.1 item IDs are in the pinned static protocol table.
+            // Unlike dynamic registries, minecraft:item is not guaranteed to
+            // arrive in Configuration, so a known static ID is safe to use.
+            return u16::try_from(stack.item_id)
+                .map(Some)
+                .map_err(|_| AgentError::RaycastItemIdOutOfRange(stack.item_id));
+        }
+        None => {
+            let detail = item_registry.map_or_else(
+                || format!("minecraft:item registry was not received for server item ID {}", stack.item_id),
+                |registry| format!(
+                    "minecraft:item registry has {} entries but no entry for server item ID {}",
+                    registry.len(),
+                    stack.item_id
+                ),
+            );
+            return Err(AgentError::RaycastInventoryUnavailable(detail));
+        }
+    };
     let Some(path) = entry.key.strip_prefix("minecraft:") else {
         return Ok(None);
     };

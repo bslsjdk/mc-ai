@@ -69,7 +69,7 @@ fn vanilla_item_max_stack_catalog() -> &'static HashMap<i32, i32> {
 /// Whether an item ID belongs to the pinned Vanilla 1.21.1 item catalogue.
 /// This distinguishes known Vanilla items without a remainder from modded
 /// items whose remainder behavior is not represented by the local catalogue.
-pub(crate) fn is_vanilla_item_id(item_id: i32) -> bool {
+pub fn is_vanilla_item_id(item_id: i32) -> bool {
     vanilla_item_max_stack_catalog().contains_key(&item_id)
 }
 
