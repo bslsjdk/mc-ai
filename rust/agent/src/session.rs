@@ -98,8 +98,8 @@ fn respawn_request_due(
 /// Choose the next single Click Container for an armed crafting task.
 ///
 /// Pure over the live window and recipe snapshot, so the state machine can be
-/// unit tested without a server. Every action is an ordinary vanilla left-click
-/// on a visible slot; the server's recomputed result slot stays authoritative.
+/// unit tested without a server. Ingredient placement uses right-click to put
+/// exactly one item in a cell; the server's result slot stays authoritative.
 fn plan_crafting_click(
     inventory: &InventoryRuntime,
     recipes: &RecipeRuntime,
@@ -135,9 +135,8 @@ fn plan_crafting_click(
             }
             return CraftingClick::Fail("output_inventory_full");
         }
-        // Carried ingredient: put it into the first planned cell that still
-        // needs items. Left-click places or merges the whole stack; leftover
-        // ingredients are returned at the end of the task.
+        // Carried ingredient: put one item into the first planned cell that
+        // still needs items. Preserve the cursor stack for other cells/crafts.
         for (cell, planned) in task.cell_items.iter().enumerate() {
             if planned != &Some(cursor.item_id) {
                 continue;
@@ -149,7 +148,7 @@ fn plan_crafting_click(
             if target.is_empty() || target.item_id == cursor.item_id {
                 let wanted = remaining_crafts.min(target.max_count.max(1) as u32) as i32;
                 if target.count < wanted {
-                    return CraftingClick::ClickSlot(slot as i16);
+                    return CraftingClick::PlaceCraftingItem(slot as i16);
                 }
             }
         }
@@ -654,6 +653,8 @@ enum CraftingClick {
     /// Ordinary left-click pickup on a visible slot. With an empty cursor it
     /// picks the stack up; with a carried stack it places or merges it.
     ClickSlot(i16),
+    /// Right-click one ingredient into a planned crafting cell.
+    PlaceCraftingItem(i16),
     Wait,
     Fail(&'static str),
 }
@@ -675,6 +676,9 @@ pub struct AgentSession {
     dead_since: Option<std::time::Instant>,
     /// High-level crafting request driven one click per tick.
     crafting: Option<CraftingTask>,
+    /// Preserve done/failed until a new request so health polling cannot miss
+    /// the terminal tick.
+    last_crafting_status: Option<Value>,
 }
 
 impl AgentSession {
@@ -689,6 +693,7 @@ impl AgentSession {
             pending_mining: None,
             dead_since: None,
             crafting: None,
+            last_crafting_status: None,
         })
     }
 
@@ -718,6 +723,7 @@ impl AgentSession {
                 self.mining = None;
                 self.pending_mining = None;
                 self.crafting = None;
+                self.last_crafting_status = None;
             }
         }
         Ok(update)
@@ -3056,7 +3062,16 @@ impl AgentSession {
         let respawn_requested = self.maybe_request_respawn().await?;
         let navigation = self.tick_navigation().await?;
         let mining = self.tick_mining().await?;
-        let crafting = self.tick_crafting().await?;
+        let mut crafting = self.tick_crafting().await?;
+        match crafting.get("status").and_then(Value::as_str) {
+            Some("done" | "failed") => self.last_crafting_status = Some(crafting.clone()),
+            Some("idle") if self.crafting.is_none() => {
+                if let Some(last) = self.last_crafting_status.as_ref() {
+                    crafting = last.clone();
+                }
+            }
+            _ => {}
+        }
         Ok(json!({
             "respawn_requested": respawn_requested,
             "navigation": navigation,
@@ -3310,6 +3325,7 @@ impl AgentSession {
         }
 
         let baseline_inventory_count = self.crafting_window_item_count(window_id, result_item_id);
+        self.last_crafting_status = None;
         self.crafting = Some(CraftingTask {
             recipe_id: selected_id.clone(),
             result_item_id,
@@ -3436,18 +3452,23 @@ impl AgentSession {
                     "clicks": task.clicks
                 }))
             }
-            CraftingClick::CraftResult | CraftingClick::ClickSlot(_) => {
+            CraftingClick::CraftResult
+            | CraftingClick::ClickSlot(_)
+            | CraftingClick::PlaceCraftingItem(_) => {
                 // A plain left-click pickup, never a shift-click: vanilla's
                 // QUICK_MOVE on the result slot loops until inputs run out and
                 // would overshoot the requested count.
-                let (slot, label) = match click {
-                    CraftingClick::CraftResult => (0_i16, "craft"),
-                    CraftingClick::ClickSlot(slot) => (slot, "click_slot"),
-                    _ => unreachable!("only the two click variants reach this arm"),
+                let (slot, button, label) = match click {
+                    CraftingClick::CraftResult => (0_i16, 0_i8, "craft"),
+                    CraftingClick::ClickSlot(slot) => (slot, 0_i8, "click_slot"),
+                    CraftingClick::PlaceCraftingItem(slot) => {
+                        (slot, 1_i8, "place_ingredient")
+                    }
+                    _ => unreachable!("only crafting click variants reach this arm"),
                 };
                 if let Err(error) = self
                     .runtime
-                    .click_inventory(slot, 0, SlotClickAction::Pickup, false, &[])
+                    .click_inventory(slot, button, SlotClickAction::Pickup, false, &[])
                     .await
                 {
                     self.crafting = None;
@@ -5723,7 +5744,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "craft_item",
-                "description": "Craft an item using the always-available player 2x2 grid when the recipe fits, or the currently open vanilla crafting table for larger recipes. Uses the server-synchronized recipe snapshot. Supply the result item name (for example minecraft:oak_planks), how many result items are wanted, and optionally a recipe id when several recipes produce that item. The call validates the plan against the live grid and visible player inventory, then returns accepted; keep calling tick() and next_update() until the crafting field reports done or failed. One Click Container is sent per tick so the server stays authoritative. Spectator and unknown game modes, a non-empty cursor, an occupied grid the plan does not expect, navigation or mining tasks, and an unsynchronized inventory or closed crafting table are rejected instead of guessed.",
+                "description": "Craft an item using the always-available player 2x2 grid when the recipe fits, or the currently open vanilla crafting table for larger recipes. Uses the server-synchronized recipe snapshot. Supply the result item name (for example minecraft:oak_planks), how many result items are wanted, and optionally a recipe id when several recipes produce that item. The call validates the plan against the live grid and visible player inventory, then returns accepted; keep calling tick() and next_update() until the crafting field reports done or failed. The terminal done/failed status remains visible until another craft request starts. One Click Container is sent per tick so the server stays authoritative. Spectator and unknown game modes, a non-empty cursor, an occupied grid the plan does not expect, navigation or mining tasks, and an unsynchronized inventory or closed crafting table are rejected instead of guessed.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -7029,7 +7050,7 @@ mod crafting_plan_tests {
             .unwrap();
         assert_eq!(inventory.cursor().item_id, log);
         let click = plan_crafting_click(&inventory, &planks_recipe(), &planks_task(), 2);
-        assert_eq!(click, CraftingClick::ClickSlot(1));
+        assert_eq!(click, CraftingClick::PlaceCraftingItem(1));
     }
 
     #[test]
