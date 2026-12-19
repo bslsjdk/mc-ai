@@ -1254,7 +1254,6 @@ impl InventoryRuntime {
             }
             predicted.player.cursor = plan.cursor.clone();
             predicted.cursor = plan.cursor.clone();
-            predicted.player.pending_drops.extend(plan.world_drops);
             let changed_slots = before_slots
                 .iter()
                 .zip(&predicted.player.slots)

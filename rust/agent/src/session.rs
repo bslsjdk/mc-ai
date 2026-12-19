@@ -3128,7 +3128,7 @@ impl AgentSession {
         }
         (inventory.player_inventory_synced()
             && inventory.player_screen_slots().len() == CRAFTING_MENU_SLOTS)
-        .then_some(0)
+            .then_some(0)
     }
 
     /// Count one item across the 36 visible player slots of an open crafting
@@ -3508,8 +3508,7 @@ impl AgentSession {
                 let cursor = inventory.cursor().clone();
                 let slots = crafting_window_slots(inventory, task.window_id)
                     .ok_or(AgentError::CraftingWindowUnavailable)?;
-                let (inventory_start, inventory_end) =
-                    crafting_inventory_bounds(task.window_id);
+                let (inventory_start, inventory_end) = crafting_inventory_bounds(task.window_id);
                 (inventory_start..inventory_end)
                     .find(|slot| {
                         let stack = &slots[*slot];
