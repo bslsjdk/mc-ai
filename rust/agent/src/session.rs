@@ -4424,12 +4424,19 @@ fn vanilla_outline_held_item_id(
         }
         None => {
             let detail = item_registry.map_or_else(
-                || format!("minecraft:item registry was not received for server item ID {}", stack.item_id),
-                |registry| format!(
-                    "minecraft:item registry has {} entries but no entry for server item ID {}",
-                    registry.len(),
-                    stack.item_id
-                ),
+                || {
+                    format!(
+                        "minecraft:item registry was not received for server item ID {}",
+                        stack.item_id
+                    )
+                },
+                |registry| {
+                    format!(
+                        "minecraft:item registry has {} entries but no entry for server item ID {}",
+                        registry.len(),
+                        stack.item_id
+                    )
+                },
             );
             return Err(AgentError::RaycastInventoryUnavailable(detail));
         }
