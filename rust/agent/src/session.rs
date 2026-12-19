@@ -1058,8 +1058,7 @@ impl AgentSession {
         let Some(entity) = store.get(entity_id) else {
             return Err(AgentError::EntityTargetUnavailable(entity_id));
         };
-        if entity.entity_type
-            != mcagent_core::entity_runtime::VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID
+        if entity.entity_type != mcagent_core::entity_runtime::VANILLA_1_21_1_ITEM_ENTITY_TYPE_ID
             || entity.item_stack.as_ref().is_none_or(ItemStack::is_empty)
         {
             return Err(AgentError::ItemEntityUnavailable(entity_id));
@@ -1121,7 +1120,11 @@ impl AgentSession {
         let source = ClientWorldSource::new(self.runtime.state().world());
         let view = SourceView::new(&source);
         let mut navigator = Navigator::new(&view, &self.block_table);
-        let base = [position[0].floor(), position[1].floor(), position[2].floor()];
+        let base = [
+            position[0].floor(),
+            position[1].floor(),
+            position[2].floor(),
+        ];
         if base
             .iter()
             .any(|value| *value < i32::MIN as f64 + 2.0 || *value > i32::MAX as f64 - 2.0)
