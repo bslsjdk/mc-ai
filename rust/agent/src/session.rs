@@ -14,7 +14,9 @@ use mcagent_core::{
         interaction::{
             BlockPos, BlockUse, EntityInteraction, Face, Hand, ItemUse, MiningMode, MiningUpdate,
         },
-        inventory::{ItemStack, SlotClickAction, is_vanilla_item_id, vanilla_item_id, vanilla_item_name},
+        inventory::{
+            ItemStack, SlotClickAction, is_vanilla_item_id, vanilla_item_id, vanilla_item_name,
+        },
         inventory_runtime::{
             InventoryActionEvent, InventoryActionInvalidation, InventoryActionResolution,
             InventoryRuntime,
