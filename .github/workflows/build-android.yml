@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - "mc-ai"
-      - "codex/crafting-2x2-support"
     paths:
       - "rust/**"
       - ".github/workflows/build-android.yml"
