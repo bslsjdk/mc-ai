@@ -3461,9 +3461,7 @@ impl AgentSession {
                 let (slot, button, label) = match click {
                     CraftingClick::CraftResult => (0_i16, 0_i8, "craft"),
                     CraftingClick::ClickSlot(slot) => (slot, 0_i8, "click_slot"),
-                    CraftingClick::PlaceCraftingItem(slot) => {
-                        (slot, 1_i8, "place_ingredient")
-                    }
+                    CraftingClick::PlaceCraftingItem(slot) => (slot, 1_i8, "place_ingredient"),
                     _ => unreachable!("only crafting click variants reach this arm"),
                 };
                 if let Err(error) = self
