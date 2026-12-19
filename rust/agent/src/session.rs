@@ -1958,20 +1958,16 @@ impl AgentSession {
                     "the server-selected hotbar slot is unknown".into(),
                 )
             })?;
-        let main_stack = inventory
-            .hotbar_slot(selected_slot)
-            .ok_or_else(|| {
-                AgentError::RaycastInventoryUnavailable(format!(
-                    "selected hotbar slot {selected_slot} is absent from the player inventory"
-                ))
-            })?;
-        let off_stack = inventory
-            .offhand()
-            .ok_or_else(|| {
-                AgentError::RaycastInventoryUnavailable(
-                    "the offhand slot is absent from the player inventory".into(),
-                )
-            })?;
+        let main_stack = inventory.hotbar_slot(selected_slot).ok_or_else(|| {
+            AgentError::RaycastInventoryUnavailable(format!(
+                "selected hotbar slot {selected_slot} is absent from the player inventory"
+            ))
+        })?;
+        let off_stack = inventory.offhand().ok_or_else(|| {
+            AgentError::RaycastInventoryUnavailable(
+                "the offhand slot is absent from the player inventory".into(),
+            )
+        })?;
         let registries = self.runtime.state().world().registries();
         let options = RaycastOptions {
             main_hand_item_id: vanilla_outline_held_item_id(main_stack, registries)?,
