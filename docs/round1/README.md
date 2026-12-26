@@ -46,3 +46,5 @@
 1. Agent A 回复 `GEOPATH3D_INTERFACE.md` §6 的五个问题，补齐高层契约。
 2. 用户/评审确认本轮方案后，进入阶段 2：`mc-ai-launcher` 最小启动器（真实启动原版 1.21.1，不依赖 Fabric）。
 3. 阶段 3 按 `BRIDGE.md` E1–E8 与 `HEADLESS_RESOURCES.md` R1–R5 做真实实验并提交日志/CI 链接。
+
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
