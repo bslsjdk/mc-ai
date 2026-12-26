@@ -35,7 +35,8 @@ CI workflow `Java CI` 的 `launcher-vanilla-test` 作业（脚本 `tools/run_lau
 6. `stop --session` → 客户端退出（exit 143），`status` 显示 `alive: false`；日志无崩溃报告。
 7. 结论：`vanilla client test passed`。
 
-对应 CI：`Java CI` run `52008437571`（提交 `45af95c`，`launcher-vanilla-test` job `160805304513`）success；build job `160804873727` success。
+对应 CI：`Java CI` run `52009624679`（提交 `3ac95e1`，`launcher-vanilla-test` job `160808950384`）success；build job `160808696116` success。
+（首次跑通为 run `52008437571`；`52009624679` 追加了受管 Java 安装并在启动时实际使用：`installed java 21 at .../root/java/temurin-21-linux-x86_64/bin/java`。）
 
 ## 3. 未实现/未验证（如实记录）
 
