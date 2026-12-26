@@ -38,13 +38,13 @@
 
 - Java Agent 注入、无画面、最小资源、内存实测：只有方案与实验计划（阶段 3 执行），**没有任何"已通过"结论**。
 - 启动器、Bridge、任务运行时、工具层、动态插件：未实现（阶段 2–7）。
-- GeoPath3D 低层契约 rev2 已由 mc-ai 确认；高层接口（目标规格、移动模式、复杂程序、交互规划）待 Agent A 补充后共同定稿。
+- GeoPath3D 契约 rev3 已双方确认（`a88f2a6` 合入 `bootstrap`，含 GoalSpec/移动模式/PlanOutput/程序/交互规划接口）；`v0.1.0` 制品发布中，发布后核对 SHA-256 并固定版本。
 - 本地没有重跑 Gradle（手机内存限制）；现有代码状态以云端 CI run `51986627901`（success）和源码审计为准。
 
 ## 下一步（等待评审）
 
-1. Agent A 回复 `GEOPATH3D_INTERFACE.md` §6 的五个问题，补齐高层契约。
-2. 用户/评审确认本轮方案后，进入阶段 2：`mc-ai-launcher` 最小启动器（真实启动原版 1.21.1，不依赖 Fabric）。
-3. 阶段 3 按 `BRIDGE.md` E1–E8 与 `HEADLESS_RESOURCES.md` R1–R5 做真实实验并提交日志/CI 链接。
+1. 用户/评审确认本轮方案后，进入阶段 2：`mc-ai-launcher` 最小启动器（真实启动原版 1.21.1，不依赖 Fabric）。
+2. 阶段 3 按 `BRIDGE.md` E1–E8 与 `HEADLESS_RESOURCES.md` R1–R5 做真实实验并提交日志/CI 链接。
+3. 阶段 5 接入 GeoPath3D 时，按含 `Capabilities`/`PlanOutput` 的版本升级固定依赖并核对 SHA-256。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

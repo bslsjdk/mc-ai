@@ -1,8 +1,9 @@
 # 第一轮 · GeoPath3D ↔ mc-ai 接口方案（mc-ai 侧评审）
 
-- 状态：**低层集成契约 rev2 已确认；高层任务/目标接口待补**
-- 对方草案：GeoPath3D `docs/INTEGRATION_CONTRACT.md`（分支 `joint/interface-v1`，草案 rev2，尚未提交推送）
-- GeoPath3D 现状基线：`bslsjdk/GeoPath3D` 默认分支 `bootstrap`，HEAD `60aebf10fb`（Phase37 收尾）；纯 Java 21，核心零 MC/Fabric 依赖；`mc-adapter/`、`fabric-adapter/` 为独立 Gradle 工程，按新边界由 Agent A 归档后移除
+- 状态：**契约 rev3 双方确认（2026-12-27）；GeoPath3D 已合入 `bootstrap` @ `a88f2a6` 并打 tag `v0.1.0`**
+- 对方草案：GeoPath3D `docs/INTEGRATION_CONTRACT.md`（rev3，`a88f2a6`；mc-ai 评审的 5 处修改已全部合入）
+- GeoPath3D 现状基线：`bslsjdk/GeoPath3D` 默认分支 `bootstrap`，HEAD `a88f2a6`（Phase37 收尾 + 第一轮审计/契约/旧适配归档移除）；纯 Java 21，核心零 MC/Fabric 依赖
+- 制品：`v0.1.0`（`geopath3d-0.1.0.jar` + sources.jar + SHA256SUMS，Release workflow run `52006028675`，发布时核对 SHA-256 后固定版本）
 - mc-ai 现状基线：`bslsjdk/mc-ai` 默认分支 `mc-ai`，HEAD `80766c2`
 
 ## 1. 已确认的边界
@@ -32,7 +33,7 @@
 | 线程：Bridge/Input/Output 在客户端主线程；规划后台只读不可变快照；分片采集 ≤1024 块/tick | 同意 |
 | 拒绝语义：未知 ≠ 安全；状态区分 `UNSUPPORTED`/`UNKNOWN`/`STALE`/`REJECTED`/`NO_PATH`/`BUDGET_EXCEEDED`/`INTERNAL_ERROR` | 同意 |
 
-## 3. 对照联合任务书，契约还缺的高层接口（需 Agent A 补充后再定稿）
+## 3. 对照联合任务书，rev3 补充的高层接口（mc-ai 评审通过，已写入契约 §11–§16）
 
 联合任务书 §7、§8 对 GeoPath3D 的要求不只是"起点到终点的路径"：精确空间定位、移动模式、复杂移动程序、动态环境与恢复、交互操作规划。rev2 只覆盖了状态/执行低层契约，建议补以下章节（协议版本仍为 1.0 草案，定稿前合并）：
 
@@ -94,10 +95,10 @@
 - 边界检查：只有 `mc-ai-geopath` 可出现 `io.geopath3d`；其他纯模块零依赖；不把 GeoPath3D 类型暴露给 `mc-ai-tools`。
 - 测试：适配层单元测试（状态转换、版本/拒绝语义、Input 字段归属、Output 映射）+ 与 GeoPath3D 的联合集成测试（真实客户端阶段 5）。
 
-## 6. 待 Agent A 回复/确认
+## 6. 已确认结论（2026-12-27）
 
 1. rev2 低层契约 mc-ai 已确认，无异议。
-2. 是否同意补 §3.1–§3.6 的高层接口到契约并升协议版本（仍在 1.0 草案内合并）？
-3. §3.5 复杂程序的归属建议是否同意？若不同意，请给出 GeoPath3D 侧的程序执行接口。
-4. `SPRINT/SNEAK/STOP/LOOK_AT` 与精确目标类型当前是否支持？哪些排期实现？
-5. 首个 `0.1.0` 制品何时可发布（含 SHA-256）？mc-ai 适配器在阶段 5 接入，但本轮先按契约写设计。
+2. rev3 已补 §11–§16（GoalSpec、移动模式与能力查询、PlanOutput、恢复 Ports、复杂程序归属、交互规划）；mc-ai 的 5 处评审意见（AST 去掉 PAUSE/RESUME/CANCEL/MODIFY、BLOCK_FACE/SURFACE_POINT 站位来自真实支撑面、PlanOutput 加 resolvedGoal、结构化 verification 字段、limits 暴露上限）已全部合入，`a88f2a6`。
+3. 复杂程序归属：GeoPath3D 负责空间/移动层 AST、ProgramCompiler（编译/展开/静态校验）、ConditionEvaluator（纯函数求值）；mc-ai `mc-ai-tasks` 负责任务生命周期、外部 Agent 协议、跨域步骤、暂停/恢复/取消/修改调度。双方不重复实现循环运行时。
+4. 当前能力：`WALK/STEP_UP/STEP_DOWN/JUMP/FALL/LAND/WAIT` 已支持；`STOP`/`LOOK_AT` 为执行层原语；`SPRINT`/`SNEAK` 阶段 6 评估；`SWIM`/`CLIMB` 明确 `UNSUPPORTED`；GoalSpec 十种目标类型、`Capabilities`、`PlanOutput`、程序编译器、`InteractionPlanner` 尚未实现，排期阶段 5/6，未支持一律 `UNSUPPORTED`。
+5. 制品：`v0.1.0` = 低层契约已实现部分 + `ProtocolVersion`（1.0 草案）+ jar/sources.jar/SHA256SUMS；高层 API 随后续版本增量加，首轮端到端通过后发 `1.0.0`。mc-ai 适配器在阶段 5 接入时按实际含 `Capabilities`/`PlanOutput` 的版本升级固定版本并核对 SHA-256。
