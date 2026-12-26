@@ -42,6 +42,7 @@ public final class BridgeHooks {
     private static boolean resolved;
     private static Field playerField;
     private static Field screenField;
+    private static Field levelField;
     private static Field inputField;
     private static Field leftImpulseField;
     private static Field forwardImpulseField;
@@ -274,6 +275,7 @@ public final class BridgeHooks {
         ClassLoader loader = clientClass.getClassLoader();
         playerField = publicField(clientClass, required("minecraft.playerField"));
         screenField = publicField(clientClass, required("minecraft.screenField"));
+        levelField = publicField(clientClass, required("minecraft.levelField"));
         Class<?> playerClass = playerField.getType();
         inputField = publicField(playerClass, required("localplayer.inputField"));
         inputClass = Class.forName(required("input.class"), true, loader);
