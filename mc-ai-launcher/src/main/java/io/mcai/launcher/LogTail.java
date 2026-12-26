@@ -28,12 +28,13 @@ public final class LogTail {
         }
         String text = new String(buffer, StandardCharsets.UTF_8);
         String[] all = text.split("\\R", -1);
-        int from = Math.max(0, all.length - lines);
+        int end = all.length;
+        if (end > 0 && all[end - 1].isEmpty()) {
+            end--;
+        }
+        int from = Math.max(0, end - lines);
         List<String> result = new ArrayList<>();
-        for (int i = from; i < all.length; i++) {
-            if (i == all.length - 1 && all[i].isEmpty()) {
-                continue;
-            }
+        for (int i = from; i < end; i++) {
             result.add(all[i]);
         }
         return result;

@@ -52,7 +52,7 @@ class LauncherUnitTest {
         assertEquals(21, version.javaMajor());
         assertEquals(2, version.libraries().size());
         assertEquals("a/b/1/b-1.jar", version.libraries().get(0).artifact().path());
-        assertEquals(2, version.jvmArgs().size());
+        assertEquals(3, version.jvmArgs().size());
         assertNotNull(version.logging());
         assertEquals("client-1.12.xml", version.logging().id());
         assertEquals("bb", version.downloads().get("client").sha1());
