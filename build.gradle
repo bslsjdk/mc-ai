@@ -42,11 +42,12 @@ def apiProject = project(':mc-ai-api')
 def coreProject = project(':mc-ai-core')
 def runtimeApiProject = project(':mc-ai-runtime-api')
 def fabricProject = project(':mc-ai-client-fabric')
+def launcherProject = project(':mc-ai-launcher')
 
 tasks.register('verifyBoundaries') {
     group = 'verification'
     description = 'Checks module dependency graph, imports and bytecode boundaries.'
-    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava'
+    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava'
 
     doLast {
         def rootDir = layout.projectDirectory.asFile
@@ -155,6 +156,38 @@ tasks.register('verifyBoundaries') {
                         if (text.contains(token)) {
                             throw new GradleException("Forbidden bytecode reference '${token}' in ${f.relativeTo(rootDir)}")
                         }
+                    }
+                }
+            }
+        }
+
+        // 4b) Launcher: only Gson as an implementation dependency, no game/loader/GeoPath3D references.
+        def launcherDeps = launcherProject.configurations.implementation.dependencies
+        if (launcherDeps.any { it instanceof org.gradle.api.artifacts.ProjectDependency }) {
+            throw new GradleException("mc-ai-launcher must not depend on other project modules")
+        }
+        launcherDeps.each { dep ->
+            if (!(dep.group == 'com.google.code.gson' && dep.name == 'gson')) {
+                throw new GradleException("mc-ai-launcher has unexpected dependency: ${dep.group}:${dep.name}")
+            }
+        }
+        def launcherForbidden = ['net.minecraft', 'net.fabricmc', 'com.mojang', 'io.geopath3d']
+        fileTree('mc-ai-launcher/src/main').matching { include '**/*.java', '**/*.gradle' }.each { f ->
+            def text = f.getText('UTF-8')
+            launcherForbidden.each { token ->
+                if (text.contains(token)) {
+                    throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                }
+            }
+        }
+        def launcherClasses = file('mc-ai-launcher/build/classes/java/main')
+        if (!launcherClasses.exists()) throw new GradleException('Missing compiled classes for mc-ai-launcher')
+        launcherClasses.eachFileRecurse { f ->
+            if (f.isFile() && f.name.endsWith('.class')) {
+                def text = new String(f.bytes, 'ISO-8859-1')
+                ['net/minecraft', 'net/fabricmc', 'com/mojang', 'io/geopath3d'].each { token ->
+                    if (text.contains(token)) {
+                        throw new GradleException("Forbidden bytecode reference '${token}' in ${f.relativeTo(rootDir)}")
                     }
                 }
             }

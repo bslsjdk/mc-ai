@@ -4,7 +4,7 @@ Clean pure-Java mainline for the mc-ai project.
 
 ## Status
 
-Phase 2: loader-agnostic Runtime SPI and Fabric 1.21.1 client bootstrap.
+Stage 2: minimal vanilla launcher (real client verified in CI); Phase 2 Runtime SPI / Fabric optional adapter retained.
 
 - This branch (`mc-ai`) is a fresh root commit; it does not inherit the archived Rust history.
 - The previous Rust implementation is preserved on `legacy/rust-backup-20261226`
@@ -16,8 +16,11 @@ Phase 2: loader-agnostic Runtime SPI and Fabric 1.21.1 client bootstrap.
   (`mc-ai-client-fabric`) and a real client entrypoint that boots the plugin kernel, exposes the
   adapter as a `RuntimeAdapter` service and tracks real client lifecycle, world sessions,
   dimension changes and ticks.
-- Phase 2 does **not** implement world/block/entity access, navigation, movement control, mining,
-  inventory, AI inference, MCP, dynamic plugin loading or GeoPath3D integration.
+- Stage 2 adds `mc-ai-launcher`: Mojang version/libraries/assets download with SHA-1 checks, Java runtime
+  detection and Temurin install, profiles/servers config, vanilla client launch/stop/status/logs/crash
+  detection, offline test account. Verified by a real vanilla 1.21.1 client CI job (Xvfb + Mesa).
+- Not implemented yet: online Microsoft auth, Bridge (Java Agent), world/block/entity access, input control,
+  headless/minimal resources, memory benchmarks, navigation, MCP/tool API, dynamic plugins, GeoPath3D integration.
 
 ## Toolchain
 
@@ -35,6 +38,7 @@ mc-ai-api/            pure-Java plugin API (no dependencies)
 mc-ai-core/           plugin registry, dependency graph and lifecycle kernel (depends only on mc-ai-api)
 mc-ai-runtime-api/    pure-Java Runtime SPI: state machine, events, snapshot, adapter contract (no dependencies)
 mc-ai-client-fabric/  Fabric 1.21.1 client adapter, entrypoint and built-in runtime plugin (Loom)
+mc-ai-launcher/       minimal vanilla launcher: install, Java, profiles, launch/stop/status/logs (pure Java + Gson)
 docs/                 architecture, plugin API and runtime SPI documentation
 ```
 
@@ -72,3 +76,5 @@ Normal mode never exits on its own.
 - `docs/PLUGIN_API.md` — how to define, register and manage plugins.
 - `docs/RUNTIME_SPI.md` — Runtime SPI types, state machine, event semantics, threading, shutdown
   sequence and how to add another loader adapter.
+- `docs/STAGE2-LAUNCHER.md` — stage 2 launcher scope, CLI, CI evidence and known gaps.
+- `docs/round1/` — round 1 audit, architecture, Bridge/headless/memory/API/plugin/GeoPath3D proposals.

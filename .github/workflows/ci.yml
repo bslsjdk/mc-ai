@@ -2,7 +2,7 @@ name: Java CI
 
 on:
   push:
-    branches: [mc-ai, 'phase1/**', 'phase2/**']
+    branches: [mc-ai, 'phase1/**', 'phase2/**', 'stage*/**']
   pull_request:
   workflow_dispatch:
 
@@ -139,4 +139,44 @@ jobs:
             /tmp/mcai-isolated-server.log
             /tmp/mcai-isolated-client.log
             /tmp/mcai-isolated-client.log.threads.txt
+          if-no-files-found: ignore
+
+  launcher-vanilla-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher distribution
+        run: ./gradlew :mc-ai-launcher:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1
+
+      - name: Install vanilla 1.21.1, generate world and launch real vanilla client
+        run: tools/run_launcher_vanilla_test.sh "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" "$RUNNER_TEMP/mcai-vanilla"
+
+      - name: Upload launcher test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-vanilla-test
+          path: |
+            ${{ runner.temp }}/mcai-vanilla/client-stdout.log
+            ${{ runner.temp }}/mcai-vanilla/launcher.out
+            ${{ runner.temp }}/mcai-vanilla/server/server.log
+            ${{ runner.temp }}/mcai-vanilla/game/mcai-session.json
+            ${{ runner.temp }}/mcai-vanilla/game/logs/latest.log
           if-no-files-found: ignore

@@ -1,0 +1,179 @@
+package io.mcai.launcher;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class LauncherUnitTest {
+    private static final String VERSION_JSON = """
+            {
+              "id": "1.21.1", "type": "release", "mainClass": "net.minecraft.client.main.Main",
+              "assets": "17",
+              "assetIndex": {"id":"17","sha1":"aa","size":10,"url":"https://example.invalid/17.json"},
+              "downloads": {
+                "client": {"sha1":"bb","size":20,"url":"https://example.invalid/client.jar"},
+                "server": {"sha1":"cc","size":30,"url":"https://example.invalid/server.jar"}
+              },
+              "javaVersion": {"majorVersion": 21},
+              "libraries": [
+                {"name":"a:b:1","downloads":{"artifact":{"path":"a/b/1/b-1.jar","sha1":"dd","size":5,"url":"https://example.invalid/b.jar"}}},
+                {"name":"mac:only:1","downloads":{"artifact":{"path":"mac/only.jar","sha1":"ee","size":5,"url":"https://example.invalid/m.jar"}},
+                 "rules":[{"action":"allow","os":{"name":"osx"}}]}
+              ],
+              "arguments": {
+                "jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"],
+                "game": ["--username", "${auth_player_name}", "--version", "${version_name}",
+                         "--gameDir", "${game_directory}", "--assetsDir", "${assets_root}",
+                         "--assetIndex", "${assets_index_name}", "--uuid", "${auth_uuid}",
+                         "--accessToken", "${auth_access_token}", "--userType", "${user_type}"]
+              },
+              "logging": {"client": {"argument":"-Dlog4j.configurationFile=${path}",
+                "file": {"id":"client-1.12.xml","sha1":"ff","size":40,"url":"https://example.invalid/log.xml"}}}
+            }
+            """;
+
+    @Test
+    void parsesVersionJson() {
+        VersionJson version = VersionJson.parse(VERSION_JSON);
+        assertEquals("1.21.1", version.id());
+        assertEquals("net.minecraft.client.main.Main", version.mainClass());
+        assertEquals(21, version.javaMajor());
+        assertEquals(2, version.libraries().size());
+        assertEquals("a/b/1/b-1.jar", version.libraries().get(0).artifact().path());
+        assertEquals(3, version.jvmArgs().size());
+        assertNotNull(version.logging());
+        assertEquals("client-1.12.xml", version.logging().id());
+        assertEquals("bb", version.downloads().get("client").sha1());
+    }
+
+    @Test
+    void evaluatesRules() {
+        JsonArray allowLinux = JsonParser.parseString("[{\"action\":\"allow\",\"os\":{\"name\":\"linux\"}}]").getAsJsonArray();
+        assertTrue(Rules.allowed(allowLinux, new Platform("linux", "x86_64"), Map.of()));
+        assertFalse(Rules.allowed(allowLinux, new Platform("windows", "x86_64"), Map.of()));
+        JsonArray disallowOsx = JsonParser.parseString(
+                "[{\"action\":\"allow\"},{\"action\":\"disallow\",\"os\":{\"name\":\"osx\"}}]").getAsJsonArray();
+        assertFalse(Rules.allowed(disallowOsx, new Platform("osx", "arm64"), Map.of()));
+        assertTrue(Rules.allowed(disallowOsx, new Platform("linux", "arm64"), Map.of()));
+        JsonArray feature = JsonParser.parseString(
+                "[{\"action\":\"allow\",\"features\":{\"has_custom_resolution\":true}}]").getAsJsonArray();
+        assertFalse(Rules.allowed(feature, new Platform("linux", "x86_64"), Map.of()));
+        assertTrue(Rules.allowed(feature, new Platform("linux", "x86_64"), Map.of("has_custom_resolution", true)));
+    }
+
+    @Test
+    void parsesJavaVersion() {
+        assertEquals(21, JavaRuntime.parseMajor("openjdk version \"21.0.13\" 2025-10-21"));
+        assertEquals(17, JavaRuntime.parseMajor("java version \"17.0.9\" 2023-10-17"));
+        assertEquals(8, JavaRuntime.parseMajor("java version \"1.8.0_392\""));
+        assertEquals(-1, JavaRuntime.parseMajor("garbage"));
+    }
+
+    @Test
+    void buildsCommandLineWithPlaceholders(@TempDir Path temp) throws Exception {
+        VersionJson version = VersionJson.parse(VERSION_JSON);
+        Path root = temp.resolve("root");
+        Path gameDir = temp.resolve("game");
+        Path natives = temp.resolve("natives");
+        Path logConfig = temp.resolve("client-1.12.xml");
+        Files.createDirectories(root.resolve("libraries/a/b/1"));
+        Files.writeString(root.resolve("libraries/a/b/1/b-1.jar"), "x");
+        Files.createDirectories(root.resolve("versions/1.21.1"));
+        Files.writeString(root.resolve("versions/1.21.1/1.21.1.jar"), "x");
+        JavaInfo java = new JavaInfo(Path.of("/opt/java/bin/java"), 21, "openjdk", false);
+        CommandBuilder.LaunchContext context = new CommandBuilder.LaunchContext(java, root, "1.21.1", version,
+                gameDir, root.resolve("assets"), natives, logConfig, Account.offline("Tester"), 512,
+                List.of("-XX:+UseG1GC"), List.of("--quickPlaySingleplayer", "world"));
+        List<String> command = CommandBuilder.build(context);
+        assertEquals("/opt/java/bin/java", command.get(0));
+        assertTrue(command.contains("-Djava.library.path=" + natives.toAbsolutePath()));
+        assertTrue(command.contains("-Dlog4j.configurationFile=" + logConfig.toAbsolutePath()));
+        assertTrue(command.contains("-Xmx512m"));
+        assertTrue(command.contains("-XX:+UseG1GC"));
+        int main = command.indexOf("net.minecraft.client.main.Main");
+        assertTrue(main > 0);
+        assertEquals("--username", command.get(main + 1));
+        assertEquals("Tester", command.get(main + 2));
+        assertEquals("--accessToken", command.get(command.indexOf("--accessToken")));
+        assertEquals("0", command.get(command.indexOf("--accessToken") + 1));
+        assertEquals("legacy", command.get(command.indexOf("--userType") + 1));
+        assertEquals("--quickPlaySingleplayer", command.get(command.size() - 2));
+        assertFalse(command.contains("mac/only.jar"), "osx-only library must not be on a non-osx classpath");
+        String cp = command.get(command.indexOf("-cp") + 1);
+        assertTrue(cp.contains("b-1.jar"));
+        assertTrue(cp.contains("1.21.1.jar"));
+    }
+
+    @Test
+    void offlineAccountHasStableUuid() {
+        Account account = Account.offline("Tester");
+        assertEquals("Tester", account.username());
+        assertEquals("0", account.accessToken());
+        assertEquals("legacy", account.userType());
+        assertEquals(account.uuid(), Account.offline("Tester").uuid());
+        assertEquals(36, account.uuid().length());
+    }
+
+    @Test
+    void profilesAndServersPersist(@TempDir Path temp) throws Exception {
+        ProfileStore store = new ProfileStore(temp);
+        store.saveProfile(new ProfileStore.Profile("main", "1.21.1", temp.resolve("game"), null, 512,
+                List.of("-XX:+UseG1GC"), "127.0.0.1:25565"));
+        store.addServer("local", "127.0.0.1", 25565);
+        ProfileStore reopened = new ProfileStore(temp);
+        List<ProfileStore.Profile> profiles = reopened.profiles();
+        assertEquals(1, profiles.size());
+        assertEquals("main", profiles.get(0).name());
+        assertEquals(512, profiles.get(0).memoryMb());
+        assertEquals("127.0.0.1:25565", profiles.get(0).server());
+        assertEquals(1, reopened.servers().size());
+        assertEquals("127.0.0.1", reopened.servers().get(0).host());
+    }
+
+    @Test
+    void tailsLogsAndDetectsCrashes(@TempDir Path temp) throws Exception {
+        Path log = temp.resolve("client.log");
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 200; i++) {
+            text.append("line ").append(i).append('\n');
+        }
+        Files.writeString(log, text.toString());
+        List<String> tail = LogTail.tail(log, 3);
+        assertEquals(List.of("line 197", "line 198", "line 199"), tail);
+        assertNull(CrashDetector.detect(log, 0));
+        assertEquals("non-zero exit code: 1", CrashDetector.detect(log, 1));
+        Files.writeString(log, "hello\n---- Minecraft Crash Report ----\n");
+        assertEquals("crash marker: ---- Minecraft Crash Report ----", CrashDetector.detect(log, 0));
+    }
+
+    @Test
+    void parsesAssetIndex() {
+        AssetIndex index = AssetIndex.parse("{\"objects\":{\"sounds/a.ogg\":{\"hash\":\"" + "a".repeat(40)
+                + "\",\"size\":12}}}");
+        assertEquals(1, index.objects().size());
+        assertEquals(12, index.objects().get("sounds/a.ogg").size());
+    }
+
+    @Test
+    void manifestFindsVersion() {
+        VersionManifest manifest = VersionManifest.parse("""
+                {"latest":{"release":"1.21.1","snapshot":"1.21.2-pre1"},
+                 "versions":[{"id":"1.21.1","type":"release","url":"https://example.invalid/1.21.1.json","sha1":"ab","releaseTime":"2024-08-08"}]}
+                """);
+        assertEquals("1.21.1", manifest.latest().release());
+        assertNotNull(manifest.find("1.21.1"));
+        assertNull(manifest.find("9.9.9"));
+    }
+}
