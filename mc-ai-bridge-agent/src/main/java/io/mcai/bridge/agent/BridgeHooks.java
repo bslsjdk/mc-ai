@@ -1,5 +1,7 @@
 package io.mcai.bridge.agent;
 
+import com.google.gson.JsonObject;
+
 import java.io.IOException;
 import java.io.Reader;
 import java.lang.reflect.Field;
@@ -11,8 +13,8 @@ import java.util.Locale;
 import java.util.Properties;
 
 /**
- * Tick hook used by the stage 3 experiment: counts client ticks, samples the real player state and
- * (when enabled) injects a forward movement input through the vanilla input object.
+ * Tick hook used by the bridge agent: counts client ticks, samples the real player state, streams
+ * it over the loopback IPC connection and applies input commands queued by the control process.
  * All class/member names come from the generated mapping properties; no Minecraft types are referenced.
  */
 public final class BridgeHooks {
@@ -30,18 +32,20 @@ public final class BridgeHooks {
     private static boolean inputOn;
     private static Object originalInput;
     private static long inputStartTick;
+    private static int eligibleTicks;
     private static double startX;
     private static double startY;
     private static double startZ;
+    private static BridgeServer server;
 
     private static boolean resolved;
     private static Field playerField;
     private static Field screenField;
-    private static int eligibleTicks;
     private static Field inputField;
     private static Field leftImpulseField;
     private static Field forwardImpulseField;
     private static Field upField;
+    private static Field jumpingField;
     private static Field vecX;
     private static Field vecY;
     private static Field vecZ;
@@ -67,6 +71,10 @@ public final class BridgeHooks {
         headless = Boolean.getBoolean("mcai.agent.headless");
         forwardTicks = Integer.getInteger("mcai.agent.forwardTicks", 0);
         logEvery = Math.max(1, Integer.getInteger("mcai.agent.logEvery", 20));
+    }
+
+    public static void attachServer(BridgeServer bridgeServer) {
+        server = bridgeServer;
     }
 
     public static String targetClass() {
@@ -112,6 +120,10 @@ public final class BridgeHooks {
             resolve(client.getClass());
             Object player = playerField.get(client);
             if (player == null) {
+                if (inputOn) {
+                    inputOn = false;
+                    originalInput = null;
+                }
                 if (tickCount % logEvery == 0) {
                     log("MC_AI_AGENT_TICK tick=" + tickCount + " player=null");
                 }
@@ -132,27 +144,24 @@ public final class BridgeHooks {
             double pitch = ((Number) getXRot.invoke(player)).doubleValue();
             boolean ground = (Boolean) onGround.invoke(player);
 
+            processCommands(player);
+
             if (forwardTicks > 0 && !inputOn && screenOpen) {
                 eligibleTicks = 0;
             } else if (forwardTicks > 0 && !inputOn && ground && ++eligibleTicks >= 5) {
-                originalInput = inputField.get(player);
-                Object injected = inputClass.getDeclaredConstructor().newInstance();
-                leftImpulseField.setFloat(injected, 0.0f);
-                forwardImpulseField.setFloat(injected, 1.0f);
-                upField.setBoolean(injected, true);
-                inputField.set(player, injected);
-                inputOn = true;
-                inputStartTick = tickCount;
                 startX = x;
                 startY = y;
                 startZ = z;
+                installInput(player, 1.0f, 0.0f, false);
+                inputStartTick = tickCount;
                 log("MC_AI_AGENT_INPUT_ON tick=" + tickCount + " pos=" + fmt(x, y, z));
-            } else if (inputOn && tickCount - inputStartTick >= forwardTicks) {
-                inputField.set(player, originalInput);
-                inputOn = false;
+            } else if (inputOn && forwardTicks > 0 && tickCount - inputStartTick >= forwardTicks) {
+                restoreInput(player);
                 log("MC_AI_AGENT_INPUT_OFF tick=" + tickCount + " pos=" + fmt(x, y, z)
                         + " moved=" + fmt(x - startX, y - startY, z - startZ));
             }
+
+            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -165,6 +174,81 @@ public final class BridgeHooks {
         }
     }
 
+    private static void processCommands(Object player) throws Exception {
+        if (server == null) {
+            return;
+        }
+        for (int i = 0; i < 8; i++) {
+            JsonObject command = server.pollCommand();
+            if (command == null) {
+                break;
+            }
+            String type = command.has("type") ? command.get("type").getAsString() : "";
+            switch (type) {
+                case "set_input" -> installInput(player,
+                        (float) command.get("forward").getAsDouble(),
+                        (float) command.get("sideways").getAsDouble(),
+                        command.has("jump") && command.get("jump").getAsBoolean());
+                case "release_input" -> restoreInput(player);
+                case "ping" -> {
+                    JsonObject pong = new JsonObject();
+                    pong.addProperty("type", "pong");
+                    if (command.has("id")) {
+                        pong.addProperty("id", command.get("id").getAsString());
+                    }
+                    server.send(pong);
+                }
+                default -> {
+                    // unknown command types are ignored; protocol version is checked at handshake
+                }
+            }
+        }
+    }
+
+    private static void installInput(Object player, float forward, float sideways, boolean jump) throws Exception {
+        if (!inputOn) {
+            originalInput = inputField.get(player);
+            inputOn = true;
+        }
+        Object injected = inputField.get(player);
+        if (injected == originalInput || injected == null) {
+            injected = inputClass.getDeclaredConstructor().newInstance();
+            inputField.set(player, injected);
+        }
+        leftImpulseField.setFloat(injected, sideways);
+        forwardImpulseField.setFloat(injected, forward);
+        upField.setBoolean(injected, forward > 0.0f);
+        jumpingField.setBoolean(injected, jump);
+    }
+
+    private static void restoreInput(Object player) throws Exception {
+        if (inputOn && originalInput != null) {
+            inputField.set(player, originalInput);
+        }
+        inputOn = false;
+        originalInput = null;
+    }
+
+    private static void sendPlayerState(double x, double y, double z, double vx, double vy, double vz,
+                                        double yaw, double pitch, boolean ground) {
+        if (server == null || !server.isConnected()) {
+            return;
+        }
+        JsonObject state = new JsonObject();
+        state.addProperty("type", "player_state");
+        state.addProperty("tick", tickCount);
+        state.addProperty("x", x);
+        state.addProperty("y", y);
+        state.addProperty("z", z);
+        state.addProperty("vx", vx);
+        state.addProperty("vy", vy);
+        state.addProperty("vz", vz);
+        state.addProperty("yaw", yaw);
+        state.addProperty("pitch", pitch);
+        state.addProperty("onGround", ground);
+        server.send(state);
+    }
+
     private static void resolve(Class<?> clientClass) throws Exception {
         if (resolved) {
             return;
@@ -172,12 +256,13 @@ public final class BridgeHooks {
         ClassLoader loader = clientClass.getClassLoader();
         playerField = publicField(clientClass, required("minecraft.playerField"));
         screenField = publicField(clientClass, required("minecraft.screenField"));
-        Class<?> playerClass = publicFieldType(clientClass, required("minecraft.playerField"));
+        Class<?> playerClass = playerField.getType();
         inputField = publicField(playerClass, required("localplayer.inputField"));
         inputClass = Class.forName(required("input.class"), true, loader);
         leftImpulseField = publicField(inputClass, required("input.leftImpulse"));
         forwardImpulseField = publicField(inputClass, required("input.forwardImpulse"));
         upField = publicField(inputClass, required("input.up"));
+        jumpingField = publicField(inputClass, required("input.jumping"));
         Class<?> entityClass = Class.forName(required("entity.class"), false, loader);
         getX = entityClass.getMethod(required("entity.getX"));
         getY = entityClass.getMethod(required("entity.getY"));
@@ -193,10 +278,6 @@ public final class BridgeHooks {
         resolved = true;
         log("MC_AI_AGENT_RESOLVED client=" + clientClass.getName() + " player=" + playerClass.getName()
                 + " input=" + inputClass.getName());
-    }
-
-    private static Class<?> publicFieldType(Class<?> type, String name) throws NoSuchFieldException {
-        return type.getField(name).getType();
     }
 
     private static Field publicField(Class<?> type, String name) throws NoSuchFieldException {
