@@ -11,10 +11,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** A local Java runtime that can be selected to launch Minecraft. */
-public record JavaInfo(Path binary, int major, String versionLine, boolean managed) {
-    private static final Pattern VERSION = Pattern.compile("version \"([^\"]+)\"");
-
     /** Runs {@code java -version} and parses the output; returns null when the binary is unusable. */
     public static JavaInfo inspect(Path binary, boolean managed) {
         if (binary == null || !Files.isExecutable(binary)) {
