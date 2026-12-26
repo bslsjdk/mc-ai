@@ -19,6 +19,10 @@ public final class BridgeHooks {
     private static final Properties MAPPING = new Properties();
     private static String targetClass = "";
     private static String targetMethod = "tick";
+    private static String runTickMethod = "runTick";
+    private static boolean headless;
+    private static long skippedRenderCalls;
+    private static volatile boolean renderSkipActive;
     private static int forwardTicks;
     private static int logEvery = 20;
     private static long tickCount;
@@ -32,6 +36,8 @@ public final class BridgeHooks {
 
     private static boolean resolved;
     private static Field playerField;
+    private static Field screenField;
+    private static int eligibleTicks;
     private static Field inputField;
     private static Field leftImpulseField;
     private static Field forwardImpulseField;
@@ -57,6 +63,8 @@ public final class BridgeHooks {
         }
         targetClass = required("minecraft.class").replace('.', '/');
         targetMethod = required("minecraft.tick");
+        runTickMethod = required("minecraft.runTick");
+        headless = Boolean.getBoolean("mcai.agent.headless");
         forwardTicks = Integer.getInteger("mcai.agent.forwardTicks", 0);
         logEvery = Math.max(1, Integer.getInteger("mcai.agent.logEvery", 20));
     }
@@ -67,6 +75,34 @@ public final class BridgeHooks {
 
     public static String targetMethod() {
         return targetMethod;
+    }
+
+    public static String runTickMethod() {
+        return runTickMethod;
+    }
+
+    public static boolean headless() {
+        return headless;
+    }
+
+    /** Called from the transformed runTick before the render section; true means skip rendering this frame. */
+    public static boolean skipRender() {
+        // Keep normal rendering until the world is joined: resource reload / quick play completion
+        // in 1.21.1 is driven from the render path, so skipping it during startup would stall loading.
+        if (!headless || !renderSkipActive) {
+            return false;
+        }
+        skippedRenderCalls++;
+        if (skippedRenderCalls % 60 == 0) {
+            log("MC_AI_AGENT_RENDER_SKIPPED count=" + skippedRenderCalls);
+        }
+        try {
+            // Without frame pacing (vsync) the run loop would spin; a small sleep keeps CPU bounded.
+            Thread.sleep(2L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return true;
     }
 
     /** Called at the start of the mapped client tick method with the Minecraft client instance. */
@@ -81,6 +117,10 @@ public final class BridgeHooks {
                 }
                 return;
             }
+            boolean screenOpen = screenField.get(client) != null;
+            if (headless && !screenOpen) {
+                renderSkipActive = true;
+            }
             double x = ((Number) getX.invoke(player)).doubleValue();
             double y = ((Number) getY.invoke(player)).doubleValue();
             double z = ((Number) getZ.invoke(player)).doubleValue();
@@ -92,7 +132,9 @@ public final class BridgeHooks {
             double pitch = ((Number) getXRot.invoke(player)).doubleValue();
             boolean ground = (Boolean) onGround.invoke(player);
 
-            if (forwardTicks > 0 && !inputOn) {
+            if (forwardTicks > 0 && !inputOn && screenOpen) {
+                eligibleTicks = 0;
+            } else if (forwardTicks > 0 && !inputOn && ground && ++eligibleTicks >= 5) {
                 originalInput = inputField.get(player);
                 Object injected = inputClass.getDeclaredConstructor().newInstance();
                 leftImpulseField.setFloat(injected, 0.0f);
@@ -129,6 +171,7 @@ public final class BridgeHooks {
         }
         ClassLoader loader = clientClass.getClassLoader();
         playerField = publicField(clientClass, required("minecraft.playerField"));
+        screenField = publicField(clientClass, required("minecraft.screenField"));
         Class<?> playerClass = publicFieldType(clientClass, required("minecraft.playerField"));
         inputField = publicField(playerClass, required("localplayer.inputField"));
         inputClass = Class.forName(required("input.class"), true, loader);

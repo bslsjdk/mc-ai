@@ -21,6 +21,8 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
   detection, offline test account. Verified by a real vanilla 1.21.1 client CI job (Xvfb + Mesa).
 - Stage 3 (start): `mc-ai-bridge-agent` attaches via `-javaagent` to the real vanilla 1.21.1 client, transforms the
   mapped tick method, reads real player state and injects forward input (real client CI job, horizontal movement 7.65 blocks).
+  Headless step 1: with `-Dmcai.agent.headless=true` the Render section of `runTick` is skipped after the world is joined
+  (real client CI, input still moves 7.80 blocks); Window/GL/audio init and texture loading are not disabled yet.
   No IPC protocol, block/chunk/entity collection or action execution yet.
 - Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
   resources, memory benchmarks, navigation integration, MCP/tool API, dynamic plugins, GeoPath3D integration.

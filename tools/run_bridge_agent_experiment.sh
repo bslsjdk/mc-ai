@@ -48,11 +48,16 @@ CLIENT_LOG="$WORK/client-stdout.log"
 SESSION="$GAME/mcai-session.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
+EXTRA_AGENT_ARGS=()
+if [ "${MCAI_AGENT_HEADLESS:-0}" = "1" ]; then
+  EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.headless=true")
+fi
 xvfb-run -a -s "-screen 0 1280x720x24" \
   "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
   --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
   --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
   --jvm-arg "-Dmcai.agent.forwardTicks=40" --jvm-arg "-Dmcai.agent.logEvery=20" \
+  "${EXTRA_AGENT_ARGS[@]}" \
   > "$WORK/launcher.out" 2>&1 &
 LAUNCHER_PID=$!
 
@@ -107,6 +112,16 @@ if len(ticks) < 2:
     raise SystemExit('not enough tick samples with player')
 if errors:
     raise SystemExit('agent reported errors: ' + errors[0])
+headless = __import__('os').environ.get('MCAI_AGENT_HEADLESS', '0') == '1'
+if headless:
+    installed = [l for l in lines if 'MC_AI_AGENT_RENDER_SKIP_INSTALLED' in l]
+    skipped = [l for l in lines if 'MC_AI_AGENT_RENDER_SKIPPED' in l]
+    print('render_skip_installed:', installed[:1])
+    print('render_skipped:', skipped[:2])
+    if not installed:
+        raise SystemExit('headless requested but render skip was not installed')
+    if not skipped:
+        raise SystemExit('headless requested but no render skip marker was logged')
 print('agent experiment checks passed')
 PY
 
