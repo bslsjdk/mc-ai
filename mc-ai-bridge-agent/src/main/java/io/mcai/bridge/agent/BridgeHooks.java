@@ -22,6 +22,7 @@ public final class BridgeHooks {
     private static String runTickMethod = "runTick";
     private static boolean headless;
     private static long skippedRenderCalls;
+    private static volatile boolean renderSkipActive;
     private static int forwardTicks;
     private static int logEvery = 20;
     private static long tickCount;
@@ -84,7 +85,9 @@ public final class BridgeHooks {
 
     /** Called from the transformed runTick before the render section; true means skip rendering this frame. */
     public static boolean skipRender() {
-        if (!headless) {
+        // Keep normal rendering until the world is joined: resource reload / quick play completion
+        // in 1.21.1 is driven from the render path, so skipping it during startup would stall loading.
+        if (!headless || !renderSkipActive) {
             return false;
         }
         skippedRenderCalls++;
@@ -111,6 +114,9 @@ public final class BridgeHooks {
                     log("MC_AI_AGENT_TICK tick=" + tickCount + " player=null");
                 }
                 return;
+            }
+            if (headless) {
+                renderSkipActive = true;
             }
             double x = ((Number) getX.invoke(player)).doubleValue();
             double y = ((Number) getY.invoke(player)).doubleValue();
