@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.2.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.2.0，阶段 5 接入版本）；`v0.1.0` 为上一版低层制品
+- 制品来源：GitHub Release `v0.3.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.0，阶段 5 接入版本）；`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.2.0`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.0`
 
 ## 固定制品与校验
 
@@ -38,9 +38,23 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 ## v0.2.0（阶段 5 引擎接口首批，2026-12-27）
 
 - 发布基线：GeoPath3D `bootstrap` @ `6b4c926`；协议版本仍 `1.0`，向后兼容新增。
-- `geopath3d-0.2.0.jar`：SHA-256 `7ec88e9508ab9b5d0a2351852d02ced159dd9e8ca20b085393366745b11789d4`，334 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.2.0`。
+- `geopath3d-0.2.0.jar`：SHA-256 `7ec88e9508ab9b5d0a2351852d02ced159dd9e8ca20b085393366745b11789d4`，334 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.0`。
 - `geopath3d-0.2.0-sources.jar`：SHA-256 `dffbd8542d003b7728f95d6fed1faf187716b2dae51ae98aea3db1e6fecda12c`。
 - mc-ai 侧已下载并核对两个 SHA-256 与 Release `SHA256SUMS` 一致；jar 内含 `Capabilities`、`PlanOutput`、`GoalResolver` 等类。
 - 新增：`Capabilities`（10 种 GoalType；移动模式 WALK/STEP_UP/STEP_DOWN/JUMP/FALL/WAIT/STOP/LOOK_AT；SPRINT/SNEAK/SWIM/CLIMB 明确不支持；Limits 含 maxScheduleLeadTicks=600、atRestVelocityThreshold=0.003、maxProgramDepth=16、maxInteractionReach=4.5、eyeHeight=1.62）、`GoalSpec`/`GoalResolver`、`PlanOutput`/`PlanStatus`、`GeoPath3D.planOutput(...)`/`resolveGoal`/`capabilities`/`PlannerRequest.withGoal`。
 - 仍缺（阶段 6）：SPRINT/SNEAK 规划、`ProgramCompiler`/`ConditionEvaluator`、`InteractionPlanner`；`PlanOutput` 的 `timedPath`/`regionVersion` 目前为空/由调用方补、`validUntilTick=-1`（按 environmentVersion 校验）。阶段 5 接入执行器前需要这些字段可用的版本。
 - mc-ai 的 `mc-ai-geopath` 适配器在阶段 5 实现时固定到 `0.2.0`（或更新的兼容版本），并在本文件更新实际使用的版本号与 SHA-256。
+
+## v0.3.0（阶段 5 接入版本，2026-12-27）
+
+- 发布基线：GeoPath3D `bootstrap` @ `9bc0d13`；协议版本仍 `1.0`，向后兼容新增。
+- `geopath3d-0.3.0.jar`：SHA-256 `ef105fb18bb8419b583b49f59e50962e6ebb0ba662524cb53498e49313f17829`，383 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.0`。
+- `geopath3d-0.3.0-sources.jar`：SHA-256 `bdbf2665e1a4fbb263a80362089f76601a752b0bb0c0710dd351367b2be61e93`。
+- mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；jar 含 `Capabilities`/`PlanOutput`/`GoalResolver`/`program`/`interaction` 等类。
+- 新增：
+  - PlanOutput 门禁字段：`planOutput(...)` 重载支持 `regionVersion`/`timedPath`/`validUntilTick`；revision 不一致 → `STALE`；`validUntilTick<0` 且带 timedPath 时默认 `planStartTick + maxScheduleLeadTicks(600)`；preconditions 增 `timed_path`/`region_version`。
+  - §15 复杂移动程序：`ProgramNode`（Sequence/Loop/NestedLoop/Conditional/Wait/Task/Subtask/Retry/Fallback/Move/Stop/LookAt；PAUSE/RESUME/CANCEL/MODIFY 非 AST 节点）、`ConditionEvaluator`、`ProgramCompiler`（子程序内联、maxProgramDepth=16、maxWaitTicks、maxIterationsPerLoop、maxProgramNodes=4096、maxProgramSteps=1,000,000）、`CompiledProgram`。
+  - §16 交互规划：`InteractionPlanner.planPlace/planBreak/planContainer/planEntityInteract`，输出站位/朝向/眼距/容差、前置条件、结构化 `Verification`（blockPos/expectedState/timeoutTicks/verifyMethod/expectedItemDelta/expectedScreen）；`BlockDescriptor` 不透明。
+  - `Capabilities.Limits` 新增 `maxProgramSteps`（构造签名变化；mc-ai 只读取，无影响）。
+- 仍不支持：SPRINT/SNEAK（Capabilities 明确不支持，编译器拒绝）、SWIM/CLIMB；交互规划不含工具/权限/背包检查；程序运行时调度（循环计数/暂停恢复取消修改）归 mc-ai。
+- mc-ai 阶段 5 实现 `mc-ai-geopath` 时固定到 `0.3.0`（或更新的兼容版本），并更新本文件中的版本号与 SHA-256。
