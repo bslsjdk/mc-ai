@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientWorldEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.TitleScreen;
 
 import java.io.FileWriter;
 import java.io.PrintWriter;
@@ -213,7 +214,12 @@ public final class McAiFabricClient implements ClientModInitializer {
                 testDisconnectRequested = true;
                 marker("MC_AI_TEST_DISCONNECT_REQUESTED tick=" + snapshot.tick()
                         + " dimension=" + snapshot.dimensionId() + " session=" + snapshot.sessionId());
-                client.disconnect();
+                // Disconnect the world connection first: client.disconnect() waits for the
+                // integrated server to stop, which only happens after the connection closes.
+                if (client.world != null) {
+                    client.world.disconnect();
+                }
+                client.disconnect(new TitleScreen());
             }
             return;
         }
