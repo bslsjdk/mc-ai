@@ -5,7 +5,9 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Small control-process probe: connects to the agent endpoint, authenticates, verifies ping/pong,
@@ -105,6 +107,49 @@ public final class BridgeProbe {
                     "BRIDGE_PROBE_MOVED dx=%.4f dy=%.4f dz=%.4f horizontal=%.4f", dx, dy, dz, horizontal));
             if (horizontal < 1.0) {
                 System.err.println("BRIDGE_PROBE_FAILED player did not move enough");
+                return 1;
+            }
+            int bx = (int) Math.floor(end.x());
+            int by = (int) Math.floor(end.y());
+            int bz = (int) Math.floor(end.z());
+            JsonObject request = BridgeClient.message("request_blocks");
+            request.addProperty("requestId", "b1");
+            request.addProperty("minX", bx - 2);
+            request.addProperty("minY", by - 2);
+            request.addProperty("minZ", bz - 2);
+            request.addProperty("maxX", bx + 2);
+            request.addProperty("maxY", by + 2);
+            request.addProperty("maxZ", bz + 2);
+            client.send(request);
+            Map<Integer, Integer> boxCounts = new HashMap<>();
+            JsonObject snapshot = null;
+            long blockDeadline = System.currentTimeMillis() + 30000L;
+            while (System.currentTimeMillis() < blockDeadline) {
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new IOException("bridge closed while waiting for blocks");
+                }
+                String type = message.has("type") ? message.get("type").getAsString() : "";
+                if ("shape_entry".equals(type)) {
+                    boxCounts.put(message.get("stateId").getAsInt(), message.getAsJsonArray("boxes").size());
+                } else if ("blocks_error".equals(type)) {
+                    throw new IOException("blocks_error: " + message);
+                } else if ("blocks_snapshot".equals(type) && "b1".equals(message.get("requestId").getAsString())) {
+                    snapshot = message;
+                    break;
+                }
+            }
+            if (snapshot == null) {
+                throw new IOException("no blocks_snapshot received");
+            }
+            int expected = 125;
+            int states = snapshot.getAsJsonArray("states").size();
+            int loaded = snapshot.get("loadedBlocks").getAsInt();
+            long solidShapes = boxCounts.values().stream().filter(n -> n > 0).count();
+            System.out.println("BRIDGE_PROBE_BLOCKS entries=" + boxCounts.size() + " loadedBlocks=" + loaded
+                    + " solidShapes=" + solidShapes + " states=" + states);
+            if (states != expected || loaded <= 0 || solidShapes <= 0) {
+                System.err.println("BRIDGE_PROBE_FAILED block snapshot check failed");
                 return 1;
             }
             System.out.println("BRIDGE_PROBE_OK");
