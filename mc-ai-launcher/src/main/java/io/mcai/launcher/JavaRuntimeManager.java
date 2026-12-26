@@ -71,7 +71,7 @@ public final class JavaRuntimeManager {
             default -> platform.os();
         };
         String url = String.format(ADOPTIUM_ASSETS, major, arch, os);
-        JsonArray assets = Json.parseObject(http.getString(url)).getAsJsonArray();
+        JsonArray assets = Json.parseArray(http.getString(url));
         JsonElement first = assets.isEmpty() ? null : assets.get(0);
         if (first == null || !first.isJsonObject()) {
             throw new LauncherException("JAVA_NOT_FOUND", "no Adoptium runtime for " + os + "/" + arch + " major " + major);
