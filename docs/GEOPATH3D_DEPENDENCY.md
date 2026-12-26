@@ -1,0 +1,36 @@
+# GeoPath3D 依赖记录（mc-ai 侧）
+
+- 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
+- 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
+- 制品来源：GitHub Release `v0.1.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.1.0）
+- 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.1.0`
+
+## 固定制品与校验
+
+| 文件 | 大小 | SHA-256 |
+|---|---:|---|
+| `geopath3d-0.1.0.jar` | 626,233 字节 | `f2c5b82ebdd1025c98a21cc19ac5df4de5b614e091a4f6ce957ed5ff8ebe6256` |
+| `geopath3d-0.1.0-sources.jar` | 308,776 字节 | `7fb41c95e9ac49a6f407544e45baf3cb325a9cc0aaaf2af53958d7349bc11e78` |
+| `SHA256SUMS` | 180 字节 | 随 Release 提供（裸文件名，`sha256sum -c` 通过） |
+
+2026-12-27 mc-ai 侧实际下载并校验：`sha256sum -c SHA256SUMS` 两个文件均 OK；jar 内 306 个 class，含 `io/geopath3d/api/ProtocolVersion.class`，MANIFEST 字段与上表一致。
+
+## 0.1.0 的内容范围
+
+只含低层集成契约已实现部分：`WorldStateSource`、`PlayerState`、`EntityObservation`、`IncrementalSnapshotCollector`、`NavigationCoordinator`、`NavigationExecutionController`、`RecoverySession`、`MotionParameters`、动态实体预测等，以及 `ProtocolVersion`。
+
+**不含**：`Capabilities`、`PlanOutput`、`GoalSpec`/`GoalResolver`、`ProgramCompiler`/`ConditionEvaluator`、`InteractionPlanner`（契约 §11–§16，排期阶段 5/6）。因此：
+
+- 阶段 5 的 `mc-ai-geopath` 适配器实现时，需升级到含 `Capabilities`/`PlanOutput` 的 GeoPath3D 版本，并更新本文件中的版本号与 SHA-256；不把 0.1.0 当作可完成规划集成的版本。
+- 适配器启动时校验 `ProtocolVersion.MAJOR == 1`，不匹配拒绝加载并明确报错。
+
+## 获取方式（CI/构建时，不提交 jar 到 mc-ai 仓库）
+
+```sh
+curl -fSL -o geopath3d-0.1.0.jar \
+  https://github.com/bslsjdk/GeoPath3D/releases/download/v0.1.0/geopath3d-0.1.0.jar
+echo "f2c5b82ebdd1025c98a21cc19ac5df4de5b614e091a4f6ce957ed5ff8ebe6256  geopath3d-0.1.0.jar" | sha256sum -c -
+```
+
+sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。

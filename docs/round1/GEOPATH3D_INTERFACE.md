@@ -3,7 +3,7 @@
 - 状态：**契约 rev3 双方确认（2026-12-27）；GeoPath3D 已合入 `bootstrap` @ `a88f2a6` 并打 tag `v0.1.0`**
 - 对方草案：GeoPath3D `docs/INTEGRATION_CONTRACT.md`（rev3，`a88f2a6`；mc-ai 评审的 5 处修改已全部合入）
 - GeoPath3D 现状基线：`bslsjdk/GeoPath3D` 默认分支 `bootstrap`，HEAD `a88f2a6`（Phase37 收尾 + 第一轮审计/契约/旧适配归档移除）；纯 Java 21，核心零 MC/Fabric 依赖
-- 制品：`v0.1.0`（`geopath3d-0.1.0.jar` + sources.jar + SHA256SUMS，Release workflow run `52006028675`，发布时核对 SHA-256 后固定版本）
+- 制品：`v0.1.0` 已发布并校验（jar SHA-256 `f2c5b82ebdd1025c98a21cc19ac5df4de5b614e091a4f6ce957ed5ff8ebe6256`，306 classes，协议 1.0；详见 `docs/GEOPATH3D_DEPENDENCY.md`）
 - mc-ai 现状基线：`bslsjdk/mc-ai` 默认分支 `mc-ai`，HEAD `80766c2`
 
 ## 1. 已确认的边界
