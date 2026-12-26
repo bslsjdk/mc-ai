@@ -1,0 +1,185 @@
+package io.mcai.bridge.agent;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Properties;
+
+/**
+ * Tick hook used by the stage 3 experiment: counts client ticks, samples the real player state and
+ * (when enabled) injects a forward movement input through the vanilla input object.
+ * All class/member names come from the generated mapping properties; no Minecraft types are referenced.
+ */
+public final class BridgeHooks {
+    private static final Properties MAPPING = new Properties();
+    private static String targetClass = "";
+    private static String targetMethod = "tick";
+    private static int forwardTicks;
+    private static int logEvery = 20;
+    private static long tickCount;
+    private static int errors;
+    private static boolean inputOn;
+    private static Object originalInput;
+    private static long inputStartTick;
+    private static double startX;
+    private static double startY;
+    private static double startZ;
+
+    private static boolean resolved;
+    private static Field playerField;
+    private static Field inputField;
+    private static Field leftImpulseField;
+    private static Field forwardImpulseField;
+    private static Field upField;
+    private static Field vecX;
+    private static Field vecY;
+    private static Field vecZ;
+    private static Method getX;
+    private static Method getY;
+    private static Method getZ;
+    private static Method getDeltaMovement;
+    private static Method getYRot;
+    private static Method getXRot;
+    private static Method onGround;
+    private static Class<?> inputClass;
+
+    private BridgeHooks() {
+    }
+
+    public static void init(String mappingPath) throws IOException {
+        try (Reader reader = Files.newBufferedReader(Path.of(mappingPath), StandardCharsets.UTF_8)) {
+            MAPPING.load(reader);
+        }
+        targetClass = required("minecraft.class").replace('.', '/');
+        targetMethod = required("minecraft.tick");
+        forwardTicks = Integer.getInteger("mcai.agent.forwardTicks", 0);
+        logEvery = Math.max(1, Integer.getInteger("mcai.agent.logEvery", 20));
+    }
+
+    public static String targetClass() {
+        return targetClass;
+    }
+
+    public static String targetMethod() {
+        return targetMethod;
+    }
+
+    /** Called at the start of the mapped client tick method with the Minecraft client instance. */
+    public static void onClientTick(Object client) {
+        try {
+            tickCount++;
+            resolve(client.getClass());
+            Object player = playerField.get(client);
+            if (player == null) {
+                if (tickCount % logEvery == 0) {
+                    log("MC_AI_AGENT_TICK tick=" + tickCount + " player=null");
+                }
+                return;
+            }
+            double x = ((Number) getX.invoke(player)).doubleValue();
+            double y = ((Number) getY.invoke(player)).doubleValue();
+            double z = ((Number) getZ.invoke(player)).doubleValue();
+            Object motion = getDeltaMovement.invoke(player);
+            double vx = ((Number) vecX.get(motion)).doubleValue();
+            double vy = ((Number) vecY.get(motion)).doubleValue();
+            double vz = ((Number) vecZ.get(motion)).doubleValue();
+            double yaw = ((Number) getYRot.invoke(player)).doubleValue();
+            double pitch = ((Number) getXRot.invoke(player)).doubleValue();
+            boolean ground = (Boolean) onGround.invoke(player);
+
+            if (forwardTicks > 0 && !inputOn) {
+                originalInput = inputField.get(player);
+                Object injected = inputClass.getDeclaredConstructor().newInstance();
+                leftImpulseField.setFloat(injected, 0.0f);
+                forwardImpulseField.setFloat(injected, 1.0f);
+                upField.setBoolean(injected, true);
+                inputField.set(player, injected);
+                inputOn = true;
+                inputStartTick = tickCount;
+                startX = x;
+                startY = y;
+                startZ = z;
+                log("MC_AI_AGENT_INPUT_ON tick=" + tickCount + " pos=" + fmt(x, y, z));
+            } else if (inputOn && tickCount - inputStartTick >= forwardTicks) {
+                inputField.set(player, originalInput);
+                inputOn = false;
+                log("MC_AI_AGENT_INPUT_OFF tick=" + tickCount + " pos=" + fmt(x, y, z)
+                        + " moved=" + fmt(x - startX, y - startY, z - startZ));
+            }
+
+            if (tickCount % logEvery == 0) {
+                log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
+                        + " yaw=" + fmt1(yaw) + " pitch=" + fmt1(pitch) + " onGround=" + ground);
+            }
+        } catch (Throwable failure) {
+            if (errors++ < 5) {
+                log("MC_AI_AGENT_HOOK_ERROR " + failure);
+            }
+        }
+    }
+
+    private static void resolve(Class<?> clientClass) throws Exception {
+        if (resolved) {
+            return;
+        }
+        ClassLoader loader = clientClass.getClassLoader();
+        playerField = publicField(clientClass, required("minecraft.playerField"));
+        Class<?> playerClass = publicFieldType(clientClass, required("minecraft.playerField"));
+        inputField = publicField(playerClass, required("localplayer.inputField"));
+        inputClass = Class.forName(required("input.class"), true, loader);
+        leftImpulseField = publicField(inputClass, required("input.leftImpulse"));
+        forwardImpulseField = publicField(inputClass, required("input.forwardImpulse"));
+        upField = publicField(inputClass, required("input.up"));
+        Class<?> entityClass = Class.forName(required("entity.class"), false, loader);
+        getX = entityClass.getMethod(required("entity.getX"));
+        getY = entityClass.getMethod(required("entity.getY"));
+        getZ = entityClass.getMethod(required("entity.getZ"));
+        getDeltaMovement = entityClass.getMethod(required("entity.getDeltaMovement"));
+        getYRot = entityClass.getMethod(required("entity.getYRot"));
+        getXRot = entityClass.getMethod(required("entity.getXRot"));
+        onGround = entityClass.getMethod(required("entity.onGround"));
+        Class<?> vecClass = Class.forName(required("vec3.class"), false, loader);
+        vecX = publicField(vecClass, required("vec3.x"));
+        vecY = publicField(vecClass, required("vec3.y"));
+        vecZ = publicField(vecClass, required("vec3.z"));
+        resolved = true;
+        log("MC_AI_AGENT_RESOLVED client=" + clientClass.getName() + " player=" + playerClass.getName()
+                + " input=" + inputClass.getName());
+    }
+
+    private static Class<?> publicFieldType(Class<?> type, String name) throws NoSuchFieldException {
+        return type.getField(name).getType();
+    }
+
+    private static Field publicField(Class<?> type, String name) throws NoSuchFieldException {
+        Field field = type.getField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static String required(String key) {
+        String value = MAPPING.getProperty(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("missing mapping key: " + key);
+        }
+        return value;
+    }
+
+    private static String fmt(double a, double b, double c) {
+        return String.format(Locale.ROOT, "%.4f,%.4f,%.4f", a, b, c);
+    }
+
+    private static String fmt1(double value) {
+        return String.format(Locale.ROOT, "%.2f", value);
+    }
+
+    private static void log(String message) {
+        System.out.println(message);
+        System.out.flush();
+    }
+}
