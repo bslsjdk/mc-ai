@@ -4,7 +4,7 @@ Clean pure-Java mainline for the mc-ai project.
 
 ## Status
 
-Stage 2: minimal vanilla launcher (real client verified in CI); Phase 2 Runtime SPI / Fabric optional adapter retained.
+Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the real vanilla client. Phase 2 Runtime SPI / Fabric optional adapter retained.
 
 - This branch (`mc-ai`) is a fresh root commit; it does not inherit the archived Rust history.
 - The previous Rust implementation is preserved on `legacy/rust-backup-20261226`
@@ -19,8 +19,11 @@ Stage 2: minimal vanilla launcher (real client verified in CI); Phase 2 Runtime 
 - Stage 2 adds `mc-ai-launcher`: Mojang version/libraries/assets download with SHA-1 checks, Java runtime
   detection and Temurin install, profiles/servers config, vanilla client launch/stop/status/logs/crash
   detection, offline test account. Verified by a real vanilla 1.21.1 client CI job (Xvfb + Mesa).
-- Not implemented yet: online Microsoft auth, Bridge (Java Agent), world/block/entity access, input control,
-  headless/minimal resources, memory benchmarks, navigation, MCP/tool API, dynamic plugins, GeoPath3D integration.
+- Stage 3 (start): `mc-ai-bridge-agent` attaches via `-javaagent` to the real vanilla 1.21.1 client, transforms the
+  mapped tick method, reads real player state and injects forward input (real client CI job, horizontal movement 7.65 blocks).
+  No IPC protocol, block/chunk/entity collection or action execution yet.
+- Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
+  resources, memory benchmarks, navigation integration, MCP/tool API, dynamic plugins, GeoPath3D integration.
 
 ## Toolchain
 
@@ -39,6 +42,7 @@ mc-ai-core/           plugin registry, dependency graph and lifecycle kernel (de
 mc-ai-runtime-api/    pure-Java Runtime SPI: state machine, events, snapshot, adapter contract (no dependencies)
 mc-ai-client-fabric/  Fabric 1.21.1 client adapter, entrypoint and built-in runtime plugin (Loom)
 mc-ai-launcher/       minimal vanilla launcher: install, Java, profiles, launch/stop/status/logs (pure Java + Gson)
+mc-ai-bridge-agent/   Java Agent (Premain + ASM): tick hook, player state read, input injection experiment
 docs/                 architecture, plugin API and runtime SPI documentation
 ```
 
@@ -77,4 +81,6 @@ Normal mode never exits on its own.
 - `docs/RUNTIME_SPI.md` — Runtime SPI types, state machine, event semantics, threading, shutdown
   sequence and how to add another loader adapter.
 - `docs/STAGE2-LAUNCHER.md` — stage 2 launcher scope, CLI, CI evidence and known gaps.
+- `docs/STAGE3-BRIDGE-AGENT.md` — Java Agent experiment scope, CI evidence and what is not proven yet.
+- `docs/GEOPATH3D_DEPENDENCY.md` — pinned GeoPath3D release artifact and SHA-256.
 - `docs/round1/` — round 1 audit, architecture, Bridge/headless/memory/API/plugin/GeoPath3D proposals.
