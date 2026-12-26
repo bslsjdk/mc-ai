@@ -19,6 +19,9 @@ public final class BridgeHooks {
     private static final Properties MAPPING = new Properties();
     private static String targetClass = "";
     private static String targetMethod = "tick";
+    private static String runTickMethod = "runTick";
+    private static boolean headless;
+    private static long skippedRenderCalls;
     private static int forwardTicks;
     private static int logEvery = 20;
     private static long tickCount;
@@ -57,6 +60,8 @@ public final class BridgeHooks {
         }
         targetClass = required("minecraft.class").replace('.', '/');
         targetMethod = required("minecraft.tick");
+        runTickMethod = required("minecraft.runTick");
+        headless = Boolean.getBoolean("mcai.agent.headless");
         forwardTicks = Integer.getInteger("mcai.agent.forwardTicks", 0);
         logEvery = Math.max(1, Integer.getInteger("mcai.agent.logEvery", 20));
     }
@@ -67,6 +72,32 @@ public final class BridgeHooks {
 
     public static String targetMethod() {
         return targetMethod;
+    }
+
+    public static String runTickMethod() {
+        return runTickMethod;
+    }
+
+    public static boolean headless() {
+        return headless;
+    }
+
+    /** Called from the transformed runTick before the render section; true means skip rendering this frame. */
+    public static boolean skipRender() {
+        if (!headless) {
+            return false;
+        }
+        skippedRenderCalls++;
+        if (skippedRenderCalls % 60 == 0) {
+            log("MC_AI_AGENT_RENDER_SKIPPED count=" + skippedRenderCalls);
+        }
+        try {
+            // Without frame pacing (vsync) the run loop would spin; a small sleep keeps CPU bounded.
+            Thread.sleep(2L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return true;
     }
 
     /** Called at the start of the mapped client tick method with the Minecraft client instance. */

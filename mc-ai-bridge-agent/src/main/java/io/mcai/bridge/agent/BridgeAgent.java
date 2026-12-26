@@ -18,6 +18,10 @@ public final class BridgeAgent {
             BridgeHooks.init(mappingPath);
             instrumentation.addTransformer(new MinecraftTickTransformer(BridgeHooks.targetClass(),
                     BridgeHooks.targetMethod()));
+            if (BridgeHooks.headless()) {
+                instrumentation.addTransformer(new RenderSkipTransformer(BridgeHooks.targetClass(),
+                        BridgeHooks.runTickMethod()));
+            }
             System.out.println("MC_AI_AGENT_PREMAIN target=" + BridgeHooks.targetClass() + "."
                     + BridgeHooks.targetMethod() + " mapping=" + mappingPath);
             System.out.flush();

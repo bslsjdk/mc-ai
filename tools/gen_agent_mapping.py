@@ -50,6 +50,7 @@ def main():
     mc = need(classes, "net.minecraft.client.Minecraft")
     put("minecraft.class", mc["obf"])
     put("minecraft.tick", mc["methods"]["tick()"])
+    put("minecraft.runTick", mc["methods"]["runTick(boolean)"])
     put("minecraft.playerField", mc["fields"]["player"])
     put("minecraft.levelField", mc["fields"]["level"])
 
