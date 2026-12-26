@@ -37,6 +37,7 @@ public final class BridgeHooks {
     private static double startY;
     private static double startZ;
     private static BridgeServer server;
+    private static BlockSampler blockSampler;
 
     private static boolean resolved;
     private static Field playerField;
@@ -66,6 +67,7 @@ public final class BridgeHooks {
             MAPPING.load(reader);
         }
         targetClass = required("minecraft.class").replace('.', '/');
+        blockSampler = new BlockSampler(MAPPING);
         targetMethod = required("minecraft.tick");
         runTickMethod = required("minecraft.runTick");
         headless = Boolean.getBoolean("mcai.agent.headless");
@@ -147,7 +149,7 @@ public final class BridgeHooks {
             // Commands stay queued while a screen (loading/title/pause) is open and are applied
             // once the player is actually in game; nothing is dropped.
             if (!screenOpen) {
-                processCommands(player);
+                processCommands(client, player);
             }
 
             if (forwardTicks > 0 && !inputOn && screenOpen) {
@@ -178,7 +180,7 @@ public final class BridgeHooks {
         }
     }
 
-    private static void processCommands(Object player) throws Exception {
+    private static void processCommands(Object client, Object player) throws Exception {
         if (server == null) {
             return;
         }
@@ -194,6 +196,18 @@ public final class BridgeHooks {
                         (float) command.get("sideways").getAsDouble(),
                         command.has("jump") && command.get("jump").getAsBoolean());
                 case "release_input" -> restoreInput(player);
+                case "request_blocks" -> {
+                    Object level = levelField.get(client);
+                    if (level == null) {
+                        JsonObject error = new JsonObject();
+                        error.addProperty("type", "blocks_error");
+                        error.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+                        error.addProperty("message", "world not joined");
+                        server.send(error);
+                    } else {
+                        blockSampler.handle(level, command, server, client.getClass().getClassLoader());
+                    }
+                }
                 case "ping" -> {
                     JsonObject pong = new JsonObject();
                     pong.addProperty("type", "pong");

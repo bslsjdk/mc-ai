@@ -4,6 +4,7 @@ client mappings (ProGuard format) of a Minecraft version.
 
 Usage: gen_agent_mapping.py <client_mappings.txt> <out.properties>
 """
+import re
 import sys
 
 
@@ -17,10 +18,12 @@ def parse(path):
                 continue
             if not line.startswith(" ") and " -> " in line:
                 left, right = line.split(" -> ")
-                cur = {"orig": left, "obf": right.rstrip(":"), "fields": {}, "methods": {}}
+                cur = {"orig": left, "obf": right.rstrip(":"), "fields": {}, "methods": {}, "members_raw": []}
                 classes[left] = cur
             elif line.startswith("    ") and cur is not None and " -> " in line:
                 left, right = line.strip().split(" -> ")
+                left = re.sub(r"^\d+:\d+:", "", left)
+                cur["members_raw"].append((left, right))
                 if "(" in left:
                     # [line:line:]returnType name(args) -> obf
                     sig = left.split(" ", 1)[1]
@@ -30,6 +33,13 @@ def parse(path):
                     parts = left.split(" ")
                     cur["fields"][parts[-1]] = right
     return classes
+
+
+def pick(cls, prefix):
+    for left, right in cls["members_raw"]:
+        if left.startswith(prefix):
+            return right
+    raise SystemExit(f"missing member in {cls['orig']}: {prefix}")
 
 
 def need(classes, name):
@@ -68,6 +78,47 @@ def main():
     put("entity.class", ent["obf"])
     for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround"):
         put("entity." + method, ent["methods"][method + "()"])
+
+    level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")
+    put("level.class", level["obf"])
+    put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
+    put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
+
+    bp = need(classes, "net.minecraft.core.BlockPos")
+    put("blockpos.class", bp["obf"])
+    vec3i = need(classes, "net.minecraft.core.Vec3i")
+    put("vec3i.class", vec3i["obf"])
+    for getter in ("getX", "getY", "getZ"):
+        put("vec3i." + getter, vec3i["methods"][getter + "()"])
+
+    bs = need(classes, "net.minecraft.world.level.block.state.BlockState")
+    put("blockstate.class", bs["obf"])
+    bsb = need(classes, "net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase")
+    put("blockstate.getBlock", pick(bsb, "net.minecraft.world.level.block.Block getBlock()"))
+    put("blockstate.getCollisionShape", pick(bsb, "net.minecraft.world.phys.shapes.VoxelShape getCollisionShape(net.minecraft.world.level.BlockGetter,net.minecraft.core.BlockPos,net.minecraft.world.phys.shapes.CollisionContext)"))
+    put("blockstate.isAir", bsb["methods"]["isAir()"])
+    put("blockgetter.class", need(classes, "net.minecraft.world.level.BlockGetter")["obf"])
+    cc = need(classes, "net.minecraft.world.phys.shapes.CollisionContext")
+    put("collisioncontext.class", cc["obf"])
+    put("collisioncontext.empty", cc["methods"]["empty()"])
+    vs = need(classes, "net.minecraft.world.phys.shapes.VoxelShape")
+    put("voxelshape.class", vs["obf"])
+    put("voxelshape.toAabbs", vs["methods"]["toAabbs()"])
+    aabb = need(classes, "net.minecraft.world.phys.AABB")
+    put("aabb.class", aabb["obf"])
+    for field in ("minX", "minY", "minZ", "maxX", "maxY", "maxZ"):
+        put("aabb." + field, aabb["fields"][field])
+    block = need(classes, "net.minecraft.world.level.block.Block")
+    put("block.class", block["obf"])
+    put("block.getFriction", block["methods"]["getFriction()"])
+    put("block.getSpeedFactor", block["methods"]["getSpeedFactor()"])
+    put("block.getJumpFactor", block["methods"]["getJumpFactor()"])
+    ccm = need(classes, "net.minecraft.client.multiplayer.ClientChunkCache")
+    put("clientchunkcache.class", ccm["obf"])
+    put("clientchunkcache.getChunk", pick(ccm, "net.minecraft.world.level.chunk.LevelChunk getChunk"))
+    cs = need(classes, "net.minecraft.world.level.chunk.status.ChunkStatus")
+    put("chunkstatus.class", cs["obf"])
+    put("chunkstatus.FULL", cs["fields"]["FULL"])
 
     vec = need(classes, "net.minecraft.world.phys.Vec3")
     put("vec3.class", vec["obf"])
