@@ -1,1 +1,4 @@
 rootProject.name = 'mc-ai'
+
+include 'mc-ai-api'
+include 'mc-ai-core'
