@@ -2,8 +2,8 @@
 
 - 状态：**真实原版客户端实验通过**（2026-12-27）
 - 模块：`mc-ai-bridge-agent`（Premain Agent + ASM 9.7.1，只依赖 ASM；不依赖 Fabric/Minecraft 类/GeoPath3D）
-- 分支：`stage3/bridge-agent-experiment`（提交 `a07469a`）
-- CI：`Java CI` run `52015843666`，`bridge-agent-experiment` job `160828963152` **success**（build、launcher-vanilla-test、fabric 两个作业同 run 全绿）
+- 分支：`stage3/headless-experiment`（提交 `09ad322`，基于已合并的 `stage3/bridge-agent-experiment` / PR #112）
+- CI：`Java CI` run `52020025957`（`09ad322`）全绿：build `160841988484`、`bridge-agent-experiment` `160842259163`、`headless-experiment` `160842259159`、`launcher-vanilla-test` `160842259224`、fabric 两个作业 success
 
 ## 1. 做了什么
 
@@ -52,3 +52,15 @@ CI 作业 `bridge-agent-experiment`（脚本 `tools/run_bridge_agent_experiment.
 1. 阶段 3 余项：无画面/静音注入实验（分步）、最小资源分类与下载、内存基线测量（`docs/round1/HEADLESS_RESOURCES.md`、`MEMORY_PLAN.md`）。
 2. 阶段 4：按 `docs/round1/BRIDGE.md` 实现 `mc-ai-bridge-protocol`（loopback IPC、版本握手、有界队列）+ Agent 状态采集（玩家/区块/方块形状表/实体/物品栏/容器）与操作执行、结果验证；在真实客户端做集成测试。
 3. 之后进入阶段 5：`mc-ai-geopath` 适配（GeoPath3D 固定版本 `0.3.0`，见 `docs/GEOPATH3D_DEPENDENCY.md`）。
+
+## 6. 无画面实验（E6 第一步：跳过 Render 段）
+
+- 实现：`RenderSkipTransformer` 只在 `-Dmcai.agent.headless=true` 时注册；在映射出的 `runTick(boolean)`（`fgo.c`）里、tick 段结束之后、`"Render"` profiler 段之前插入检查：`BridgeHooks.skipRender()` 为 true 时 `POP; RETURN`（ASM `COMPUTE_FRAMES` + 使用被转换类加载器的 `getCommonSuperClass`）。`skipRender()` 计数并每 60 次打印 `MC_AI_AGENT_RENDER_SKIPPED count=N`，每次 sleep 2ms 避免无帧率限制时空转。
+- 关键修正：**世界加入前不跳过渲染**。第一次实现无条件跳过 Render 段，真实客户端日志停在 `Reloading ResourceManager: vanilla`、`player=null`（1.21.1 的资源重载/Quick Play 完成回调由渲染路径驱动）。改为 `onClientTick` 首次读到玩家后（`player != null`）才把 `renderSkipActive` 置 true；启动/加载阶段照常渲染，进入世界后跳过 Render 段。
+- CI 作业 `headless-experiment`（run `52020025957`，job `160842259159`）实测：
+  - `MC_AI_AGENT_RENDER_SKIP_INSTALLED fgo.c`
+  - `MC_AI_AGENT_RENDER_SKIPPED count=60`、`count=120` …（确认 Render 段被跳过）
+  - 玩家进入世界，输入注入 40 tick：`moved dx=0.0000 dy=-1.0000 dz=7.8023 horizontal=7.8023`
+  - `agent experiment checks passed`、`bridge agent experiment passed`，无崩溃报告
+- 这一步证明了什么：进入世界后跳过客户端 `runTick` 的整个 Render 段，tick/网络/世界/玩家逻辑与输入注入仍然工作。
+- 这一步没有证明什么：没有跳过 Window/GLFW/GL 初始化，没有禁用纹理上传/着色器/声音设备初始化（启动阶段仍然完整渲染与初始化音频）；没有测内存收益；只在 Linux x64 + Xvfb + Mesa 软件 GL 验证。窗口/GL 不创建、资源不下载属于后续步骤（需先证明客户端在无 GL 下仍能完成资源重载/Quick Play）。
