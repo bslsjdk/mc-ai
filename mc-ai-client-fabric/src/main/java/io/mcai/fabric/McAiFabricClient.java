@@ -166,8 +166,10 @@ public final class McAiFabricClient implements ClientModInitializer {
         });
         // DISCONNECT may fire on the network thread (ClientConnection channelInactive), so always
         // marshal the state mutation onto the client main thread.
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
-                client.execute(() -> handleWorldDisconnect()));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            marker("MC_AI_DISCONNECT_EVENT thread=" + (client.isOnThread() ? "client" : "other"));
+            client.execute(this::handleWorldDisconnect);
+        });
         ClientWorldEvents.AFTER_CLIENT_WORLD_CHANGE.register((client, world) -> {
             RuntimeSnapshot snapshot = adapter.snapshot();
             if (world == null) {
@@ -193,6 +195,12 @@ public final class McAiFabricClient implements ClientModInitializer {
     }
 
     private void onClientTick(MinecraftClient client) {
+        // Defensive world-leave detection on the client main thread: the DISCONNECT event may be
+        // dispatched on the network thread, and the client world can also be cleared without it.
+        if (adapter.snapshot().state() == RuntimeState.IN_WORLD
+                && (client.world == null || client.player == null)) {
+            handleWorldDisconnect();
+        }
         if (testMode) {
             long start = System.nanoTime();
             adapter.tick();
