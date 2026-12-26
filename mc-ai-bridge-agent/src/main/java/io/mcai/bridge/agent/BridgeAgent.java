@@ -1,0 +1,29 @@
+package io.mcai.bridge.agent;
+
+import java.lang.instrument.Instrumentation;
+
+/** Premain entry of the mc-ai Bridge agent (stage 3 experiment: tick hook, state read, input injection). */
+public final class BridgeAgent {
+    private BridgeAgent() {
+    }
+
+    public static void premain(String agentArgs, Instrumentation instrumentation) {
+        String mappingPath = System.getProperty("mcai.agent.mapping", "");
+        if (mappingPath.isEmpty()) {
+            System.out.println("MC_AI_AGENT_PREMAIN_ERROR missing -Dmcai.agent.mapping");
+            System.out.flush();
+            return;
+        }
+        try {
+            BridgeHooks.init(mappingPath);
+            instrumentation.addTransformer(new MinecraftTickTransformer(BridgeHooks.targetClass(),
+                    BridgeHooks.targetMethod()));
+            System.out.println("MC_AI_AGENT_PREMAIN target=" + BridgeHooks.targetClass() + "."
+                    + BridgeHooks.targetMethod() + " mapping=" + mappingPath);
+            System.out.flush();
+        } catch (Throwable failure) {
+            System.out.println("MC_AI_AGENT_PREMAIN_ERROR " + failure);
+            System.out.flush();
+        }
+    }
+}

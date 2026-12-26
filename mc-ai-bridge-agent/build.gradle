@@ -1,0 +1,33 @@
+plugins {
+    id 'java'
+}
+
+configurations {
+    agentLib {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+}
+
+dependencies {
+    implementation 'org.ow2.asm:asm:9.7.1'
+    agentLib 'org.ow2.asm:asm:9.7.1'
+}
+
+tasks.named('jar', Jar) {
+    archiveBaseName = 'mc-ai-bridge-agent'
+    manifest {
+        attributes(
+            'Premain-Class': 'io.mcai.bridge.agent.BridgeAgent',
+            'Can-Redefine-Classes': 'false',
+            'Can-Retransform-Classes': 'false',
+            'Implementation-Title': 'mc-ai-bridge-agent',
+            'Implementation-Version': project.version
+        )
+    }
+    from {
+        configurations.agentLib.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+}

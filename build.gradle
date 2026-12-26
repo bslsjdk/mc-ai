@@ -43,11 +43,12 @@ def coreProject = project(':mc-ai-core')
 def runtimeApiProject = project(':mc-ai-runtime-api')
 def fabricProject = project(':mc-ai-client-fabric')
 def launcherProject = project(':mc-ai-launcher')
+def agentProject = project(':mc-ai-bridge-agent')
 
 tasks.register('verifyBoundaries') {
     group = 'verification'
     description = 'Checks module dependency graph, imports and bytecode boundaries.'
-    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava'
+    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava', ':mc-ai-bridge-agent:compileJava'
 
     doLast {
         def rootDir = layout.projectDirectory.asFile
@@ -183,6 +184,37 @@ tasks.register('verifyBoundaries') {
         def launcherClasses = file('mc-ai-launcher/build/classes/java/main')
         if (!launcherClasses.exists()) throw new GradleException('Missing compiled classes for mc-ai-launcher')
         launcherClasses.eachFileRecurse { f ->
+            if (f.isFile() && f.name.endsWith('.class')) {
+                def text = new String(f.bytes, 'ISO-8859-1')
+                ['net/minecraft', 'net/fabricmc', 'com/mojang', 'io/geopath3d'].each { token ->
+                    if (text.contains(token)) {
+                        throw new GradleException("Forbidden bytecode reference '${token}' in ${f.relativeTo(rootDir)}")
+                    }
+                }
+            }
+        }
+
+        // 4c) Bridge agent: only ASM as a library dependency, no game/loader/GeoPath3D bytecode references.
+        def agentDeps = agentProject.configurations.implementation.dependencies
+        if (agentDeps.any { it instanceof org.gradle.api.artifacts.ProjectDependency }) {
+            throw new GradleException("mc-ai-bridge-agent must not depend on other project modules")
+        }
+        agentDeps.each { dep ->
+            if (!(dep.group == 'org.ow2.asm' && dep.name == 'asm')) {
+                throw new GradleException("mc-ai-bridge-agent has unexpected dependency: ${dep.group}:${dep.name}")
+            }
+        }
+        fileTree('mc-ai-bridge-agent/src/main').matching { include '**/*.java' }.each { f ->
+            def text = f.getText('UTF-8')
+            ['net.minecraft', 'net.fabricmc', 'com.mojang', 'io.geopath3d'].each { token ->
+                if (text.contains(token)) {
+                    throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                }
+            }
+        }
+        def agentClasses = file('mc-ai-bridge-agent/build/classes/java/main')
+        if (!agentClasses.exists()) throw new GradleException('Missing compiled classes for mc-ai-bridge-agent')
+        agentClasses.eachFileRecurse { f ->
             if (f.isFile() && f.name.endsWith('.class')) {
                 def text = new String(f.bytes, 'ISO-8859-1')
                 ['net/minecraft', 'net/fabricmc', 'com/mojang', 'io/geopath3d'].each { token ->
