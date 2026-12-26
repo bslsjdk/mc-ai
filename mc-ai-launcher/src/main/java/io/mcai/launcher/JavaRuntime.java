@@ -11,6 +11,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+/** Detects and inspects local Java runtimes. */
+public final class JavaRuntime {
+    private static final Pattern VERSION = Pattern.compile("version \"([^\"]+)\"");
+
+    private JavaRuntime() {
+    }
+
     /** Runs {@code java -version} and parses the output; returns null when the binary is unusable. */
     public static JavaInfo inspect(Path binary, boolean managed) {
         if (binary == null || !Files.isExecutable(binary)) {
