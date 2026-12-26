@@ -144,7 +144,11 @@ public final class BridgeHooks {
             double pitch = ((Number) getXRot.invoke(player)).doubleValue();
             boolean ground = (Boolean) onGround.invoke(player);
 
-            processCommands(player);
+            // Commands stay queued while a screen (loading/title/pause) is open and are applied
+            // once the player is actually in game; nothing is dropped.
+            if (!screenOpen) {
+                processCommands(player);
+            }
 
             if (forwardTicks > 0 && !inputOn && screenOpen) {
                 eligibleTicks = 0;

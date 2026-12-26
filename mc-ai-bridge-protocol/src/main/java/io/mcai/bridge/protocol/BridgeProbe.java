@@ -73,7 +73,7 @@ public final class BridgeProbe {
                                     System.out.println("BRIDGE_PROBE_INPUT_ON tick=" + state.tick());
                                 }
                             }
-                        } else if (movedTicks == 0 || movedTicks < 40) {
+                        } else if (movedTicks < 40) {
                             movedTicks++;
                             if (movedTicks >= 40) {
                                 client.send(BridgeClient.releaseInput());
@@ -81,6 +81,8 @@ public final class BridgeProbe {
                                 System.out.println("BRIDGE_PROBE_INPUT_OFF tick=" + state.tick());
                                 break;
                             }
+                            // Keep the input command flowing so it takes effect once the loading screen closes.
+                            client.send(BridgeClient.setInput(1.0, 0.0, false));
                         }
                     }
                     default -> {
