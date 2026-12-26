@@ -25,6 +25,13 @@ public final class BridgeAgent {
             System.out.println("MC_AI_AGENT_PREMAIN target=" + BridgeHooks.targetClass() + "."
                     + BridgeHooks.targetMethod() + " mapping=" + mappingPath);
             System.out.flush();
+            String endpointFile = System.getProperty("mcai.agent.endpointFile", "");
+            if (!endpointFile.isEmpty()) {
+                BridgeServer server = BridgeServer.start(java.nio.file.Path.of(endpointFile));
+                BridgeHooks.attachServer(server);
+                System.out.println("MC_AI_AGENT_IPC_LISTENING port=" + server.port());
+                System.out.flush();
+            }
         } catch (Throwable failure) {
             System.out.println("MC_AI_AGENT_PREMAIN_ERROR " + failure);
             System.out.flush();

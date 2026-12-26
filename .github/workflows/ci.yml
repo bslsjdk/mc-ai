@@ -272,3 +272,48 @@ jobs:
             ${{ runner.temp }}/mcai-headless/server/server.log
             ${{ runner.temp }}/agent-mapping.properties
           if-no-files-found: ignore
+
+  bridge-ipc-experiment:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher, agent jar and protocol probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1
+
+      - name: Generate agent mapping properties from official client mappings
+        run: |
+          python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+
+      - name: Run real vanilla client with bridge agent and loopback IPC probe
+        run: |
+          tools/run_bridge_ipc_experiment.sh             "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"             "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar"             "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol/bin/mc-ai-bridge-protocol"             "$RUNNER_TEMP/agent-mapping.properties"             "$RUNNER_TEMP/mcai-ipc"
+
+      - name: Upload bridge ipc experiment artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-ipc-experiment
+          path: |
+            ${{ runner.temp }}/mcai-ipc/client-stdout.log
+            ${{ runner.temp }}/mcai-ipc/probe.out
+            ${{ runner.temp }}/mcai-ipc/launcher.out
+            ${{ runner.temp }}/mcai-ipc/server/server.log
+          if-no-files-found: ignore

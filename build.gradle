@@ -44,11 +44,12 @@ def runtimeApiProject = project(':mc-ai-runtime-api')
 def fabricProject = project(':mc-ai-client-fabric')
 def launcherProject = project(':mc-ai-launcher')
 def agentProject = project(':mc-ai-bridge-agent')
+def protocolProject = project(':mc-ai-bridge-protocol')
 
 tasks.register('verifyBoundaries') {
     group = 'verification'
     description = 'Checks module dependency graph, imports and bytecode boundaries.'
-    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava', ':mc-ai-bridge-agent:compileJava'
+    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava', ':mc-ai-bridge-agent:compileJava', ':mc-ai-bridge-protocol:compileJava'
 
     doLast {
         def rootDir = layout.projectDirectory.asFile
@@ -56,6 +57,7 @@ tasks.register('verifyBoundaries') {
                           'forge', 'neoforge', 'quilt', 'geopath3d', 'rust']
         def fabricTokens = ['geopath3d', 'rust']
         def pureModules = [
+                'mc-ai-bridge-protocol': [protocolProject, file('mc-ai-bridge-protocol')],
                 'mc-ai-api': [apiProject, file('mc-ai-api')],
                 'mc-ai-core': [coreProject, file('mc-ai-core')],
                 'mc-ai-runtime-api': [runtimeApiProject, file('mc-ai-runtime-api')]
@@ -196,11 +198,14 @@ tasks.register('verifyBoundaries') {
 
         // 4c) Bridge agent: only ASM as a library dependency, no game/loader/GeoPath3D bytecode references.
         def agentDeps = agentProject.configurations.implementation.dependencies
-        if (agentDeps.any { it instanceof org.gradle.api.artifacts.ProjectDependency }) {
-            throw new GradleException("mc-ai-bridge-agent must not depend on other project modules")
+        def agentProjectDeps = agentDeps.findAll { it instanceof org.gradle.api.artifacts.ProjectDependency }
+        if (agentProjectDeps.size() != 1 || agentProjectDeps.first().name != 'mc-ai-bridge-protocol') {
+            throw new GradleException("mc-ai-bridge-agent may only depend on project(':mc-ai-bridge-protocol'), found: ${agentProjectDeps}")
         }
-        agentDeps.each { dep ->
-            if (!(dep.group == 'org.ow2.asm' && dep.name == 'asm')) {
+        agentDeps.findAll { !(it instanceof org.gradle.api.artifacts.ProjectDependency) }.each { dep ->
+            def allowed = (dep.group == 'org.ow2.asm' && dep.name == 'asm')
+                    || (dep.group == 'com.google.code.gson' && dep.name == 'gson')
+            if (!allowed) {
                 throw new GradleException("mc-ai-bridge-agent has unexpected dependency: ${dep.group}:${dep.name}")
             }
         }

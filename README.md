@@ -23,7 +23,9 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
   mapped tick method, reads real player state and injects forward input (real client CI job, horizontal movement 7.65 blocks).
   Headless step 1: with `-Dmcai.agent.headless=true` the Render section of `runTick` is skipped after the world is joined
   (real client CI, input still moves 7.80 blocks); Window/GL/audio init and texture loading are not disabled yet.
-  No IPC protocol, block/chunk/entity collection or action execution yet.
+  Stage 4 (start): loopback IPC protocol 1.0 with token auth, per-tick player_state stream and set_input/release_input
+  commands verified by a separate probe process (real client CI, horizontal movement 7.29 blocks).
+  No block/chunk/entity collection, shape table, action execution or verification yet.
 - Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
   resources, memory benchmarks, navigation integration, MCP/tool API, dynamic plugins, GeoPath3D integration.
 
@@ -44,7 +46,8 @@ mc-ai-core/           plugin registry, dependency graph and lifecycle kernel (de
 mc-ai-runtime-api/    pure-Java Runtime SPI: state machine, events, snapshot, adapter contract (no dependencies)
 mc-ai-client-fabric/  Fabric 1.21.1 client adapter, entrypoint and built-in runtime plugin (Loom)
 mc-ai-launcher/       minimal vanilla launcher: install, Java, profiles, launch/stop/status/logs (pure Java + Gson)
-mc-ai-bridge-agent/   Java Agent (Premain + ASM): tick hook, player state read, input injection experiment
+mc-ai-bridge-protocol/ pure-Java loopback IPC protocol 1.0, endpoint/auth, PlayerState, BridgeClient, BridgeProbe
+mc-ai-bridge-agent/   Java Agent (Premain + ASM): tick hook, player state read, loopback BridgeServer, input commands
 docs/                 architecture, plugin API and runtime SPI documentation
 ```
 
@@ -84,5 +87,6 @@ Normal mode never exits on its own.
   sequence and how to add another loader adapter.
 - `docs/STAGE2-LAUNCHER.md` — stage 2 launcher scope, CLI, CI evidence and known gaps.
 - `docs/STAGE3-BRIDGE-AGENT.md` — Java Agent experiment scope, CI evidence and what is not proven yet.
+- `docs/STAGE4-BRIDGE-IPC.md` — loopback IPC protocol, player_state stream, input commands, CI evidence and gaps.
 - `docs/GEOPATH3D_DEPENDENCY.md` — pinned GeoPath3D release artifact and SHA-256.
 - `docs/round1/` — round 1 audit, architecture, Bridge/headless/memory/API/plugin/GeoPath3D proposals.
