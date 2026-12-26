@@ -2,7 +2,7 @@ name: Java CI
 
 on:
   push:
-    branches: [mc-ai, 'phase1/**']
+    branches: [mc-ai, 'phase1/**', 'phase2/**']
   pull_request:
   workflow_dispatch:
 
@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -30,11 +31,112 @@ jobs:
       - name: Gradle version
         run: ./gradlew --version --no-daemon
 
-      - name: Full build, unit tests and static checks (-Xlint:all -Werror)
-        run: ./gradlew clean build --no-daemon
+      - name: Full build, unit tests and boundary checks (-Xlint:all -Werror)
+        run: ./gradlew clean build verifyBoundaries --no-daemon
 
-      - name: Plugin lifecycle tests
-        run: ./gradlew test --tests 'io.mcai.core.PluginManagerTest' --no-daemon --rerun-tasks
+      - name: Summarize JUnit results
+        run: python3 tools/summarize_tests.py
 
-      - name: Dependency and boundary checks
-        run: ./gradlew verifyBoundaries --no-daemon
+      - name: Inspect final remapped mod jar
+        run: python3 tools/check_mod_jar.py mc-ai-client-fabric/build/libs/mc-ai-client-fabric-0.1.0-SNAPSHOT.jar
+
+      - name: Upload final remapped mod jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: mc-ai-client-fabric-jar
+          path: mc-ai-client-fabric/build/libs/mc-ai-client-fabric-0.1.0-SNAPSHOT.jar
+          if-no-files-found: error
+
+  fabric-client-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Xvfb, Mesa software GL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1
+
+      - name: Create a singleplayer world with the Fabric server
+        run: tools/prepare_client_world.sh mc-ai-client-fabric/run "$PWD" ":mc-ai-client-fabric:runServer" /tmp/mcai-server.log
+
+      - name: Run the real Fabric client lifecycle test under Xvfb
+        run: tools/run_client_test.sh mc-ai-client-fabric/run "$PWD" ":mc-ai-client-fabric:runClient" mc-ai-client-fabric/build/mcai-client-test.json /tmp/mcai-client.log 600
+
+      - name: Verify markers and test JSON
+        run: |
+          python3 tools/check_client_test.py \
+            --log /tmp/mcai-client.log \
+            --log mc-ai-client-fabric/run/logs/latest.log \
+            --json mc-ai-client-fabric/build/mcai-client-test.json \
+            --render-distance 4
+
+      - name: Upload client test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fabric-client-test
+          path: |
+            mc-ai-client-fabric/build/mcai-client-test.json
+            mc-ai-client-fabric/run/logs/latest.log
+            /tmp/mcai-server.log
+            /tmp/mcai-client.log
+            /tmp/mcai-client.log.threads.txt
+          if-no-files-found: ignore
+
+  fabric-client-jar-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download final remapped mod jar
+        uses: actions/download-artifact@v4
+        with:
+          name: mc-ai-client-fabric-jar
+          path: dist
+
+      - name: Inspect downloaded jar
+        run: python3 tools/check_mod_jar.py dist/mc-ai-client-fabric-0.1.0-SNAPSHOT.jar
+
+      - name: Install Xvfb, Mesa software GL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1
+
+      - name: Load the final jar in an isolated Loom project and run the client test
+        run: tools/run_isolated_jar_test.sh dist/mc-ai-client-fabric-0.1.0-SNAPSHOT.jar
+
+      - name: Upload isolated jar test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fabric-client-jar-test
+          path: |
+            /tmp/mc-ai-isolated/build/mcai-client-test.json
+            /tmp/mc-ai-isolated/run/logs/latest.log
+            /tmp/mcai-isolated-server.log
+            /tmp/mcai-isolated-client.log
+            /tmp/mcai-isolated-client.log.threads.txt
+          if-no-files-found: ignore

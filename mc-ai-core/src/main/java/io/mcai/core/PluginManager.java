@@ -255,6 +255,21 @@ public final class PluginManager {
         }
     }
 
+    /**
+     * Looks up a service registered by a started plugin. This is the generic external access
+     * point used by modules that obtain an adapter through the plugin API.
+     */
+    public <T> Optional<T> findService(Class<T> serviceType) {
+        if (serviceType == null) {
+            throw new PluginException("Service type must not be null");
+        }
+        ServiceEntry entry = services.get(serviceType);
+        if (entry == null) {
+            return Optional.empty();
+        }
+        return Optional.of(serviceType.cast(entry.service));
+    }
+
     public PluginState stateOf(String id) {
         return requireRegistration(id).state;
     }

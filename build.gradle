@@ -8,76 +8,101 @@ allprojects {
 }
 
 subprojects {
-    apply plugin: 'java'
+    if (project.name != 'mc-ai-client-fabric') {
+        apply plugin: 'java'
 
-    java {
-        toolchain {
-            languageVersion = JavaLanguageVersion.of(21)
+        java {
+            toolchain {
+                languageVersion = JavaLanguageVersion.of(21)
+            }
         }
-    }
 
-    repositories {
-        mavenCentral()
-    }
+        repositories {
+            mavenCentral()
+        }
 
-    tasks.withType(JavaCompile).configureEach {
-        options.encoding = 'UTF-8'
-        options.release = 21
-        options.compilerArgs += ['-Xlint:all', '-Werror']
-    }
+        tasks.withType(JavaCompile).configureEach {
+            options.encoding = 'UTF-8'
+            options.release = 21
+            options.compilerArgs += ['-Xlint:all', '-Werror']
+        }
 
-    dependencies {
-        testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
-        testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
-    }
+        dependencies {
+            testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+            testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
+        }
 
-    tasks.named('test') {
-        useJUnitPlatform()
+        tasks.named('test') {
+            useJUnitPlatform()
+        }
     }
 }
 
 def apiProject = project(':mc-ai-api')
 def coreProject = project(':mc-ai-core')
+def runtimeApiProject = project(':mc-ai-runtime-api')
+def fabricProject = project(':mc-ai-client-fabric')
 
 tasks.register('verifyBoundaries') {
     group = 'verification'
-    description = 'Checks module boundaries, forbidden dependencies and absence of Rust/Minecraft code.'
+    description = 'Checks module dependency graph, imports and bytecode boundaries.'
+    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava'
 
     doLast {
         def rootDir = layout.projectDirectory.asFile
-        def forbiddenTokens = ['net.minecraft', 'net.fabricmc', 'com.mojang', 'minecraft', 'fabric',
-                               'forge', 'neoforge', 'quilt', 'geopath3d', 'rust']
-        def moduleDirs = [file('mc-ai-api'), file('mc-ai-core')]
+        def pureTokens = ['net.minecraft', 'net.fabricmc', 'com.mojang', 'minecraft', 'fabric',
+                          'forge', 'neoforge', 'quilt', 'geopath3d', 'rust']
+        def fabricTokens = ['geopath3d', 'rust']
+        def pureModules = [
+                'mc-ai-api': [apiProject, file('mc-ai-api')],
+                'mc-ai-core': [coreProject, file('mc-ai-core')],
+                'mc-ai-runtime-api': [runtimeApiProject, file('mc-ai-runtime-api')]
+        ]
 
-        // 1) API must not depend on core or any external library.
-        def apiImpl = apiProject.configurations.implementation.dependencies
-        if (!apiImpl.isEmpty()) {
-            throw new GradleException("mc-ai-api must have no implementation dependencies, found: ${apiImpl}")
+        // 1) Gradle dependency graph checks.
+        if (!apiProject.configurations.implementation.dependencies.isEmpty()) {
+            throw new GradleException("mc-ai-api must have no implementation dependencies")
         }
-        def apiText = file('mc-ai-api/build.gradle').getText('UTF-8')
-        if (apiText.contains('mc-ai-core') || apiText.contains('project(')) {
-            throw new GradleException('mc-ai-api/build.gradle must not reference mc-ai-core or project dependencies')
-        }
-
-        // 2) Core implementation may depend only on the API module.
         def coreImpl = coreProject.configurations.implementation.dependencies
-        if (coreImpl.size() != 1) {
-            throw new GradleException("mc-ai-core must have exactly one implementation dependency (mc-ai-api), found: ${coreImpl}")
+        if (coreImpl.size() != 1 || !(coreImpl.first() instanceof org.gradle.api.artifacts.ProjectDependency)
+                || coreImpl.first().name != 'mc-ai-api') {
+            throw new GradleException("mc-ai-core must depend only on project(':mc-ai-api'), found: ${coreImpl}")
         }
-        def only = coreImpl.first()
-        if (!(only instanceof org.gradle.api.artifacts.ProjectDependency) || only.name != 'mc-ai-api') {
-            throw new GradleException("mc-ai-core implementation dependency must be project(':mc-ai-api'), found: ${only}")
+        if (!runtimeApiProject.configurations.implementation.dependencies.isEmpty()) {
+            throw new GradleException("mc-ai-runtime-api must have no implementation dependencies")
+        }
+        if (!runtimeApiProject.configurations.api.dependencies.isEmpty()) {
+            throw new GradleException("mc-ai-runtime-api must have no api dependencies")
+        }
+        def fabricProjectDeps = fabricProject.configurations.implementation.dependencies
+                .findAll { it instanceof org.gradle.api.artifacts.ProjectDependency }
+        def allowedFabricProjects = ['mc-ai-api', 'mc-ai-core', 'mc-ai-runtime-api'] as Set
+        if (fabricProjectDeps.size() != allowedFabricProjects.size()
+                || fabricProjectDeps.collect { it.name } as Set != allowedFabricProjects) {
+            throw new GradleException("mc-ai-client-fabric project dependencies must be exactly ${allowedFabricProjects}, found: ${fabricProjectDeps}")
+        }
+        pureModules.each { name, pair ->
+            def projectRef = pair[0]
+            projectRef.configurations.findAll { it.name == 'runtimeClasspath' || it.name == 'compileClasspath' }.each { cfg ->
+                cfg.dependencies.findAll { it instanceof org.gradle.api.artifacts.ProjectDependency }.each { dep ->
+                    if (dep.name != 'mc-ai-api' && name == 'mc-ai-core') {
+                        throw new GradleException("${name} has unexpected project dependency: ${dep.name}")
+                    }
+                    if (name != 'mc-ai-core') {
+                        throw new GradleException("${name} must not depend on project ${dep.name}")
+                    }
+                }
+            }
         }
 
-        // 3) Source/build files must not mention Minecraft, loaders, GeoPath3D or Rust.
-        moduleDirs.each { dir ->
-            if (!dir.exists()) {
-                throw new GradleException("Missing module directory: ${dir}")
-            }
+        // 2) Source and build file token checks (pure modules forbid game/loader/GeoPath3D/Rust).
+        pureModules.each { name, pair ->
+            def dir = pair[1]
+            if (!dir.exists()) throw new GradleException("Missing module directory: ${dir}")
             dir.eachFileRecurse { f ->
                 if (f.isFile() && (f.name.endsWith('.java') || f.name.endsWith('.gradle'))) {
                     def text = f.getText('UTF-8').toLowerCase()
-                    forbiddenTokens.each { token ->
+                    pureTokens.each { token ->
                         if (text.contains(token)) {
                             throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
                         }
@@ -85,17 +110,57 @@ tasks.register('verifyBoundaries') {
                 }
             }
         }
-
-        // 4) API sources must not import core.
-        fileTree('mc-ai-api/src') {
-            include '**/*.java'
-        }.each { f ->
-            if (f.getText('UTF-8').contains('io.mcai.core')) {
-                throw new GradleException("mc-ai-api source imports core: ${f.relativeTo(rootDir)}")
+        def fabricDir = file('mc-ai-client-fabric')
+        if (!fabricDir.exists()) throw new GradleException('Missing mc-ai-client-fabric directory')
+        fabricDir.eachFileRecurse { f ->
+            if (f.isFile() && (f.name.endsWith('.java') || f.name.endsWith('.gradle'))) {
+                def text = f.getText('UTF-8').toLowerCase()
+                fabricTokens.each { token ->
+                    if (text.contains(token)) {
+                        throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                    }
+                }
             }
         }
 
-        // 5) No Rust build/source remnants anywhere in the working tree.
+        // 3) Pure modules must not import the Fabric adapter or each other illegally.
+        fileTree('mc-ai-api/src').matching { include '**/*.java' }.each { f ->
+            if (f.getText('UTF-8').contains('io.mcai.core') || f.getText('UTF-8').contains('io.mcai.fabric')
+                    || f.getText('UTF-8').contains('io.mcai.runtime')) {
+                throw new GradleException("mc-ai-api source has forbidden import: ${f.relativeTo(rootDir)}")
+            }
+        }
+        fileTree('mc-ai-runtime-api/src').matching { include '**/*.java' }.each { f ->
+            def text = f.getText('UTF-8')
+            if (text.contains('io.mcai.fabric') || text.contains('io.mcai.core') || text.contains('io.mcai.api')) {
+                throw new GradleException("mc-ai-runtime-api source has forbidden import: ${f.relativeTo(rootDir)}")
+            }
+        }
+        fileTree('mc-ai-core/src').matching { include '**/*.java' }.each { f ->
+            def text = f.getText('UTF-8')
+            if (text.contains('io.mcai.fabric') || text.contains('io.mcai.runtime')) {
+                throw new GradleException("mc-ai-core source has forbidden import: ${f.relativeTo(rootDir)}")
+            }
+        }
+
+        // 4) Bytecode-level check of pure modules: no forbidden game/loader/GeoPath3D types.
+        def bytecodeTokens = ['net/minecraft', 'net/fabricmc', 'com/mojang', 'io/geopath3d']
+        pureModules.each { name, pair ->
+            def classesDir = file("${pair[1]}/build/classes/java/main")
+            if (!classesDir.exists()) throw new GradleException("Missing compiled classes for ${name}: ${classesDir}")
+            classesDir.eachFileRecurse { f ->
+                if (f.isFile() && f.name.endsWith('.class')) {
+                    def text = new String(f.bytes, 'ISO-8859-1')
+                    bytecodeTokens.each { token ->
+                        if (text.contains(token)) {
+                            throw new GradleException("Forbidden bytecode reference '${token}' in ${f.relativeTo(rootDir)}")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5) No Rust source/build remnants in the Java mainline.
         fileTree(rootDir) {
             exclude '.git/**', 'build/**', '**/build/**', '.gradle/**', '**/.gradle/**'
             include '**/*.rs', '**/Cargo.toml', '**/Cargo.lock'
@@ -106,6 +171,7 @@ tasks.register('verifyBoundaries') {
             throw new GradleException('rust/ directory must not exist in the Java mainline')
         }
 
-        logger.lifecycle('verifyBoundaries: API/Core/Minecraft/GeoPath3D/Rust boundary checks passed')
+        logger.lifecycle('verifyBoundaries: Gradle graph, source import and bytecode boundary checks passed')
     }
 }
+

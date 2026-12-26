@@ -1,0 +1,97 @@
+plugins {
+    id 'fabric-loom' version '1.14.10'
+    id 'java'
+}
+
+group = 'io.mcai'
+version = '0.1.0-SNAPSHOT'
+
+base {
+    archivesName = 'mc-ai-client-fabric'
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://maven.fabricmc.net/'
+    }
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+configurations {
+    bundled {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:1.21.1"
+    mappings "net.fabricmc:yarn:1.21.1+build.3:v2"
+    modImplementation "net.fabricmc:fabric-loader:0.18.4"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:0.116.17+1.21.1"
+
+    implementation project(':mc-ai-api')
+    implementation project(':mc-ai-core')
+    implementation project(':mc-ai-runtime-api')
+
+    bundled project(':mc-ai-api')
+    bundled project(':mc-ai-core')
+    bundled project(':mc-ai-runtime-api')
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+// Fat jar: bundle the pure-Java modules into the mod jar before Loom remaps it, so the final
+// production jar is self-contained and has no dependency on the development classpath.
+tasks.named('jar', Jar) {
+    dependsOn configurations.bundled
+    from {
+        configurations.bundled.collect { file ->
+            file.isDirectory() ? file : zipTree(file)
+        }
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
+}
+
+loom {
+    runs {
+        client {
+            client()
+            if (project.findProperty('mcaiTest') != null) {
+                property 'mcai.test', '1'
+                property 'mcai.test.out', "${projectDir}/build/mcai-client-test.json"
+            }
+            if (project.findProperty('quickPlayWorld') != null) {
+                programArgs '--quickPlaySingleplayer', project.property('quickPlayWorld').toString()
+            }
+        }
+        server {
+            server()
+        }
+    }
+}

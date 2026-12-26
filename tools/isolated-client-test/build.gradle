@@ -1,0 +1,57 @@
+plugins {
+    id 'fabric-loom' version '1.14.10'
+    id 'java'
+}
+
+// Isolated load test for the FINAL remapped mc-ai mod jar. This project has no mc-ai sources
+// and no project dependencies: the only mc-ai artifact is the jar passed via the environment.
+def modJarPath = System.getenv('MCAI_ISOLATED_JAR')
+if (modJarPath == null || modJarPath.isEmpty()) {
+    throw new GradleException('MCAI_ISOLATED_JAR must point to the final remapped mod jar')
+}
+def modJar = file(modJarPath)
+if (!modJar.isFile()) {
+    throw new GradleException("mod jar not found: ${modJar}")
+}
+
+group = 'io.mcai.isolated'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://maven.fabricmc.net/'
+    }
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:1.21.1"
+    mappings "net.fabricmc:yarn:1.21.1+build.3:v2"
+    modImplementation "net.fabricmc:fabric-loader:0.18.4"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:0.116.17+1.21.1"
+    modImplementation files(modJar)
+}
+
+loom {
+    runs {
+        client {
+            client()
+            if (project.findProperty('mcaiTest') != null) {
+                property 'mcai.test', '1'
+                property 'mcai.test.out', "${projectDir}/build/mcai-client-test.json"
+            }
+            if (project.findProperty('quickPlayWorld') != null) {
+                programArgs '--quickPlaySingleplayer', project.property('quickPlayWorld').toString()
+            }
+        }
+        server {
+            server()
+        }
+    }
+}
