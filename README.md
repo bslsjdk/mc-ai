@@ -4,30 +4,38 @@ Clean pure-Java mainline for the mc-ai project.
 
 ## Status
 
-Phase 1: Java 21 multi-module project foundation and plugin kernel.
+Phase 2: loader-agnostic Runtime SPI and Fabric 1.21.1 client bootstrap.
 
 - This branch (`mc-ai`) is a fresh root commit; it does not inherit the archived Rust history.
 - The previous Rust implementation is preserved on `legacy/rust-backup-20261226`
   (history HEAD `1b5943d1bc16ed641e60156d4369d94daf7c9dd6`).
 - This repository is pure Java: no Rust sources, no Rust subprocess/IPC bridge, no mixed
   Rust/Java architecture.
-- Phase 1 does **not** implement a Minecraft client, loader adapters, world access, navigation,
-  AI inference, MCP, or dynamic plugin JAR loading. A successful build only means the Java
-  foundation and plugin kernel work.
+- Phase 1 delivered the Java 21 multi-module foundation and plugin kernel.
+- Phase 2 delivers the Runtime SPI (`mc-ai-runtime-api`), a Fabric 1.21.1 client adapter
+  (`mc-ai-client-fabric`) and a real client entrypoint that boots the plugin kernel, exposes the
+  adapter as a `RuntimeAdapter` service and tracks real client lifecycle, world sessions,
+  dimension changes and ticks.
+- Phase 2 does **not** implement world/block/entity access, navigation, movement control, mining,
+  inventory, AI inference, MCP, dynamic plugin loading or GeoPath3D integration.
 
 ## Toolchain
 
 - Java 21 LTS
 - Gradle Wrapper (pinned Gradle 9.9.4, committed under `gradle/wrapper/`)
 - JUnit Jupiter 6.1.3
+- Fabric Loom 1.14.10 (only for `mc-ai-client-fabric`)
+- Minecraft 1.21.1, Yarn 1.21.1+build.3, Fabric Loader 0.18.4, Fabric API 0.116.17+1.21.1
 - GitHub Actions (`.github/workflows/ci.yml`)
 
 ## Modules
 
 ```
-mc-ai-api/    pure-Java plugin API (no dependencies)
-mc-ai-core/   plugin registry, dependency graph and lifecycle kernel (depends only on mc-ai-api)
-docs/         architecture and plugin API documentation
+mc-ai-api/            pure-Java plugin API (no dependencies)
+mc-ai-core/           plugin registry, dependency graph and lifecycle kernel (depends only on mc-ai-api)
+mc-ai-runtime-api/    pure-Java Runtime SPI: state machine, events, snapshot, adapter contract (no dependencies)
+mc-ai-client-fabric/  Fabric 1.21.1 client adapter, entrypoint and built-in runtime plugin (Loom)
+docs/                 architecture, plugin API and runtime SPI documentation
 ```
 
 ## Build and test
@@ -41,12 +49,26 @@ The wrapper is committed; no local Gradle installation is required.
 ./gradlew verifyBoundaries
 ```
 
-`build` compiles with `-Xlint:all -Werror` and runs the full JUnit suite. `verifyBoundaries`
-checks that the API has no dependencies, core depends only on the API, no module references
-Minecraft/loaders/GeoPath3D/Rust, and no Rust files remain in the Java mainline.
+`build` compiles with `-Xlint:all -Werror` and runs the full JUnit suite (including the Fabric
+adapter's pure-Java tests). `verifyBoundaries` checks the module dependency graph, source imports
+and compiled bytecode: the API, core and runtime SPI must not reference Minecraft/loaders/
+GeoPath3D/Rust, the Fabric module must not reference GeoPath3D/Rust, and no Rust files remain in
+the Java mainline.
+
+The Fabric client can be started in a development environment with:
+
+```bash
+./gradlew :mc-ai-client-fabric:runClient
+```
+
+Pass `-PmcaiTest=1` to enable the automated lifecycle test mode (prints `MC_AI_*` markers, joins
+a world, disconnects after 20 ticks and exits, writing `mc-ai-client-fabric/build/mcai-client-test.json`).
+Normal mode never exits on its own.
 
 ## Documentation
 
-- `docs/ARCHITECTURE.md` — module boundaries, lifecycle, future Runtime Bridge / SPI, multi-loader
-  isolation and the future GeoPath3D pure-Java contract.
+- `docs/ARCHITECTURE.md` — module boundaries, lifecycle, Runtime SPI, Fabric packaging and the
+  GeoPath3D pure-Java contract.
 - `docs/PLUGIN_API.md` — how to define, register and manage plugins.
+- `docs/RUNTIME_SPI.md` — Runtime SPI types, state machine, event semantics, threading, shutdown
+  sequence and how to add another loader adapter.

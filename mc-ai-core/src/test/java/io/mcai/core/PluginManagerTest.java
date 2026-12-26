@@ -366,6 +366,7 @@ class PluginManagerTest {
         assertThrows(PluginException.class, () -> manager.stateOf(null));
         assertThrows(PluginException.class, () -> manager.stateOf("missing"));
         assertThrows(PluginException.class, () -> manager.start(null));
+        assertThrows(PluginException.class, () -> manager.findService(null));
         assertThrows(PluginException.class, () -> manager.stop("missing"));
         assertTrue(manager.resolveOrder().isEmpty());
         manager.startAll();
@@ -386,9 +387,11 @@ class PluginManagerTest {
         manager.register(consumer, descriptor("consumer", "1.0.0", "provider"));
         manager.startAll();
         assertEquals(List.of("hello"), consumer.seenServices);
+        assertEquals("hello", manager.findService(GreetingService.class).orElseThrow().greet());
         assertEquals(PluginState.STARTED, manager.stateOf("provider"));
         manager.stopAll();
         assertEquals(PluginState.STOPPED, manager.stateOf("provider"));
+        assertTrue(manager.findService(GreetingService.class).isEmpty());
         // A fresh start re-registers the service and the consumer sees it again.
         consumer.seenServices.clear();
         manager.startAll();

@@ -1,4 +1,4 @@
-# mc-ai Plugin API (Phase 1)
+# mc-ai Plugin API (Phase 2)
 
 ## Defining a plugin
 
@@ -86,10 +86,21 @@ The service type must be an interface, the instance must implement it, duplicate
 are rejected, and services are removed when the owning plugin stops or fails. No Minecraft,
 loader or class-loader types are exposed.
 
-## Not supported in Phase 1
+External modules that do not have a `PluginContext` (for example a loader adapter) can obtain a
+registered service from the manager without knowing the owning plugin id:
+
+```java
+Optional<MyService> service = manager.findService(MyService.class);
+```
+
+The service is visible only while the owning plugin is `STARTED`; it disappears when the plugin
+stops or fails. Phase 2 uses this to expose the Fabric `RuntimeAdapter` as a generic service
+registered by the built-in `mc-ai-runtime` plugin.
+
+## Not supported in Phase 2
 
 - Scanning or loading external JARs or directories.
 - Dynamic class loaders, AI-generated plugin code or sandboxing.
 - Plugin signing, permissions or isolated execution.
-- Minecraft client startup, loader adapters, world access, navigation, movement control, mining,
-  model inference, MCP or GeoPath3D integration.
+- World/block/entity access, navigation, movement control, mining, inventory, model inference,
+  MCP or GeoPath3D integration.
