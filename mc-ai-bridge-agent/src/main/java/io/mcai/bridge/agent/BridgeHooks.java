@@ -36,6 +36,8 @@ public final class BridgeHooks {
 
     private static boolean resolved;
     private static Field playerField;
+    private static Field screenField;
+    private static int eligibleTicks;
     private static Field inputField;
     private static Field leftImpulseField;
     private static Field forwardImpulseField;
@@ -115,7 +117,8 @@ public final class BridgeHooks {
                 }
                 return;
             }
-            if (headless) {
+            boolean screenOpen = screenField.get(client) != null;
+            if (headless && !screenOpen) {
                 renderSkipActive = true;
             }
             double x = ((Number) getX.invoke(player)).doubleValue();
@@ -129,7 +132,9 @@ public final class BridgeHooks {
             double pitch = ((Number) getXRot.invoke(player)).doubleValue();
             boolean ground = (Boolean) onGround.invoke(player);
 
-            if (forwardTicks > 0 && !inputOn) {
+            if (forwardTicks > 0 && !inputOn && screenOpen) {
+                eligibleTicks = 0;
+            } else if (forwardTicks > 0 && !inputOn && ground && ++eligibleTicks >= 5) {
                 originalInput = inputField.get(player);
                 Object injected = inputClass.getDeclaredConstructor().newInstance();
                 leftImpulseField.setFloat(injected, 0.0f);
@@ -166,6 +171,7 @@ public final class BridgeHooks {
         }
         ClassLoader loader = clientClass.getClassLoader();
         playerField = publicField(clientClass, required("minecraft.playerField"));
+        screenField = publicField(clientClass, required("minecraft.screenField"));
         Class<?> playerClass = publicFieldType(clientClass, required("minecraft.playerField"));
         inputField = publicField(playerClass, required("localplayer.inputField"));
         inputClass = Class.forName(required("input.class"), true, loader);
