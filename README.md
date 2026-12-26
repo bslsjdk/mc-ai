@@ -27,6 +27,8 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
   commands verified by a separate probe process (real client CI, horizontal movement 7.29 blocks).
   Stage 4 (cont.): bounded `request_blocks` region snapshot with chunk-loaded check, BlockState shape table
   (local multi-box collision AABBs) and surface factors (real client probe: 5x5x5 region, 7 states, 5 solid shapes).
+  Surface factors aligned to GeoPath3D SurfaceProperties (known/slipperiness/velocity/jump multipliers/stepHeight);
+  world_state carries worldToken/dimension/minY/maxY on world changes (probe: minecraft:overworld, -64..319).
   No incremental deltas/versions, entity/inventory/container observation or action execution yet.
 - Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
   resources, memory benchmarks, navigation integration, MCP/tool API, dynamic plugins, GeoPath3D integration.

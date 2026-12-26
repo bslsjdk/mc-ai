@@ -62,18 +62,19 @@ CI 作业 `bridge-ipc-experiment`（run `52024499004`，job `160856526072`）：
 - Agent 在客户端主线程逐块采样（`BlockSampler`）：
   - 区块加载状态：`ClientChunkCache.getChunk(cx, cz, ChunkStatus.FULL, false)`；未加载区块的方块状态为 `-1`，并发 `chunk_state{chunkX,chunkZ,loaded:false}`；未加载区块不当空气。
   - 方块状态：`Level.getBlockState(BlockPos)`；按 `BlockState` 实例身份去重为 `stateId`（表上限 4096）。
-  - 新状态首次出现时发 `shape_entry{stateId, air, boxes:[[minX,minY,minZ,maxX,maxY,maxZ],...], surface:{friction,speedFactor,jumpFactor}}`；`boxes` 为 `BlockState.getCollisionShape(level,pos,CollisionContext.empty()).toAabbs()` 的**方块局部坐标多盒**（不合并外接盒；空碰撞/空气为空数组），接收方加方块坐标得到世界坐标。
-  - 表面属性来自 `Block.getFriction/getSpeedFactor/getJumpFactor`（1.21.1 映射名；未做模组/流体特殊处理，后续按需标记 UNKNOWN）。
+  - 新状态首次出现时发 `shape_entry{stateId, air, boxes:[[minX,minY,minZ,maxX,maxY,maxZ],...], surface:{known, slipperiness, velocityMultiplier, jumpVelocityMultiplier, stepHeight}}`；`boxes` 为 `BlockState.getCollisionShape(level,pos,CollisionContext.empty()).toAabbs()` 的**方块局部坐标多盒**（不合并外接盒；空碰撞/空气为空数组），接收方加方块坐标得到世界坐标。
+  - 表面属性对齐 GeoPath3D `SurfaceProperties`：`slipperiness`=Block.getFriction、`velocityMultiplier`=Block.getSpeedFactor、`jumpVelocityMultiplier`=Block.getJumpFactor、`stepHeight`=0.0（与旧 Fabric 适配器一致）；空气发 known=true 的原版中性值（0.6/1.0/1.0/0.0）；读取异常/非有限值发 `known=false`，不发伪造默认值。
+  - 世界信息：世界/维度切换时发 `world_state{worldToken, dimension, minY, maxY, tick}`（worldToken 每世界会话随机生成、切换必变）；`blocks_snapshot` 与 `player_state` 带 worldToken/dimension，`blocks_snapshot` 另带 minY/maxY。
   - 快照：`blocks_snapshot{requestId, minX,minY,minZ, sizeX,sizeY,sizeZ, order:"x-fastest,z,y", unloadedBlocks, loadedBlocks, states:[stateId...]}`；`states` 长度 = 体积，顺序 x 最快、再 z、再 y。
-- 真实客户端探针（run `52026114203`，job `160861644511`）在玩家周围请求 5×5×5 区域并实测：
-  - `BRIDGE_PROBE_BLOCKS entries=7 loadedBlocks=125 solidShapes=5 states=125`
-  - 即 7 个不同 BlockState、125 块全部来自已加载区块、5 个 state 带非空碰撞盒、数组长度 125。
-  - 同次探针移动验证通过（`BRIDGE_PROBE_MOVED ... horizontal=2.2000`，≥1 格阈值）。
+- 真实客户端探针（run `52027516623`，job `160866139171`）在玩家周围请求 5×5×5 区域并实测：
+  - `BRIDGE_PROBE_BLOCKS entries=4 loadedBlocks=125 solidShapes=3 states=125 worldToken=w-d4cac522-... dimension=minecraft:overworld minY=-64 maxY=319`
+  - 即 4 个不同 BlockState、125 块全部来自已加载区块、3 个 state 带非空碰撞盒、数组长度 125，世界身份/维度/高度范围正确。
+  - 同次探针移动验证通过（`BRIDGE_PROBE_MOVED ... horizontal=5.7275`，≥1 格阈值）。
 
 ### 还没做（续）
 
 - **增量**：方块更新事件（`BlockDelta`/`ChunkEvent`，含邻接形状受影响邻居/整列）、版本号、`complete/incomplete` 标记、背压重同步（`RESYNC_REQUIRED`）——当前只有按需快照，没有持续增量流。
 - **实体/物品栏/容器观测**：`EntityObservation`（id/type/位置/速度/包围盒/运动模型 UNKNOWN 等）、背包与容器内容。
 - **动作执行**：破坏/放置/使用/攻击/交互命令与真实结果验证。
-- **表面属性未知语义**：模组方块/流体/读不到属性时目前仍发送数值，需要改为 `UNKNOWN` 语义并让下游拒绝。
-- **协议**：仍是 JSON 文本帧；`request_blocks` 在主线程一次处理（8192 上限），需要分片/时间片；`chunkVersion`/`chunkLifecycleVersion`/`worldToken`/`dimension`/`minY/maxY` 尚未纳入。
+- **表面属性未知语义**：已加 `known` 标记与读取异常处理；模组/流体是否应强制 UNKNOWN 仍需按真实方块判定（目前原版流体读取的是流体方块自身的 Block 属性）。
+- **协议**：仍是 JSON 文本帧；`request_blocks` 在主线程一次处理（8192 上限），需要分片/时间片；`chunkVersion`/`chunkLifecycleVersion` 尚未纳入。
