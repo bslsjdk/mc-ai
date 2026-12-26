@@ -13,6 +13,12 @@ mkdir -p "$ROOT" "$GAME/saves"
 echo "== install vanilla 1.21.1 (client + libraries + assets + server jar)"
 "$LAUNCHER" install --root "$ROOT" --version 1.21.1 --server
 
+echo "== install a managed Java 21 runtime (Temurin JRE)"
+JAVA_LINE=$("$LAUNCHER" java-install --root "$ROOT" --major 21)
+echo "$JAVA_LINE"
+JAVA_BIN=$(echo "$JAVA_LINE" | awk '{print $NF}')
+"$LAUNCHER" java-list --root "$ROOT"
+
 echo "== generate a singleplayer world with the official server jar"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
@@ -48,7 +54,7 @@ export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
 xvfb-run -a -s "-screen 0 1280x720x24" \
   "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
-  --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
+  --java "$JAVA_BIN" --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
   > "$WORK/launcher.out" 2>&1 &
 LAUNCHER_PID=$!
 
