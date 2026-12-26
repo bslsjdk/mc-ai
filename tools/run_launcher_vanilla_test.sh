@@ -54,8 +54,8 @@ LAUNCHER_PID=$!
 
 JOINED=0
 for _ in $(seq 1 300); do
-  if [ -f "$CLIENT_LOG" ] && grep -q 'Started on the main thread' "$CLIENT_LOG" \
-      && (grep -q 'Preparing spawn area: 100%' "$CLIENT_LOG" || grep -q 'Time elapsed:' "$CLIENT_LOG"); then
+  if [ -f "$CLIENT_LOG" ] && grep -q 'joined the game' "$CLIENT_LOG" \
+      && grep -q 'Time elapsed:' "$CLIENT_LOG" && grep -q 'Loaded [0-9]* advancements' "$CLIENT_LOG"; then
     JOINED=1; break
   fi
   if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then break; fi
