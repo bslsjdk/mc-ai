@@ -25,7 +25,9 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
   (real client CI, input still moves 7.80 blocks); Window/GL/audio init and texture loading are not disabled yet.
   Stage 4 (start): loopback IPC protocol 1.0 with token auth, per-tick player_state stream and set_input/release_input
   commands verified by a separate probe process (real client CI, horizontal movement 7.29 blocks).
-  No block/chunk/entity collection, shape table, action execution or verification yet.
+  Stage 4 (cont.): bounded `request_blocks` region snapshot with chunk-loaded check, BlockState shape table
+  (local multi-box collision AABBs) and surface factors (real client probe: 5x5x5 region, 7 states, 5 solid shapes).
+  No incremental deltas/versions, entity/inventory/container observation or action execution yet.
 - Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
   resources, memory benchmarks, navigation integration, MCP/tool API, dynamic plugins, GeoPath3D integration.
 

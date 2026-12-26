@@ -2,7 +2,7 @@
 
 - 状态：**真实原版客户端联调通过**（2026-12-27）
 - 模块：`mc-ai-bridge-protocol`（纯 Java + Gson）、`mc-ai-bridge-agent`（扩展）、`tools/run_bridge_ipc_experiment.sh`
-- CI：`Java CI` run `52024499004`（提交 `4125021`）全绿；`bridge-ipc-experiment` job `160856526072` **success**
+- CI：`Java CI` run `52026114203`（提交 `9139d9e`，含方块区域快照）全绿；`bridge-ipc-experiment` job `160861644511` **success**（此前 IPC 首版为 run `52024499004` / `4125021`）
 
 ## 1. 实现内容
 
@@ -53,3 +53,27 @@ CI 作业 `bridge-ipc-experiment`（run `52024499004`，job `160856526072`）：
 - 协议目前只有 JSON 文本帧，没有二进制紧凑编码；`player_state` 每 tick 全量一条（小，但有界优化空间）。
 - 只在 Linux x64 + Xvfb + Mesa 验证；`gameVersion` 未填（可由启动器传入 `-Dmcai.agent.gameVersion`）。
 - 这些是阶段 4 后续工作；完成后才能给 `mc-ai-geopath` 提供 WorldStateSource 数据并进入阶段 5 联调。
+
+## 5. 方块区域快照（`request_blocks` / `blocks_snapshot`）
+
+在回环 IPC 上新增按需区域采样（阶段 4 状态采集的第一块）：
+
+- 控制侧命令：`{"type":"request_blocks","requestId":"...","minX":..,"minY":..,"minZ":..,"maxX":..,"maxY":..,"maxZ":..}`；区域体积上限 **8192 方块**，超限回 `blocks_error`（有界；大范围应分片请求）。
+- Agent 在客户端主线程逐块采样（`BlockSampler`）：
+  - 区块加载状态：`ClientChunkCache.getChunk(cx, cz, ChunkStatus.FULL, false)`；未加载区块的方块状态为 `-1`，并发 `chunk_state{chunkX,chunkZ,loaded:false}`；未加载区块不当空气。
+  - 方块状态：`Level.getBlockState(BlockPos)`；按 `BlockState` 实例身份去重为 `stateId`（表上限 4096）。
+  - 新状态首次出现时发 `shape_entry{stateId, air, boxes:[[minX,minY,minZ,maxX,maxY,maxZ],...], surface:{friction,speedFactor,jumpFactor}}`；`boxes` 为 `BlockState.getCollisionShape(level,pos,CollisionContext.empty()).toAabbs()` 的**方块局部坐标多盒**（不合并外接盒；空碰撞/空气为空数组），接收方加方块坐标得到世界坐标。
+  - 表面属性来自 `Block.getFriction/getSpeedFactor/getJumpFactor`（1.21.1 映射名；未做模组/流体特殊处理，后续按需标记 UNKNOWN）。
+  - 快照：`blocks_snapshot{requestId, minX,minY,minZ, sizeX,sizeY,sizeZ, order:"x-fastest,z,y", unloadedBlocks, loadedBlocks, states:[stateId...]}`；`states` 长度 = 体积，顺序 x 最快、再 z、再 y。
+- 真实客户端探针（run `52026114203`，job `160861644511`）在玩家周围请求 5×5×5 区域并实测：
+  - `BRIDGE_PROBE_BLOCKS entries=7 loadedBlocks=125 solidShapes=5 states=125`
+  - 即 7 个不同 BlockState、125 块全部来自已加载区块、5 个 state 带非空碰撞盒、数组长度 125。
+  - 同次探针移动验证通过（`BRIDGE_PROBE_MOVED ... horizontal=2.2000`，≥1 格阈值）。
+
+### 还没做（续）
+
+- **增量**：方块更新事件（`BlockDelta`/`ChunkEvent`，含邻接形状受影响邻居/整列）、版本号、`complete/incomplete` 标记、背压重同步（`RESYNC_REQUIRED`）——当前只有按需快照，没有持续增量流。
+- **实体/物品栏/容器观测**：`EntityObservation`（id/type/位置/速度/包围盒/运动模型 UNKNOWN 等）、背包与容器内容。
+- **动作执行**：破坏/放置/使用/攻击/交互命令与真实结果验证。
+- **表面属性未知语义**：模组方块/流体/读不到属性时目前仍发送数值，需要改为 `UNKNOWN` 语义并让下游拒绝。
+- **协议**：仍是 JSON 文本帧；`request_blocks` 在主线程一次处理（8192 上限），需要分片/时间片；`chunkVersion`/`chunkLifecycleVersion`/`worldToken`/`dimension`/`minY/maxY` 尚未纳入。
