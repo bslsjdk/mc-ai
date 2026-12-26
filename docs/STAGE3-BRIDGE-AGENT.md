@@ -3,7 +3,7 @@
 - 状态：**真实原版客户端实验通过**（2026-12-27）
 - 模块：`mc-ai-bridge-agent`（Premain Agent + ASM 9.7.1，只依赖 ASM；不依赖 Fabric/Minecraft 类/GeoPath3D）
 - 分支：`stage3/headless-experiment`（提交 `09ad322`，基于已合并的 `stage3/bridge-agent-experiment` / PR #112）
-- CI：`Java CI` run `52020025957`（`09ad322`）全绿：build `160841988484`、`bridge-agent-experiment` `160842259163`、`headless-experiment` `160842259159`、`launcher-vanilla-test` `160842259224`、fabric 两个作业 success
+- CI：`Java CI` run `52021057997`（`e6d1f0c`，PR #113 合并前最后一次）全绿；首次通过为 run `52020025957`（`09ad322`）
 
 ## 1. 做了什么
 
@@ -56,7 +56,8 @@ CI 作业 `bridge-agent-experiment`（脚本 `tools/run_bridge_agent_experiment.
 ## 6. 无画面实验（E6 第一步：跳过 Render 段）
 
 - 实现：`RenderSkipTransformer` 只在 `-Dmcai.agent.headless=true` 时注册；在映射出的 `runTick(boolean)`（`fgo.c`）里、tick 段结束之后、`"Render"` profiler 段之前插入检查：`BridgeHooks.skipRender()` 为 true 时 `POP; RETURN`（ASM `COMPUTE_FRAMES` + 使用被转换类加载器的 `getCommonSuperClass`）。`skipRender()` 计数并每 60 次打印 `MC_AI_AGENT_RENDER_SKIPPED count=N`，每次 sleep 2ms 避免无帧率限制时空转。
-- 关键修正：**世界加入前不跳过渲染**。第一次实现无条件跳过 Render 段，真实客户端日志停在 `Reloading ResourceManager: vanilla`、`player=null`（1.21.1 的资源重载/Quick Play 完成回调由渲染路径驱动）。改为 `onClientTick` 首次读到玩家后（`player != null`）才把 `renderSkipActive` 置 true；启动/加载阶段照常渲染，进入世界后跳过 Render 段。
+- 关键修正 1：**世界加入前不跳过渲染**。第一次实现无条件跳过 Render 段，真实客户端日志停在 `Reloading ResourceManager: vanilla`、`player=null`（1.21.1 的资源重载/Quick Play 完成回调由渲染路径驱动）。改为 `onClientTick` 首次读到玩家后才把 `renderSkipActive` 置 true；启动/加载阶段照常渲染，进入世界后跳过 Render 段。
+- 关键修正 2：**加载界面关闭且落地后才注入输入/跳过渲染**。第二次 CI 出现 `player != null` 但加载界面仍开着，40 tick 输入只移动 0.2 格。改为 `screenField == null && onGround` 且连续 5 个合格 tick 后才开始输入；`renderSkipActive` 也只在 `screen == null` 时置 true。修正后 run `52021057997` 通过。
 - CI 作业 `headless-experiment`（run `52020025957`，job `160842259159`）实测：
   - `MC_AI_AGENT_RENDER_SKIP_INSTALLED fgo.c`
   - `MC_AI_AGENT_RENDER_SKIPPED count=60`、`count=120` …（确认 Render 段被跳过）
