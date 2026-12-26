@@ -1,30 +1,111 @@
 plugins {
-    id 'java'
+    id 'base'
 }
 
-group = 'io.mcai'
-version = '0.1.0-SNAPSHOT'
+allprojects {
+    group = 'io.mcai'
+    version = '0.1.0-SNAPSHOT'
+}
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+subprojects {
+    apply plugin: 'java'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(21)
+        }
+    }
+
+    repositories {
+        mavenCentral()
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 21
+        options.compilerArgs += ['-Xlint:all', '-Werror']
+    }
+
+    dependencies {
+        testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
+    }
+
+    tasks.named('test') {
+        useJUnitPlatform()
     }
 }
 
-repositories {
-    mavenCentral()
-}
+def apiProject = project(':mc-ai-api')
+def coreProject = project(':mc-ai-core')
 
-dependencies {
-    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
-}
+tasks.register('verifyBoundaries') {
+    group = 'verification'
+    description = 'Checks module boundaries, forbidden dependencies and absence of Rust/Minecraft code.'
 
-tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
-    options.release = 21
-}
+    doLast {
+        def rootDir = layout.projectDirectory.asFile
+        def forbiddenTokens = ['net.minecraft', 'net.fabricmc', 'com.mojang', 'minecraft', 'fabric',
+                               'forge', 'neoforge', 'quilt', 'geopath3d', 'rust']
+        def moduleDirs = [file('mc-ai-api'), file('mc-ai-core')]
 
-tasks.named('test') {
-    useJUnitPlatform()
+        // 1) API must not depend on core or any external library.
+        def apiImpl = apiProject.configurations.implementation.dependencies
+        if (!apiImpl.isEmpty()) {
+            throw new GradleException("mc-ai-api must have no implementation dependencies, found: ${apiImpl}")
+        }
+        def apiText = file('mc-ai-api/build.gradle').getText('UTF-8')
+        if (apiText.contains('mc-ai-core') || apiText.contains('project(')) {
+            throw new GradleException('mc-ai-api/build.gradle must not reference mc-ai-core or project dependencies')
+        }
+
+        // 2) Core implementation may depend only on the API module.
+        def coreImpl = coreProject.configurations.implementation.dependencies
+        if (coreImpl.size() != 1) {
+            throw new GradleException("mc-ai-core must have exactly one implementation dependency (mc-ai-api), found: ${coreImpl}")
+        }
+        def only = coreImpl.first()
+        if (!(only instanceof org.gradle.api.artifacts.ProjectDependency) || only.name != 'mc-ai-api') {
+            throw new GradleException("mc-ai-core implementation dependency must be project(':mc-ai-api'), found: ${only}")
+        }
+
+        // 3) Source/build files must not mention Minecraft, loaders, GeoPath3D or Rust.
+        moduleDirs.each { dir ->
+            if (!dir.exists()) {
+                throw new GradleException("Missing module directory: ${dir}")
+            }
+            dir.eachFileRecurse { f ->
+                if (f.isFile() && (f.name.endsWith('.java') || f.name.endsWith('.gradle'))) {
+                    def text = f.getText('UTF-8').toLowerCase()
+                    forbiddenTokens.each { token ->
+                        if (text.contains(token)) {
+                            throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4) API sources must not import core.
+        fileTree('mc-ai-api/src') {
+            include '**/*.java'
+        }.each { f ->
+            if (f.getText('UTF-8').contains('io.mcai.core')) {
+                throw new GradleException("mc-ai-api source imports core: ${f.relativeTo(rootDir)}")
+            }
+        }
+
+        // 5) No Rust build/source remnants anywhere in the working tree.
+        fileTree(rootDir) {
+            exclude '.git/**', 'build/**', '**/build/**', '.gradle/**', '**/.gradle/**'
+            include '**/*.rs', '**/Cargo.toml', '**/Cargo.lock'
+        }.each { f ->
+            throw new GradleException("Rust file found in Java mainline: ${f.relativeTo(rootDir)}")
+        }
+        if (file('rust').exists()) {
+            throw new GradleException('rust/ directory must not exist in the Java mainline')
+        }
+
+        logger.lifecycle('verifyBoundaries: API/Core/Minecraft/GeoPath3D/Rust boundary checks passed')
+    }
 }
