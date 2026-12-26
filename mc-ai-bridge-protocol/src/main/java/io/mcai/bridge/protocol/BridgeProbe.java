@@ -146,8 +146,17 @@ public final class BridgeProbe {
             int states = snapshot.getAsJsonArray("states").size();
             int loaded = snapshot.get("loadedBlocks").getAsInt();
             long solidShapes = boxCounts.values().stream().filter(n -> n > 0).count();
+            String worldToken = snapshot.has("worldToken") ? snapshot.get("worldToken").getAsString() : "";
+            String dimension = snapshot.has("dimension") ? snapshot.get("dimension").getAsString() : "";
+            int minY = snapshot.has("minY") ? snapshot.get("minY").getAsInt() : 0;
+            int maxY = snapshot.has("maxY") ? snapshot.get("maxY").getAsInt() : 0;
             System.out.println("BRIDGE_PROBE_BLOCKS entries=" + boxCounts.size() + " loadedBlocks=" + loaded
-                    + " solidShapes=" + solidShapes + " states=" + states);
+                    + " solidShapes=" + solidShapes + " states=" + states + " worldToken=" + worldToken
+                    + " dimension=" + dimension + " minY=" + minY + " maxY=" + maxY);
+            if (worldToken.isEmpty() || dimension.isEmpty() || maxY <= minY) {
+                System.err.println("BRIDGE_PROBE_FAILED missing world info in blocks_snapshot");
+                return 1;
+            }
             if (states != expected || loaded <= 0 || solidShapes <= 0) {
                 System.err.println("BRIDGE_PROBE_FAILED block snapshot check failed");
                 return 1;

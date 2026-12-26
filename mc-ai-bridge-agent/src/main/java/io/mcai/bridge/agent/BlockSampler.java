@@ -54,7 +54,8 @@ final class BlockSampler {
         this.mapping = mapping;
     }
 
-    void handle(Object level, JsonObject command, BridgeServer server, ClassLoader loader) throws Exception {
+    void handle(Object level, JsonObject command, BridgeServer server, ClassLoader loader,
+                JsonObject worldInfo) throws Exception {
         String requestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
         int minX = command.get("minX").getAsInt();
         int minY = command.get("minY").getAsInt();
@@ -129,6 +130,11 @@ final class BlockSampler {
         snapshot.addProperty("sizeY", maxY - minY + 1);
         snapshot.addProperty("sizeZ", maxZ - minZ + 1);
         snapshot.addProperty("order", "x-fastest,z,y");
+        if (worldInfo != null) {
+            for (String key : worldInfo.keySet()) {
+                snapshot.add(key, worldInfo.get(key));
+            }
+        }
         snapshot.addProperty("unloadedBlocks", unloadedBlocks);
         snapshot.addProperty("loadedBlocks", solidBlocks);
         snapshot.add("states", states);
@@ -154,11 +160,33 @@ final class BlockSampler {
                 boxes.add(box);
             }
         }
-        Object block = getBlock.invoke(state);
         JsonObject surface = new JsonObject();
-        surface.addProperty("friction", ((Number) blockGetFriction.invoke(block)).floatValue());
-        surface.addProperty("speedFactor", ((Number) blockGetSpeedFactor.invoke(block)).floatValue());
-        surface.addProperty("jumpFactor", ((Number) blockGetJumpFactor.invoke(block)).floatValue());
+        if (air) {
+            // Air has no surface material; the vanilla neutral values are known (same as the old adapter).
+            surface.addProperty("known", true);
+            surface.addProperty("slipperiness", 0.6);
+            surface.addProperty("velocityMultiplier", 1.0);
+            surface.addProperty("jumpVelocityMultiplier", 1.0);
+            surface.addProperty("stepHeight", 0.0);
+        } else {
+            try {
+                Object block = getBlock.invoke(state);
+                double slipperiness = ((Number) blockGetFriction.invoke(block)).doubleValue();
+                double velocity = ((Number) blockGetSpeedFactor.invoke(block)).doubleValue();
+                double jump = ((Number) blockGetJumpFactor.invoke(block)).doubleValue();
+                if (Double.isFinite(slipperiness) && Double.isFinite(velocity) && Double.isFinite(jump)) {
+                    surface.addProperty("known", true);
+                    surface.addProperty("slipperiness", slipperiness);
+                    surface.addProperty("velocityMultiplier", velocity);
+                    surface.addProperty("jumpVelocityMultiplier", jump);
+                    surface.addProperty("stepHeight", 0.0);
+                } else {
+                    surface.addProperty("known", false);
+                }
+            } catch (RuntimeException e) {
+                surface.addProperty("known", false);
+            }
+        }
         JsonObject entry = new JsonObject();
         entry.addProperty("type", "shape_entry");
         entry.addProperty("stateId", id);
