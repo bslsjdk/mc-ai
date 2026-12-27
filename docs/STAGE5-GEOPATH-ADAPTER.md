@@ -63,7 +63,15 @@
 - 本地：`BridgeEntityObservationsTest`（映射、修订 bump/不变、缺席遗忘、非 finite/dead 跳过）与既有测试全过。
 - 云端（commit `8a82a56`，GeoPath3D 0.3.5，`setJumpLaunchWindowTicks(6)`，run `52061850966` / `52061857226`）：全部 job 成功（build、geopath-nav-probe、geopath-state-probe、bridge-ipc-experiment、headless、launcher、fabric）。更早（commit `762c365`，GeoPath3D 0.3.4，run `52060355682` / `52060360319`）：`geopath-nav-probe`、`geopath-state-probe` 均成功（JUMP 时序修复后）；`bridge-ipc-experiment` 在一个 run 仍出现既有的 `no blocks_snapshot received` 抖动。更早（commit `3a905a0`，0.3.4，run `52059541306` / `52059546302`）：`geopath-nav-probe`、`geopath-state-probe` 均成功；动态规划产出的 JUMP 动作在真实客户端偶尔来不及触发（`jump did not launch within the jump window`），探针改为短位移失败后换下一个候选目标。更早（commit `f2fe434`，0.3.3，run `52058521607` / `52058528377`）：动态时间扩展规划（空障碍列表，窗口 `sessionTick+600`）真实客户端成功，无静态回退：`GEO_NAV_PROBE_RESULT ticks=181 moved=3.064 remaining=0.573 phase=RUNNING detail=running 4/4`、`GEO_NAV_PROBE_OK`；`geopath-nav-probe` 日志无 `dynamic planning rejected`。更早（commit `213d333`）证据：`geopath-nav-probe`、`geopath-state-probe`、`bridge-ipc-experiment` 等全部成功；真实客户端探针需处理世界加载期的版本抖动：等区域版本稳定 20 tick、重取快照、`reset(goal)` 重规划、版本不可靠时发 `resync` 再取快照。
 
-## 6. 尚未做（阶段 5 剩余）
+## 6. RecoverySession.Ports（`BridgeRecoveryPorts`）
+
+- `startSnapshot(minX..maxZ)` 按传入区域新建 `IncrementalSnapshotCollector` 并包成 `SnapshotSession`（collectSlice/isComplete/inconsistency/snapshot/coverage/completedVersion/contentRevision/cancel/范围全部转发）；`chunkStatus()`：`!source.reliableChunkVersions()` → `CHUNK_VERSION_UNRELIABLE`，未完成 → `CHUNK_RELOADING`，coverage 有 UNLOADED → `CHUNK_UNLOADED`，否则 `CHUNK_READY`。
+- `liveVersion(minX,minZ,maxX,maxZ)` = `RegionVersion.capture(source, token, dim, ...)`（与 collector 矩形区域 chunk 集合一致）；`changesBetween`/`supportsChangeTracking` 转发 source；`currentDynamicRevision()` = `DynamicRevision.current()`；`dynamicRiskInEnvelope` 按 Phase33 语义（过期→true；UNKNOWN/非有限 errorRate → `conservativeBoundsOver(now, now+40)` 与剩余体积相交；否则取 `[max(now, validFrom), min(now+40, validTo)]`，窗口不覆盖→true）。
+- `submitPlan(generation, snapshot, start, goal)`：后台单线程 executor 用不可变 `EnvironmentSnapshot` 建 `SnapshotMotionQuery` + `MinecraftPlayerProfiles.fromState(start, motion, query, hasSurfaceProperties)`，`CompactTemporalActionPlanner.Config(ASTAR, 12000, 60, 5, 0.2, true)`，`plan(start.feet(), goal, startTick, obstacles, startTick+600, cancelSupplier)`；无实体传空 list；`PlanHandle` 返回 `timedPath()`/`dynamicRevision()`，`usable()` = success + `PathValidator` VALID，`cancel()` 置标志并取消 future。worker 不碰 `WorldStateSource`。
+- 本地：`BridgeRecoveryPortsTest` 在合成平地走 `beginExecution → invalidate → tick` 到 `readyPath != null`，验证 `timedPath != null`、`dynamicRevision >= 0`、`version/coverage` 非空、`PlanScheduleGate.validate(..., 600)` 通过。
+- 尚未把 `RecoverySession` 接进 `GeoPathNavigationSession` 的 STALE/FAILED 分支（Output 注入/readyPath 发布/`isTerminalFailure` 上报待接）。
+
+## 7. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
 - Bridge `player_state` 新字段已映射到 GeoPath `PlayerState` 并每 tick 驱动（见第 4 节）；旧消息兼容默认值。
