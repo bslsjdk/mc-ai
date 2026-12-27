@@ -437,7 +437,8 @@ public final class BridgeHooks {
         chunkLoadGetX = chunkLoadClass.getMethod(required("chunkloadpacket.getX"));
         chunkLoadGetZ = chunkLoadClass.getMethod(required("chunkloadpacket.getZ"));
         Class<?> forgetClass = Class.forName(required("forgetpacket.class"), false, loader);
-        forgetPosField = forgetClass.getField(required("forgetpacket.posField"));
+        forgetPosField = forgetClass.getDeclaredField(required("forgetpacket.posField"));
+        forgetPosField.setAccessible(true);
         Class<?> chunkPosClass = Class.forName(required("chunkpos.class"), false, loader);
         chunkPosX = chunkPosClass.getField(required("chunkpos.x"));
         chunkPosZ = chunkPosClass.getField(required("chunkpos.z"));
