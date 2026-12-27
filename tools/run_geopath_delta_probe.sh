@@ -37,6 +37,8 @@ if [ "$READY" != 1 ]; then
   echo "server did not start"; tail -80 "$SERVER_DIR/server.log" || true; exit 1
 fi
 
+printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
+
 echo "== launch vanilla client against the dedicated server"
 CLIENT_LOG="$WORK/client-stdout.log"
 SESSION="$GAME/mcai-session.json"
