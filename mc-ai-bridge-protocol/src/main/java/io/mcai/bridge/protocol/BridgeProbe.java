@@ -181,15 +181,49 @@ public final class BridgeProbe {
             String dimension = snapshot.has("dimension") ? snapshot.get("dimension").getAsString() : "";
             int minY = snapshot.has("minY") ? snapshot.get("minY").getAsInt() : 0;
             int maxY = snapshot.has("maxY") ? snapshot.get("maxY").getAsInt() : 0;
+            long snapshotEnv = snapshot.has("environmentVersion") ? snapshot.get("environmentVersion").getAsLong() : -1;
+            int versionedChunks = snapshot.has("chunkVersions") ? snapshot.getAsJsonArray("chunkVersions").size() : 0;
             System.out.println("BRIDGE_PROBE_BLOCKS entries=" + boxCounts.size() + " loadedBlocks=" + loaded
                     + " solidShapes=" + solidShapes + " states=" + states + " worldToken=" + worldToken
-                    + " dimension=" + dimension + " minY=" + minY + " maxY=" + maxY);
+                    + " dimension=" + dimension + " minY=" + minY + " maxY=" + maxY
+                    + " environmentVersion=" + snapshotEnv + " versionedChunks=" + versionedChunks);
             if (worldToken.isEmpty() || dimension.isEmpty() || maxY <= minY) {
                 System.err.println("BRIDGE_PROBE_FAILED missing world info in blocks_snapshot");
                 return 1;
             }
+            if (snapshotEnv < 0 || versionedChunks <= 0) {
+                System.err.println("BRIDGE_PROBE_FAILED missing version info in blocks_snapshot");
+                return 1;
+            }
             if (states != expected || loaded <= 0 || solidShapes <= 0) {
                 System.err.println("BRIDGE_PROBE_FAILED block snapshot check failed");
+                return 1;
+            }
+            JsonObject resync = BridgeClient.message("resync");
+            resync.addProperty("requestId", "r1");
+            client.send(resync);
+            JsonObject resyncEnd = null;
+            long resyncDeadline = System.currentTimeMillis() + 15000L;
+            while (System.currentTimeMillis() < resyncDeadline) {
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new IOException("bridge closed while waiting for resync");
+                }
+                if ("resync_end".equals(message.has("type") ? message.get("type").getAsString() : "")
+                        && "r1".equals(message.get("requestId").getAsString())) {
+                    resyncEnd = message;
+                    break;
+                }
+            }
+            if (resyncEnd == null) {
+                throw new IOException("no resync_end received");
+            }
+            long resyncEnv = resyncEnd.get("environmentVersion").getAsLong();
+            long resyncEpoch = resyncEnd.get("epoch").getAsLong();
+            System.out.println("BRIDGE_PROBE_RESYNC epoch=" + resyncEpoch + " environmentVersion=" + resyncEnv
+                    + " reliable=" + resyncEnd.get("reliable").getAsBoolean());
+            if (resyncEnv <= snapshotEnv || !resyncEnd.get("reliable").getAsBoolean()) {
+                System.err.println("BRIDGE_PROBE_FAILED resync check failed");
                 return 1;
             }
 

@@ -49,6 +49,13 @@ def pick_method(cls, name):
     raise SystemExit(f"missing method {name}() in {cls['orig']}")
 
 
+def pick_args(cls, name):
+    for left, right in cls["members_raw"]:
+        if re.search(r"(^|\s)" + re.escape(name) + r"\(", left):
+            return right
+    raise SystemExit(f"missing method {name}(...) in {cls['orig']}")
+
+
 def need(classes, name):
     if name not in classes:
         raise SystemExit("missing class in mappings: " + name)
@@ -147,6 +154,33 @@ def main():
     bir = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
     put("builtinregistries.class", bir["obf"])
     put("builtinregistries.ENTITY_TYPE", bir["fields"]["ENTITY_TYPE"])
+
+    pl = need(classes, "net.minecraft.client.multiplayer.ClientPacketListener")
+    put("packetlistener.class", pl["obf"])
+    for handler, packet in (("handleBlockUpdate", "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket"),
+                            ("handleChunkBlocksUpdate", "net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket"),
+                            ("handleLevelChunkWithLight", "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket"),
+                            ("handleForgetLevelChunk", "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket")):
+        put("packetlistener." + handler, pick_args(pl, handler))
+        put("packetlistener." + handler + ".desc", "(" + "L" + need(classes, packet)["obf"] + ";)V")
+    put("blockupdate.class", need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")["obf"])
+    bu = need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")
+    put("blockupdate.getPos", pick_method(bu, "getPos"))
+    put("blockupdate.getBlockState", pick_method(bu, "getBlockState"))
+    sec = need(classes, "net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket")
+    put("sectionpacket.class", sec["obf"])
+    put("sectionpacket.runUpdates", pick_args(sec, "runUpdates"))
+    load = need(classes, "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket")
+    put("chunkloadpacket.class", load["obf"])
+    put("chunkloadpacket.getX", pick_method(load, "getX"))
+    put("chunkloadpacket.getZ", pick_method(load, "getZ"))
+    forget = need(classes, "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket")
+    put("forgetpacket.class", forget["obf"])
+    put("forgetpacket.posField", forget["fields"]["pos"])
+    cp = need(classes, "net.minecraft.world.level.ChunkPos")
+    put("chunkpos.class", cp["obf"])
+    put("chunkpos.x", cp["fields"]["x"])
+    put("chunkpos.z", cp["fields"]["z"])
 
     vec = need(classes, "net.minecraft.world.phys.Vec3")
     put("vec3.class", vec["obf"])

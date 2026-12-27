@@ -40,6 +40,15 @@ public final class BridgeHooks {
     private static BridgeServer server;
     private static BlockSampler blockSampler;
     private static EntitySampler entitySampler;
+    private static IncrementalTracker tracker;
+    private static boolean hooksFailed;
+    private static Method blockUpdateGetPos;
+    private static Method sectionRunUpdates;
+    private static Method chunkLoadGetX;
+    private static Method chunkLoadGetZ;
+    private static Field forgetPosField;
+    private static Field chunkPosX;
+    private static Field chunkPosZ;
 
     private static boolean resolved;
     private static Field playerField;
@@ -81,6 +90,8 @@ public final class BridgeHooks {
         targetClass = required("minecraft.class").replace('.', '/');
         blockSampler = new BlockSampler(MAPPING);
         entitySampler = new EntitySampler(MAPPING);
+        tracker = new IncrementalTracker(MAPPING, blockSampler);
+        blockSampler.setTracker(tracker);
         targetMethod = required("minecraft.tick");
         runTickMethod = required("minecraft.runTick");
         headless = Boolean.getBoolean("mcai.agent.headless");
@@ -90,6 +101,63 @@ public final class BridgeHooks {
 
     public static void attachServer(BridgeServer bridgeServer) {
         server = bridgeServer;
+    }
+
+    public static String mappingProperty(String key) {
+        return MAPPING.getProperty(key);
+    }
+
+    public static void markHooksFailed() {
+        hooksFailed = true;
+    }
+
+    public static void onBlockUpdatePacket(Object packet) {
+        try {
+            if (resolved) {
+                tracker.recordBlockPos(blockUpdateGetPos.invoke(packet));
+            }
+        } catch (Throwable failure) {
+            hookError("onBlockUpdatePacket", failure);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static void onChunkBlocksUpdatePacket(Object packet) {
+        try {
+            if (resolved) {
+                sectionRunUpdates.invoke(packet, (java.util.function.BiConsumer<Object, Object>) (pos, state) ->
+                        tracker.recordBlockPos(pos));
+            }
+        } catch (Throwable failure) {
+            hookError("onChunkBlocksUpdatePacket", failure);
+        }
+    }
+
+    public static void onChunkLoadPacket(Object packet) {
+        try {
+            if (resolved) {
+                tracker.recordChunkLoad((Integer) chunkLoadGetX.invoke(packet), (Integer) chunkLoadGetZ.invoke(packet));
+            }
+        } catch (Throwable failure) {
+            hookError("onChunkLoadPacket", failure);
+        }
+    }
+
+    public static void onChunkUnloadPacket(Object packet) {
+        try {
+            if (resolved) {
+                Object chunkPos = forgetPosField.get(packet);
+                tracker.recordChunkUnload(chunkPosX.getInt(chunkPos), chunkPosZ.getInt(chunkPos));
+            }
+        } catch (Throwable failure) {
+            hookError("onChunkUnloadPacket", failure);
+        }
+    }
+
+    private static void hookError(String where, Throwable failure) {
+        if (errors++ < 5) {
+            log("MC_AI_AGENT_HOOK_ERROR " + where + " " + failure);
+        }
     }
 
     public static String targetClass() {
@@ -133,7 +201,8 @@ public final class BridgeHooks {
         try {
             tickCount++;
             resolve(client.getClass());
-            updateWorld(levelField.get(client));
+            Object currentLevel = levelField.get(client);
+            updateWorld(currentLevel);
             Object player = playerField.get(client);
             if (player == null) {
                 if (inputOn) {
@@ -181,6 +250,10 @@ public final class BridgeHooks {
                         + " moved=" + fmt(x - startX, y - startY, z - startZ));
             }
 
+            if (currentLevel != null) {
+                tracker.flush(currentLevel, server, worldToken, dimension, tickCount, server.droppedOutbound(),
+                        client.getClass().getClassLoader());
+            }
             sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen);
 
             if (tickCount % logEvery == 0) {
@@ -243,6 +316,11 @@ public final class BridgeHooks {
                         entitySampler.handle(level, player, command, server, client.getClass().getClassLoader(),
                                 worldInfo, tickCount);
                     }
+                }
+                case "resync" -> {
+                    tracker.resync(server, command.has("requestId") ? command.get("requestId").getAsString() : "",
+                            worldToken, tickCount, server.droppedOutbound());
+                    sendWorldState();
                 }
                 case "ping" -> {
                     JsonObject pong = new JsonObject();
@@ -321,6 +399,14 @@ public final class BridgeHooks {
         dimension = String.valueOf(resourceKeyLocation.invoke(key));
         minY = (Integer) getMinBuildHeight.invoke(level);
         maxY = (Integer) getMaxBuildHeight.invoke(level) - 1;
+        tracker.onWorldChange(level);
+        sendWorldState();
+    }
+
+    private static void sendWorldState() {
+        if (server == null) {
+            return;
+        }
         JsonObject world = new JsonObject();
         world.addProperty("type", "world_state");
         world.addProperty("worldToken", worldToken);
@@ -328,9 +414,11 @@ public final class BridgeHooks {
         world.addProperty("minY", minY);
         world.addProperty("maxY", maxY);
         world.addProperty("tick", tickCount);
-        if (server != null) {
-            server.send(world);
-        }
+        world.addProperty("environmentVersion", tracker.environmentVersion());
+        world.addProperty("epoch", tracker.epoch());
+        world.addProperty("reliableChunkVersions", tracker.reliable() && !hooksFailed);
+        world.addProperty("droppedOutbound", server.droppedOutbound());
+        server.send(world);
     }
 
     private static void resolve(Class<?> clientClass) throws Exception {
@@ -341,6 +429,18 @@ public final class BridgeHooks {
         playerField = publicField(clientClass, required("minecraft.playerField"));
         screenField = publicField(clientClass, required("minecraft.screenField"));
         levelField = publicField(clientClass, required("minecraft.levelField"));
+        Class<?> blockUpdateClass = Class.forName(required("blockupdate.class"), false, loader);
+        blockUpdateGetPos = blockUpdateClass.getMethod(required("blockupdate.getPos"));
+        Class<?> sectionClass = Class.forName(required("sectionpacket.class"), false, loader);
+        sectionRunUpdates = sectionClass.getMethod(required("sectionpacket.runUpdates"), java.util.function.BiConsumer.class);
+        Class<?> chunkLoadClass = Class.forName(required("chunkloadpacket.class"), false, loader);
+        chunkLoadGetX = chunkLoadClass.getMethod(required("chunkloadpacket.getX"));
+        chunkLoadGetZ = chunkLoadClass.getMethod(required("chunkloadpacket.getZ"));
+        Class<?> forgetClass = Class.forName(required("forgetpacket.class"), false, loader);
+        forgetPosField = forgetClass.getField(required("forgetpacket.posField"));
+        Class<?> chunkPosClass = Class.forName(required("chunkpos.class"), false, loader);
+        chunkPosX = chunkPosClass.getField(required("chunkpos.x"));
+        chunkPosZ = chunkPosClass.getField(required("chunkpos.z"));
         Class<?> levelClass = Class.forName(required("level.class"), false, loader);
         levelDimension = levelClass.getMethod(required("level.dimension"));
         Class<?> resourceKeyClass = Class.forName(required("resourcekey.class"), false, loader);
