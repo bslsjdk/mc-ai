@@ -218,6 +218,8 @@ def main():
     put("levelheight.getMaxBuildHeight", pick(lha, "int getMaxBuildHeight()"))
 
     put("level.entitiesForRendering", pick(level, "java.lang.Iterable entitiesForRendering()"))
+    put("level.addEntity", pick_args(level, "addEntity"))
+    put("level.addEntity.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.Entity")["obf"] + ";)V")
     ent2 = need(classes, "net.minecraft.world.entity.Entity")
     for method in ("getId", "getType", "getX", "getY", "getZ", "getDeltaMovement", "getBbWidth",
                    "getBbHeight", "isAlive", "isRemoved"):

@@ -164,6 +164,19 @@ public final class BridgeHooks {
         hooksFailed = true;
     }
 
+    public static void onLevelAddEntity(Object entity) {
+        try {
+            if (entity == null) {
+                return;
+            }
+            Object id = entity.getClass().getMethod(required("entity.getId")).invoke(entity);
+            Object type = entity.getClass().getMethod(required("entity.getType")).invoke(entity);
+            log("MC_AI_AGENT_LEVEL_ADD_ENTITY id=" + id + " type=" + type + " tick=" + tickCount);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_LEVEL_ADD_ENTITY_ERROR " + failure);
+        }
+    }
+
     public static void onAddEntityPacket(Object packet) {
         try {
             if (packet == null) {

@@ -40,6 +40,13 @@ public final class BridgeAgent {
             } else {
                 BridgeHooks.markHooksFailed();
             }
+            String levelAdd = BridgeHooks.mappingProperty("level.addEntity");
+            String levelAddDesc = BridgeHooks.mappingProperty("level.addEntity.desc");
+            if (levelAdd != null && levelAddDesc != null) {
+                instrumentation.addTransformer(new PacketHookTransformer(
+                        BridgeHooks.mappingProperty("level.class"),
+                        java.util.Map.of(levelAdd + levelAddDesc, "onLevelAddEntity")));
+            }
             if (BridgeHooks.headless()) {
                 instrumentation.addTransformer(new RenderSkipTransformer(BridgeHooks.targetClass(),
                         BridgeHooks.runTickMethod()));
