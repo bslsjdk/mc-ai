@@ -69,6 +69,7 @@
 - `liveVersion(minX,minZ,maxX,maxZ)` = `RegionVersion.capture(source, token, dim, ...)`（与 collector 矩形区域 chunk 集合一致）；`changesBetween`/`supportsChangeTracking` 转发 source；`currentDynamicRevision()` = `DynamicRevision.current()`；`dynamicRiskInEnvelope` 按 Phase33 语义（过期→true；UNKNOWN/非有限 errorRate → `conservativeBoundsOver(now, now+40)` 与剩余体积相交；否则取 `[max(now, validFrom), min(now+40, validTo)]`，窗口不覆盖→true）。
 - `submitPlan(generation, snapshot, start, goal)`：后台单线程 executor 用不可变 `EnvironmentSnapshot` 建 `SnapshotMotionQuery` + `MinecraftPlayerProfiles.fromState(start, motion, query, hasSurfaceProperties)`，`CompactTemporalActionPlanner.Config(ASTAR, 12000, 60, 5, 0.2, true)`，`plan(start.feet(), goal, startTick, obstacles, startTick+600, cancelSupplier)`；无实体传空 list；`PlanHandle` 返回 `timedPath()`/`dynamicRevision()`，`usable()` = success + `PathValidator` VALID，`cancel()` 置标志并取消 future。worker 不碰 `WorldStateSource`。
 - 本地：`BridgeRecoveryPortsTest` 在合成平地走 `beginExecution → invalidate → tick` 到 `readyPath != null`，验证 `timedPath != null`、`dynamicRevision >= 0`、`version/coverage` 非空、`PlanScheduleGate.validate(..., 600)` 通过。
+- 已知 CI 抖动：`geopath-nav-probe` 依赖随机出生点地形，曾出现同一 run 里 33 个候选目标全部 `NO_PATH`/动态拒绝（run `52063033954`），同提交另一 run 成功；属于探针场景问题，不是链路失败。
 - 尚未把 `RecoverySession` 接进 `GeoPathNavigationSession` 的 STALE/FAILED 分支（Output 注入/readyPath 发布/`isTerminalFailure` 上报待接）。
 
 ## 7. 尚未做（阶段 5 剩余）
