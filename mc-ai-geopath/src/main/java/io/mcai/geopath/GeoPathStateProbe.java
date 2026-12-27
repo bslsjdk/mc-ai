@@ -101,6 +101,8 @@ public final class GeoPathStateProbe {
                 source.apply(message);
                 if ("blocks_snapshot".equals(message.get("type").getAsString())
                         && "geo1".equals(message.get("requestId").getAsString())) {
+                    System.out.println("GEO_STATE_PROBE_SNAPSHOT " + message.toString().substring(0,
+                            Math.min(260, message.toString().length())));
                     gotSnapshot = true;
                     break;
                 }
