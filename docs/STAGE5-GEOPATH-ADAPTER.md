@@ -103,6 +103,8 @@
 
 - 云端（commit `cef43df`，run `52087350983` / `52087358611`）：全部 job 成功；`geopath-nav-probe` 真实客户端日志出现 `GEO_NAV_PROBE_INVENTORY selected=0 items=0`、`GEO_NAV_PROBE_CONTAINER size=46 items=0`（玩家未打开容器时为背包菜单 46 槽）。修复过程：delta 脚本改为等探针 `GEO_NAV_PROBE_DELTA_OK` 后再写 `air`（之前固定 sleep 3 导致验证快照读到已撤回的 air）；探针把 `request_inventory`/`request_container` 放到新快照之后发送，并在 poll 排空路径也记录这两个快照。
 
+- 程序运行时（`GeoPathProgramRunner`）：按 `CompiledProgram.root` 递归执行 Sequence/Move/Wait/LookAt/Stop/Conditional/Loop/NestedLoop/Retry/Fallback/Task/Subtask；Move 调 `Host.moveTo(GoalSpec)`（由导航会话实现，等 ARRIVED）、Wait 调 `Host.waitTicks(n)`、LookAt 调 `Host.lookAt(yaw,pitch)`、条件用 `ConditionEvaluator.evaluate(cond, host.state())`；步数上限按 `CompiledProgram.stepBound()` 只计叶子原语；未知子程序/超界/深度超限返回失败。`ProgramState` 由 Host 提供（脚底位置、速度、onGround、tick、blocks、entityPositions、variables）；循环 `iterationCount` 目前由 Host 维护，runner 不写回。单测 `GeoPathProgramRunnerTest`（Sequence/Conditional/Retry/Fallback/子程序/重试耗尽）通过。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
