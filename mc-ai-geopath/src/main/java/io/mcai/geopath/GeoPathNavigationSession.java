@@ -23,6 +23,8 @@ import io.geopath3d.runtime.MinecraftPlayerProfiles;
 import io.geopath3d.runtime.NavigationCoordinator;
 import io.geopath3d.runtime.NavigationExecutionController;
 import io.geopath3d.runtime.PlanScheduleGate;
+import io.geopath3d.runtime.RecoverySession;
+import io.geopath3d.runtime.RecoveryState;
 import io.geopath3d.runtime.PlayerState;
 import io.geopath3d.runtime.RegionVersion;
 import io.geopath3d.runtime.WorldStateSource;
@@ -40,7 +42,7 @@ import java.util.concurrent.Executors;
  * applies the returned input to the real player and releases it when not RUNNING.
  */
 public final class GeoPathNavigationSession {
-    public enum Phase { COLLECTING, PLANNING, RUNNING, ARRIVED, FAILED, STALE }
+    public enum Phase { COLLECTING, PLANNING, RUNNING, RECOVERING, ARRIVED, FAILED, STALE }
 
     public record Step(Phase phase, NavigationExecutionController.Output output, String detail) {
         public boolean releaseInput() {
@@ -70,6 +72,10 @@ public final class GeoPathNavigationSession {
     private CompletableFuture<NavigationCoordinator.Result> pending;
     private boolean planning;
     private Map<Long, EntityObservation> entities = Map.of();
+    private RecoverySession recovery;
+    private BridgeRecoveryPorts recoveryPorts;
+    private MotionParameters activeMotion;
+    private boolean recovering;
     private Vector3 pendingGoal;
     private boolean dynamicAttempted;
     private boolean dynamicObstaclesEmpty;
@@ -139,6 +145,9 @@ public final class GeoPathNavigationSession {
             detail = "manual takeover / screen open";
             return new Step(Phase.FAILED, null, detail);
         }
+        if (recovering) {
+            return recoveryTick(player, state, sessionTick);
+        }
         if (!planned) {
             if (planning) {
                 if (pending == null || !pending.isDone()) {
@@ -180,7 +189,7 @@ public final class GeoPathNavigationSession {
                 return new Step(Phase.PLANNING, null, detail);
             }
         }
-        return execute(player, state, manualTakeover);
+        return execute(player, state, manualTakeover, sessionTick);
     }
 
     private boolean collect(PlayerState player) {
@@ -283,6 +292,7 @@ public final class GeoPathNavigationSession {
         coordinator.bindWorld(worldToken, dimension);
         planDynamicRevision = DynamicRevision.current();
         MotionParameters motion = motionFrom(state);
+        activeMotion = motion;
         List<DynamicObstacle> obstacles = null;
         if (motion != null && snapshot.hasSurfaceProperties()) {
             obstacles = DynamicAdapter.obstacles(new ArrayList<>(entities.values()), worldToken, dimension,
@@ -331,12 +341,14 @@ public final class GeoPathNavigationSession {
         controller = newController();
         controller.start(new NavigationExecutionController.ExecutionHandle(accepted.requestId(),
                 accepted.path(), worldToken, dimension, scoped, coverage));
+        startRecoverySession(accepted.requestId());
         detail = "planned waypoints=" + accepted.path().waypoints().size()
                 + " status=" + accepted.status();
         return true;
     }
 
-    private Step execute(PlayerState player, io.mcai.bridge.protocol.PlayerState state, boolean manualTakeover) {
+    private Step execute(PlayerState player, io.mcai.bridge.protocol.PlayerState state, boolean manualTakeover,
+                         long sessionTick) {
         RegionVersion live = RegionVersion.captureForChunks(source, worldToken, dimension,
                 RegionVersion.pathChunkKeys(controller.handle().path().waypoints(), 0.5));
         WorldStateSource.ChangeRange range = source.changesBetween(
@@ -357,11 +369,15 @@ public final class GeoPathNavigationSession {
                 return new Step(Phase.ARRIVED, output, detail);
             }
             case STALE -> {
-                terminal = true;
-                detail = "stale: " + controller.note();
-                return new Step(Phase.STALE, output, detail);
+                return enterRecovery(sessionTick, "stale: " + controller.note());
             }
-            case FAILED, STOPPED -> {
+            case FAILED -> {
+                return enterRecovery(sessionTick, "failed: " + controller.note());
+            }
+            case PAUSED -> {
+                return enterRecovery(sessionTick, "paused: " + controller.note());
+            }
+            case STOPPED -> {
                 terminal = true;
                 detail = "failed: " + controller.note();
                 return new Step(Phase.FAILED, output, detail);
@@ -374,6 +390,70 @@ public final class GeoPathNavigationSession {
         }
     }
 
+    private void startRecoverySession(long requestId) {
+        if (recoveryPorts != null) recoveryPorts.shutdown();
+        recoveryPorts = new BridgeRecoveryPorts(source, activeMotion, () -> entities);
+        recovery = new RecoverySession(3, 0, 1024, 600);
+        recovery.setMotion(activeMotion);
+        recovery.setLocalBlocksPerSlice(1024);
+        recovery.beginExecution(pendingGoal, requestId, worldToken, dimension);
+        recovering = false;
+    }
+
+    private Step enterRecovery(long sessionTick, String reason) {
+        if (recovery == null) {
+            terminal = true;
+            detail = reason;
+            return new Step(Phase.FAILED, null, detail);
+        }
+        if (coordinator != null) coordinator.cancelActive();
+        if (controller.state() == NavigationExecutionController.State.PAUSED) {
+            controller.stop();
+        }
+        recovery.invalidate(sessionTick, reason, controller.currentAction(), controller.actionTick());
+        recovering = true;
+        detail = "recovery: " + reason;
+        return new Step(Phase.RECOVERING, null, detail);
+    }
+
+    private Step recoveryTick(PlayerState player, io.mcai.bridge.protocol.PlayerState state, long sessionTick) {
+        recoveryPorts.setNowTick(sessionTick);
+        RecoverySession.Output out = recovery.tick(sessionTick, new RecoverySession.RealState(player,
+                state.vx(), state.vy(), state.vz(), state.yaw(), false, worldToken, dimension), recoveryPorts);
+        if (out.readyPath() != null) {
+            PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(out.timedPath(), sessionTick,
+                    out.dynamicRevision(), DynamicRevision.current(),
+                    api.capabilities().limits().maxScheduleLeadTicks());
+            if (verdict.accepted()) {
+                RegionVersion scoped = out.version().subset(
+                        RegionVersion.pathChunkKeys(out.readyPath().waypoints(), 0.9));
+                controller = newController();
+                controller.start(new NavigationExecutionController.ExecutionHandle(out.requestId(),
+                        out.readyPath(), worldToken, dimension, scoped, out.coverage()));
+                recovering = false;
+                detail = "recovery resumed";
+                return new Step(Phase.RUNNING, null, detail);
+            }
+            detail = "recovery schedule rejected: " + verdict.reason();
+        }
+        if (recovery.isTerminalFailure()) {
+            recovering = false;
+            terminal = true;
+            detail = "recovery failed: " + recovery.failure() + " " + recovery.failureDetail();
+            return new Step(Phase.FAILED, null, detail);
+        }
+        if (out.state() == RecoveryState.BRAKING || out.state() == RecoveryState.AIRBORNE_RECOVERY) {
+            NavigationExecutionController.Output control = new NavigationExecutionController.Output(
+                    NavigationExecutionController.State.RUNNING, out.forward(), out.sideways(),
+                    out.yawDegrees(), null, 0, false, "recovery " + out.state(), out.jump(),
+                    NavigationExecutionController.ActionPhase.NONE, null);
+            detail = "recovery " + out.state();
+            return new Step(Phase.RUNNING, control, detail);
+        }
+        detail = "recovery " + out.state() + " " + out.detail();
+        return new Step(Phase.RECOVERING, null, detail);
+    }
+
     /** Re-plans for a new goal against the already collected snapshot without re-collecting. */
     public void retry(GoalSpec newGoal) {
         if (newGoal == null) throw new IllegalArgumentException("goal required");
@@ -381,6 +461,7 @@ public final class GeoPathNavigationSession {
             throw new IllegalStateException("no consistent collected snapshot to retry on");
         }
         cancelPlanning();
+        clearRecovery();
         this.goalSpec = newGoal;
         this.controller = newController();
         this.planned = false;
@@ -394,6 +475,7 @@ public final class GeoPathNavigationSession {
         if (newGoal == null) throw new IllegalArgumentException("goal required");
         this.goalSpec = newGoal;
         cancelPlanning();
+        clearRecovery();
         this.collector = null;
         this.coverage = null;
         this.planVersion = null;
@@ -403,6 +485,15 @@ public final class GeoPathNavigationSession {
         this.terminal = false;
         this.collectionRestarts = 0;
         this.detail = "";
+    }
+
+    private void clearRecovery() {
+        recovering = false;
+        recovery = null;
+        if (recoveryPorts != null) {
+            recoveryPorts.shutdown();
+            recoveryPorts = null;
+        }
     }
 
     private void cancelPlanning() {
@@ -415,6 +506,7 @@ public final class GeoPathNavigationSession {
 
     public void release() {
         cancelPlanning();
+        clearRecovery();
         plannerExecutor.shutdownNow();
         if (controller.isActive()) {
             controller.stop();
