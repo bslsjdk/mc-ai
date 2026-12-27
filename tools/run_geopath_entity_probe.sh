@@ -74,12 +74,20 @@ for _ in $(seq 1 300); do
         Y=$(echo "$P" | awk '{print $2}')
         Z=$(echo "$P" | awk '{print $3}')
         sleep 3
-        echo "summon minecraft:sheep $X $Y $Z {Health:1.0f,NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
-        sleep 2
-        echo "execute if entity @e[type=minecraft:sheep]" >&3
-        sleep 1
-        # a summon right after world start can be discarded by the server; summon again as a fallback
-        echo "summon minecraft:sheep $X $Y $Z {Health:1.0f,NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
+        # A summon shortly after world start/join can be discarded by the server; retry until
+        # the server reports the sheep as present.
+        for ATTEMPT in 1 2 3 4 5 6 7 8; do
+          echo "summon minecraft:sheep $X $Y $Z {Health:1.0f,NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
+          sleep 1
+          BEFORE=$(wc -l < "$SERVER_DIR/server.log")
+          echo "execute if entity @e[type=minecraft:sheep]" >&3
+          sleep 1
+          if tail -n +$((BEFORE + 1)) "$SERVER_DIR/server.log" | grep -q 'Test passed'; then
+            echo "entity sheep persisted on attempt $ATTEMPT"
+            break
+          fi
+          echo "entity sheep discarded on attempt $ATTEMPT, retrying"
+        done
         PLACED=1
       fi
     fi

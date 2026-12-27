@@ -95,7 +95,7 @@ public final class GeoPathEntityProbe {
             long huskId = -1;
             long observedTick = start.tick();
             Map<Long, EntityObservation> entities = new LinkedHashMap<>();
-            long summonDeadline = Math.min(deadline, System.currentTimeMillis() + 20000L);
+            long summonDeadline = Math.min(deadline, System.currentTimeMillis() + 40000L);
             int rounds = 0;
             while (System.currentTimeMillis() < summonDeadline) {
                 JsonObject snapshot = requestEntities(client, source, "ent" + observedTick, 16, deadline);
@@ -107,8 +107,17 @@ public final class GeoPathEntityProbe {
                     System.out.println("GEO_ENTITY_PROBE_SNAPSHOT count=" + snapshot.getAsJsonArray("entities").size()
                             + " types=" + types(snapshot) + " tick=" + observedTick);
                 }
-                huskId = findType(snapshot, "minecraft:sheep");
-                if (huskId >= 0) break;
+                long found = findType(snapshot, "minecraft:sheep");
+                if (found >= 0) {
+                    // The server can discard a freshly summoned sheep one tick after adding it;
+                    // confirm it is still present before planning around it.
+                    Thread.sleep(400L);
+                    JsonObject confirm = requestEntities(client, source, "confirm" + observedTick, 16, deadline);
+                    if (confirm != null && findType(confirm, "minecraft:sheep") == found) {
+                        huskId = found;
+                        break;
+                    }
+                }
                 Thread.sleep(250L);
             }
             if (huskId < 0) {
