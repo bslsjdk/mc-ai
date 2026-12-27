@@ -74,7 +74,11 @@ for _ in $(seq 1 300); do
         Y=$(echo "$P" | awk '{print $2}')
         Z=$(echo "$P" | awk '{print $3}')
         echo "summon minecraft:villager $X $Y $Z {NoAI:1b,Health:1.0f,Silent:1b,PersistenceRequired:1b}" >&3
+        echo "summon minecraft:villager $((X+1)) $Y $Z" >&3
         echo "data get entity @e[type=minecraft:villager,limit=1] Pos" >&3
+        sleep 1
+        echo "execute at Tester run data get entity @e[type=minecraft:villager,limit=4,sort=nearest,distance=..16] Pos" >&3
+        echo "execute if entity @e[type=minecraft:villager]" >&3
         PLACED=1
       fi
     fi
