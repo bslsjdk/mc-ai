@@ -3,6 +3,7 @@ package io.mcai.geopath;
 import com.google.gson.JsonObject;
 import io.geopath3d.api.goal.GoalSpec;
 import io.geopath3d.math.Vector3;
+import io.geopath3d.runtime.RegionVersion;
 import io.mcai.bridge.protocol.BridgeClient;
 import io.mcai.bridge.protocol.BridgeEndpoint;
 import io.mcai.bridge.protocol.PlayerState;
@@ -58,9 +59,9 @@ public final class GeoPathNavProbe {
             int bx = (int) Math.floor(start.x());
             int by = (int) Math.floor(start.y());
             int bz = (int) Math.floor(start.z());
-            int minX = bx - 10, maxX = bx + 10;
+            int minX = bx - 6, maxX = bx + 6;
             int minY = by - 4, maxY = by + 6;
-            int minZ = bz - 10, maxZ = bz + 10;
+            int minZ = bz - 6, maxZ = bz + 6;
             JsonObject request = BridgeClient.message("request_blocks");
             request.addProperty("requestId", "nav1");
             request.addProperty("minX", minX);
@@ -99,9 +100,11 @@ public final class GeoPathNavProbe {
             entityRequest.addProperty("requestId", "nav-entities");
             entityRequest.addProperty("radius", 16);
             client.send(entityRequest);
-            long stableVersion = source.environmentVersion();
+            RegionVersion stableVersion = RegionVersion.capture(source, source.worldIdentity(),
+                    source.worldDimension(), minX, minZ, maxX, maxZ);
             int stableTicks = 0;
-            while (stableTicks < 20 && System.currentTimeMillis() < deadline) {
+            int waitedTicks = 0;
+            while (stableTicks < 20 && waitedTicks < 120 && System.currentTimeMillis() < deadline) {
                 JsonObject message = client.read();
                 if (message == null) {
                     throw new java.io.IOException("bridge closed while waiting for stable world");
@@ -109,16 +112,19 @@ public final class GeoPathNavProbe {
                 source.apply(message);
                 entityObservations.apply(message);
                 if ("player_state".equals(message.get("type").getAsString())) {
-                    if (source.environmentVersion() == stableVersion) {
+                    waitedTicks++;
+                    RegionVersion current = RegionVersion.capture(source, source.worldIdentity(),
+                            source.worldDimension(), minX, minZ, maxX, maxZ);
+                    if (current.matches(stableVersion)) {
                         stableTicks++;
                     } else {
-                        stableVersion = source.environmentVersion();
+                        stableVersion = current;
                         stableTicks = 0;
                     }
                 }
             }
             System.out.println("GEO_NAV_PROBE_STABLE ticks=" + stableTicks
-                    + " environmentVersion=" + stableVersion);
+                    + " waited=" + waitedTicks + " environmentVersion=" + source.environmentVersion());
             int snapshotSeq = 2;
             String freshId = "nav" + snapshotSeq;
             JsonObject freshRequest = blockRequest(freshId, minX, minY, minZ, maxX, maxY, maxZ);
@@ -150,7 +156,7 @@ public final class GeoPathNavProbe {
             System.out.println("GEO_NAV_PROBE_FRESH " + freshId + " environmentVersion="
                     + source.environmentVersion());
             int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
-            int[] distances = {4, 6, 3, 8};
+            int[] distances = {4, 3};
             int[] heightOffsets = {0, 1, -1};
             List<double[]> candidates = new ArrayList<>();
             for (int distance : distances) {
