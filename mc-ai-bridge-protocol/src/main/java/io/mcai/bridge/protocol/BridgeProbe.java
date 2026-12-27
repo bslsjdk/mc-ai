@@ -93,7 +93,6 @@ public final class BridgeProbe {
                     }
                     if (start == null) {
                         start = state;
-                        attempt = 0;
                     }
                     movedTicks = 0;
                     moving = true;
