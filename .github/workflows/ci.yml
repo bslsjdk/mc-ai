@@ -16,11 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download pinned GeoPath3D jar (v0.3.5, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.3.6, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.3.5.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.5/geopath3d-0.3.5.jar
-          echo "d5c28e42bc559c6da0888445a8d72d244fa538ae32c3f0caed115d4540ef200b  libs/geopath3d-0.3.5.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.3.6.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.6/geopath3d-0.3.6.jar
+          echo "af77915be8a71990674b22516da00d34ef70f2e06fddd3df2958f3063b3421b8  libs/geopath3d-0.3.6.jar" | sha256sum -c -
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -300,11 +300,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Download pinned GeoPath3D jar (v0.3.5, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.3.6, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.3.5.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.5/geopath3d-0.3.5.jar
-          echo "d5c28e42bc559c6da0888445a8d72d244fa538ae32c3f0caed115d4540ef200b  libs/geopath3d-0.3.5.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.3.6.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.6/geopath3d-0.3.6.jar
+          echo "af77915be8a71990674b22516da00d34ef70f2e06fddd3df2958f3063b3421b8  libs/geopath3d-0.3.6.jar" | sha256sum -c -
 
       - name: Build launcher, agent jar and geopath state probe
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
@@ -356,11 +356,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Download pinned GeoPath3D jar (v0.3.5, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.3.6, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.3.5.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.5/geopath3d-0.3.5.jar
-          echo "d5c28e42bc559c6da0888445a8d72d244fa538ae32c3f0caed115d4540ef200b  libs/geopath3d-0.3.5.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.3.6.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.6/geopath3d-0.3.6.jar
+          echo "af77915be8a71990674b22516da00d34ef70f2e06fddd3df2958f3063b3421b8  libs/geopath3d-0.3.6.jar" | sha256sum -c -
 
       - name: Build launcher, agent jar and geopath navigation probe
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
@@ -412,11 +412,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Download pinned GeoPath3D jar (v0.3.5, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.3.6, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.3.5.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.5/geopath3d-0.3.5.jar
-          echo "d5c28e42bc559c6da0888445a8d72d244fa538ae32c3f0caed115d4540ef200b  libs/geopath3d-0.3.5.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.3.6.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.6/geopath3d-0.3.6.jar
+          echo "af77915be8a71990674b22516da00d34ef70f2e06fddd3df2958f3063b3421b8  libs/geopath3d-0.3.6.jar" | sha256sum -c -
 
       - name: Build launcher, agent jar and geopath delta probe
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
@@ -468,11 +468,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Download pinned GeoPath3D jar (v0.3.5, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.3.6, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.3.5.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.5/geopath3d-0.3.5.jar
-          echo "d5c28e42bc559c6da0888445a8d72d244fa538ae32c3f0caed115d4540ef200b  libs/geopath3d-0.3.5.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.3.6.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.6/geopath3d-0.3.6.jar
+          echo "af77915be8a71990674b22516da00d34ef70f2e06fddd3df2958f3063b3421b8  libs/geopath3d-0.3.6.jar" | sha256sum -c -
 
       - name: Build launcher, agent jar and geopath probes
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon

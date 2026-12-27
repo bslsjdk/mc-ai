@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.3.5`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.5，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.3.6`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.6，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.5`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.6`
 
 ## 固定制品与校验
 
@@ -95,7 +95,7 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
   - 每递增一次 `chunkVersion` 必须配一条能解释该版本的 `BlockChange`（3×3×3 受影响区域记录满足）；
   - `resync`/epoch 后历史清空时 `changesBetween` 必须返回 `complete=false` 或给出解释性记录；
   - 新增 `ChangeGateIntegrationTest` 覆盖 3×3×3 区域、chunk_refresh 整列、版本变但空记录、历史截断、reliable=false、world/dimension 切换、UNLOADED、控制器无关变化继续 RUNNING / 走廊变化 STALE 并 releaseInput、ChangeRange 不完整 STALE。
-- 阶段 5 固定 `0.3.5`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
+- 阶段 5 固定 `0.3.6`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
 
 ## v0.3.4（阶段 5 当前固定版本，2026-12-27）
 
@@ -113,3 +113,12 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - `geopath3d-0.3.5-sources.jar`：SHA-256 `83e3fa18f3eae1c326ee1059824c112c203cb554c426aa51b014fc494b703a69`。
 - mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；Actions run `52060813154` success，GeoPath3D 全量 685/685 测试通过（含 `JumpLaunchWindowTest`）。
 - mc-ai 的 CI/build 已切到 `geopath3d-0.3.5.jar` 并校验该 SHA-256；探针控制器设置 `setJumpLaunchWindowTicks(6)`。
+
+## v0.3.6（阶段 5 当前固定版本，2026-12-27）
+
+- 发布基线：GeoPath3D `bootstrap` @ `108a127`；协议版本仍 `1.0`，向后兼容。
+- `geopath3d-0.3.6.jar`：751,361 字节，383 classes，SHA-256 `af77915be8a71990674b22516da00d34ef70f2e06fddd3df2958f3063b3421b8`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.6`。
+- `geopath3d-0.3.6-sources.jar`：SHA-256 `efe7e09d8f0da771c1334190780c17c07005f506d870d8553d9f95336ff855ce`。
+- mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；Actions run `52073639313` success，GeoPath3D 全量 688/688 测试通过。
+- 变化：快照采集完成/PLANNING/READY_TO_RESUME 前玩家仍在滑动或离地时，不再直接 `PLAYER_STATE_UNSTABLE` 终态失败，而是取消当前采集/规划并有界重试回 INVALIDATED；重试耗尽才报该失败。`ReplanStateMachine` 新增 `SNAPSHOT_REFRESH→INVALIDATED`、`PLANNING→INVALIDATED`。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.6.jar` 并校验该 SHA-256。
