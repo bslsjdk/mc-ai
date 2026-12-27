@@ -11,10 +11,15 @@ import java.util.Map;
 
 /**
  * Small control-process probe: connects to the agent endpoint, authenticates, verifies ping/pong,
- * waits until the player is in game, sends forward input for 40 ticks, releases it and checks that
- * the real player position moved horizontally.
+ * waits until the player is in game, tries up to four movement directions (forward/right/back/left)
+ * until one moves the real player by at least one block, releases input, then requests a 5x5x5 block
+ * region snapshot and an entity snapshot.
  */
 public final class BridgeProbe {
+    private static final int MOVE_TICKS = 40;
+    private static final double MIN_MOVE = 1.0;
+    private static final double[][] DIRECTIONS = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+
     private BridgeProbe() {
     }
 
@@ -49,8 +54,11 @@ public final class BridgeProbe {
             System.out.println("BRIDGE_PROBE_HELLO " + client.hello());
             client.send(BridgeClient.ping("p1"));
             boolean pong = false;
+            boolean controllable = false;
             int eligible = 0;
+            int attempt = 0;
             int movedTicks = 0;
+            boolean moving = false;
             PlayerState start = null;
             PlayerState end = null;
             while (System.currentTimeMillis() < deadline) {
@@ -59,50 +67,65 @@ public final class BridgeProbe {
                     throw new IOException("bridge closed");
                 }
                 String type = message.has("type") ? message.get("type").getAsString() : "";
-                switch (type) {
-                    case "pong" -> {
-                        pong = true;
-                        System.out.println("BRIDGE_PROBE_PONG");
-                    }
-                    case "player_state" -> {
-                        PlayerState state = PlayerState.from(message);
-                        if (start == null) {
-                            if (state.onGround() && state.controllable()) {
-                                eligible++;
-                                if (eligible >= 10) {
-                                    start = state;
-                                    client.send(BridgeClient.setInput(1.0, 0.0, false));
-                                    System.out.println("BRIDGE_PROBE_INPUT_ON tick=" + state.tick());
-                                }
-                            }
-                        } else if (movedTicks < 40) {
-                            double distX = state.x() - start.x();
-                            double distZ = state.z() - start.z();
-                            boolean startedMoving = movedTicks > 0
-                                    || (distX * distX + distZ * distZ) > 0.05 * 0.05;
-                            if (startedMoving) {
-                                movedTicks++;
-                                if (movedTicks >= 40) {
-                                    client.send(BridgeClient.releaseInput());
-                                    end = state;
-                                    System.out.println("BRIDGE_PROBE_INPUT_OFF tick=" + state.tick());
-                                    break;
-                                }
-                            }
-                            // Keep the input command flowing until movement is observed.
-                            client.send(BridgeClient.setInput(1.0, 0.0, false));
-                        }
-                    }
-                    default -> {
-                    }
+                if ("pong".equals(type)) {
+                    pong = true;
+                    System.out.println("BRIDGE_PROBE_PONG");
+                    continue;
                 }
-                if (end != null) {
+                if (!"player_state".equals(type)) {
+                    continue;
+                }
+                PlayerState state = PlayerState.from(message);
+                if (!controllable) {
+                    if (state.onGround() && state.controllable()) {
+                        eligible++;
+                        if (eligible >= 10) {
+                            controllable = true;
+                        }
+                    } else {
+                        eligible = 0;
+                    }
+                    continue;
+                }
+                if (!moving) {
+                    if (!state.controllable()) {
+                        continue;
+                    }
+                    if (start == null) {
+                        start = state;
+                        attempt = 0;
+                    }
+                    movedTicks = 0;
+                    moving = true;
+                    client.send(BridgeClient.setInput(DIRECTIONS[attempt][0], DIRECTIONS[attempt][1], false));
+                    System.out.println("BRIDGE_PROBE_INPUT_ON attempt=" + attempt + " tick=" + state.tick());
+                    continue;
+                }
+                movedTicks++;
+                if (movedTicks < MOVE_TICKS) {
+                    client.send(BridgeClient.setInput(DIRECTIONS[attempt][0], DIRECTIONS[attempt][1], false));
+                    continue;
+                }
+                client.send(BridgeClient.releaseInput());
+                moving = false;
+                double dx = state.x() - start.x();
+                double dz = state.z() - start.z();
+                double horizontal = Math.sqrt(dx * dx + dz * dz);
+                System.out.println(String.format(Locale.ROOT,
+                        "BRIDGE_PROBE_ATTEMPT attempt=%d horizontal=%.4f", attempt, horizontal));
+                if (horizontal >= MIN_MOVE) {
+                    end = state;
+                    System.out.println("BRIDGE_PROBE_INPUT_OFF tick=" + state.tick());
+                    break;
+                }
+                attempt++;
+                start = null;
+                if (attempt >= DIRECTIONS.length) {
                     break;
                 }
             }
-            if (!pong || start == null || end == null) {
-                System.err.println("BRIDGE_PROBE_FAILED pong=" + pong + " start=" + (start != null)
-                        + " end=" + (end != null));
+            if (!pong || end == null) {
+                System.err.println("BRIDGE_PROBE_FAILED pong=" + pong + " moved=" + (end != null));
                 return 1;
             }
             double dx = end.x() - start.x();
@@ -111,10 +134,7 @@ public final class BridgeProbe {
             double horizontal = Math.sqrt(dx * dx + dz * dz);
             System.out.println(String.format(Locale.ROOT,
                     "BRIDGE_PROBE_MOVED dx=%.4f dy=%.4f dz=%.4f horizontal=%.4f", dx, dy, dz, horizontal));
-            if (horizontal < 1.0) {
-                System.err.println("BRIDGE_PROBE_FAILED player did not move enough");
-                return 1;
-            }
+
             int bx = (int) Math.floor(end.x());
             int by = (int) Math.floor(end.y());
             int bz = (int) Math.floor(end.z());
@@ -133,7 +153,6 @@ public final class BridgeProbe {
             long nextBlockResend = System.currentTimeMillis() + 3000L;
             while (System.currentTimeMillis() < blockDeadline) {
                 if (System.currentTimeMillis() >= nextBlockResend) {
-                    // Idempotent retry in case the first request raced with a tick/screen transition.
                     client.send(request);
                     nextBlockResend = System.currentTimeMillis() + 3000L;
                 }
@@ -173,6 +192,7 @@ public final class BridgeProbe {
                 System.err.println("BRIDGE_PROBE_FAILED block snapshot check failed");
                 return 1;
             }
+
             JsonObject entityRequest = BridgeClient.message("request_entities");
             entityRequest.addProperty("requestId", "e1");
             entityRequest.addProperty("radius", 32);
