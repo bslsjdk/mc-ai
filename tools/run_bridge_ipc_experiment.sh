@@ -50,11 +50,16 @@ SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
+EXTRA_AGENT_ARGS=()
+if [ "${MCAI_AGENT_HEADLESS:-0}" = "1" ]; then
+  EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.headless=true")
+fi
 xvfb-run -a -s "-screen 0 1280x720x24" \
   "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
   --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
   --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
   --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
+  "${EXTRA_AGENT_ARGS[@]}" \
   > "$WORK/launcher.out" 2>&1 &
 LAUNCHER_PID=$!
 
@@ -86,6 +91,14 @@ if [ "$PROBE_CODE" != 0 ] || ! grep -q 'BRIDGE_PROBE_OK' "$WORK/probe.out"; then
   exit 1
 fi
 
+if [ "${MCAI_AGENT_HEADLESS:-0}" = "1" ]; then
+  if ! grep -q 'MC_AI_AGENT_RENDER_SKIP_INSTALLED' "$CLIENT_LOG" \
+      || ! grep -q 'MC_AI_AGENT_RENDER_SKIPPED' "$CLIENT_LOG"; then
+    echo "headless requested but render-skip markers are missing"
+    exit 1
+  fi
+  echo "headless render-skip markers present: $(grep -c 'MC_AI_AGENT_RENDER_SKIPPED' "$CLIENT_LOG") lines"
+fi
 echo "== stop client through launcher"
 "$LAUNCHER" stop --session "$SESSION" || true
 wait "$LAUNCHER_PID" || true
