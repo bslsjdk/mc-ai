@@ -122,6 +122,8 @@ public final class GeoPathStateProbe {
                     + " environmentVersion=" + source.environmentVersion()
                     + " chunkVersion=" + source.chunkVersion(bx, bz)
                     + " lifecycle=" + source.chunkLifecycleVersion(bx, bz)
+                    + " shapes=" + source.shapeCount() + " chunks=" + source.chunkCount()
+                    + " stateId=" + source.stateIdAt(bx, groundY, bz)
                     + " reliable=" + source.reliableChunkVersions()
                     + " world=" + source.worldIdentity() + " dimension=" + source.worldDimension()
                     + " minY=" + source.minY() + " maxY=" + source.maxY());

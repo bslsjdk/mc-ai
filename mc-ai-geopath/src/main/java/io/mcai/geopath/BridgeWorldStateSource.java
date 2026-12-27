@@ -483,6 +483,22 @@ public final class BridgeWorldStateSource implements WorldStateSource {
         return epoch;
     }
 
+    /** Diagnostics: number of known shape entries. */
+    public int shapeCount() {
+        return shapes.size();
+    }
+
+    /** Diagnostics: number of chunks present in the model. */
+    public int chunkCount() {
+        return chunks.size();
+    }
+
+    /** Diagnostics: raw stateId at a block position, or null when not sampled. */
+    public Integer stateIdAt(int x, int y, int z) {
+        Chunk chunk = chunks.get(chunkKey(x >> 4, z >> 4));
+        return chunk == null ? null : chunk.blocks.get(blockKey(x, y, z));
+    }
+
     private static long chunkKey(int cx, int cz) {
         return ((long) cx << 32) ^ (cz & 0xffffffffL);
     }
