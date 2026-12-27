@@ -53,12 +53,6 @@ public final class GeoPathNavProbe {
         BridgeWorldStateSource source = new BridgeWorldStateSource();
         try (BridgeClient client = BridgeClient.connect(endpoint)) {
             System.out.println("GEO_NAV_PROBE_HELLO " + client.hello());
-            JsonObject inventoryRequest = BridgeClient.message("request_inventory");
-            inventoryRequest.addProperty("requestId", "nav-inv");
-            client.send(inventoryRequest);
-            JsonObject containerRequest = BridgeClient.message("request_container");
-            containerRequest.addProperty("requestId", "nav-cont");
-            client.send(containerRequest);
             PlayerState start = waitForStart(client, source, deadline);
             if (start == null) {
                 System.err.println("GEO_NAV_PROBE_FAILED player never became controllable");
@@ -155,6 +149,12 @@ public final class GeoPathNavProbe {
             }
             System.out.println("GEO_NAV_PROBE_FRESH " + freshId + " environmentVersion="
                     + source.environmentVersion());
+            JsonObject inventoryRequest = BridgeClient.message("request_inventory");
+            inventoryRequest.addProperty("requestId", "nav-inv");
+            client.send(inventoryRequest);
+            JsonObject containerRequest = BridgeClient.message("request_container");
+            containerRequest.addProperty("requestId", "nav-cont");
+            client.send(containerRequest);
             List<double[]> candidates = new ArrayList<>();
             // Prefer a deterministic eastward goal so block-change scenarios can target fixed cells.
             int eastX = bx + 9, eastZ = bz;
