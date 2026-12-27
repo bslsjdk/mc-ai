@@ -1,5 +1,6 @@
 package io.mcai.geopath;
 
+import io.geopath3d.action.MotionParameters;
 import io.geopath3d.api.GeoPath3D;
 import io.geopath3d.api.goal.GoalContext;
 import io.geopath3d.api.goal.GoalResolution;
@@ -11,6 +12,8 @@ import io.geopath3d.geometry.Shape3D;
 import io.geopath3d.movement.MovementProfile;
 import io.geopath3d.planning.SearchBudget;
 import io.geopath3d.runtime.ChunkCoverage;
+import io.geopath3d.runtime.DynamicAdapter;
+import io.geopath3d.dynamic.DynamicObstacle;
 import io.geopath3d.runtime.DynamicRevision;
 import io.geopath3d.runtime.EntityObservation;
 import io.geopath3d.runtime.IncrementalSnapshotCollector;
@@ -23,6 +26,7 @@ import io.geopath3d.runtime.PlayerState;
 import io.geopath3d.runtime.RegionVersion;
 import io.geopath3d.runtime.WorldStateSource;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -151,7 +155,7 @@ public final class GeoPathNavigationSession {
                     }
                     return new Step(Phase.COLLECTING, null, detail);
                 }
-                if (!startPlanning(player, state.yaw(), sessionTick)) {
+                if (!startPlanning(player, state, sessionTick)) {
                     terminal = true;
                     return new Step(Phase.FAILED, null, detail);
                 }
@@ -215,7 +219,28 @@ public final class GeoPathNavigationSession {
         return true;
     }
 
-    private boolean startPlanning(PlayerState player, float yaw, long sessionTick) {
+    private static MotionParameters motionFrom(io.mcai.bridge.protocol.PlayerState state) {
+        if (!Double.isFinite(state.gravity()) || !Double.isFinite(state.stepHeight())
+                || !Double.isFinite(state.jumpVelocity()) || !Double.isFinite(state.groundSpeed())
+                || !Double.isFinite(state.groundSlipperiness()) || !Double.isFinite(state.airSpeed())
+                || !Double.isFinite(state.sprintAirSpeed())) {
+            return null;
+        }
+        MotionParameters base = MotionParameters.minecraftDefaults();
+        try {
+            return new MotionParameters(state.gravity(), base.verticalDrag(), base.horizontalDrag(),
+                    state.groundSlipperiness(), state.groundSpeed(), base.groundSpeedFactor(),
+                    state.airSpeed(), state.sprintAirSpeed(), state.jumpVelocity(), base.sprintJumpBoost(),
+                    state.stepHeight(), base.velocityMultiplier(), base.velocityZeroThreshold(),
+                    base.inputScale(), base.jumpCooldownTicks());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private boolean startPlanning(PlayerState player, io.mcai.bridge.protocol.PlayerState state,
+                                  long sessionTick) {
+        float yaw = state.yaw();
         if (!player.groundNavigationEligible()) {
             detail = "player not eligible for ground navigation";
             return false;
@@ -235,7 +260,19 @@ public final class GeoPathNavigationSession {
         }
         coordinator.bindWorld(worldToken, dimension);
         planDynamicRevision = DynamicRevision.current();
-        pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5, SearchBudget.unlimited(), null);
+        MotionParameters motion = motionFrom(state);
+        List<DynamicObstacle> obstacles = null;
+        if (motion != null && snapshot.hasSurfaceProperties()) {
+            obstacles = DynamicAdapter.obstacles(new ArrayList<>(entities.values()), worldToken, dimension,
+                    sessionTick);
+        }
+        if (obstacles != null) {
+            pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
+                    SearchBudget.unlimited(), motion, obstacles, sessionTick, sessionTick + 20);
+        } else {
+            pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
+                    SearchBudget.unlimited(), motion);
+        }
         return true;
     }
 

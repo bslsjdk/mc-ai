@@ -27,6 +27,8 @@ class PlayerStateTest {
         assertFalse(state.flying());
         assertFalse(state.swimming());
         assertFalse(state.passenger());
+        assertTrue(Double.isNaN(state.gravity()));
+        assertTrue(Double.isNaN(state.groundSlipperiness()));
         assertTrue(state.onGround());
         assertTrue(state.controllable());
     }
@@ -47,5 +49,24 @@ class PlayerStateTest {
         assertTrue(state.swimming());
         assertFalse(state.passenger());
         assertFalse(state.onGround());
+    }
+
+    @Test
+    void motionFieldsAreRead() {
+        PlayerState state = PlayerState.from(json("""
+                {"tick":9,"x":1.5,"y":64.0,"z":-2.5,"vx":0.1,"vy":0.2,"vz":-0.1,
+                 "yaw":90.0,"pitch":0.0,"onGround":true,"controllable":true,
+                 "width":0.6,"height":1.8,"inWater":false,"inLava":false,"flying":false,
+                 "swimming":false,"passenger":false,"gravity":0.08,"stepHeight":0.6,
+                 "jumpVelocity":0.42,"groundSpeed":0.1,"groundSlipperiness":0.6,
+                 "airSpeed":0.02,"sprintAirSpeed":0.025999999}
+                """));
+        assertEquals(0.08, state.gravity());
+        assertEquals(0.6, state.stepHeight());
+        assertEquals(0.42, state.jumpVelocity());
+        assertEquals(0.1, state.groundSpeed());
+        assertEquals(0.6, state.groundSlipperiness());
+        assertEquals(0.02, state.airSpeed());
+        assertEquals(0.025999999, state.sprintAirSpeed());
     }
 }

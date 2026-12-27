@@ -87,6 +87,23 @@ public final class BridgeHooks {
     private static Method getBbHeight;
     private static Method setYRot;
     private static Method setXRot;
+    private static Method getGravity;
+    private static Method maxUpStep;
+    private static Method getBlockPosBelow;
+    private static Method getAttributeValue;
+    private static Method getEffect;
+    private static Method getAmplifier;
+    private static Method getChunkSource;
+    private static Method getChunk;
+    private static Method getBlockState;
+    private static Method blockStateGetBlock;
+    private static Method blockGetFriction;
+    private static Method vec3iGetX;
+    private static Method vec3iGetZ;
+    private static Object jumpStrengthAttribute;
+    private static Object movementSpeedAttribute;
+    private static Object jumpEffectHolder;
+    private static Object chunkStatusFull;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -244,6 +261,7 @@ public final class BridgeHooks {
             boolean flying = (Boolean) isFallFlying.invoke(player);
             boolean swimming = (Boolean) isSwimming.invoke(player);
             boolean passenger = (Boolean) isPassenger.invoke(player);
+            double[] motionParams = currentLevel == null ? null : sampleMotion(currentLevel, player);
 
             // Commands stay queued while a screen (loading/title/pause) is open and are applied
             // once the player is actually in game; nothing is dropped.
@@ -271,7 +289,7 @@ public final class BridgeHooks {
                         client.getClass().getClassLoader());
             }
             sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen,
-                    width, height, inWater, inLava, flying, swimming, passenger);
+                    width, height, inWater, inLava, flying, swimming, passenger, motionParams);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -382,10 +400,40 @@ public final class BridgeHooks {
         originalInput = null;
     }
 
+    /** Real per-tick motion inputs (gravity/step/jump/speed/slipperiness) or null when unavailable. */
+    private static double[] sampleMotion(Object level, Object player) {
+        try {
+            double gravity = ((Number) getGravity.invoke(player)).doubleValue();
+            double stepHeight = ((Number) maxUpStep.invoke(player)).doubleValue();
+            double jumpVelocity = ((Number) getAttributeValue.invoke(player, jumpStrengthAttribute)).doubleValue();
+            Object boost = getEffect.invoke(player, jumpEffectHolder);
+            if (boost != null) {
+                jumpVelocity += 0.1 * (((Number) getAmplifier.invoke(boost)).intValue() + 1);
+            }
+            double groundSpeed = ((Number) getAttributeValue.invoke(player, movementSpeedAttribute)).doubleValue();
+            Object pos = getBlockPosBelow.invoke(player);
+            int bx = ((Number) vec3iGetX.invoke(pos)).intValue();
+            int bz = ((Number) vec3iGetZ.invoke(pos)).intValue();
+            Object cache = getChunkSource.invoke(level);
+            Object chunk = getChunk.invoke(cache, bx >> 4, bz >> 4, chunkStatusFull, false);
+            if (chunk == null) {
+                return null;
+            }
+            Object blockState = getBlockState.invoke(level, pos);
+            Object block = blockStateGetBlock.invoke(blockState);
+            double slipperiness = ((Number) blockGetFriction.invoke(block)).doubleValue();
+            // Off-ground speeds are vanilla Player.getOffGroundSpeed() constants (sprint / walk).
+            return new double[]{gravity, stepHeight, jumpVelocity, groundSpeed, slipperiness, 0.02, 0.025999999};
+        } catch (Throwable failure) {
+            return null;
+        }
+    }
+
     private static void sendPlayerState(double x, double y, double z, double vx, double vy, double vz,
                                         double yaw, double pitch, boolean ground, boolean controllable,
                                         double width, double height, boolean inWater, boolean inLava,
-                                        boolean flying, boolean swimming, boolean passenger) {
+                                        boolean flying, boolean swimming, boolean passenger,
+                                        double[] motionParams) {
         if (server == null || !server.isConnected()) {
             return;
         }
@@ -409,6 +457,15 @@ public final class BridgeHooks {
         state.addProperty("flying", flying);
         state.addProperty("swimming", swimming);
         state.addProperty("passenger", passenger);
+        if (motionParams != null) {
+            state.addProperty("gravity", motionParams[0]);
+            state.addProperty("stepHeight", motionParams[1]);
+            state.addProperty("jumpVelocity", motionParams[2]);
+            state.addProperty("groundSpeed", motionParams[3]);
+            state.addProperty("groundSlipperiness", motionParams[4]);
+            state.addProperty("airSpeed", motionParams[5]);
+            state.addProperty("sprintAirSpeed", motionParams[6]);
+        }
         state.addProperty("worldToken", worldToken);
         state.addProperty("dimension", dimension);
         server.send(state);
@@ -504,6 +561,36 @@ public final class BridgeHooks {
         getBbHeight = entityClass.getMethod(required("entity.getBbHeight"));
         setYRot = entityClass.getMethod(required("entity.setYRot"), float.class);
         setXRot = entityClass.getMethod(required("entity.setXRot"), float.class);
+        getGravity = entityClass.getMethod(required("entity.getGravity"));
+        maxUpStep = entityClass.getMethod(required("entity.maxUpStep"));
+        getBlockPosBelow = entityClass.getMethod(required("entity.getBlockPosBelowThatAffectsMyMovement"));
+        Class<?> holderClass = Class.forName(required("holder.class"), false, loader);
+        getAttributeValue = livingClass.getMethod(required("livingentity.getAttributeValue"), holderClass);
+        getEffect = livingClass.getMethod(required("livingentity.getEffect"), holderClass);
+        Class<?> attributesClass = Class.forName(required("attributes.class"), false, loader);
+        jumpStrengthAttribute = attributesClass.getField(required("attributes.JUMP_STRENGTH")).get(null);
+        movementSpeedAttribute = attributesClass.getField(required("attributes.MOVEMENT_SPEED")).get(null);
+        Class<?> mobEffectsClass = Class.forName(required("mobeffects.class"), false, loader);
+        jumpEffectHolder = mobEffectsClass.getField(required("mobeffects.JUMP")).get(null);
+        Class<?> effectInstanceClass = Class.forName(required("mobeffectinstance.class"), false, loader);
+        getAmplifier = effectInstanceClass.getMethod(required("mobeffectinstance.getAmplifier"));
+        Class<?> clientLevelClass = Class.forName(required("level.class"), false, loader);
+        getChunkSource = clientLevelClass.getMethod(required("level.getChunkSource"));
+        Class<?> chunkStatusClass = Class.forName(required("chunkstatus.class"), false, loader);
+        chunkStatusFull = chunkStatusClass.getField(required("chunkstatus.FULL")).get(null);
+        Class<?> chunkCacheClass = Class.forName(required("clientchunkcache.class"), false, loader);
+        getChunk = chunkCacheClass.getMethod(required("clientchunkcache.getChunk"),
+                int.class, int.class, chunkStatusClass, boolean.class);
+        Class<?> blockPosClass = Class.forName(required("blockpos.class"), false, loader);
+        Class<?> levelClass2 = Class.forName(required("level.class"), false, loader);
+        getBlockState = levelClass2.getMethod(required("level.getBlockState"), blockPosClass);
+        Class<?> blockStateClass = Class.forName(required("blockstate.class"), false, loader);
+        blockStateGetBlock = blockStateClass.getMethod(required("blockstate.getBlock"));
+        Class<?> blockClass = Class.forName(required("block.class"), false, loader);
+        blockGetFriction = blockClass.getMethod(required("block.getFriction"));
+        Class<?> vec3iClass = Class.forName(required("vec3i.class"), false, loader);
+        vec3iGetX = vec3iClass.getMethod(required("vec3i.getX"));
+        vec3iGetZ = vec3iClass.getMethod(required("vec3i.getZ"));
         Class<?> vecClass = Class.forName(required("vec3.class"), false, loader);
         vecX = publicField(vecClass, required("vec3.x"));
         vecY = publicField(vecClass, required("vec3.y"));

@@ -10,7 +10,7 @@
 - 帧：UTF-8 换行分隔 JSON（`JsonLines`），单帧上限 1 MiB，超限拒绝。
 - 端点文件（`BridgeEndpoint`）：`{port, token, pid, protocolVersion}`，由 Agent 写到 `-Dmcai.agent.endpointFile=<path>`；只绑定 `127.0.0.1`，token 每次启动随机 16 字节十六进制。
 - 握手：控制侧发 `{"type":"auth","protocol":"1.0","token":...}`；Agent 校验 token 与协议版本，成功回 `{"type":"hello","protocol":"1.0","agent":"mc-ai-bridge-agent",...}`；不匹配回 `auth_rejected` 并断开。
-- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround,controllable,width,height,inWater,inLava,flying,swimming,passenger,worldToken,dimension}`（每 tick 一条，来自真实玩家；`controllable = screen == null`；`width/height` 是碰撞箱宽高，`flying` 是鞘翅滑翔 `isFallFlying`）；`pong{id}`。旧 Agent 缺新字段时控制侧按 0.6×1.8 站立默认与全 false 读取。
+- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround,controllable,width,height,inWater,inLava,flying,swimming,passenger,gravity,stepHeight,jumpVelocity,groundSpeed,groundSlipperiness,airSpeed,sprintAirSpeed,worldToken,dimension}`（每 tick 一条，来自真实玩家；`controllable = screen == null`；`width/height` 是碰撞箱宽高，`flying` 是鞘翅滑翔 `isFallFlying`）；`pong{id}`。旧 Agent 缺新字段时控制侧按 0.6×1.8 站立默认与全 false 读取；motion 字段缺失或脚下区块未加载时为 NaN/缺省，适配器退回静态规划（不伪造 0.6）。motion 字段来自真实玩家：`getGravity`、`maxUpStep`、`getAttributeValue(JUMP_STRENGTH/MOVEMENT_SPEED)`（含 Jump Boost）、`getBlockPosBelowThatAffectsMyMovement` 方块 `getFriction`；airSpeed/sprintAirSpeed 用原版常量 0.02/0.026。
 - 下行：`set_input{forward,sideways,jump}`、`set_look{yaw,pitch}`（直接设置真实玩家朝向，供寻路执行器对准路径）、`release_input`、`ping{id}`。
 - `BridgeClient`（控制侧连接、握手、收发）；`BridgeProbe`（CI 探针：连接 → 握手 → ping/pong → 等 10 个 onGround 的 player_state → 发送前进输入 40 tick → release → 校验水平位移 ≥ 1 格）。
 

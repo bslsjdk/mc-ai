@@ -94,7 +94,11 @@ public final class GeoPathStateProbe {
                     + " width=" + start.width() + " height=" + start.height()
                     + " onGround=" + start.onGround() + " inWater=" + start.inWater()
                     + " inLava=" + start.inLava() + " flying=" + start.flying()
-                    + " swimming=" + start.swimming() + " passenger=" + start.passenger());
+                    + " swimming=" + start.swimming() + " passenger=" + start.passenger()
+                    + " gravity=" + start.gravity() + " stepHeight=" + start.stepHeight()
+                    + " jumpVelocity=" + start.jumpVelocity() + " groundSpeed=" + start.groundSpeed()
+                    + " groundSlipperiness=" + start.groundSlipperiness()
+                    + " airSpeed=" + start.airSpeed() + " sprintAirSpeed=" + start.sprintAirSpeed());
             JsonObject request = BridgeClient.message("request_blocks");
             request.addProperty("requestId", "geo1");
             request.addProperty("minX", bx - 2);

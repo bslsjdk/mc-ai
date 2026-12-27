@@ -91,13 +91,27 @@ def main():
     ent = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.class", ent["obf"])
     for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround",
-                   "isInWater", "isInLava", "isSwimming", "isPassenger"):
+                   "isInWater", "isInLava", "isSwimming", "isPassenger",
+                   "getGravity", "maxUpStep", "getBlockPosBelowThatAffectsMyMovement"):
         put("entity." + method, ent["methods"][method + "()"])
     for method in ("setYRot", "setXRot"):
         put("entity." + method, pick_args(ent, method))
     living = need(classes, "net.minecraft.world.entity.LivingEntity")
     put("livingentity.class", living["obf"])
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
+    put("livingentity.getAttributeValue", pick_args(living, "getAttributeValue"))
+    put("livingentity.getEffect", pick_args(living, "getEffect"))
+    put("holder.class", need(classes, "net.minecraft.core.Holder")["obf"])
+    attrs = need(classes, "net.minecraft.world.entity.ai.attributes.Attributes")
+    put("attributes.class", attrs["obf"])
+    put("attributes.JUMP_STRENGTH", attrs["fields"]["JUMP_STRENGTH"])
+    put("attributes.MOVEMENT_SPEED", attrs["fields"]["MOVEMENT_SPEED"])
+    effects = need(classes, "net.minecraft.world.effect.MobEffects")
+    put("mobeffects.class", effects["obf"])
+    put("mobeffects.JUMP", effects["fields"]["JUMP"])
+    effectInstance = need(classes, "net.minecraft.world.effect.MobEffectInstance")
+    put("mobeffectinstance.class", effectInstance["obf"])
+    put("mobeffectinstance.getAmplifier", pick_method(effectInstance, "getAmplifier"))
 
     level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")
     put("level.class", level["obf"])
