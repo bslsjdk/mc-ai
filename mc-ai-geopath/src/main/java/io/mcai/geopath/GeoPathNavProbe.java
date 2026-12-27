@@ -189,6 +189,7 @@ public final class GeoPathNavProbe {
             System.out.println(String.format(Locale.ROOT,
                     "GEO_NAV_PROBE_START x=%.3f y=%.3f z=%.3f goal=%.3f,%.3f,%.3f region=%d,%d,%d..%d,%d,%d",
                     start.x(), start.y(), start.z(), goalX, goalY, goalZ, minX, minY, minZ, maxX, maxY, maxZ));
+            System.out.flush();
             boolean inputHeld = false;
             PlayerState last = start;
             int ticks = 0;
@@ -263,6 +264,7 @@ public final class GeoPathNavProbe {
                 String gate = session.gateNote();
                 if (!gate.isEmpty()) {
                     System.out.println("GEO_NAV_PROBE_GATE " + gate);
+                    System.out.flush();
                 }
                 if (step.phase() == GeoPathNavigationSession.Phase.RECOVERING) {
                     String recoveryState = session.recoveryState();
@@ -270,9 +272,11 @@ public final class GeoPathNavProbe {
                         lastRecoveryState = recoveryState;
                         System.out.println("GEO_NAV_PROBE_RECOVERY state=" + recoveryState
                                 + " detail=" + step.detail());
+                        System.out.flush();
                     }
                 } else if (!lastRecoveryState.isEmpty()) {
                     System.out.println("GEO_NAV_PROBE_RECOVERED state=" + step.phase());
+                    System.out.flush();
                     lastRecoveryState = "";
                 }
                 if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && !step.releaseInput()) {
@@ -290,10 +294,12 @@ public final class GeoPathNavProbe {
                     System.out.println(String.format(Locale.ROOT,
                             "GEO_NAV_PROBE_TICK tick=%d candidate=%d phase=%s x=%.3f y=%.3f z=%.3f detail=%s",
                             ticks, candidate, step.phase(), state.x(), state.y(), state.z(), step.detail()));
+                    System.out.flush();
                 }
                 if (step.phase() == GeoPathNavigationSession.Phase.ARRIVED) {
                     System.out.println("GEO_NAV_PROBE_ARRIVED ticks=" + ticks + " moved="
                             + Math.hypot(state.x() - start.x(), state.z() - start.z()));
+                    System.out.flush();
                     success = true;
                     break;
                 }
@@ -351,6 +357,7 @@ public final class GeoPathNavProbe {
                         && Math.abs(state.y() - goalY) <= 0.5) {
                     System.out.println("GEO_NAV_PROBE_ARRIVED ticks=" + ticks + " moved="
                             + Math.hypot(state.x() - start.x(), state.z() - start.z()));
+                    System.out.flush();
                     success = true;
                     break;
                 }
