@@ -179,7 +179,7 @@ public final class BridgeHooks {
                         + " moved=" + fmt(x - startX, y - startY, z - startZ));
             }
 
-            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground);
+            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -265,7 +265,7 @@ public final class BridgeHooks {
     }
 
     private static void sendPlayerState(double x, double y, double z, double vx, double vy, double vz,
-                                        double yaw, double pitch, boolean ground) {
+                                        double yaw, double pitch, boolean ground, boolean controllable) {
         if (server == null || !server.isConnected()) {
             return;
         }
@@ -281,6 +281,7 @@ public final class BridgeHooks {
         state.addProperty("yaw", yaw);
         state.addProperty("pitch", pitch);
         state.addProperty("onGround", ground);
+        state.addProperty("controllable", controllable);
         state.addProperty("worldToken", worldToken);
         state.addProperty("dimension", dimension);
         server.send(state);

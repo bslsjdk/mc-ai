@@ -67,7 +67,7 @@ public final class BridgeProbe {
                     case "player_state" -> {
                         PlayerState state = PlayerState.from(message);
                         if (start == null) {
-                            if (state.onGround()) {
+                            if (state.onGround() && state.controllable()) {
                                 eligible++;
                                 if (eligible >= 10) {
                                     start = state;
@@ -76,14 +76,20 @@ public final class BridgeProbe {
                                 }
                             }
                         } else if (movedTicks < 40) {
-                            movedTicks++;
-                            if (movedTicks >= 40) {
-                                client.send(BridgeClient.releaseInput());
-                                end = state;
-                                System.out.println("BRIDGE_PROBE_INPUT_OFF tick=" + state.tick());
-                                break;
+                            double distX = state.x() - start.x();
+                            double distZ = state.z() - start.z();
+                            boolean startedMoving = movedTicks > 0
+                                    || (distX * distX + distZ * distZ) > 0.05 * 0.05;
+                            if (startedMoving) {
+                                movedTicks++;
+                                if (movedTicks >= 40) {
+                                    client.send(BridgeClient.releaseInput());
+                                    end = state;
+                                    System.out.println("BRIDGE_PROBE_INPUT_OFF tick=" + state.tick());
+                                    break;
+                                }
                             }
-                            // Keep the input command flowing so it takes effect once the loading screen closes.
+                            // Keep the input command flowing until movement is observed.
                             client.send(BridgeClient.setInput(1.0, 0.0, false));
                         }
                     }
