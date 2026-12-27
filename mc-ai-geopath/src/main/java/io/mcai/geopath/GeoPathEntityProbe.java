@@ -86,6 +86,7 @@ public final class GeoPathEntityProbe {
             }
             EnvironmentSnapshot env = collector.build().snapshot();
 
+            System.out.println("GEO_ENTITY_PROBE_POS " + bx + " " + by + " " + bz);
             System.out.println("GEO_ENTITY_PROBE_READY");
             System.out.flush();
 

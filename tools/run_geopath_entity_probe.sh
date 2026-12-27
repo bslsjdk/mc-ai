@@ -67,9 +67,16 @@ PROBE_PID=$!
 PLACED=0
 for _ in $(seq 1 300); do
   if [ "$PLACED" = 0 ] && [ -f "$WORK/probe.out" ]; then
-    if grep -q '^GEO_ENTITY_PROBE_READY' "$WORK/probe.out"; then
-      echo 'execute at Tester run summon minecraft:villager ~3 ~ ~ {NoAI:1b,Health:1.0f,Silent:1b,PersistenceRequired:1b}' >&3
-      PLACED=1
+    if [ "$PLACED" = 0 ] && grep -q '^GEO_ENTITY_PROBE_READY' "$WORK/probe.out"; then
+      P=$(grep -m1 '^GEO_ENTITY_PROBE_POS ' "$WORK/probe.out" | awk '{print $2" "$3" "$4}' || true)
+      if [ -n "$P" ]; then
+        X=$(echo "$P" | awk '{print $1+3}')
+        Y=$(echo "$P" | awk '{print $2}')
+        Z=$(echo "$P" | awk '{print $3}')
+        echo "summon minecraft:villager $X $Y $Z {NoAI:1b,Health:1.0f,Silent:1b,PersistenceRequired:1b}" >&3
+        echo "data get entity @e[type=minecraft:villager,limit=1] Pos" >&3
+        PLACED=1
+      fi
     fi
   fi
   if ! kill -0 "$PROBE_PID" 2>/dev/null; then break; fi
