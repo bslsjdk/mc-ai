@@ -175,3 +175,11 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - 协议版本仍 `1.0`，门禁/语义不变；发布 tag `v0.3.9`，提交 `e7f1864`（代码与零分配 step 3b 的 `46211be` 一致，只改版本号与文档），release run `52132540974` success，测试 697/697 通过。
 - `geopath3d-0.3.9.jar`：781,632 字节，391 classes，SHA-256 `6a878cd279b4af03e8abbceeb933422c955b21b123d84c16c723e2f17bbed8bd`；`geopath3d-0.3.9-sources.jar` SHA-256 `c951e43facf818f27f8c17e5764a6aa029bb115cd11678e969476d036968cc59`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.9`。
 - mc-ai 的 CI/build 已切到 `geopath3d-0.3.9.jar` 并校验该 SHA-256；探针回归（commit `deaf6c0`，run `52134700785`）15 个 job 全成功：build、fabric×2、launcher、headless、bridge-ipc、geopath state/nav/blockchange/delta/place/program/container/entity/task-probe，行为与 0.3.8 一致。
+
+### 阶段 8 长稳 200 轮（0.3.9，2026-12-27）
+
+- 来源：GeoPath3D 提交 `c9a6c1d`，run `52135790316`（`benchmark-stage8` success，artifact `17986408850`，CPU EPYC 9V74，`-Xmx1g`，rounds=200），文档 `docs/STAGE8-PERFORMANCE-BASELINE.md` §9 提交 `dad5e68`。
+- 长稳 200 轮：P50 49.6 ms、P95 59.5 ms、max 67.8 ms；合计分配 4078 MB（20.4 MB/轮）。
+- retained heap 每 33 轮采样：11.0 → 10.7 → 10.7 → 10.7 → 10.7 → 10.7 MB，200 轮无增长；线程数始终 6；GC 66 次共 245 ms（G1 ~3.7 ms/次，线性无堆积）。
+- 同 run：快照 6.76 ms / 8.41 MB、静态 1.24 ms / 0.79 MB、动态空障碍 82.7 ms / 97.85 MB、1 障碍 384.3 ms / 554.68 MB、controller tick 0.007 ms / 0.13 MB。
+- 引擎侧长稳证据已齐；待 mc-ai 真实客户端长跑内存数据一起对 mc-ai + MC + 引擎合计 ~1 GB 预算。
