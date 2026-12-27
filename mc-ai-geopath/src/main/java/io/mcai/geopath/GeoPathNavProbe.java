@@ -42,6 +42,7 @@ public final class GeoPathNavProbe {
         }
         Path endpointFile = Path.of(args[0]);
         long deadline = System.currentTimeMillis() + (args.length > 1 ? Long.parseLong(args[1]) : 180) * 1000L;
+        Path readyFile = args.length > 2 ? Path.of(args[2]) : null;
         while (!Files.isRegularFile(endpointFile)) {
             if (System.currentTimeMillis() > deadline) {
                 throw new java.io.IOException("endpoint file not found: " + endpointFile);
@@ -199,6 +200,8 @@ public final class GeoPathNavProbe {
             long nextPendingResend = 0L;
             long lastStateTick = -1L;
             String lastRecoveryState = "";
+            boolean holdingForDelta = false;
+            boolean holdDone = readyFile == null;
             boolean success = false;
             while (System.currentTimeMillis() < deadline) {
                 JsonObject message = client.read();
@@ -213,6 +216,13 @@ public final class GeoPathNavProbe {
                             + " stateId=" + message.get("stateId").getAsInt()
                             + " env=" + (message.has("environmentVersion")
                                     ? message.get("environmentVersion").getAsLong() : -1));
+                    System.out.flush();
+                    if (holdingForDelta) {
+                        holdingForDelta = false;
+                        holdDone = true;
+                        System.out.println("GEO_NAV_PROBE_DELTA_SEEN");
+                        System.out.flush();
+                    }
                 }
                 JsonObject extra;
                 while ((extra = client.poll()) != null) {
@@ -223,6 +233,21 @@ public final class GeoPathNavProbe {
                         System.out.println("GEO_NAV_PROBE_SNAPSHOT_REFRESHED " + pendingSnapshotId);
                         pendingSnapshotId = null;
                         session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                    }
+                    if ("block_delta".equals(extraType)) {
+                        var pos = extra.getAsJsonArray("pos");
+                        System.out.println("GEO_NAV_PROBE_DELTA pos=" + pos.get(0).getAsInt() + ","
+                                + pos.get(1).getAsInt() + "," + pos.get(2).getAsInt()
+                                + " stateId=" + extra.get("stateId").getAsInt()
+                                + " env=" + (extra.has("environmentVersion")
+                                        ? extra.get("environmentVersion").getAsLong() : -1));
+                        System.out.flush();
+                        if (holdingForDelta) {
+                            holdingForDelta = false;
+                            holdDone = true;
+                            System.out.println("GEO_NAV_PROBE_DELTA_SEEN");
+                            System.out.flush();
+                        }
                     }
                     if ("player_state".equals(extraType)) {
                         message = extra;
@@ -266,7 +291,18 @@ public final class GeoPathNavProbe {
                     }
                     continue;
                 }
+                if (holdingForDelta) {
+                    // Hold still WITHOUT ticking the controller so the stuck detector does not fire
+                    // while the script injects the block change.
+                    continue;
+                }
                 GeoPathNavigationSession.Step step = session.tick(state, state.tick(), !state.controllable());
+                if (!holdDone && step.phase() == GeoPathNavigationSession.Phase.RUNNING && !holdingForDelta) {
+                    holdingForDelta = true;
+                    Files.writeString(readyFile, "running\n");
+                    System.out.println("GEO_NAV_PROBE_HOLD ready=" + readyFile);
+                    System.out.flush();
+                }
                 String gate = session.gateNote();
                 if (!gate.isEmpty()) {
                     System.out.println("GEO_NAV_PROBE_GATE " + gate);

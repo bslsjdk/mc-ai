@@ -79,11 +79,11 @@ fail() {
   exit 1
 }
 
-wait_running() {
-  local out="$1"
+wait_ready() {
+  local ready="$1"
   local pid="$2"
   for _ in $(seq 1 150); do
-    if grep -q 'phase=RUNNING' "$out" 2>/dev/null; then return 0; fi
+    if [ -f "$ready" ]; then return 0; fi
     if ! kill -0 "$pid" 2>/dev/null; then return 1; fi
     sleep 1
   done
@@ -91,10 +91,10 @@ wait_running() {
 }
 
 echo "== scenario A: change a ground block away from the path"
-"$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-a.out" 2>&1 &
+rm -f "$WORK/ready-a"
+"$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 "$WORK/ready-a" > "$WORK/nav-a.out" 2>&1 &
 PID_A=$!
-wait_running "$WORK/nav-a.out" "$PID_A" || fail "scenario A never reached RUNNING"
-sleep 2
+wait_ready "$WORK/ready-a" "$PID_A" || fail "scenario A never reached RUNNING"
 START=$(grep -m1 '^GEO_NAV_PROBE_START ' "$WORK/nav-a.out" | sed -E 's/.*x=([-0-9.]+) y=([-0-9.]+) z=([-0-9.]+).*/\1 \2 \3/' || true)
 if [ -z "$START" ]; then fail "scenario A missing START line"; fi
 read -r SX SY SZ <<< "$START"
@@ -123,10 +123,10 @@ sleep 2
 if ! launch_client; then
   fail "scenario B client did not start"
 fi
-"$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-b.out" 2>&1 &
+rm -f "$WORK/ready-b"
+"$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 "$WORK/ready-b" > "$WORK/nav-b.out" 2>&1 &
 PID_B=$!
-wait_running "$WORK/nav-b.out" "$PID_B" || fail "scenario B never reached RUNNING"
-sleep 2
+wait_ready "$WORK/ready-b" "$PID_B" || fail "scenario B never reached RUNNING"
 START_B=$(grep -m1 '^GEO_NAV_PROBE_START ' "$WORK/nav-b.out" | sed -E 's/.*x=([-0-9.]+) y=([-0-9.]+) z=([-0-9.]+).*/\1 \2 \3/' || true)
 if [ -z "$START_B" ]; then fail "scenario B missing START line"; fi
 read -r SX2 SY2 SZ2 <<< "$START_B"
