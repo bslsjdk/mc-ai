@@ -68,9 +68,17 @@ public final class BridgeEntityObservations {
                     entity.get("vz").getAsDouble());
             BoxShape shape = new BoxShape(AABB.of(-width / 2, 0, -width / 2, width / 2, height, width / 2));
             EntityMotionTracker.Classification classification = tracker.record(id, tick, position, velocity);
-            EntityObservation observation = EntityObservation.fromClassification(id,
-                    entity.get("type").getAsString(), shape, position, velocity, tick,
-                    worldToken, dimension, tick + horizon, classification);
+            EntityObservation observation;
+            if (classification == null || classification.model() == EntityMotionTracker.Model.UNKNOWN) {
+                // UNKNOWN stays UNKNOWN (never static), but keeps the planning-window validity:
+                // unknownMotion()'s fixed +20 would drop the entity from the obstacle list
+                // between 40-tick snapshots, silently removing a risk.
+                observation = new EntityObservation(id, entity.get("type").getAsString(), shape, position,
+                        velocity, tick, worldToken, dimension, tick + horizon, Double.NaN);
+            } else {
+                observation = EntityObservation.fromClassification(id, entity.get("type").getAsString(),
+                        shape, position, velocity, tick, worldToken, dimension, tick + horizon, classification);
+            }
             next.put(id, observation);
             present.add(id);
         }
