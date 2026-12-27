@@ -314,7 +314,7 @@ public final class BridgeHooks {
 
     private static String lastScreenName = "";
 
-    /** Screen open: restore the original input and drop queued AI commands. */
+    /** Screen open: restore the original input and drop queued AI commands (ping still answered). */
     private static void releaseWhileScreenOpen(Object player) throws Exception {
         if (inputOn) {
             restoreInput(player);
@@ -326,6 +326,15 @@ public final class BridgeHooks {
             JsonObject command = server.pollCommand();
             if (command == null) {
                 break;
+            }
+            String type = command.has("type") ? command.get("type").getAsString() : "";
+            if ("ping".equals(type)) {
+                JsonObject pong = new JsonObject();
+                pong.addProperty("type", "pong");
+                if (command.has("id")) {
+                    pong.addProperty("id", command.get("id").getAsString());
+                }
+                server.send(pong);
             }
         }
     }
