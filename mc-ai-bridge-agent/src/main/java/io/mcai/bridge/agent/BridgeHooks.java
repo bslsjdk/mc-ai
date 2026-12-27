@@ -1,5 +1,6 @@
 package io.mcai.bridge.agent;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
@@ -104,6 +105,14 @@ public final class BridgeHooks {
     private static Object movementSpeedAttribute;
     private static Object jumpEffectHolder;
     private static Object chunkStatusFull;
+    private static Method getInventory;
+    private static Field inventoryItemsField;
+    private static Field inventorySelectedField;
+    private static Method stackGetItem;
+    private static Method stackGetCount;
+    private static Method stackIsEmpty;
+    private static Object itemRegistry;
+    private static Method registryGetKey;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -393,6 +402,31 @@ public final class BridgeHooks {
                                 worldInfo, tickCount);
                     }
                 }
+                case "request_inventory" -> {
+                    Object inventory = getInventory.invoke(player);
+                    Object items = inventoryItemsField.get(inventory);
+                    int selected = inventorySelectedField.getInt(inventory);
+                    JsonArray slots = new JsonArray();
+                    int index = 0;
+                    for (Object stack : (Iterable<?>) items) {
+                        if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                            Object item = stackGetItem.invoke(stack);
+                            Object key = registryGetKey.invoke(itemRegistry, item);
+                            JsonObject entry = new JsonObject();
+                            entry.addProperty("slot", index);
+                            entry.addProperty("itemId", String.valueOf(key));
+                            entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                            slots.add(entry);
+                        }
+                        index++;
+                    }
+                    JsonObject snapshot = new JsonObject();
+                    snapshot.addProperty("type", "inventory_snapshot");
+                    snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+                    snapshot.addProperty("selectedSlot", selected);
+                    snapshot.add("slots", slots);
+                    server.send(snapshot);
+                }
                 case "resync" -> {
                     tracker.resync(server, command.has("requestId") ? command.get("requestId").getAsString() : "",
                             worldToken, tickCount, server.droppedOutbound());
@@ -608,6 +642,19 @@ public final class BridgeHooks {
         Class<?> attributesClass = Class.forName(required("attributes.class"), false, loader);
         jumpStrengthAttribute = attributesClass.getField(required("attributes.JUMP_STRENGTH")).get(null);
         movementSpeedAttribute = attributesClass.getField(required("attributes.MOVEMENT_SPEED")).get(null);
+        Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
+        getInventory = playerClass2.getMethod(required("player.getInventory"));
+        Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);
+        inventoryItemsField = inventoryClass.getField(required("inventory.items"));
+        inventorySelectedField = inventoryClass.getField(required("inventory.selected"));
+        Class<?> itemStackClass = Class.forName(required("itemstack.class"), false, loader);
+        stackGetItem = itemStackClass.getMethod(required("itemstack.getItem"));
+        stackGetCount = itemStackClass.getMethod(required("itemstack.getCount"));
+        stackIsEmpty = itemStackClass.getMethod(required("itemstack.isEmpty"));
+        Class<?> builtinClass2 = Class.forName(required("builtinregistries.class"), false, loader);
+        itemRegistry = builtinClass2.getField(required("builtinregistries.ITEM")).get(null);
+        Class<?> registryClass2 = Class.forName(required("registry.class"), false, loader);
+        registryGetKey = registryClass2.getMethod(required("registry.getKey"), Object.class);
         Class<?> mobEffectsClass = Class.forName(required("mobeffects.class"), false, loader);
         jumpEffectHolder = mobEffectsClass.getField(required("mobeffects.JUMP")).get(null);
         Class<?> effectInstanceClass = Class.forName(required("mobeffectinstance.class"), false, loader);

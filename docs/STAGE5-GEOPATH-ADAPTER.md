@@ -89,6 +89,9 @@
 - 执行期动态校验：`GeoPathNavigationSession.execute` 在 controller 有当前动作且存在实体观测时，用 `RunningDynamicMonitor.check(action, actionTick, nowTick, nowTick+600, activeProfile, DynamicAdapter.obstacles(...))`，`verdict.risk()` 直接走 `enterRecovery("dynamic risk: ...")`；恢复的 `submitPlan` 本来就传 `DynamicAdapter.obstacles(entities,...)`（无实体为空 list）。
 - 仍缺：Action/物品栏/容器观测（Bridge 需新增 `request_inventory`/`request_container` 与操作确认）、阶段 6 程序/交互运行时。
 
+- 背包观测：Bridge 新增 `request_inventory` → `inventory_snapshot{requestId, selectedSlot, slots:[{slot,itemId,count}]}`（Agent 反射 `player.getInventory()`、`inventory.items/selected`、`ItemStack.getItem/getCount/isEmpty`、`BuiltInRegistries.ITEM`）；探针启动时请求并打印 `GEO_NAV_PROBE_INVENTORY`。
+- 容器快照与操作命令（`action_use`/`action_attack`）形状已定，尚未实现。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
