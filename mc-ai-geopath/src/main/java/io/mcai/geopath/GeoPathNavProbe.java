@@ -205,6 +205,14 @@ public final class GeoPathNavProbe {
                     throw new java.io.IOException("bridge closed while navigating");
                 }
                 source.apply(message);
+                if ("block_delta".equals(message.get("type").getAsString())) {
+                    var pos = message.getAsJsonArray("pos");
+                    System.out.println("GEO_NAV_PROBE_DELTA pos=" + pos.get(0).getAsInt() + ","
+                            + pos.get(1).getAsInt() + "," + pos.get(2).getAsInt()
+                            + " stateId=" + message.get("stateId").getAsInt()
+                            + " env=" + (message.has("environmentVersion")
+                                    ? message.get("environmentVersion").getAsLong() : -1));
+                }
                 JsonObject extra;
                 while ((extra = client.poll()) != null) {
                     source.apply(extra);
@@ -341,6 +349,8 @@ public final class GeoPathNavProbe {
                 }
                 if (Math.hypot(state.x() - goalX, state.z() - goalZ) <= 0.6
                         && Math.abs(state.y() - goalY) <= 0.5) {
+                    System.out.println("GEO_NAV_PROBE_ARRIVED ticks=" + ticks + " moved="
+                            + Math.hypot(state.x() - start.x(), state.z() - start.z()));
                     success = true;
                     break;
                 }
