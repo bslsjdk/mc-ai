@@ -33,7 +33,9 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
   incl. player); motion classification and DynamicRevision stay on the control-side GeoPath3D adapter.
   Stage 4 (cont.): incremental block/chunk packet hooks with environmentVersion/epoch/seq, per-chunk versions and
   lifecycle versions, block_delta/chunk_event, resync_begin/end, snapshot version capture (probe: env 4328 -> resync 4329).
-  No real block-change delta verification yet (needs Action commands), no inventory/container observation or action execution.
+  Stage 5 (start): `mc-ai-geopath` BridgeWorldStateSource adapter over GeoPath3D 0.3.3 (shape table, chunk states/versions,
+  3x3x3 BlockChange history, resync/epoch, surface UNKNOWN); real-client probe: LOADED chunk, ground BoxShape, surfaceKnown=true.
+  No real block-change delta verification yet (needs Action commands), no snapshot collector/planner wiring, no inventory/container observation or action execution.
 - Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
   resources, memory benchmarks, navigation integration, MCP/tool API, dynamic plugins, GeoPath3D integration.
 
@@ -55,6 +57,7 @@ mc-ai-runtime-api/    pure-Java Runtime SPI: state machine, events, snapshot, ad
 mc-ai-client-fabric/  Fabric 1.21.1 client adapter, entrypoint and built-in runtime plugin (Loom)
 mc-ai-launcher/       minimal vanilla launcher: install, Java, profiles, launch/stop/status/logs (pure Java + Gson)
 mc-ai-bridge-protocol/ pure-Java loopback IPC protocol 1.0, endpoint/auth, PlayerState, BridgeClient, BridgeProbe
+mc-ai-geopath/        GeoPath3D 0.3.3 adapter: BridgeWorldStateSource (WorldStateSource) + real-client state probe
 mc-ai-bridge-agent/   Java Agent (Premain + ASM): tick hook, player state read, loopback BridgeServer, input commands
 docs/                 architecture, plugin API and runtime SPI documentation
 ```
@@ -96,5 +99,6 @@ Normal mode never exits on its own.
 - `docs/STAGE2-LAUNCHER.md` — stage 2 launcher scope, CLI, CI evidence and known gaps.
 - `docs/STAGE3-BRIDGE-AGENT.md` — Java Agent experiment scope, CI evidence and what is not proven yet.
 - `docs/STAGE4-BRIDGE-IPC.md` — loopback IPC protocol, player_state stream, input commands, CI evidence and gaps.
+- `docs/STAGE5-GEOPATH-ADAPTER.md` — GeoPath3D WorldStateSource adapter scope, CI evidence and remaining stage 5 work.
 - `docs/GEOPATH3D_DEPENDENCY.md` — pinned GeoPath3D release artifact and SHA-256.
 - `docs/round1/` — round 1 audit, architecture, Bridge/headless/memory/API/plugin/GeoPath3D proposals.
