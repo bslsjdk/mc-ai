@@ -106,9 +106,22 @@ public final class GeoPathPlaceProbe {
                 System.err.println("GEO_PLACE_PROBE_FAILED plan not executable: " + plan.status());
                 return 1;
             }
-            InteractionStand stand = InteractionVerifier.chooseStand(plan.stands(), 4.5);
+            InteractionStand stand = null;
+            java.util.List<InteractionStand> sorted = new java.util.ArrayList<>(plan.stands());
+            sorted.sort(java.util.Comparator.comparingDouble(InteractionStand::eyeDistance));
+            for (InteractionStand candidate : sorted) {
+                if (candidate.eyeDistance() > 4.5) continue;
+                // the placed block must not intersect the player's box at this stand
+                double px = candidate.feetPosition().x(), py = candidate.feetPosition().y(), pz = candidate.feetPosition().z();
+                double ix0 = Math.max(px - 0.3, gx), ix1 = Math.min(px + 0.3, gx + 1);
+                double iy0 = Math.max(py, by), iy1 = Math.min(py + 1.8, by + 1);
+                double iz0 = Math.max(pz - 0.3, gz), iz1 = Math.min(pz + 0.3, gz + 1);
+                if (ix0 < ix1 && iy0 < iy1 && iz0 < iz1) continue;
+                stand = candidate;
+                break;
+            }
             if (stand == null) {
-                System.err.println("GEO_PLACE_PROBE_FAILED no stand within reach");
+                System.err.println("GEO_PLACE_PROBE_FAILED no stand within reach that keeps the target cell free");
                 return 1;
             }
             Verification verification = plan.verification();
