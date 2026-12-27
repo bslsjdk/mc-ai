@@ -149,11 +149,11 @@ public final class GeoPathNavProbe {
             System.out.println("GEO_NAV_PROBE_FRESH " + freshId + " environmentVersion="
                     + source.environmentVersion());
             List<double[]> candidates = new ArrayList<>();
-            for (int distance = 2; distance <= 5; distance++) {
+            for (int distance = 2; distance <= 6; distance++) {
                 for (int dx = -distance; dx <= distance; dx++) {
                     for (int dz = -distance; dz <= distance; dz++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != distance) continue;
-                        for (int dy : new int[]{0, 1, -1}) {
+                        for (int dy : new int[]{0, 1, -1, 2, -2}) {
                             int gx = bx + dx;
                             int gy = by + dy;
                             int gz = bz + dz;
