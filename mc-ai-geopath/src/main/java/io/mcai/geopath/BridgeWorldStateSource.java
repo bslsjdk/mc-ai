@@ -234,8 +234,14 @@ public final class BridgeWorldStateSource implements WorldStateSource {
             }
         }
         environmentVersion = Math.max(environmentVersion, snapshotEnv);
-        if (historyFloor == Long.MAX_VALUE) {
-            historyFloor = environmentVersion;
+        if (snapshotEpoch == epoch && reliable) {
+            // A reliable snapshot is a new baseline: history before it may be discarded, and
+            // changes from this version on can be answered completely.
+            if (historyInvalid) {
+                history.clear();
+            }
+            historyInvalid = false;
+            historyFloor = Math.min(historyFloor, environmentVersion);
         }
     }
 
