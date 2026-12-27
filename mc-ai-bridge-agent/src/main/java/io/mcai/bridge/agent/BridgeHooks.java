@@ -479,6 +479,7 @@ public final class BridgeHooks {
                         JsonObject worldInfo = new JsonObject();
                         worldInfo.addProperty("worldToken", worldToken);
                         worldInfo.addProperty("dimension", dimension);
+                        log("MC_AI_AGENT_ENTITIES_REQUEST tick=" + tickCount);
                         entitySampler.handle(level, player, command, server, client.getClass().getClassLoader(),
                                 worldInfo, tickCount);
                     }

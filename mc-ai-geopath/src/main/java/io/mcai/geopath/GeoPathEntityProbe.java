@@ -95,12 +95,17 @@ public final class GeoPathEntityProbe {
             long observedTick = start.tick();
             Map<Long, EntityObservation> entities = new LinkedHashMap<>();
             long summonDeadline = Math.min(deadline, System.currentTimeMillis() + 20000L);
+            int rounds = 0;
             while (System.currentTimeMillis() < summonDeadline) {
                 JsonObject snapshot = requestEntities(client, source, "ent" + observedTick, 16, deadline);
                 if (snapshot == null) continue;
                 observedTick = snapshot.get("tick").getAsLong();
                 observations.apply(snapshot);
                 entities = observations.latest();
+                if (rounds++ < 3) {
+                    System.out.println("GEO_ENTITY_PROBE_SNAPSHOT count=" + snapshot.getAsJsonArray("entities").size()
+                            + " types=" + types(snapshot) + " tick=" + observedTick);
+                }
                 huskId = findType(snapshot, "minecraft:villager");
                 if (huskId >= 0) break;
                 Thread.sleep(250L);
@@ -218,6 +223,16 @@ public final class GeoPathEntityProbe {
             System.out.println("GEO_ENTITY_PROBE_OK");
             return 0;
         }
+    }
+
+    private static String types(JsonObject snapshot) {
+        StringBuilder out = new StringBuilder("[");
+        for (JsonElement element : snapshot.getAsJsonArray("entities")) {
+            JsonObject entity = element.getAsJsonObject();
+            if (out.length() > 1) out.append(",");
+            out.append(entity.get("type").getAsString());
+        }
+        return out.append("]").toString();
     }
 
     private static long findType(JsonObject snapshot, String type) {
