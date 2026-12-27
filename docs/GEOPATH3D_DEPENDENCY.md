@@ -138,3 +138,18 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - `geopath3d-0.3.8-sources.jar`：SHA-256 `7136f708597039df50ea7de2b5c4bf9d5a74faadbaa912af3c1a5a83c5a303a0`。
 - 变化：`InteractionPlanner.planPlace` 改为环形采样（r=0.6..reach、24 方向、3 高度），先过滤掉“玩家碰撞箱与目标格 AABB 相交”的站位再按 eyeDistance 排序取前 8；新增 `placeStandsNeverOverlapTheTargetCell` 测试。超平坦放地面方块时最近合法站位在相邻格中心。
 - mc-ai 的 CI/build 已切到 `geopath3d-0.3.8.jar` 并校验该 SHA-256；`GeoPathPlaceProbe` 去掉自加的碰撞箱过滤，直接用 `eyeDistance` 最小站位。
+
+## 引擎侧性能基线（阶段 8，0.3.8，2026-12-27）
+
+- 来源：GeoPath3D 提交 `eb4cd61`，workflow `benchmark-stage8` run `52121435483` success；报告 artifact `geopath3d-benchmark-stage8/stage8-baseline.txt`，文档 `docs/STAGE8-PERFORMANCE-BASELINE.md`（提交 `7de04a8`）。
+- 环境：Linux x86_64 4 核 AMD EPYC 9V45，OpenJDK 21.0.13.1，`-Xmx1g -XX:+UseG1GC`，`reps=5 rounds=12 slice=512`，采集区域 33×3×33 块（9 区块列），合成平地世界。
+- 数字（P50 / P95 / 每次分配）：
+  - 快照采集+构建（512 块/片，7 片）：6.19 ms / 7.12 ms / 1.79 MB
+  - 静态规划 `planOutput`（A*，8 格）：1.33 ms / 1.95 ms / 0.17 MB
+  - 动态规划（CompactTemporal，空障碍）：112.4 ms / 334.4 ms / 185.6 MB
+  - 动态规划（1 个静止障碍）：484.5 ms / 720.8 ms / 1324.2 MB
+  - 执行控制 tick（带 RegionVersion/ChangeRange 门禁）：0.007 ms / 0.057 ms / 6.5 KB
+  - 长稳 12 轮（每轮采集+静态+动态+一次世界变更）：P50 77.3 ms / P95 100.3 ms / 213 MB/轮
+  - 长稳 retained heap 强制 GC 后稳定 10.8–11.2 MB（无泄漏），线程数稳定 6，GC 41 次共 127 ms（G1 ~3 ms/次）
+- 口径：这是**引擎纯 Java 基准**，不含客户端/渲染/Bridge 内存；合计内存目标 1 GB 需要和真实客户端长跑数据一起算。
+- 发现：动态规划分配是绝对大头（空障碍 186 MB/次、1 障碍 1.32 GB/次），GC 压力主要来自这里；静态链路很快（采集 6 ms、静态规划 1.3 ms、tick 7 µs）。GeoPath3D 侧下一步做动态规划临时对象分配优化（目标单次 ~10 MB 量级）后重跑同一基准对比。
