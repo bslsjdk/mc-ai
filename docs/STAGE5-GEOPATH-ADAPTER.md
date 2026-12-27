@@ -42,11 +42,22 @@
 3. 快照历史基线：可靠且 epoch 一致的快照现在作为新历史基线（修单元测试暴露的 `complete=false`）。
 4. 适配器边界检查允许固定 jar 的 file dependency。
 
-## 4. 尚未做（阶段 5 剩余）
+## 4. 链路接入：collector → GoalResolver → PlanOutput → NavigationExecutionController（`570f68e`）
 
-- 未接入 `IncrementalSnapshotCollector` → `GoalResolver` → `PlanOutput` → `NavigationExecutionController`（下一块）。
+- `GeoPathNavigationSession`：每 tick 从 Bridge `player_state` 构造 GeoPath `PlayerState`；`IncrementalSnapshotCollector` 分片采集（区域由调用方给出）；采集完成且一致后 `GoalResolver.resolve` + `GeoPath3D.planOutput(...)`，仅 `executable()` 时 `controller.start`；执行期每 tick 计算 `RegionVersion.captureForChunks(pathChunkKeys)`、`changesBetween`、`LocalSupportQuery.isSupported`、`coverage.covers`、前方阻挡，交给 `controller.tick`，输出 forward/sideways/yaw/jump。
+- 关键点：`ExecutionHandle` 的 RegionVersion 必须 `subset(pathChunkKeys)`，否则 `PathVersionGate` 报 `path chunk missing`（直接传采集器的全区域版本会 STALE）。
+- 协议补 `set_look{yaw,pitch}`（`entity.setYRot/setXRot`）；`isFallFlying` 的映射在 `LivingEntity` 而非 `Entity`，mapping 生成器已修正。
+- `GeoPathNavProbe`（`--nav` 模式）+ `tools/run_geopath_nav_probe.sh` + CI `geopath-nav-probe`：真实客户端上 21×11×21 区域，四个方向依次尝试 5 格目标，控制器输出经 `set_look`/`set_input` 回写客户端，验证位移 ≥ 3 格。
+- 本地：桥接/geopath 模块 `javac` 编译通过；`GeoPathNavigationSessionTest` 在合成平地上完成 采集→规划→controller RUNNING（`forward>0`、yaw 有限）；`PlayerStateTest` 旧/新字段用例通过。
+- 云端验证（commit `570f68e`，CI run `52049089944` 全绿，`geopath-nav-probe` job `160935955750`）：
+  - `GEO_NAV_PROBE_START x=102.500 y=146.000 z=-40.500`，三个方向目标 `UNREACHABLE` 后候选 3（-Z 方向 5 格）成功；
+  - `GEO_NAV_PROBE_TICK tick=70 phase=RUNNING ... running 1/8` → `tick=100 ... running 7/8` → `GEO_NAV_PROBE_RESULT ticks=109 moved=4.531 remaining=0.557 phase=RUNNING detail=running 8/8` → `GEO_NAV_PROBE_OK`；
+  - 同一 run 的 `geopath-state-probe` 输出新字段：`width=0.6000000238418579 height=1.7999999523162842 onGround=true inWater=false inLava=false flying=false swimming=false passenger=false`。
+
+## 5. 尚未做（阶段 5 剩余）
+
 - `EntityObservation`（`EntityMotionTracker` 分类、UNKNOWN、validToTick、DynamicRevision）的映射与每 tick 驱动未做。
-- Bridge 的 `player_state` 已补 `width/height/inWater/inLava/flying/swimming/passenger`（`PlayerState` 旧消息按 0.6×1.8 与全 false 兼容）；把这些字段映射到 GeoPath `PlayerState` 并每 tick 驱动尚未做。
-- `RecoverySession.Ports`、`WorldChangeLog`、`RegionVersion.captureForChunks` 未接；`reliableChunkVersions` 目前只来自 Agent 的钩子安装+无丢弃判断，覆盖完整性待联调。
+- Bridge `player_state` 新字段已映射到 GeoPath `PlayerState` 并每 tick 驱动（见第 4 节）；旧消息兼容默认值。
+- `RecoverySession.Ports`、`WorldChangeLog` 未接；`reliableChunkVersions` 目前只来自 Agent 的钩子安装+无丢弃判断，覆盖完整性待联调。
 - 真实方块变化（破坏/放置）触发 `block_delta` 未验证（等 Action 命令）；物品栏/容器观测、Action 命令与结果验证、无画面进一步（不建 Window/GL/音频）、最小资源、内存基准仍未做。
 - `chunkVersion`/`lifecycle` 为 0 的情况（加入后未发生该区块事件）属正常初始值；阶段 5 联调时按 `RegionVersion` 语义确认是否需要非零基线。
