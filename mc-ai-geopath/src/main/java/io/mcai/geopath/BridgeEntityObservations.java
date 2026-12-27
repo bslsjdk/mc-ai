@@ -21,7 +21,7 @@ import java.util.Set;
  * snapshot are forgotten. Every change of the observed set bumps {@link DynamicRevision}.
  */
 public final class BridgeEntityObservations {
-    public static final int DEFAULT_HORIZON = 20;
+    public static final int DEFAULT_HORIZON = 600;
     /** Tracker configuration used by the GeoPath3D recovery observation tests. */
     public static final EntityMotionTracker.Config CONFIG =
             new EntityMotionTracker.Config(3, 0.08, 0.02, 0.02, 0.12, 4.0, 3.0);

@@ -35,7 +35,7 @@ class BridgeEntityObservationsTest {
         assertNotNull(observation);
         assertEquals("minecraft:zombie", observation.entityType());
         assertEquals(100L, observation.observedTick());
-        assertEquals(120L, observation.validToTick());
+        assertEquals(700L, observation.validToTick());
         assertEquals(1.0, observation.position().x());
         assertEquals(0.1, observation.velocity().z());
         AABB box = observation.shape().localBounds();

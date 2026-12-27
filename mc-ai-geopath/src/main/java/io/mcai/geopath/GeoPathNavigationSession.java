@@ -70,6 +70,7 @@ public final class GeoPathNavigationSession {
     private Map<Long, EntityObservation> entities = Map.of();
     private Vector3 pendingGoal;
     private boolean dynamicAttempted;
+    private boolean dynamicObstaclesEmpty;
     private long planDynamicRevision = -1;
     private int collectionRestarts;
     private boolean planned;
@@ -145,7 +146,7 @@ public final class GeoPathNavigationSession {
                 NavigationCoordinator.Result result = pending.join();
                 pending = null;
                 planning = false;
-                if (!result.usable() && dynamicAttempted
+                if (!result.usable() && dynamicAttempted && dynamicObstaclesEmpty
                         && result.status() == NavigationCoordinator.Status.REJECTED
                         && result.note() != null && result.note().contains("dynamic planning failed")) {
                     dynamicAttempted = false;
@@ -281,9 +282,11 @@ public final class GeoPathNavigationSession {
         }
         pendingGoal = goal.feetPosition();
         dynamicAttempted = obstacles != null;
+        dynamicObstaclesEmpty = obstacles != null && obstacles.isEmpty();
         if (obstacles != null) {
+            long windowEnd = sessionTick + api.capabilities().limits().maxScheduleLeadTicks();
             pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
-                    SearchBudget.unlimited(), motion, obstacles, sessionTick, sessionTick + 20);
+                    SearchBudget.unlimited(), motion, obstacles, sessionTick, windowEnd);
         } else {
             pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
                     SearchBudget.unlimited(), motion);
