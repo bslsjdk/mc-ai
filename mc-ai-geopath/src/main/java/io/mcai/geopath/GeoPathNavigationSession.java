@@ -1,12 +1,15 @@
 package io.mcai.geopath;
 
+import io.geopath3d.action.Action;
 import io.geopath3d.action.MotionParameters;
+import io.geopath3d.action.SnapshotMotionQuery;
 import io.geopath3d.api.GeoPath3D;
 import io.geopath3d.api.goal.GoalContext;
 import io.geopath3d.api.goal.GoalResolution;
 import io.geopath3d.api.goal.GoalSpec;
 import io.geopath3d.api.goal.ResolvedGoal;
 import io.geopath3d.collision.ContactPolicy;
+import io.geopath3d.dynamic.DynamicObstacle;
 import io.geopath3d.environment.EnvironmentSnapshot;
 import io.geopath3d.geometry.Shape3D;
 import io.geopath3d.math.Vector3;
@@ -24,6 +27,7 @@ import io.geopath3d.runtime.NavigationCoordinator;
 import io.geopath3d.runtime.NavigationExecutionController;
 import io.geopath3d.runtime.PlanScheduleGate;
 import io.geopath3d.runtime.RecoverySession;
+import io.geopath3d.runtime.RunningDynamicMonitor;
 import io.geopath3d.runtime.RecoveryState;
 import io.geopath3d.runtime.PlayerState;
 import io.geopath3d.runtime.RegionVersion;
@@ -75,6 +79,8 @@ public final class GeoPathNavigationSession {
     private RecoverySession recovery;
     private BridgeRecoveryPorts recoveryPorts;
     private MotionParameters activeMotion;
+    private MovementProfile activeProfile;
+    private final RunningDynamicMonitor dynamicMonitor = new RunningDynamicMonitor(ContactPolicy.ALLOW_TOUCHING);
     private boolean recovering;
     private Vector3 pendingGoal;
     private boolean dynamicAttempted;
@@ -288,8 +294,12 @@ public final class GeoPathNavigationSession {
             detail = "player not eligible for ground navigation";
             return false;
         }
-        MovementProfile profile = MinecraftPlayerProfiles.fromState(player);
         EnvironmentSnapshot snapshot = collector.build().snapshot();
+        MotionParameters motion = motionFrom(state);
+        activeMotion = motion;
+        MovementProfile profile = MinecraftPlayerProfiles.fromState(player, motion,
+                new SnapshotMotionQuery(snapshot), snapshot.hasSurfaceProperties());
+        activeProfile = profile;
         GoalContext ctx = new GoalContext(snapshot, player, yaw, sessionTick, entities, profile,
                 GoalContext.DEFAULT_INTERACTION_REACH, GoalContext.DEFAULT_EYE_HEIGHT);
         GoalResolution resolution = api.resolveGoal(goalSpec, ctx);
@@ -303,8 +313,6 @@ public final class GeoPathNavigationSession {
         }
         coordinator.bindWorld(worldToken, dimension);
         planDynamicRevision = DynamicRevision.current();
-        MotionParameters motion = motionFrom(state);
-        activeMotion = motion;
         List<DynamicObstacle> obstacles = null;
         if (motion != null && snapshot.hasSurfaceProperties()) {
             obstacles = DynamicAdapter.obstacles(new ArrayList<>(entities.values()), worldToken, dimension,
@@ -372,6 +380,16 @@ public final class GeoPathNavigationSession {
         boolean coverageValid = coverage.covers(player.box());
         long liveEnv = live.environmentVersion();
         long handleEnv = controller.handle().regionVersion().environmentVersion();
+        Action currentAction = controller.currentAction();
+        if (currentAction != null && activeProfile != null && !entities.isEmpty()) {
+            List<DynamicObstacle> obstacles = DynamicAdapter.obstacles(
+                    new ArrayList<>(entities.values()), worldToken, dimension, sessionTick);
+            var verdict = dynamicMonitor.check(currentAction, controller.actionTick(), sessionTick,
+                    sessionTick + 600, activeProfile, obstacles);
+            if (verdict.risk()) {
+                return enterRecovery(sessionTick, "dynamic risk: " + verdict.reason());
+            }
+        }
         NavigationExecutionController.Input input = new NavigationExecutionController.Input(player,
                 worldToken, dimension, live, frontBlocked, supported, coverageValid, manualTakeover,
                 System.nanoTime(), changes, complete, range, state.vx(), state.vy(), state.vz());

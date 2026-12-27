@@ -86,6 +86,9 @@
 
 - 云端（commit `5dd3cb0`，run `52075356859` / `52075364251`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment、headless-experiment、launcher-vanilla-test、fabric 两个）；探针世界已关刷怪，bridge-ipc 改用常驻超平坦服务器。
 
+- 执行期动态校验：`GeoPathNavigationSession.execute` 在 controller 有当前动作且存在实体观测时，用 `RunningDynamicMonitor.check(action, actionTick, nowTick, nowTick+600, activeProfile, DynamicAdapter.obstacles(...))`，`verdict.risk()` 直接走 `enterRecovery("dynamic risk: ...")`；恢复的 `submitPlan` 本来就传 `DynamicAdapter.obstacles(entities,...)`（无实体为空 list）。
+- 仍缺：Action/物品栏/容器观测（Bridge 需新增 `request_inventory`/`request_container` 与操作确认）、阶段 6 程序/交互运行时。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
