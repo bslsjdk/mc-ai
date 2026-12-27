@@ -1,8 +1,6 @@
 package io.mcai.geopath;
 
 import io.geopath3d.api.GeoPath3D;
-import io.geopath3d.api.PlanOutput;
-import io.geopath3d.api.PlannerRequest;
 import io.geopath3d.api.goal.GoalContext;
 import io.geopath3d.api.goal.GoalResolution;
 import io.geopath3d.api.goal.GoalSpec;
@@ -10,10 +8,7 @@ import io.geopath3d.api.goal.ResolvedGoal;
 import io.geopath3d.collision.ContactPolicy;
 import io.geopath3d.environment.EnvironmentSnapshot;
 import io.geopath3d.geometry.Shape3D;
-import io.geopath3d.math.Vector3;
 import io.geopath3d.movement.MovementProfile;
-import io.geopath3d.planning.GridSpec;
-import io.geopath3d.planning.SearchAlgorithm;
 import io.geopath3d.planning.SearchBudget;
 import io.geopath3d.runtime.ChunkCoverage;
 import io.geopath3d.runtime.DynamicRevision;
@@ -21,13 +16,18 @@ import io.geopath3d.runtime.EntityObservation;
 import io.geopath3d.runtime.IncrementalSnapshotCollector;
 import io.geopath3d.runtime.LocalSupportQuery;
 import io.geopath3d.runtime.MinecraftPlayerProfiles;
+import io.geopath3d.runtime.NavigationCoordinator;
 import io.geopath3d.runtime.NavigationExecutionController;
+import io.geopath3d.runtime.PlanScheduleGate;
 import io.geopath3d.runtime.PlayerState;
 import io.geopath3d.runtime.RegionVersion;
 import io.geopath3d.runtime.WorldStateSource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Stage 5 chain over the bridge state source: IncrementalSnapshotCollector -> GoalResolver ->
@@ -35,7 +35,7 @@ import java.util.Map;
  * applies the returned input to the real player and releases it when not RUNNING.
  */
 public final class GeoPathNavigationSession {
-    public enum Phase { COLLECTING, RUNNING, ARRIVED, FAILED, STALE }
+    public enum Phase { COLLECTING, PLANNING, RUNNING, ARRIVED, FAILED, STALE }
 
     public record Step(Phase phase, NavigationExecutionController.Output output, String detail) {
         public boolean releaseInput() {
@@ -54,7 +54,14 @@ public final class GeoPathNavigationSession {
     private IncrementalSnapshotCollector collector;
     private ChunkCoverage coverage;
     private RegionVersion planVersion;
-    private long requestId = 1;
+    private final ExecutorService plannerExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "geopath-planner");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private NavigationCoordinator coordinator;
+    private CompletableFuture<NavigationCoordinator.Result> pending;
+    private boolean planning;
     private Map<Long, EntityObservation> entities = Map.of();
     private long planDynamicRevision = -1;
     private int collectionRestarts;
@@ -87,7 +94,10 @@ public final class GeoPathNavigationSession {
                 default -> Phase.FAILED;
             };
         }
-        return planned ? Phase.RUNNING : Phase.COLLECTING;
+        if (planned) {
+            return Phase.RUNNING;
+        }
+        return planning ? Phase.PLANNING : Phase.COLLECTING;
     }
 
     public String detail() { return detail; }
@@ -120,18 +130,35 @@ public final class GeoPathNavigationSession {
             return new Step(Phase.FAILED, null, detail);
         }
         if (!planned) {
-            if (!collect(player)) {
-                if (failed) {
+            if (planning) {
+                if (pending == null || !pending.isDone()) {
+                    detail = "planning";
+                    return new Step(Phase.PLANNING, null, detail);
+                }
+                NavigationCoordinator.Result result = pending.join();
+                pending = null;
+                planning = false;
+                if (!applyResult(result, player, sessionTick)) {
                     terminal = true;
                     return new Step(Phase.FAILED, null, detail);
                 }
-                return new Step(Phase.COLLECTING, null, detail);
+                planned = true;
+            } else {
+                if (!collect(player)) {
+                    if (failed) {
+                        terminal = true;
+                        return new Step(Phase.FAILED, null, detail);
+                    }
+                    return new Step(Phase.COLLECTING, null, detail);
+                }
+                if (!startPlanning(player, state.yaw(), sessionTick)) {
+                    terminal = true;
+                    return new Step(Phase.FAILED, null, detail);
+                }
+                planning = true;
+                detail = "planning submitted";
+                return new Step(Phase.PLANNING, null, detail);
             }
-            if (!plan(player, state.yaw(), sessionTick)) {
-                terminal = true;
-                return new Step(Phase.FAILED, null, detail);
-            }
-            planned = true;
         }
         return execute(player, state, manualTakeover);
     }
@@ -188,7 +215,7 @@ public final class GeoPathNavigationSession {
         return true;
     }
 
-    private boolean plan(PlayerState player, float yaw, long sessionTick) {
+    private boolean startPlanning(PlayerState player, float yaw, long sessionTick) {
         if (!player.groundNavigationEligible()) {
             detail = "player not eligible for ground navigation";
             return false;
@@ -203,22 +230,46 @@ public final class GeoPathNavigationSession {
             return false;
         }
         ResolvedGoal goal = resolution.best();
-        PlannerRequest request = api.request().start(player.feet()).goal(goal.feetPosition())
-                .profile(profile).environment(snapshot)
-                .grid(GridSpec.uniform(Vector3.ZERO, 0.5, snapshot.worldBounds()))
-                .algorithm(SearchAlgorithm.ASTAR).budget(SearchBudget.unlimited()).build();
+        if (coordinator == null) {
+            coordinator = new NavigationCoordinator(plannerExecutor);
+        }
+        coordinator.bindWorld(worldToken, dimension);
         planDynamicRevision = DynamicRevision.current();
-        PlanOutput output = api.planOutput(request, goalSpec, ctx, requestId, planVersion, null, -1L);
-        if (!output.executable()) {
-            detail = "plan " + output.status() + " " + output.diagnostics();
+        pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5, SearchBudget.unlimited(), null);
+        return true;
+    }
+
+    private boolean applyResult(NavigationCoordinator.Result result, PlayerState player, long sessionTick) {
+        if (result == null) {
+            detail = "no planning result";
             return false;
         }
-        RegionVersion scoped = output.regionVersion().subset(
-                RegionVersion.pathChunkKeys(output.path().waypoints(), 0.5));
-        controller.start(new NavigationExecutionController.ExecutionHandle(output.planId(), output.path(),
-                worldToken, dimension, scoped, coverage));
-        detail = "planned waypoints=" + output.path().waypoints().size()
-                + " status=" + output.status();
+        if (!result.usable()) {
+            detail = "plan " + result.status() + " " + result.note();
+            return false;
+        }
+        RegionVersion live = RegionVersion.capture(source, worldToken, dimension,
+                collector.minX(), collector.minZ(), collector.maxX(), collector.maxZ());
+        NavigationCoordinator.Result accepted = coordinator.acceptResult(result, worldToken, player,
+                live, dimension, DynamicRevision.current());
+        if (accepted == null || !accepted.usable()) {
+            detail = "plan rejected: " + (accepted == null ? "null"
+                    : accepted.status() + " " + accepted.note());
+            return false;
+        }
+        PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(accepted.timedPath(), sessionTick,
+                accepted.dynamicRevision(), DynamicRevision.current(), 600);
+        if (!verdict.accepted()) {
+            detail = "plan schedule rejected: " + verdict.reason();
+            return false;
+        }
+        RegionVersion scoped = accepted.regionVersion().subset(
+                RegionVersion.pathChunkKeys(accepted.path().waypoints(), 0.5));
+        controller = new NavigationExecutionController();
+        controller.start(new NavigationExecutionController.ExecutionHandle(accepted.requestId(),
+                accepted.path(), worldToken, dimension, scoped, coverage));
+        detail = "planned waypoints=" + accepted.path().waypoints().size()
+                + " status=" + accepted.status();
         return true;
     }
 
@@ -266,6 +317,7 @@ public final class GeoPathNavigationSession {
         if (collector == null || !collector.isComplete() || !collector.isConsistent()) {
             throw new IllegalStateException("no consistent collected snapshot to retry on");
         }
+        cancelPlanning();
         this.goalSpec = newGoal;
         this.controller = new NavigationExecutionController();
         this.planned = false;
@@ -278,6 +330,7 @@ public final class GeoPathNavigationSession {
     public void reset(GoalSpec newGoal) {
         if (newGoal == null) throw new IllegalArgumentException("goal required");
         this.goalSpec = newGoal;
+        cancelPlanning();
         this.collector = null;
         this.coverage = null;
         this.planVersion = null;
@@ -289,7 +342,17 @@ public final class GeoPathNavigationSession {
         this.detail = "";
     }
 
+    private void cancelPlanning() {
+        if (coordinator != null) {
+            coordinator.cancelActive();
+        }
+        pending = null;
+        planning = false;
+    }
+
     public void release() {
+        cancelPlanning();
+        plannerExecutor.shutdownNow();
         if (controller.isActive()) {
             controller.stop();
         }

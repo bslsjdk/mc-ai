@@ -68,7 +68,7 @@ class GeoPathNavigationSessionTest {
     }
 
     @Test
-    void restartsCollectionWhenWorldVersionMoves() {
+    void restartsCollectionWhenWorldVersionMoves() throws Exception {
         ChurnWorld source = new ChurnWorld();
         GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(2.5, 64.0, 0.5));
         GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
@@ -76,10 +76,12 @@ class GeoPathNavigationSessionTest {
         GeoPathNavigationSession.Step step = null;
         for (int i = 0; i < 2000; i++) {
             step = session.tick(player(0.5, 64.0, 0.5), 100L + i, false);
+            Thread.sleep(1);
             if (step.phase() == GeoPathNavigationSession.Phase.RUNNING) {
                 break;
             }
-            assertTrue(step.phase() == GeoPathNavigationSession.Phase.COLLECTING,
+            assertTrue(step.phase() == GeoPathNavigationSession.Phase.COLLECTING
+                            || step.phase() == GeoPathNavigationSession.Phase.PLANNING,
                     "unexpected phase=" + step.phase() + " detail=" + step.detail());
         }
         assertEquals(GeoPathNavigationSession.Phase.RUNNING, step.phase(), "detail=" + session.detail());
@@ -87,15 +89,16 @@ class GeoPathNavigationSessionTest {
     }
 
     @Test
-    void collectsPlansAndRunsTheController() {
+    void collectsPlansAndRunsTheController() throws Exception {
         FlatWorld source = new FlatWorld();
         GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(2.5, 64.0, 0.5));
         GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
                 -4, 62, -4, 4, 66, 4, 64);
         GeoPathNavigationSession.Step step = null;
         int ticks = 0;
-        while (ticks < 1000) {
+        while (ticks < 2000) {
             step = session.tick(player(0.5, 64.0, 0.5), 100L + ticks, false);
+            Thread.sleep(1);
             ticks++;
             if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && step.output() != null) {
                 break;
@@ -111,16 +114,24 @@ class GeoPathNavigationSessionTest {
         assertTrue(ticks > 1, "collection must be sliced, ticks=" + ticks);
 
         session.retry(new GoalSpec.WorldPosition(new Vector3(1.5, 64.0, 2.5)));
-        GeoPathNavigationSession.Step retried = session.tick(player(0.5, 64.0, 0.5), 5000L, false);
+        GeoPathNavigationSession.Step retried = null;
+        for (int i = 0; i < 2000; i++) {
+            retried = session.tick(player(0.5, 64.0, 0.5), 5000L + i, false);
+            Thread.sleep(1);
+            if (retried.phase() == GeoPathNavigationSession.Phase.RUNNING && retried.output() != null) {
+                break;
+            }
+        }
         assertEquals(GeoPathNavigationSession.Phase.RUNNING, retried.phase(), "detail=" + session.detail());
         assertNotNull(retried.output());
         assertTrue(retried.output().forward() > 0.0, "forward=" + retried.output().forward());
 
         session.reset(new GoalSpec.WorldPosition(new Vector3(2.5, 64.0, 0.5)));
         GeoPathNavigationSession.Step reset = null;
-        for (int i = 0; i < 1000; i++) {
+        for (int i = 0; i < 2000; i++) {
             reset = session.tick(player(0.5, 64.0, 0.5), 6000L + i, false);
-            if (reset.phase() == GeoPathNavigationSession.Phase.RUNNING) {
+            Thread.sleep(1);
+            if (reset.phase() == GeoPathNavigationSession.Phase.RUNNING && reset.output() != null) {
                 break;
             }
         }
