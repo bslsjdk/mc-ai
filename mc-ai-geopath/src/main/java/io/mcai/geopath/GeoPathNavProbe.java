@@ -268,8 +268,10 @@ public final class GeoPathNavProbe {
                 last = state;
                 ticks++;
                 if (lastStateTick >= 0 && state.tick() - lastStateTick > 1) {
+                    // A small backlog during recovery is normal (snapshot collection / planning
+                    // polls); only an actual control-lag reset while RUNNING discards the plan.
                     boolean active = session.phase() == GeoPathNavigationSession.Phase.RUNNING
-                            || session.phase() == GeoPathNavigationSession.Phase.RECOVERING;
+                            && state.tick() - lastStateTick > 2;
                     if (inputHeld) {
                         client.send(BridgeClient.releaseInput());
                         inputHeld = false;
