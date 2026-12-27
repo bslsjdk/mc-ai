@@ -84,7 +84,11 @@ if [ -z "$TARGET" ]; then
 fi
 echo "== console setblock $TARGET stone"
 echo "setblock $TARGET minecraft:stone" >&3
-sleep 3
+for _ in $(seq 1 20); do
+  if grep -q 'GEO_NAV_PROBE_DELTA_OK' "$WORK/probe.out" 2>/dev/null; then break; fi
+  if ! kill -0 "$PROBE_PID" 2>/dev/null; then break; fi
+  sleep 0.5
+done
 echo "setblock $TARGET minecraft:air" >&3
 FILL=""
 for _ in $(seq 1 60); do
