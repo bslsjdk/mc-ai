@@ -160,3 +160,12 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - 改动：`JumpDynamics.step` 内联 `movementInputToVelocity`；`stepColliders`/`stepHeights` 每线程复用；`SnapshotMotionQuery.atFeet`/`velocityMultiplierAt` 单条目位置缓存；`ActionTrajectoryVerifier` 复用 replay/sweep 列表（合并两次 `stretch` 数值不等价，已回退）。
 - 分配对比（与 CPU 无关，可直接比）：动态规划空障碍 928.2 → 903.6 MB（-2.6%）；1 障碍 6621.2 → 6498.3 MB（-1.9%）；长稳 12 轮 2561.4 → 2474.6 MB（-3.4%）；retained heap 10.8–11.2 → 10.9–11.3 MB（无泄漏）。
 - 耗时不可比：两次 runner CPU 型号不同（EPYC 9V45 vs 9V74），P50 差异是机器差异。下一步做彻底零分配改造（可变盒/状态缓冲/Sample 缓冲）后再同型号对比。
+
+### 阶段 8 零分配改造 step 3b（0.3.8，未发新版本，2026-12-27）
+
+- 来源：GeoPath3D 提交 `46211be`，run `52131629641`（`benchmark-stage8` success，同 commit 的 build/benchmark/benchmark-phase2 也 success），文档 `881c020`；测试 697/697 通过（新增 `StepFastEquivalenceTest` 2400 组随机 step 逐位对拍、`ActionGeneratorEquivalenceTest` 63 个接受动作/500+ tick 用旧 step 重放逐位对拍）。
+- 新旧构建对拍：`dec2bf8` 旧构建 vs `46211be` 新构建，同场景集导出 1317 行数值 diff 完全一致。
+- 云端基准（CPU XEON 8573C，`-Xmx1g`，reps=5 rounds=12）：动态规划空障碍 97.88 MB/5 次 = 19.58 MB/次（基线 185.6 MB/次，-89.5%，P50 131 ms）；1 障碍 557.61 MB/5 次 = 111.5 MB/次（基线 1324.2 MB/次，-91.6%，P50 435 ms）；长稳 12 轮 246.18 MB（基线 2561.4 MB，-90.4%）；retained heap 10.6 MB 稳定，线程 6；静态规划 0.79 MB/5 次；controller tick 0.13 MB/20 次。
+- 耗时跨 run 不可比（基线 EPYC 9V45、step1+2 EPYC 9V74、这次 XEON 8573C）；本地同机对比空障碍 P50 565→473 ms、1 障碍 3191→1780 ms。
+- API 只新增向后兼容的 default/重载方法（`SpatialIndex.forEachBox(double×6,…)`、`EnvironmentMotionQuery.atFeet/velocityMultiplierAt(double×3)`、`SupportModel.isSupported(profile,x,y,z)`、`SupportSurfaceIndex.anyMatch(double×6,…)`、`DynamicObstacle.boundsOverBox`、`CollisionDetector.tolerance()`、`WaitAction.validTicks/buildPrefix`）；旧 public `step`/`resolve`/`resolveAxes`/`collectColliders`/`buildPrefixes` 保留语义不变。边界行为无语义变化（`WaitAction.validTicks` 保留最长等待过 verifier 规则；`ConstantVelocityObstacle.boundsOverBox` 保留 UNKNOWN 抛错→保守处理）。
+- 待办：mc-ai 侧探针回归需要该 commit 的 jar（当前只有 0.3.8 release），等 GeoPath3D 发布新 jar 或提供 artifact 后把 pin 切过去跑一遍 `geopath-*`。
