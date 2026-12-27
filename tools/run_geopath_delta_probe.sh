@@ -101,6 +101,7 @@ fi
 read -r FX1 FY1 FZ1 FX2 FY2 FZ2 <<< "$FILL"
 echo "== console fill $FX1 $FY1 $FZ1 $FX2 $FY2 $FZ2 stone"
 echo "fill $FX1 $FY1 $FZ1 $FX2 $FY2 $FZ2 minecraft:stone" >&3
+echo "give Tester minecraft:stone 1" >&3
 set +e
 wait "$PROBE_PID"
 PROBE_CODE=$?
@@ -108,7 +109,8 @@ set -e
 cat "$WORK/probe.out"
 DELTAS=$(grep -c '^GEO_NAV_PROBE_DELTA ' "$WORK/probe.out" || true)
 if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/probe.out" || [ "$DELTAS" -lt 1 ] \
-    || ! grep -q 'GEO_NAV_PROBE_FILL_OK' "$WORK/probe.out"; then
+    || ! grep -q 'GEO_NAV_PROBE_FILL_OK' "$WORK/probe.out" \
+    || ! grep -q 'GEO_NAV_PROBE_USE_OK' "$WORK/probe.out"; then
   echo "geopath delta probe failed (exit $PROBE_CODE, deltas=$DELTAS)"
   echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
   echo "--- client log tail"; tail -120 "$CLIENT_LOG" | cut -c1-300 || true

@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -113,6 +114,17 @@ public final class BridgeHooks {
     private static Method stackIsEmpty;
     private static Object itemRegistry;
     private static Method registryGetKey;
+    private static Field gameModeField;
+    private static Method gameModeUseItem;
+    private static Method gameModeUseItemOn;
+    private static Method gameModeAttack;
+    private static Object mainHand;
+    private static Object offHand;
+    private static Object directionDown, directionUp, directionNorth, directionSouth, directionWest, directionEast;
+    private static Constructor<?> blockHitResultCtor;
+    private static Constructor<?> vec3Ctor;
+    private static Constructor<?> blockPosCtor;
+    private static Method levelGetEntity;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -323,6 +335,17 @@ public final class BridgeHooks {
 
     private static String lastScreenName = "";
 
+    private static Object directionFor(String name) {
+        return switch (name.toLowerCase(Locale.ROOT)) {
+            case "down" -> directionDown;
+            case "up" -> directionUp;
+            case "north" -> directionNorth;
+            case "south" -> directionSouth;
+            case "west" -> directionWest;
+            default -> directionEast;
+        };
+    }
+
     /** Screen open: restore the original input and drop queued AI commands (ping still answered). */
     private static void releaseWhileScreenOpen(Object player) throws Exception {
         if (inputOn) {
@@ -400,6 +423,44 @@ public final class BridgeHooks {
                         worldInfo.addProperty("dimension", dimension);
                         entitySampler.handle(level, player, command, server, client.getClass().getClassLoader(),
                                 worldInfo, tickCount);
+                    }
+                }
+                case "action_use" -> {
+                    String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
+                    Object hand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
+                    Object gameMode = gameModeField.get(client);
+                    if (command.has("x") && command.has("y") && command.has("z")) {
+                        int bx = command.get("x").getAsInt();
+                        int by = command.get("y").getAsInt();
+                        int bz = command.get("z").getAsInt();
+                        Object face = directionFor(command.has("face") ? command.get("face").getAsString() : "up");
+                        double u = command.has("u") ? command.get("u").getAsDouble() : 0.5;
+                        double v = command.has("v") ? command.get("v").getAsDouble() : 0.5;
+                        double hx, hy, hz;
+                        if (face == directionUp || face == directionDown) {
+                            hx = bx + u; hy = by + (face == directionUp ? 1.0 : 0.0); hz = bz + v;
+                        } else if (face == directionNorth || face == directionSouth) {
+                            hx = bx + u; hy = by + v; hz = bz + (face == directionSouth ? 1.0 : 0.0);
+                        } else {
+                            hx = bx + (face == directionEast ? 1.0 : 0.0); hy = by + u; hz = bz + v;
+                        }
+                        Object pos = blockPosCtor.newInstance(bx, by, bz);
+                        Object hitVec = vec3Ctor.newInstance(hx, hy, hz);
+                        Object hit = blockHitResultCtor.newInstance(hitVec, face, pos, false);
+                        gameModeUseItemOn.invoke(gameMode, player, hand, hit);
+                    } else {
+                        gameModeUseItem.invoke(gameMode, player, hand);
+                    }
+                }
+                case "action_attack" -> {
+                    Object gameMode = gameModeField.get(client);
+                    Object level = levelField.get(client);
+                    Object entity = null;
+                    if (level != null && command.has("entityId")) {
+                        entity = levelGetEntity.invoke(level, command.get("entityId").getAsInt());
+                    }
+                    if (entity != null) {
+                        gameModeAttack.invoke(gameMode, player, entity);
                     }
                 }
                 case "request_inventory" -> {
@@ -642,6 +703,33 @@ public final class BridgeHooks {
         Class<?> attributesClass = Class.forName(required("attributes.class"), false, loader);
         jumpStrengthAttribute = attributesClass.getField(required("attributes.JUMP_STRENGTH")).get(null);
         movementSpeedAttribute = attributesClass.getField(required("attributes.MOVEMENT_SPEED")).get(null);
+        gameModeField = publicField(clientClass, required("minecraft.gameMode"));
+        Class<?> gameModeClass = Class.forName(required("gamemode.class"), false, loader);
+        Class<?> handClass = Class.forName(required("interactionhand.class"), false, loader);
+        Class<?> directionClass = Class.forName(required("direction.class"), false, loader);
+        Class<?> blockHitResultClass = Class.forName(required("blockhitresult.class"), false, loader);
+        Class<?> vec3Class2 = Class.forName(required("vec3.class"), false, loader);
+        Class<?> blockPosClass2 = Class.forName(required("blockpos.class"), false, loader);
+        Class<?> clientLevelClass2 = Class.forName(required("level.class"), false, loader);
+        mainHand = handClass.getField(required("interactionhand.MAIN_HAND")).get(null);
+        offHand = handClass.getField(required("interactionhand.OFF_HAND")).get(null);
+        directionDown = directionClass.getField(required("direction.DOWN")).get(null);
+        directionUp = directionClass.getField(required("direction.UP")).get(null);
+        directionNorth = directionClass.getField(required("direction.NORTH")).get(null);
+        directionSouth = directionClass.getField(required("direction.SOUTH")).get(null);
+        directionWest = directionClass.getField(required("direction.WEST")).get(null);
+        directionEast = directionClass.getField(required("direction.EAST")).get(null);
+        blockHitResultCtor = blockHitResultClass.getConstructor(vec3Class2, directionClass, blockPosClass2, boolean.class);
+        vec3Ctor = vec3Class2.getConstructor(double.class, double.class, double.class);
+        blockPosCtor = blockPosClass2.getConstructor(int.class, int.class, int.class);
+        levelGetEntity = clientLevelClass2.getMethod(required("level.getEntity"), int.class);
+        gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"),
+                Class.forName("net.minecraft.world.entity.player.Player", false, loader), handClass);
+        gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),
+                playerField.getType(), handClass, blockHitResultClass);
+        Class<?> entityClass2 = Class.forName(required("entity.class"), false, loader);
+        gameModeAttack = gameModeClass.getMethod(required("gamemode.attack"),
+                Class.forName("net.minecraft.world.entity.player.Player", false, loader), entityClass2);
         Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
         getInventory = playerClass2.getMethod(required("player.getInventory"));
         Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);

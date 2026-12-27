@@ -178,8 +178,51 @@ public final class GeoPathDeltaProbe {
                                 "GEO_NAV_PROBE_FILL_VERIFY deltas=%d env=%d->%d", fillDeltas, fillEnv, fillEnvNow));
                         if (fillDeltas >= 2 && fillEnvNow > fillEnv) {
                             System.out.println("GEO_NAV_PROBE_FILL_OK");
-                            System.out.println("GEO_NAV_PROBE_OK");
-                            return 0;
+                            System.out.flush();
+                            int useX = bx + 3, useY = by - 1, useZ = bz;
+                            JsonObject use = BridgeClient.message("action_use");
+                            use.addProperty("hand", "main");
+                            use.addProperty("x", useX);
+                            use.addProperty("y", useY);
+                            use.addProperty("z", useZ);
+                            use.addProperty("face", "up");
+                            use.addProperty("u", 0.5);
+                            use.addProperty("v", 0.5);
+                            client.send(use);
+                            System.out.println("GEO_DELTA_USE_TARGET " + useX + " " + (useY + 1) + " " + useZ);
+                            System.out.flush();
+                            long useEnv = source.environmentVersion();
+                            long useDeadline = System.currentTimeMillis() + 10000L;
+                            boolean placed = false;
+                            while (System.currentTimeMillis() < useDeadline) {
+                                JsonObject useMessage;
+                                try {
+                                    useMessage = client.read();
+                                } catch (SocketTimeoutException timeout) {
+                                    continue;
+                                }
+                                if (useMessage == null) {
+                                    throw new java.io.IOException("bridge closed while waiting for use result");
+                                }
+                                source.apply(useMessage);
+                                if ("block_delta".equals(useMessage.get("type").getAsString())) {
+                                    JsonArray upos = useMessage.getAsJsonArray("pos");
+                                    int ux = upos.get(0).getAsInt(), uy = upos.get(1).getAsInt(), uz = upos.get(2).getAsInt();
+                                    if (ux == useX && uy == useY + 1 && uz == useZ) {
+                                        placed = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            System.out.println("GEO_NAV_PROBE_USE_VERIFY placed=" + placed
+                                    + " env=" + useEnv + "->" + source.environmentVersion());
+                            if (placed && source.environmentVersion() > useEnv) {
+                                System.out.println("GEO_NAV_PROBE_USE_OK");
+                                System.out.println("GEO_NAV_PROBE_OK");
+                                return 0;
+                            }
+                            System.err.println("GEO_NAV_PROBE_FAILED action_use not verified");
+                            return 1;
                         }
                         System.err.println("GEO_NAV_PROBE_FAILED fill deltas missing");
                         return 1;

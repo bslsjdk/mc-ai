@@ -56,6 +56,13 @@ def pick_args(cls, name):
     raise SystemExit(f"missing method {name}(...) in {cls['orig']}")
 
 
+def pick_ctor(cls, args):
+    for left, right in cls["members_raw"]:
+        if left.startswith("void <init>(" + args + ")"):
+            return right
+    raise SystemExit(f"missing constructor ({args}) in {cls['orig']}")
+
+
 def need(classes, name):
     if name not in classes:
         raise SystemExit("missing class in mappings: " + name)
@@ -78,6 +85,7 @@ def main():
     put("minecraft.playerField", mc["fields"]["player"])
     put("minecraft.levelField", mc["fields"]["level"])
     put("minecraft.screenField", mc["fields"]["screen"])
+    put("minecraft.gameMode", mc["fields"]["gameMode"])
 
     lp = need(classes, "net.minecraft.client.player.LocalPlayer")
     put("localplayer.class", lp["obf"])
@@ -99,6 +107,26 @@ def main():
     living = need(classes, "net.minecraft.world.entity.LivingEntity")
     put("livingentity.class", living["obf"])
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
+    gm = need(classes, "net.minecraft.client.multiplayer.MultiPlayerGameMode")
+    put("gamemode.class", gm["obf"])
+    put("gamemode.useItem", pick_args(gm, "useItem"))
+    put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
+    put("gamemode.attack", pick_args(gm, "attack"))
+    hand = need(classes, "net.minecraft.world.InteractionHand")
+    put("interactionhand.class", hand["obf"])
+    put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])
+    put("interactionhand.OFF_HAND", hand["fields"]["OFF_HAND"])
+    direction = need(classes, "net.minecraft.core.Direction")
+    put("direction.class", direction["obf"])
+    for name in ("DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST"):
+        put("direction." + name, direction["fields"][name])
+    bhr = need(classes, "net.minecraft.world.phys.BlockHitResult")
+    put("blockhitresult.class", bhr["obf"])
+    put("blockhitresult.ctor", pick_ctor(bhr, "net.minecraft.world.phys.Vec3,net.minecraft.core.Direction,net.minecraft.core.BlockPos,boolean"))
+    vec = need(classes, "net.minecraft.world.phys.Vec3")
+    put("vec3.ctor", pick_ctor(vec, "double,double,double"))
+    bp2 = need(classes, "net.minecraft.core.BlockPos")
+    put("blockpos.ctor", pick_ctor(bp2, "int,int,int"))
     put("livingentity.getAttributeValue", pick_args(living, "getAttributeValue"))
     put("livingentity.getEffect", pick_args(living, "getEffect"))
     put("holder.class", need(classes, "net.minecraft.core.Holder")["obf"])
@@ -131,6 +159,7 @@ def main():
     put("level.class", level["obf"])
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
+    put("level.getEntity", pick_args(level, "getEntity"))
 
     bp = need(classes, "net.minecraft.core.BlockPos")
     put("blockpos.class", bp["obf"])
