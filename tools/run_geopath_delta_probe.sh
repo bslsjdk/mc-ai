@@ -72,7 +72,13 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 if [ -z "$TARGET" ]; then
-  echo "probe never printed GEO_DELTA_TARGET"; cat "$WORK/probe.out" || true; exit 1
+  echo "probe never printed GEO_DELTA_TARGET"; cat "$WORK/probe.out" || true
+  echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
+  echo "--- client log tail"; tail -80 "$CLIENT_LOG" | cut -c1-300 || true
+  echo "--- server log tail"; tail -30 "$SERVER_DIR/server.log" || true
+  "$LAUNCHER" stop --session "$SESSION" || true
+  echo "stop" >&3 || true
+  exit 1
 fi
 echo "== console setblock $TARGET stone"
 echo "setblock $TARGET minecraft:stone" >&3

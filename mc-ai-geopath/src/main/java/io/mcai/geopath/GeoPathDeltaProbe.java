@@ -6,6 +6,7 @@ import io.mcai.bridge.protocol.BridgeClient;
 import io.mcai.bridge.protocol.BridgeEndpoint;
 import io.mcai.bridge.protocol.PlayerState;
 
+import java.net.SocketTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -177,7 +178,13 @@ public final class GeoPathDeltaProbe {
         PlayerState start = null;
         int eligible = 0;
         while (System.currentTimeMillis() < deadline) {
-            JsonObject message = client.read();
+            JsonObject message;
+            try {
+                message = client.read();
+            } catch (SocketTimeoutException timeout) {
+                // Client may still be joining the dedicated server; keep waiting until the deadline.
+                continue;
+            }
             if (message == null) throw new java.io.IOException("bridge closed");
             source.apply(message);
             if ("player_state".equals(message.get("type").getAsString())) {
