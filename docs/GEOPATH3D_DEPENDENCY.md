@@ -174,4 +174,4 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 
 - 协议版本仍 `1.0`，门禁/语义不变；发布 tag `v0.3.9`，提交 `e7f1864`（代码与零分配 step 3b 的 `46211be` 一致，只改版本号与文档），release run `52132540974` success，测试 697/697 通过。
 - `geopath3d-0.3.9.jar`：781,632 字节，391 classes，SHA-256 `6a878cd279b4af03e8abbceeb933422c955b21b123d84c16c723e2f17bbed8bd`；`geopath3d-0.3.9-sources.jar` SHA-256 `c951e43facf818f27f8c17e5764a6aa029bb115cd11678e969476d036968cc59`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.9`。
-- mc-ai 的 CI/build 已切到 `geopath3d-0.3.9.jar` 并校验该 SHA-256（待探针回归确认）。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.9.jar` 并校验该 SHA-256；探针回归（commit `deaf6c0`，run `52134700785`）15 个 job 全成功：build、fabric×2、launcher、headless、bridge-ipc、geopath state/nav/blockchange/delta/place/program/container/entity/task-probe，行为与 0.3.8 一致。
