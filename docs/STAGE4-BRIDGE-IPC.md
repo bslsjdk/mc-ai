@@ -90,7 +90,13 @@ CI 作业 `bridge-ipc-experiment`（run `52024499004`，job `160856526072`）：
 - **运动模型不在这里判定**：Agent 只给原始观测；`EntityMotionTracker.record` / `EntityObservation.fromClassification` /
   `unknownMotion` / `validToTick` / 误差界 / `DynamicRevision.bump()` 由控制侧（阶段 5 的 `mc-ai-geopath` 适配器）按 GeoPath3D
   语义处理——无法证明的未来加速度上界必须是 UNKNOWN，不能拿历史最大值冒充。
-- 真实客户端探针（run `52030418071`，提交 `a5f0c64`）实测：`BRIDGE_PROBE_ENTITIES count=11 hasPlayer=true`，同次
+- 真实客户端探针（run `52032793306`，提交 `e8005d9`，PR #117；首测 run `52030418071`）实测：`BRIDGE_PROBE_ENTITIES count=11 hasPlayer=true`，同次
   `BRIDGE_PROBE_BLOCKS entries=7 loadedBlocks=125 solidShapes=6 states=125 ...`、`BRIDGE_PROBE_MOVED ... horizontal=7.2869`。
 - 实体消失/卸载：快照对比由控制侧 `tracker.forget/retainOnly` 处理，不伪造"静止在最后位置"；增量实体更新与 `DynamicRevision`
   仍待阶段 5 适配器实现。
+
+## 7. CI 稳定性修正（探针）
+
+- 随机出生点可能正对墙/树，单一前进方向 40 tick 只能移动 0.2 格；探针改为按 前→右→后→左 最多尝试 4 个方向（每个 40 tick），任一方向水平位移 ≥1 格即通过（`BRIDGE_PROBE_ATTEMPT` 记录每次尝试）。
+- 旧的无 IPC `forwardTicks` 实验（`bridge-agent-experiment`）有同类竞态且已被 IPC 探针覆盖，已从 CI 作业中移除（脚本 `tools/run_bridge_agent_experiment.sh` 保留供手动使用）；`headless-experiment` 改为用 IPC 探针 + `-Dmcai.agent.headless=true`，并额外校验 `MC_AI_AGENT_RENDER_SKIP_INSTALLED`/`MC_AI_AGENT_RENDER_SKIPPED` 标记。
+- 最新 CI：run `52032793306`（PR）/`52032790043`（push），提交 `e8005d9`，全部作业 success；合并 `2ce778b`。
