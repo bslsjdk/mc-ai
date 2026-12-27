@@ -262,6 +262,7 @@ public final class GeoPathEntityProbe {
         JsonObject request = BridgeClient.message("request_entities");
         request.addProperty("requestId", id);
         request.addProperty("radius", radius);
+        request.addProperty("debug", true);
         client.send(request);
         long limit = Math.min(deadline, System.currentTimeMillis() + 5000L);
         while (System.currentTimeMillis() < limit) {
