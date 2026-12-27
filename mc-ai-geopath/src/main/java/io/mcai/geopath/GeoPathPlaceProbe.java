@@ -186,6 +186,7 @@ public final class GeoPathPlaceProbe {
                 return 1;
             }
 
+            Integer stateBefore = source.stateIdAt(gx, by, gz);
             // 4) action_use on the clicked block's UP face
             JsonObject use = BridgeClient.message("action_use");
             use.addProperty("hand", "main");
@@ -206,10 +207,11 @@ public final class GeoPathPlaceProbe {
                 if ("block_delta".equals(message.get("type").getAsString())) {
                     var pos = message.getAsJsonArray("pos");
                     int x = pos.get(0).getAsInt(), y = pos.get(1).getAsInt(), z = pos.get(2).getAsInt();
-                    if (x == gx && y == by && z == gz) {
+                    int stateId = message.get("stateId").getAsInt();
+                    if (x == gx && y == by && z == gz && (stateBefore == null || stateId != stateBefore)) {
                         deltaSeen = true;
                         System.out.println("GEO_PLACE_PROBE_DELTA pos=" + x + "," + y + "," + z
-                                + " stateId=" + message.get("stateId").getAsInt());
+                                + " stateId=" + stateId + " before=" + stateBefore);
                         break;
                     }
                 }
