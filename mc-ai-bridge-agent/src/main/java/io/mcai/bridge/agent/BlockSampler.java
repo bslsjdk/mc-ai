@@ -8,6 +8,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -96,6 +97,7 @@ final class BlockSampler {
         Object chunkSource = getChunkSource.invoke(level);
         Map<Long, Boolean> chunkLoaded = new HashMap<>();
         JsonArray states = new JsonArray();
+        LinkedHashMap<Integer, Object[]> reemit = new LinkedHashMap<>();
         int solidBlocks = 0;
         int unloadedBlocks = 0;
         for (int y = minY; y <= maxY; y++) {
@@ -125,10 +127,18 @@ final class BlockSampler {
                     Object pos = blockPosCtor.newInstance(x, y, z);
                     Object state = getBlockState.invoke(level, pos);
                     int id = stateIdFor(level, pos, state, server);
+                    if (id > 0 && !reemit.containsKey(id)) {
+                        reemit.put(id, new Object[]{state, pos});
+                    }
                     states.add(id);
                     solidBlocks++;
                 }
             }
+        }
+        // Re-emit shape entries for every state referenced by this snapshot so a control side that
+        // connected (or started listening) after the first sight still has the full shape table.
+        for (var entry : reemit.entrySet()) {
+            emitShape(server, level, entry.getValue()[1], entry.getValue()[0], entry.getKey(), emptyContextObject);
         }
         JsonObject snapshot = new JsonObject();
         snapshot.addProperty("type", "blocks_snapshot");
