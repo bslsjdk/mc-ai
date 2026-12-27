@@ -5,6 +5,8 @@ import io.geopath3d.program.ConditionEvaluator;
 import io.geopath3d.program.ProgramNode;
 import io.geopath3d.program.ProgramState;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -37,6 +39,7 @@ public final class GeoPathProgramRunner {
     private final Map<String, ProgramNode> subroutines;
     private int steps;
     private final long stepBound;
+    private final List<String> trail = new ArrayList<>();
     private String note = "";
 
     public GeoPathProgramRunner(CompiledProgram program, Host host) {
@@ -50,6 +53,9 @@ public final class GeoPathProgramRunner {
     public Result run() {
         try {
             boolean ok = runNode(program.root(), 0);
+            if (!ok && !trail.isEmpty()) {
+                return new Result(false, String.join("/", trail) + ": " + note);
+            }
             return new Result(ok, ok ? "program complete" : note);
         } catch (RuntimeException e) {
             return new Result(false, "program error: " + e);
@@ -62,8 +68,11 @@ public final class GeoPathProgramRunner {
             return false;
         }
         if (node instanceof ProgramNode.Sequence sequence) {
-            for (ProgramNode step : sequence.steps()) {
-                if (!runNode(step, depth + 1)) return false;
+            for (int i = 0; i < sequence.steps().size(); i++) {
+                trail.add("Sequence[" + i + "]");
+                boolean ok = runNode(sequence.steps().get(i), depth + 1);
+                trail.remove(trail.size() - 1);
+                if (!ok) return false;
             }
             return true;
         }
@@ -86,15 +95,22 @@ public final class GeoPathProgramRunner {
         }
         if (node instanceof ProgramNode.Conditional conditional) {
             boolean branch = ConditionEvaluator.evaluate(conditional.condition(), host.state());
-            if (branch) return runNode(conditional.thenBranch(), depth + 1);
-            return conditional.elseBranch() == null || runNode(conditional.elseBranch(), depth + 1);
+            trail.add(branch ? "Conditional[then]" : "Conditional[else]");
+            boolean ok = branch
+                    ? runNode(conditional.thenBranch(), depth + 1)
+                    : conditional.elseBranch() == null || runNode(conditional.elseBranch(), depth + 1);
+            trail.remove(trail.size() - 1);
+            return ok;
         }
         if (node instanceof ProgramNode.Loop loop) {
             for (int i = 0; i < loop.maxIterations(); i++) {
                 if (loop.until() != null && ConditionEvaluator.evaluate(loop.until(), host.state())) {
                     return true;
                 }
-                if (!runNode(loop.body(), depth + 1)) return false;
+                trail.add("Loop[" + i + "]");
+                boolean ok = runNode(loop.body(), depth + 1);
+                trail.remove(trail.size() - 1);
+                if (!ok) return false;
             }
             return loop.until() == null
                     || ConditionEvaluator.evaluate(loop.until(), host.state());
@@ -112,14 +128,20 @@ public final class GeoPathProgramRunner {
         }
         if (node instanceof ProgramNode.Retry retry) {
             for (int attempt = 1; attempt <= retry.maxAttempts(); attempt++) {
-                if (runNode(retry.body(), depth + 1)) return true;
+                trail.add("Retry[" + attempt + "]");
+                boolean ok = runNode(retry.body(), depth + 1);
+                trail.remove(trail.size() - 1);
+                if (ok) return true;
             }
             note = "retry attempts exhausted (" + retry.maxAttempts() + ")";
             return false;
         }
         if (node instanceof ProgramNode.Fallback fallback) {
-            for (ProgramNode alternative : fallback.alternatives()) {
-                if (runNode(alternative, depth + 1)) return true;
+            for (int i = 0; i < fallback.alternatives().size(); i++) {
+                trail.add("Fallback[" + i + "]");
+                boolean ok = runNode(fallback.alternatives().get(i), depth + 1);
+                trail.remove(trail.size() - 1);
+                if (ok) return true;
             }
             note = "all fallback alternatives failed";
             return false;
