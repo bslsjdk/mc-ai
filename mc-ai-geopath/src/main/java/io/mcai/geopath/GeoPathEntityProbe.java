@@ -28,7 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Entity interaction probe: wait for the script to summon a villager next to the player, observe it
+ * Entity interaction probe: wait for the script to summon an armor stand next to the player, observe it
  * through request_entities, plan with InteractionPlanner.planEntityInteract, navigate to the
  * stand, aim, action_attack the entity, then verify the entity is dead in a fresh snapshot.
  */
@@ -107,7 +107,7 @@ public final class GeoPathEntityProbe {
                     System.out.println("GEO_ENTITY_PROBE_SNAPSHOT count=" + snapshot.getAsJsonArray("entities").size()
                             + " types=" + types(snapshot) + " tick=" + observedTick);
                 }
-                huskId = findType(snapshot, "minecraft:villager");
+                huskId = findType(snapshot, "minecraft:armor_stand");
                 if (huskId >= 0) break;
                 Thread.sleep(250L);
             }
@@ -206,7 +206,7 @@ public final class GeoPathEntityProbe {
             while (System.currentTimeMillis() < verifyLimit) {
                 JsonObject snapshot = requestEntities(client, source, "verify" + (round++), 16, deadline);
                 if (snapshot == null) continue;
-                long id = findType(snapshot, "minecraft:villager");
+                long id = findType(snapshot, "minecraft:armor_stand");
                 boolean alive = id >= 0 && isAlive(snapshot, id);
                 if (!alive) {
                     dead = true;
