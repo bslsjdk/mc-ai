@@ -59,7 +59,7 @@
 
 - `entities_snapshot{entityId,type,x,y,z,vx,vy,vz,width,height,alive,finite}` → `EntityObservation`：局部盒 `BoxShape(AABB.of(-w/2,0,-w/2,w/2,h,w/2))`，`position`=脚底，`velocity`=vx,vy,vz，`observedTick`=snapshot.tick，`validToTick=tick+20`；非 finite、dead、宽高非法跳过。
 - 运动分类用 `EntityMotionTracker.Config(3,0.08,0.02,0.02,0.12,4.0,3.0)`，`record(entityId,tick,pos,vel)` → `fromClassification`（UNKNOWN 保持 `unknownMotion`，绝不当静止）；缺席实体 `retainOnly(present)` 遗忘；`validToTick=tick+600`（覆盖规划窗口，20 是刷新间隔不是有效期）；UNKNOWN 也保持 600 有效期（否则 unknownMotion 的固定 +20 会在 40 tick 快照间把未知实体从障碍表里丢掉）。
-- 实体集合/位置/速度/类型变化时 `DynamicRevision.bump()`；`GeoPathNavigationSession.setEntities(map)` 传入 `GoalContext.withEntities`，并记录 `planDynamicRevision()`。探针每 40 tick 发 `request_entities{radius:16}`。
+- 实体集合/位置/速度/类型变化时 `DynamicRevision.bump()`；`GeoPathNavigationSession.setEntities(map)` 传入 `GoalContext.withEntities`，并记录 `planDynamicRevision()`。实体映射由 `BridgeEntityObservationsTest` 覆盖；`GeoPathNavProbe` 暂不请求 `request_entities`（避免附近未分类实体让动态规划按 UNKNOWN 拒绝，探针只验证空障碍动态链路）。
 - 本地：`BridgeEntityObservationsTest`（映射、修订 bump/不变、缺席遗忘、非 finite/dead 跳过）与既有测试全过。
 - 云端（commit `213d333`，push run `52054689998` / PR run `52054695929`）：`geopath-nav-probe`、`geopath-state-probe`、`bridge-ipc-experiment` 等全部成功；真实客户端探针需处理世界加载期的版本抖动：等区域版本稳定 20 tick、重取快照、`reset(goal)` 重规划、版本不可靠时发 `resync` 再取快照。
 

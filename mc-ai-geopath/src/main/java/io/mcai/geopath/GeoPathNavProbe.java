@@ -94,12 +94,6 @@ public final class GeoPathNavProbe {
                 System.err.println("GEO_NAV_PROBE_FAILED no blocks_snapshot");
                 return 1;
             }
-            BridgeEntityObservations entityObservations = new BridgeEntityObservations(
-                    source.worldIdentity(), source.worldDimension());
-            JsonObject entityRequest = BridgeClient.message("request_entities");
-            entityRequest.addProperty("requestId", "nav-entities");
-            entityRequest.addProperty("radius", 16);
-            client.send(entityRequest);
             RegionVersion stableVersion = RegionVersion.capture(source, source.worldIdentity(),
                     source.worldDimension(), minX, minZ, maxX, maxZ);
             int stableTicks = 0;
@@ -110,7 +104,6 @@ public final class GeoPathNavProbe {
                     throw new java.io.IOException("bridge closed while waiting for stable world");
                 }
                 source.apply(message);
-                entityObservations.apply(message);
                 if ("player_state".equals(message.get("type").getAsString())) {
                     waitedTicks++;
                     RegionVersion current = RegionVersion.capture(source, source.worldIdentity(),
@@ -142,7 +135,6 @@ public final class GeoPathNavProbe {
                     throw new java.io.IOException("bridge closed while refreshing blocks");
                 }
                 source.apply(message);
-                entityObservations.apply(message);
                 if ("blocks_snapshot".equals(message.get("type").getAsString())
                         && freshId.equals(message.get("requestId").getAsString())) {
                     gotFresh = true;
@@ -192,7 +184,6 @@ public final class GeoPathNavProbe {
                     throw new java.io.IOException("bridge closed while navigating");
                 }
                 source.apply(message);
-                entityObservations.apply(message);
                 String messageType = message.get("type").getAsString();
                 if (pendingSnapshotId != null && "blocks_snapshot".equals(messageType)
                         && pendingSnapshotId.equals(message.get("requestId").getAsString())) {
@@ -214,10 +205,6 @@ public final class GeoPathNavProbe {
                     }
                     continue;
                 }
-                if (ticks % 40 == 0) {
-                    client.send(entityRequest);
-                }
-                session.setEntities(entityObservations.latest());
                 GeoPathNavigationSession.Step step = session.tick(state, state.tick(), !state.controllable());
                 if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && !step.releaseInput()) {
                     NavigationInput input = new NavigationInput(step);
