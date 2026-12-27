@@ -48,6 +48,7 @@ public final class GeoPathStateProbe {
         BridgeWorldStateSource source = new BridgeWorldStateSource();
         try (BridgeClient client = BridgeClient.connect(endpoint)) {
             System.out.println("GEO_STATE_PROBE_HELLO " + client.hello());
+            int reqBx = 0, reqBy = 0, reqBz = 0;
             PlayerState start = null;
             int eligible = 0;
             while (System.currentTimeMillis() < deadline) {
@@ -76,10 +77,15 @@ public final class GeoPathStateProbe {
             int bx = (int) Math.floor(start.x());
             int by = (int) Math.floor(start.y());
             int bz = (int) Math.floor(start.z());
+            reqBx = bx;
+            reqBy = by;
+            reqBz = bz;
+            System.out.println("GEO_STATE_PROBE_PLAYER x=" + start.x() + " y=" + start.y() + " z=" + start.z()
+                    + " block=" + bx + "," + by + "," + bz);
             JsonObject request = BridgeClient.message("request_blocks");
             request.addProperty("requestId", "geo1");
             request.addProperty("minX", bx - 2);
-            request.addProperty("minY", by - 4);
+            request.addProperty("minY", by - 9);
             request.addProperty("minZ", bz - 2);
             request.addProperty("maxX", bx + 2);
             request.addProperty("maxY", by + 1);
@@ -106,7 +112,7 @@ public final class GeoPathStateProbe {
             WorldStateSource.ChunkState chunkState = source.chunkState(bx, bz);
             Shape3D groundShape = null;
             int groundY = Integer.MIN_VALUE;
-            for (int y = by - 1; y >= by - 4; y--) {
+            for (int y = by - 1; y >= by - 9; y--) {
                 Shape3D shape = source.collisionShapeAt(bx, y, bz);
                 if (shape != null) {
                     groundShape = shape;
@@ -124,6 +130,7 @@ public final class GeoPathStateProbe {
                     + " lifecycle=" + source.chunkLifecycleVersion(bx, bz)
                     + " shapes=" + source.shapeCount() + " chunks=" + source.chunkCount()
                     + " stateId=" + source.stateIdAt(bx, groundY, bz)
+                    + " atFeetMinus1=" + source.stateIdAt(bx, by - 1, bz)
                     + " reliable=" + source.reliableChunkVersions()
                     + " world=" + source.worldIdentity() + " dimension=" + source.worldDimension()
                     + " minY=" + source.minY() + " maxY=" + source.maxY());
