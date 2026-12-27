@@ -193,8 +193,8 @@ public final class BridgeProbe {
             int entityCount = entitySnapshot.getAsJsonArray("entities").size();
             boolean hasPlayer = false;
             for (int i = 0; i < entityCount; i++) {
-                if ("minecraft:player".equals(entitySnapshot.getAsJsonArray("entities").get(i).getAsJsonObject()
-                        .get("type").getAsString())) {
+                if (entitySnapshot.getAsJsonArray("entities").get(i).getAsJsonObject()
+                        .get("type").getAsString().endsWith(":player")) {
                     hasPlayer = true;
                 }
             }

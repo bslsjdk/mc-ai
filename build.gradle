@@ -108,7 +108,7 @@ tasks.register('verifyBoundaries') {
                     def text = f.getText('UTF-8').toLowerCase()
                     pureTokens.each { token ->
                         if (text.contains(token)) {
-                            throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                            throw new GradleException("Forbidden token '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                         }
                     }
                 }
@@ -121,7 +121,7 @@ tasks.register('verifyBoundaries') {
                 def text = f.getText('UTF-8').toLowerCase()
                 fabricTokens.each { token ->
                     if (text.contains(token)) {
-                        throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                        throw new GradleException("Forbidden token '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                     }
                 }
             }
@@ -131,19 +131,19 @@ tasks.register('verifyBoundaries') {
         fileTree('mc-ai-api/src').matching { include '**/*.java' }.each { f ->
             if (f.getText('UTF-8').contains('io.mcai.core') || f.getText('UTF-8').contains('io.mcai.fabric')
                     || f.getText('UTF-8').contains('io.mcai.runtime')) {
-                throw new GradleException("mc-ai-api source has forbidden import: ${f.relativeTo(rootDir)}")
+                throw new GradleException("mc-ai-api source has forbidden import: ${rootDir.toPath().relativize(f.toPath())}")
             }
         }
         fileTree('mc-ai-runtime-api/src').matching { include '**/*.java' }.each { f ->
             def text = f.getText('UTF-8')
             if (text.contains('io.mcai.fabric') || text.contains('io.mcai.core') || text.contains('io.mcai.api')) {
-                throw new GradleException("mc-ai-runtime-api source has forbidden import: ${f.relativeTo(rootDir)}")
+                throw new GradleException("mc-ai-runtime-api source has forbidden import: ${rootDir.toPath().relativize(f.toPath())}")
             }
         }
         fileTree('mc-ai-core/src').matching { include '**/*.java' }.each { f ->
             def text = f.getText('UTF-8')
             if (text.contains('io.mcai.fabric') || text.contains('io.mcai.runtime')) {
-                throw new GradleException("mc-ai-core source has forbidden import: ${f.relativeTo(rootDir)}")
+                throw new GradleException("mc-ai-core source has forbidden import: ${rootDir.toPath().relativize(f.toPath())}")
             }
         }
 
@@ -157,7 +157,7 @@ tasks.register('verifyBoundaries') {
                     def text = new String(f.bytes, 'ISO-8859-1')
                     bytecodeTokens.each { token ->
                         if (text.contains(token)) {
-                            throw new GradleException("Forbidden bytecode reference '${token}' in ${f.relativeTo(rootDir)}")
+                            throw new GradleException("Forbidden bytecode reference '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                         }
                     }
                 }
@@ -179,7 +179,7 @@ tasks.register('verifyBoundaries') {
             def text = f.getText('UTF-8')
             launcherForbidden.each { token ->
                 if (text.contains(token)) {
-                    throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                    throw new GradleException("Forbidden token '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                 }
             }
         }
@@ -190,7 +190,7 @@ tasks.register('verifyBoundaries') {
                 def text = new String(f.bytes, 'ISO-8859-1')
                 ['net/minecraft', 'net/fabricmc', 'com/mojang', 'io/geopath3d'].each { token ->
                     if (text.contains(token)) {
-                        throw new GradleException("Forbidden bytecode reference '${token}' in ${f.relativeTo(rootDir)}")
+                        throw new GradleException("Forbidden bytecode reference '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                     }
                 }
             }
@@ -213,7 +213,7 @@ tasks.register('verifyBoundaries') {
             def text = f.getText('UTF-8')
             ['net.minecraft', 'net.fabricmc', 'com.mojang', 'io.geopath3d'].each { token ->
                 if (text.contains(token)) {
-                    throw new GradleException("Forbidden token '${token}' in ${f.relativeTo(rootDir)}")
+                    throw new GradleException("Forbidden token '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                 }
             }
         }
@@ -224,7 +224,7 @@ tasks.register('verifyBoundaries') {
                 def text = new String(f.bytes, 'ISO-8859-1')
                 ['net/minecraft', 'net/fabricmc', 'com/mojang', 'io/geopath3d'].each { token ->
                     if (text.contains(token)) {
-                        throw new GradleException("Forbidden bytecode reference '${token}' in ${f.relativeTo(rootDir)}")
+                        throw new GradleException("Forbidden bytecode reference '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                     }
                 }
             }
@@ -235,7 +235,7 @@ tasks.register('verifyBoundaries') {
             exclude '.git/**', 'build/**', '**/build/**', '.gradle/**', '**/.gradle/**'
             include '**/*.rs', '**/Cargo.toml', '**/Cargo.lock'
         }.each { f ->
-            throw new GradleException("Rust file found in Java mainline: ${f.relativeTo(rootDir)}")
+            throw new GradleException("Rust file found in Java mainline: ${rootDir.toPath().relativize(f.toPath())}")
         }
         if (file('rust').exists()) {
             throw new GradleException('rust/ directory must not exist in the Java mainline')
