@@ -9,6 +9,8 @@ import io.mcai.bridge.protocol.PlayerState;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -97,11 +99,23 @@ public final class GeoPathNavProbe {
             entityRequest.addProperty("requestId", "nav-entities");
             entityRequest.addProperty("radius", 16);
             client.send(entityRequest);
-            double[][] offsets = {{5.5, 0.0}, {-4.5, 0.0}, {0.0, 5.5}, {0.0, -4.5}};
+            int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+            int[] distances = {4, 6, 3, 8};
+            int[] heightOffsets = {0, 1, -1};
+            List<double[]> candidates = new ArrayList<>();
+            for (int distance : distances) {
+                for (int[] direction : directions) {
+                    for (int dy : heightOffsets) {
+                        candidates.add(new double[]{bx + direction[0] * distance + 0.5, by + dy,
+                                bz + direction[1] * distance + 0.5});
+                    }
+                }
+            }
             int candidate = 0;
-            double goalX = bx + offsets[0][0];
-            double goalY = by;
-            double goalZ = bz + offsets[0][1];
+            double[] goal = candidates.get(0);
+            double goalX = goal[0];
+            double goalY = goal[1];
+            double goalZ = goal[2];
             GeoPathNavigationSession session = new GeoPathNavigationSession(source,
                     new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)),
                     minX, minY, minZ, maxX, maxY, maxZ, 512);
@@ -153,13 +167,13 @@ public final class GeoPathNavProbe {
                 if (step.phase() == GeoPathNavigationSession.Phase.FAILED
                         || step.phase() == GeoPathNavigationSession.Phase.STALE) {
                     double movedSoFar = Math.hypot(state.x() - start.x(), state.z() - start.z());
-                    if (movedSoFar < 0.5 && candidate + 1 < offsets.length) {
+                    if (movedSoFar < 0.5 && candidate + 1 < candidates.size()) {
                         candidate++;
-                        goalX = bx + offsets[candidate][0];
-                        goalZ = bz + offsets[candidate][1];
-                        session = new GeoPathNavigationSession(source,
-                                new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)),
-                                minX, minY, minZ, maxX, maxY, maxZ, 512);
+                        goal = candidates.get(candidate);
+                        goalX = goal[0];
+                        goalY = goal[1];
+                        goalZ = goal[2];
+                        session.retry(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
                         System.out.println(String.format(Locale.ROOT,
                                 "GEO_NAV_PROBE_RETRY candidate=%d goal=%.3f,%.3f,%.3f",
                                 candidate, goalX, goalY, goalZ));

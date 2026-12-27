@@ -47,7 +47,7 @@
 - `GeoPathNavigationSession`：每 tick 从 Bridge `player_state` 构造 GeoPath `PlayerState`；`IncrementalSnapshotCollector` 分片采集（区域由调用方给出）；采集完成且一致后 `GoalResolver.resolve` + `GeoPath3D.planOutput(...)`，仅 `executable()` 时 `controller.start`；执行期每 tick 计算 `RegionVersion.captureForChunks(pathChunkKeys)`、`changesBetween`、`LocalSupportQuery.isSupported`、`coverage.covers`、前方阻挡，交给 `controller.tick`，输出 forward/sideways/yaw/jump。
 - 关键点：`ExecutionHandle` 的 RegionVersion 必须 `subset(pathChunkKeys)`，否则 `PathVersionGate` 报 `path chunk missing`（直接传采集器的全区域版本会 STALE）。
 - 协议补 `set_look{yaw,pitch}`（`entity.setYRot/setXRot`）；`isFallFlying` 的映射在 `LivingEntity` 而非 `Entity`，mapping 生成器已修正。
-- `GeoPathNavProbe`（`--nav` 模式）+ `tools/run_geopath_nav_probe.sh` + CI `geopath-nav-probe`：真实客户端上 21×11×21 区域，四个方向依次尝试 5 格目标，控制器输出经 `set_look`/`set_input` 回写客户端，验证位移 ≥ 3 格。
+- `GeoPathNavProbe`（`--nav` 模式）+ `tools/run_geopath_nav_probe.sh` + CI `geopath-nav-probe`：真实客户端上 21×11×21 区域，按 8 方向 × 距离 {4,6,3,8} × 高度 {0,+1,-1} 枚举候选目标，失败时 `retry(goal)` 复用已采集快照换目标重规划（不重新采集），控制器输出经 `set_look`/`set_input` 回写客户端，验证位移 ≥ 3 格。
 - 本地：桥接/geopath 模块 `javac` 编译通过；`GeoPathNavigationSessionTest` 在合成平地上完成 采集→规划→controller RUNNING（`forward>0`、yaw 有限）；`PlayerStateTest` 旧/新字段用例通过。
 - 云端验证（commit `570f68e`，CI run `52049089944` 全绿，`geopath-nav-probe` job `160935955750`）：
   - `GEO_NAV_PROBE_START x=102.500 y=146.000 z=-40.500`，三个方向目标 `UNREACHABLE` 后候选 3（-Z 方向 5 格）成功；

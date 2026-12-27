@@ -47,8 +47,8 @@ public final class GeoPathNavigationSession {
     private final Object worldToken;
     private final String dimension;
     private final GeoPath3D api;
-    private final GoalSpec goalSpec;
-    private final NavigationExecutionController controller = new NavigationExecutionController();
+    private GoalSpec goalSpec;
+    private NavigationExecutionController controller = new NavigationExecutionController();
     private final int minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice;
 
     private IncrementalSnapshotCollector collector;
@@ -240,6 +240,20 @@ public final class GeoPathNavigationSession {
                 return new Step(Phase.RUNNING, output, detail);
             }
         }
+    }
+
+    /** Re-plans for a new goal against the already collected snapshot without re-collecting. */
+    public void retry(GoalSpec newGoal) {
+        if (newGoal == null) throw new IllegalArgumentException("goal required");
+        if (collector == null || !collector.isComplete() || !collector.isConsistent()) {
+            throw new IllegalStateException("no consistent collected snapshot to retry on");
+        }
+        this.goalSpec = newGoal;
+        this.controller = new NavigationExecutionController();
+        this.planned = false;
+        this.failed = false;
+        this.terminal = false;
+        this.detail = "";
     }
 
     public void release() {

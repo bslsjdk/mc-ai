@@ -77,5 +77,11 @@ class GeoPathNavigationSessionTest {
         assertTrue(Float.isFinite(step.output().yawDegrees()));
         assertFalse(step.releaseInput());
         assertTrue(ticks > 1, "collection must be sliced, ticks=" + ticks);
+
+        session.retry(new GoalSpec.WorldPosition(new Vector3(1.5, 64.0, 2.5)));
+        GeoPathNavigationSession.Step retried = session.tick(player(0.5, 64.0, 0.5), 5000L, false);
+        assertEquals(GeoPathNavigationSession.Phase.RUNNING, retried.phase(), "detail=" + session.detail());
+        assertNotNull(retried.output());
+        assertTrue(retried.output().forward() > 0.0, "forward=" + retried.output().forward());
     }
 }
