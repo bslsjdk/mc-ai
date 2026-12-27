@@ -119,6 +119,36 @@ public final class GeoPathNavProbe {
             }
             System.out.println("GEO_NAV_PROBE_STABLE ticks=" + stableTicks
                     + " environmentVersion=" + stableVersion);
+            int snapshotSeq = 2;
+            String freshId = "nav" + snapshotSeq;
+            JsonObject freshRequest = blockRequest(freshId, minX, minY, minZ, maxX, maxY, maxZ);
+            client.send(freshRequest);
+            long freshDeadline = System.currentTimeMillis() + 15000L;
+            long nextFreshResend = System.currentTimeMillis() + 3000L;
+            boolean gotFresh = false;
+            while (System.currentTimeMillis() < freshDeadline) {
+                if (System.currentTimeMillis() >= nextFreshResend) {
+                    client.send(freshRequest);
+                    nextFreshResend = System.currentTimeMillis() + 3000L;
+                }
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new java.io.IOException("bridge closed while refreshing blocks");
+                }
+                source.apply(message);
+                entityObservations.apply(message);
+                if ("blocks_snapshot".equals(message.get("type").getAsString())
+                        && freshId.equals(message.get("requestId").getAsString())) {
+                    gotFresh = true;
+                    break;
+                }
+            }
+            if (!gotFresh) {
+                System.err.println("GEO_NAV_PROBE_FAILED no fresh blocks_snapshot");
+                return 1;
+            }
+            System.out.println("GEO_NAV_PROBE_FRESH " + freshId + " environmentVersion="
+                    + source.environmentVersion());
             int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
             int[] distances = {4, 6, 3, 8};
             int[] heightOffsets = {0, 1, -1};
@@ -146,6 +176,9 @@ public final class GeoPathNavProbe {
             PlayerState last = start;
             int ticks = 0;
             int replans = 0;
+            int nextSnapshotSeq = snapshotSeq + 1;
+            String pendingSnapshotId = null;
+            long nextPendingResend = 0L;
             boolean success = false;
             while (System.currentTimeMillis() < deadline) {
                 JsonObject message = client.read();
@@ -154,12 +187,27 @@ public final class GeoPathNavProbe {
                 }
                 source.apply(message);
                 entityObservations.apply(message);
-                if (!"player_state".equals(message.get("type").getAsString())) {
+                String messageType = message.get("type").getAsString();
+                if (pendingSnapshotId != null && "blocks_snapshot".equals(messageType)
+                        && pendingSnapshotId.equals(message.get("requestId").getAsString())) {
+                    System.out.println("GEO_NAV_PROBE_SNAPSHOT_REFRESHED " + pendingSnapshotId);
+                    pendingSnapshotId = null;
+                    session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                    continue;
+                }
+                if (!"player_state".equals(messageType)) {
                     continue;
                 }
                 PlayerState state = PlayerState.from(message);
                 last = state;
                 ticks++;
+                if (pendingSnapshotId != null) {
+                    if (System.currentTimeMillis() >= nextPendingResend) {
+                        client.send(blockRequest(pendingSnapshotId, minX, minY, minZ, maxX, maxY, maxZ));
+                        nextPendingResend = System.currentTimeMillis() + 3000L;
+                    }
+                    continue;
+                }
                 if (ticks % 40 == 0) {
                     client.send(entityRequest);
                 }
@@ -188,6 +236,17 @@ public final class GeoPathNavProbe {
                 if (step.phase() == GeoPathNavigationSession.Phase.FAILED
                         || step.phase() == GeoPathNavigationSession.Phase.STALE) {
                     double movedSoFar = Math.hypot(state.x() - start.x(), state.z() - start.z());
+                    if (step.detail() != null && step.detail().startsWith("no loaded chunks")) {
+                        pendingSnapshotId = "nav" + (nextSnapshotSeq++);
+                        client.send(blockRequest(pendingSnapshotId, minX, minY, minZ, maxX, maxY, maxZ));
+                        nextPendingResend = System.currentTimeMillis() + 3000L;
+                        if (inputHeld) {
+                            client.send(BridgeClient.releaseInput());
+                            inputHeld = false;
+                        }
+                        System.out.println("GEO_NAV_PROBE_REFRESH " + pendingSnapshotId);
+                        continue;
+                    }
                     boolean planFailure = step.detail() != null
                             && (step.detail().startsWith("goal resolution") || step.detail().startsWith("plan "));
                     if (movedSoFar < 0.5 && planFailure && candidate + 1 < candidates.size()) {
@@ -234,6 +293,19 @@ public final class GeoPathNavProbe {
                     + " phase=" + session.phase() + " detail=" + session.detail());
             return 1;
         }
+    }
+
+    private static JsonObject blockRequest(String requestId, int minX, int minY, int minZ,
+                                           int maxX, int maxY, int maxZ) {
+        JsonObject request = BridgeClient.message("request_blocks");
+        request.addProperty("requestId", requestId);
+        request.addProperty("minX", minX);
+        request.addProperty("minY", minY);
+        request.addProperty("minZ", minZ);
+        request.addProperty("maxX", maxX);
+        request.addProperty("maxY", maxY);
+        request.addProperty("maxZ", maxZ);
+        return request;
     }
 
     private record NavigationInput(float yaw, double forward, double sideways, boolean jump) {

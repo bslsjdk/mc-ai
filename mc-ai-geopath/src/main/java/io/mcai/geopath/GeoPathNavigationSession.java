@@ -154,6 +154,11 @@ public final class GeoPathNavigationSession {
                 return false;
             }
         }
+        if (collector.isComplete() && collector.scannedBlocks() == 0) {
+            detail = "no loaded chunks in region (fresh snapshot required)";
+            failed = true;
+            return false;
+        }
         if (!collector.isConsistent()) {
             detail = "snapshot inconsistent: " + collector.inconsistency();
             failed = true;
