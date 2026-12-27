@@ -72,7 +72,14 @@
 - 探针世界改为超平坦（`level-type=minecraft:flat`、`generate-structures=false`、`spawn-protection=0`），去掉随机地形抖动；此前曾出现 33 个候选目标全部 `NO_PATH`/动态拒绝（run `52063033954`）。
 - 已接进 `GeoPathNavigationSession`：controller 进入 STALE/FAILED/PAUSED 时停 controller（PAUSED 先 stop）、`coordinator.cancelActive()`、释放输入并 `recovery.invalidate(...)`；恢复每 tick `recovery.tick(RealState, ports)`，BRAKING/AIRBORNE_RECOVERY 注入输出，`readyPath != null` 时先过 `PlanScheduleGate` 再用 `o.version().subset(pathChunkKeys(...,0.9))` 重建 controller；`isTerminalFailure()` 上报并 FAILED；同一目标只 `beginExecution` 一次，`retry/reset` 重建恢复会话。
 
-## 7. 尚未做（阶段 5 剩余）
+## 7. 真实 block_delta 探针（`GeoPathDeltaProbe` + `run_geopath_delta_probe.sh`）
+
+- 专用服务器常驻（`online-mode=false`、`level-seed=12345`、`level-type=minecraft\:flat`、`generate-structures=false`、`spawn-protection=0`、`server-port=25565`、`enforce-secure-profile=false`），客户端 launcher `--server 127.0.0.1:25565` 直连。
+- 探针取基线快照后打印 `GEO_DELTA_TARGET x y z`；脚本往服务器 stdin 写 `setblock x y z minecraft:stone`，3 秒后写 `minecraft:air`。
+- 探针校验：收到目标 `block_delta` 的 `stateId` 与随后 `request_blocks` 快照同位置一致、`environmentVersion` 递增、被改区块 + 8 邻接 `chunkVersion` 全部递增（3×3=9 个），输出 `GEO_NAV_PROBE_DELTA pos=... env=...`、`GEO_NAV_PROBE_DELTA_VERIFY ...`、`GEO_NAV_PROBE_DELTA_OK`、`GEO_NAV_PROBE_OK`；CI job `geopath-delta-probe` 同时断言 `block_delta` 条数 >0 与 OK。
+- 导航中走廊内/外破坏与恢复（STALE → RecoverySession → RECOVERED）尚未做成脚本断言，待下一步补。
+
+## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
 - Bridge `player_state` 新字段已映射到 GeoPath `PlayerState` 并每 tick 驱动（见第 4 节）；旧消息兼容默认值。
