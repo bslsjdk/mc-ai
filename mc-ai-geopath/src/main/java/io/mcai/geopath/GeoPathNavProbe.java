@@ -267,6 +267,13 @@ public final class GeoPathNavProbe {
                 PlayerState state = PlayerState.from(message);
                 last = state;
                 ticks++;
+                if (!state.controllable()) {
+                    client.send(BridgeClient.releaseInput());
+                    inputHeld = false;
+                    String screen = message.has("screen") ? message.get("screen").getAsString() : "";
+                    System.out.println("GEO_NAV_PROBE_SCREEN class=" + screen + " tick=" + state.tick());
+                    System.out.flush();
+                }
                 if (lastStateTick >= 0 && state.tick() - lastStateTick > 1) {
                     // A small backlog during recovery is normal (snapshot collection / planning
                     // polls); only an actual control-lag reset while RUNNING discards the plan.
@@ -330,7 +337,7 @@ public final class GeoPathNavProbe {
                     }
                     client.send(BridgeClient.setInput(input.forward(), input.sideways(), input.jump()));
                     inputHeld = true;
-                } else if (inputHeld) {
+                } else if (inputHeld || step.phase() == GeoPathNavigationSession.Phase.RECOVERING) {
                     client.send(BridgeClient.releaseInput());
                     inputHeld = false;
                 }

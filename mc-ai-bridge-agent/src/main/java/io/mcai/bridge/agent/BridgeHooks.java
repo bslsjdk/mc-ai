@@ -263,10 +263,20 @@ public final class BridgeHooks {
             boolean passenger = (Boolean) isPassenger.invoke(player);
             double[] motionParams = currentLevel == null ? null : sampleMotion(currentLevel, player);
 
-            // Commands stay queued while a screen (loading/title/pause) is open and are applied
-            // once the player is actually in game; nothing is dropped.
+            // While a screen is open the AI must not drive the player: only release_input is
+            // honoured (so an injected Input can never keep walking through a pause/loading
+            // screen); other commands are discarded instead of queued.
             if (!screenOpen) {
                 processCommands(client, player);
+            } else {
+                releaseWhileScreenOpen(player);
+            }
+            Object screen = screenField.get(client);
+            if (screen != null && !String.valueOf(screen.getClass().getName()).equals(lastScreenName)) {
+                lastScreenName = screen.getClass().getName();
+                log("MC_AI_AGENT_SCREEN " + lastScreenName + " tick=" + tickCount);
+            } else if (screen == null) {
+                lastScreenName = "";
             }
 
             if (forwardTicks > 0 && !inputOn && screenOpen) {
@@ -298,6 +308,24 @@ public final class BridgeHooks {
         } catch (Throwable failure) {
             if (errors++ < 5) {
                 log("MC_AI_AGENT_HOOK_ERROR " + failure);
+            }
+        }
+    }
+
+    private static String lastScreenName = "";
+
+    /** Screen open: restore the original input and drop queued AI commands. */
+    private static void releaseWhileScreenOpen(Object player) throws Exception {
+        if (inputOn) {
+            restoreInput(player);
+        }
+        if (server == null) {
+            return;
+        }
+        for (int i = 0; i < 256; i++) {
+            JsonObject command = server.pollCommand();
+            if (command == null) {
+                break;
             }
         }
     }
@@ -450,6 +478,7 @@ public final class BridgeHooks {
         state.addProperty("pitch", pitch);
         state.addProperty("onGround", ground);
         state.addProperty("controllable", controllable);
+        state.addProperty("screen", controllable ? "" : lastScreenName);
         state.addProperty("width", width);
         state.addProperty("height", height);
         state.addProperty("inWater", inWater);
