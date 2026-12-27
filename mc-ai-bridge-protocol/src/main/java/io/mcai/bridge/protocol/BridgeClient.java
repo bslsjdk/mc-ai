@@ -68,6 +68,11 @@ public final class BridgeClient implements Closeable {
         return JsonLines.read(reader);
     }
 
+    /** Non-blocking: returns one already-buffered line, or null when none is ready yet. */
+    public JsonObject poll() throws IOException {
+        return reader.ready() ? JsonLines.read(reader) : null;
+    }
+
     public static JsonObject message(String type) {
         JsonObject object = new JsonObject();
         object.addProperty("type", type);

@@ -188,6 +188,7 @@ public final class GeoPathNavProbe {
             int nextSnapshotSeq = snapshotSeq + 1;
             String pendingSnapshotId = null;
             long nextPendingResend = 0L;
+            long lastStateTick = -1L;
             boolean success = false;
             while (System.currentTimeMillis() < deadline) {
                 JsonObject message = client.read();
@@ -195,6 +196,20 @@ public final class GeoPathNavProbe {
                     throw new java.io.IOException("bridge closed while navigating");
                 }
                 source.apply(message);
+                JsonObject extra;
+                while ((extra = client.poll()) != null) {
+                    source.apply(extra);
+                    String extraType = extra.get("type").getAsString();
+                    if (pendingSnapshotId != null && "blocks_snapshot".equals(extraType)
+                            && pendingSnapshotId.equals(extra.get("requestId").getAsString())) {
+                        System.out.println("GEO_NAV_PROBE_SNAPSHOT_REFRESHED " + pendingSnapshotId);
+                        pendingSnapshotId = null;
+                        session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                    }
+                    if ("player_state".equals(extraType)) {
+                        message = extra;
+                    }
+                }
                 String messageType = message.get("type").getAsString();
                 if (pendingSnapshotId != null && "blocks_snapshot".equals(messageType)
                         && pendingSnapshotId.equals(message.get("requestId").getAsString())) {
@@ -209,6 +224,17 @@ public final class GeoPathNavProbe {
                 PlayerState state = PlayerState.from(message);
                 last = state;
                 ticks++;
+                if (lastStateTick >= 0 && state.tick() - lastStateTick > 1) {
+                    if (inputHeld) {
+                        client.send(BridgeClient.releaseInput());
+                        inputHeld = false;
+                    }
+                    session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                    lastStateTick = state.tick();
+                    System.out.println("GEO_NAV_PROBE_GAP tick=" + state.tick() + " reset=1");
+                    continue;
+                }
+                lastStateTick = state.tick();
                 if (pendingSnapshotId != null) {
                     if (System.currentTimeMillis() >= nextPendingResend) {
                         client.send(blockRequest(pendingSnapshotId, minX, minY, minZ, maxX, maxY, maxZ));

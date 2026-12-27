@@ -306,7 +306,7 @@ public final class BridgeHooks {
         if (server == null) {
             return;
         }
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 256; i++) {
             JsonObject command = server.pollCommand();
             if (command == null) {
                 break;
