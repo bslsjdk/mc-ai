@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.3.2`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.2，阶段 5 接入版本）；`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.3.3`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.3，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.2`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.3`
 
 ## 固定制品与校验
 
@@ -38,7 +38,7 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 ## v0.2.0（阶段 5 引擎接口首批，2026-12-27）
 
 - 发布基线：GeoPath3D `bootstrap` @ `6b4c926`；协议版本仍 `1.0`，向后兼容新增。
-- `geopath3d-0.2.0.jar`：SHA-256 `7ec88e9508ab9b5d0a2351852d02ced159dd9e8ca20b085393366745b11789d4`，334 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.2`。
+- `geopath3d-0.2.0.jar`：SHA-256 `7ec88e9508ab9b5d0a2351852d02ced159dd9e8ca20b085393366745b11789d4`，334 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.3`。
 - `geopath3d-0.2.0-sources.jar`：SHA-256 `dffbd8542d003b7728f95d6fed1faf187716b2dae51ae98aea3db1e6fecda12c`。
 - mc-ai 侧已下载并核对两个 SHA-256 与 Release `SHA256SUMS` 一致；jar 内含 `Capabilities`、`PlanOutput`、`GoalResolver` 等类。
 - 新增：`Capabilities`（10 种 GoalType；移动模式 WALK/STEP_UP/STEP_DOWN/JUMP/FALL/WAIT/STOP/LOOK_AT；SPRINT/SNEAK/SWIM/CLIMB 明确不支持；Limits 含 maxScheduleLeadTicks=600、atRestVelocityThreshold=0.003、maxProgramDepth=16、maxInteractionReach=4.5、eyeHeight=1.62）、`GoalSpec`/`GoalResolver`、`PlanOutput`/`PlanStatus`、`GeoPath3D.planOutput(...)`/`resolveGoal`/`capabilities`/`PlannerRequest.withGoal`。
@@ -48,7 +48,7 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 ## v0.3.0（阶段 5 接入版本，2026-12-27）
 
 - 发布基线：GeoPath3D `bootstrap` @ `9bc0d13`；协议版本仍 `1.0`，向后兼容新增。
-- `geopath3d-0.3.0.jar`：SHA-256 `ef105fb18bb8419b583b49f59e50962e6ebb0ba662524cb53498e49313f17829`，383 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.2`。
+- `geopath3d-0.3.0.jar`：SHA-256 `ef105fb18bb8419b583b49f59e50962e6ebb0ba662524cb53498e49313f17829`，383 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.3`。
 - `geopath3d-0.3.0-sources.jar`：SHA-256 `bdbf2665e1a4fbb263a80362089f76601a752b0bb0c0710dd351367b2be61e93`。
 - mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；jar 含 `Capabilities`/`PlanOutput`/`GoalResolver`/`program`/`interaction` 等类。
 - 新增：
@@ -62,7 +62,7 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 ## v0.3.1（阶段 5 接入版本，2026-12-27）
 
 - 发布基线：GeoPath3D `bootstrap` @ `6d6f0ed`；协议版本仍 `1.0`，向后兼容补丁。
-- `geopath3d-0.3.1.jar`：SHA-256 `754703c2d57031bc855acd6661ae25aabb48345ab8476b93271367b78b4fec8f`，383 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.2`。
+- `geopath3d-0.3.1.jar`：SHA-256 `754703c2d57031bc855acd6661ae25aabb48345ab8476b93271367b78b4fec8f`，383 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.3`。
 - `geopath3d-0.3.1-sources.jar`：SHA-256 `dba9207fe662aa4e7214b4776e8346c251e27b7e8c76330c73ad98a43af5ff2b`。
 - mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致。
 - 相对 0.3.0 的改动：
@@ -75,7 +75,7 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 ## v0.3.2（阶段 5 接入版本，2026-12-27）
 
 - 发布基线：GeoPath3D `bootstrap` @ `b42ee77`；协议版本仍 `1.0`，向后兼容补丁。
-- `geopath3d-0.3.2.jar`：SHA-256 `18a273f43d79cb574d31d9d12b4737c4e2e9165c040529f79e1d95a53d79572d`，383 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.2`。
+- `geopath3d-0.3.2.jar`：SHA-256 `18a273f43d79cb574d31d9d12b4737c4e2e9165c040529f79e1d95a53d79572d`，383 classes；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.3`。
 - `geopath3d-0.3.2-sources.jar`：SHA-256 `2efdbeb3ed131fa85c945b69478915194d21d28dfb06628776dca936cdcf7640`。
 - mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致。
 - 相对 0.3.1 的改动：
@@ -83,3 +83,16 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
   - 新增 `docs/ADAPTER_GUIDE.md`：WorldStateSource 实现清单、分片采集、GoalResolver+PlanOutput、NavigationExecutionController 执行循环、RecoverySession.Ports、ProgramCompiler/ConditionEvaluator、InteractionPlanner、常见坑与代码片段。
   - 新增 `IntegrationChainTest`：WorldStateSource → IncrementalSnapshotCollector → GoalResolver → PlanOutput → NavigationExecutionController 的纯 Java 参考链路。
 - 阶段 5 的 `mc-ai-geopath` 固定到 `0.3.2`（或更新的兼容版本），按 `ADAPTER_GUIDE.md` 实现，并在本文件更新实际版本号与 SHA-256。
+
+## v0.3.3（阶段 5 接入版本，2026-12-27）
+
+- 发布基线：GeoPath3D `bootstrap` @ `b0cae8e`；协议版本仍 `1.0`，API 未变，仅修门禁漏洞。
+- `geopath3d-0.3.3.jar`：750,965 字节，383 classes，SHA-256 `9ff6730727fd04bfca2adc4995cbaf55100ffd3e761c16dd546ecf9fae4b0efd`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.3`。
+- `geopath3d-0.3.3-sources.jar`：SHA-256 `71e46c069492d790297b7d68ee2b13d89972d13b51926266da4a252bdff177ac`。
+- mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；`sha256sum -c` 通过。
+- 修复：`PathVersionGate.evaluate` 在"路径区块版本变了、`changeTrackingComplete=true`、但 `changes` 为空"时原来会放行，现在保守 `STALE`（reason 含 "no change records"）。
+- 对适配器的要求（阶段 5 `mc-ai-geopath` 必须遵守）：
+  - 每递增一次 `chunkVersion` 必须配一条能解释该版本的 `BlockChange`（3×3×3 受影响区域记录满足）；
+  - `resync`/epoch 后历史清空时 `changesBetween` 必须返回 `complete=false` 或给出解释性记录；
+  - 新增 `ChangeGateIntegrationTest` 覆盖 3×3×3 区域、chunk_refresh 整列、版本变但空记录、历史截断、reliable=false、world/dimension 切换、UNLOADED、控制器无关变化继续 RUNNING / 走廊变化 STALE 并 releaseInput、ChangeRange 不完整 STALE。
+- 阶段 5 固定 `0.3.3`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
