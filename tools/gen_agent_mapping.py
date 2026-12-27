@@ -138,6 +138,7 @@ def main():
     put("player.class", player["obf"])
     put("player.getInventory", pick_method(player, "getInventory"))
     put("player.containerMenu", player["fields"]["containerMenu"])
+    put("player.closeContainer", pick_method(player, "closeContainer"))
     menu = need(classes, "net.minecraft.world.inventory.AbstractContainerMenu")
     put("containermenu.class", menu["obf"])
     put("containermenu.slots", menu["fields"]["slots"])

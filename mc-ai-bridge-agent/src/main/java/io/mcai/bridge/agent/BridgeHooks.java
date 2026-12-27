@@ -128,6 +128,7 @@ public final class BridgeHooks {
     private static Field containerMenuField;
     private static Field containerMenuSlotsField;
     private static Method slotGetItem;
+    private static Method closeContainer;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -466,6 +467,7 @@ public final class BridgeHooks {
                         gameModeAttack.invoke(gameMode, player, entity);
                     }
                 }
+                case "close_screen" -> closeContainer.invoke(player);
                 case "request_container" -> {
                     Object menu = containerMenuField.get(player);
                     JsonArray slots = new JsonArray();
@@ -766,6 +768,7 @@ public final class BridgeHooks {
         containerMenuSlotsField = publicField(containerMenuClass, required("containermenu.slots"));
         Class<?> slotClass = Class.forName(required("slot.class"), false, loader);
         slotGetItem = slotClass.getMethod(required("slot.getItem"));
+        closeContainer = playerClass2.getMethod(required("player.closeContainer"));
         gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
         gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),
                 playerField.getType(), handClass, blockHitResultClass);
