@@ -339,3 +339,59 @@ jobs:
             ${{ runner.temp }}/mcai-geopath/launcher.out
             ${{ runner.temp }}/mcai-geopath/server/server.log
           if-no-files-found: ignore
+
+  geopath-nav-probe:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.3.3, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.3.3.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.3.3/geopath3d-0.3.3.jar
+          echo "9ff6730727fd04bfca2adc4995cbaf55100ffd3e761c16dd546ecf9fae4b0efd  libs/geopath3d-0.3.3.jar" | sha256sum -c -
+
+      - name: Build launcher, agent jar and geopath navigation probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1
+
+      - name: Generate agent mapping properties from official client mappings
+        run: |
+          python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+
+      - name: Run GeoPath3D navigation chain probe on real vanilla client
+        run: |
+          tools/run_geopath_nav_probe.sh \
+            "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+            "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+            "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+            "$RUNNER_TEMP/agent-mapping.properties" \
+            "$RUNNER_TEMP/mcai-geopath-nav"
+
+      - name: Upload geopath nav probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geopath-nav-probe
+          path: |
+            ${{ runner.temp }}/mcai-geopath-nav/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-nav/probe.out
+            ${{ runner.temp }}/mcai-geopath-nav/launcher.out
+            ${{ runner.temp }}/mcai-geopath-nav/server/server.log
+          if-no-files-found: ignore

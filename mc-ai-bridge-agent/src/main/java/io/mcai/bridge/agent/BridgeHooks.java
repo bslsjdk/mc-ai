@@ -85,6 +85,8 @@ public final class BridgeHooks {
     private static Method isPassenger;
     private static Method getBbWidth;
     private static Method getBbHeight;
+    private static Method setYRot;
+    private static Method setXRot;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -298,6 +300,10 @@ public final class BridgeHooks {
                         (float) command.get("sideways").getAsDouble(),
                         command.has("jump") && command.get("jump").getAsBoolean());
                 case "release_input" -> restoreInput(player);
+                case "set_look" -> {
+                    setYRot.invoke(player, (float) command.get("yaw").getAsDouble());
+                    setXRot.invoke(player, (float) command.get("pitch").getAsDouble());
+                }
                 case "request_blocks" -> {
                     Object level = levelField.get(client);
                     if (level == null) {
@@ -490,11 +496,14 @@ public final class BridgeHooks {
         onGround = entityClass.getMethod(required("entity.onGround"));
         isInWater = entityClass.getMethod(required("entity.isInWater"));
         isInLava = entityClass.getMethod(required("entity.isInLava"));
-        isFallFlying = entityClass.getMethod(required("entity.isFallFlying"));
+        Class<?> livingClass = Class.forName(required("livingentity.class"), false, loader);
+        isFallFlying = livingClass.getMethod(required("livingentity.isFallFlying"));
         isSwimming = entityClass.getMethod(required("entity.isSwimming"));
         isPassenger = entityClass.getMethod(required("entity.isPassenger"));
         getBbWidth = entityClass.getMethod(required("entity.getBbWidth"));
         getBbHeight = entityClass.getMethod(required("entity.getBbHeight"));
+        setYRot = entityClass.getMethod(required("entity.setYRot"), float.class);
+        setXRot = entityClass.getMethod(required("entity.setXRot"), float.class);
         Class<?> vecClass = Class.forName(required("vec3.class"), false, loader);
         vecX = publicField(vecClass, required("vec3.x"));
         vecY = publicField(vecClass, required("vec3.y"));

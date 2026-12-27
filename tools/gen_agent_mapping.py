@@ -91,8 +91,13 @@ def main():
     ent = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.class", ent["obf"])
     for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround",
-                   "isInWater", "isInLava", "isFallFlying", "isSwimming", "isPassenger"):
+                   "isInWater", "isInLava", "isSwimming", "isPassenger"):
         put("entity." + method, ent["methods"][method + "()"])
+    for method in ("setYRot", "setXRot"):
+        put("entity." + method, pick_args(ent, method))
+    living = need(classes, "net.minecraft.world.entity.LivingEntity")
+    put("livingentity.class", living["obf"])
+    put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
 
     level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")
     put("level.class", level["obf"])

@@ -1,0 +1,81 @@
+package io.mcai.geopath;
+
+import io.geopath3d.api.goal.GoalSpec;
+import io.geopath3d.environment.SurfaceProperties;
+import io.geopath3d.geometry.AABB;
+import io.geopath3d.geometry.BoxShape;
+import io.geopath3d.geometry.Shape3D;
+import io.geopath3d.math.Vector3;
+import io.geopath3d.runtime.NavigationExecutionController;
+import io.geopath3d.runtime.WorldStateSource;
+import io.mcai.bridge.protocol.PlayerState;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class GeoPathNavigationSessionTest {
+    private static final class FlatWorld implements WorldStateSource {
+        long env = 5;
+
+        @Override public ChunkState chunkState(int blockX, int blockZ) { return ChunkState.LOADED; }
+
+        @Override public Shape3D collisionShapeAt(int blockX, int blockY, int blockZ) {
+            if (blockY == 63 && blockX >= -8 && blockX <= 8 && blockZ >= -8 && blockZ <= 8) {
+                return new BoxShape(AABB.of(blockX, 63, blockZ, blockX + 1, 64, blockZ + 1));
+            }
+            return null;
+        }
+
+        @Override public SurfaceProperties surfacePropertiesAt(int blockX, int blockY, int blockZ) {
+            return SurfaceProperties.defaultSurface();
+        }
+
+        @Override public long environmentVersion() { return env; }
+        @Override public long chunkVersion(int blockX, int blockZ) { return 1L; }
+        @Override public boolean reliableChunkVersions() { return true; }
+        @Override public long chunkLifecycleVersion(int blockX, int blockZ) { return 0L; }
+        @Override public Object worldIdentity() { return "world-1"; }
+        @Override public String worldDimension() { return "overworld"; }
+        @Override public int minY() { return 60; }
+        @Override public int maxY() { return 80; }
+        @Override public boolean supportsChangeTracking() { return true; }
+        @Override public ChangeRange changesBetween(long sinceVersion) {
+            return new ChangeRange(sinceVersion, env, List.of(), true, "");
+        }
+    }
+
+    private static PlayerState player(double x, double y, double z) {
+        return new PlayerState(1L, x, y, z, 0, 0, 0, 0f, 0f, true, true,
+                0.6, 1.8, false, false, false, false, false);
+    }
+
+    @Test
+    void collectsPlansAndRunsTheController() {
+        FlatWorld source = new FlatWorld();
+        GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(2.5, 64.0, 0.5));
+        GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                -4, 62, -4, 4, 66, 4, 64);
+        GeoPathNavigationSession.Step step = null;
+        int ticks = 0;
+        while (ticks < 1000) {
+            step = session.tick(player(0.5, 64.0, 0.5), 100L + ticks, false);
+            ticks++;
+            if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && step.output() != null) {
+                break;
+            }
+        }
+        assertNotNull(step);
+        assertEquals(GeoPathNavigationSession.Phase.RUNNING, step.phase(), "detail=" + session.detail());
+        assertNotNull(step.output());
+        assertEquals(NavigationExecutionController.State.RUNNING, step.output().state());
+        assertTrue(step.output().forward() > 0.0, "forward=" + step.output().forward());
+        assertTrue(Float.isFinite(step.output().yawDegrees()));
+        assertFalse(step.releaseInput());
+        assertTrue(ticks > 1, "collection must be sliced, ticks=" + ticks);
+    }
+}

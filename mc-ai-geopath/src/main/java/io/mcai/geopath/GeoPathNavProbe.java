@@ -1,0 +1,214 @@
+package io.mcai.geopath;
+
+import com.google.gson.JsonObject;
+import io.geopath3d.api.goal.GoalSpec;
+import io.geopath3d.math.Vector3;
+import io.mcai.bridge.protocol.BridgeClient;
+import io.mcai.bridge.protocol.BridgeEndpoint;
+import io.mcai.bridge.protocol.PlayerState;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+
+/**
+ * Real-client probe for the full stage 5 chain: bridge messages -> BridgeWorldStateSource ->
+ * IncrementalSnapshotCollector -> GoalResolver -> PlanOutput -> NavigationExecutionController,
+ * with the controller's input written back to the client through the bridge.
+ */
+public final class GeoPathNavProbe {
+    private GeoPathNavProbe() {
+    }
+
+    public static void main(String[] args) {
+        try {
+            int code = run(args);
+            if (code != 0) {
+                System.exit(code);
+            }
+        } catch (Exception e) {
+            System.err.println("GEO_NAV_PROBE_ERROR " + e);
+            System.exit(2);
+        }
+    }
+
+    static int run(String[] args) throws Exception {
+        if (args.length < 1) {
+            throw new IllegalArgumentException("usage: GeoPathNavProbe <endpoint.json> [timeoutSeconds]");
+        }
+        Path endpointFile = Path.of(args[0]);
+        long deadline = System.currentTimeMillis() + (args.length > 1 ? Long.parseLong(args[1]) : 180) * 1000L;
+        while (!Files.isRegularFile(endpointFile)) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new java.io.IOException("endpoint file not found: " + endpointFile);
+            }
+            Thread.sleep(200);
+        }
+        BridgeEndpoint endpoint = BridgeEndpoint.read(endpointFile);
+        BridgeWorldStateSource source = new BridgeWorldStateSource();
+        try (BridgeClient client = BridgeClient.connect(endpoint)) {
+            System.out.println("GEO_NAV_PROBE_HELLO " + client.hello());
+            PlayerState start = waitForStart(client, source, deadline);
+            if (start == null) {
+                System.err.println("GEO_NAV_PROBE_FAILED player never became controllable");
+                return 1;
+            }
+            int bx = (int) Math.floor(start.x());
+            int by = (int) Math.floor(start.y());
+            int bz = (int) Math.floor(start.z());
+            int minX = bx - 10, maxX = bx + 10;
+            int minY = by - 4, maxY = by + 6;
+            int minZ = bz - 10, maxZ = bz + 10;
+            JsonObject request = BridgeClient.message("request_blocks");
+            request.addProperty("requestId", "nav1");
+            request.addProperty("minX", minX);
+            request.addProperty("minY", minY);
+            request.addProperty("minZ", minZ);
+            request.addProperty("maxX", maxX);
+            request.addProperty("maxY", maxY);
+            request.addProperty("maxZ", maxZ);
+            client.send(request);
+            boolean gotSnapshot = false;
+            long blockDeadline = System.currentTimeMillis() + 30000L;
+            long nextResend = System.currentTimeMillis() + 3000L;
+            while (System.currentTimeMillis() < blockDeadline) {
+                if (System.currentTimeMillis() >= nextResend) {
+                    client.send(request);
+                    nextResend = System.currentTimeMillis() + 3000L;
+                }
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new java.io.IOException("bridge closed while waiting for blocks");
+                }
+                source.apply(message);
+                if ("blocks_snapshot".equals(message.get("type").getAsString())
+                        && "nav1".equals(message.get("requestId").getAsString())) {
+                    gotSnapshot = true;
+                    break;
+                }
+            }
+            if (!gotSnapshot) {
+                System.err.println("GEO_NAV_PROBE_FAILED no blocks_snapshot");
+                return 1;
+            }
+            double[][] offsets = {{5.5, 0.0}, {-4.5, 0.0}, {0.0, 5.5}, {0.0, -4.5}};
+            int candidate = 0;
+            double goalX = bx + offsets[0][0];
+            double goalY = by;
+            double goalZ = bz + offsets[0][1];
+            GeoPathNavigationSession session = new GeoPathNavigationSession(source,
+                    new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)),
+                    minX, minY, minZ, maxX, maxY, maxZ, 512);
+            System.out.println(String.format(Locale.ROOT,
+                    "GEO_NAV_PROBE_START x=%.3f y=%.3f z=%.3f goal=%.3f,%.3f,%.3f region=%d,%d,%d..%d,%d,%d",
+                    start.x(), start.y(), start.z(), goalX, goalY, goalZ, minX, minY, minZ, maxX, maxY, maxZ));
+            boolean inputHeld = false;
+            PlayerState last = start;
+            int ticks = 0;
+            boolean success = false;
+            while (System.currentTimeMillis() < deadline) {
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new java.io.IOException("bridge closed while navigating");
+                }
+                source.apply(message);
+                if (!"player_state".equals(message.get("type").getAsString())) {
+                    continue;
+                }
+                PlayerState state = PlayerState.from(message);
+                last = state;
+                ticks++;
+                GeoPathNavigationSession.Step step = session.tick(state, state.tick(), !state.controllable());
+                if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && !step.releaseInput()) {
+                    NavigationInput input = new NavigationInput(step);
+                    if (Float.isFinite(input.yaw())) {
+                        client.send(BridgeClient.setLook(input.yaw(), 0f));
+                    }
+                    client.send(BridgeClient.setInput(input.forward(), input.sideways(), input.jump()));
+                    inputHeld = true;
+                } else if (inputHeld) {
+                    client.send(BridgeClient.releaseInput());
+                    inputHeld = false;
+                }
+                if (ticks % 10 == 0 || step.phase() != GeoPathNavigationSession.Phase.RUNNING) {
+                    System.out.println(String.format(Locale.ROOT,
+                            "GEO_NAV_PROBE_TICK tick=%d candidate=%d phase=%s x=%.3f y=%.3f z=%.3f detail=%s",
+                            ticks, candidate, step.phase(), state.x(), state.y(), state.z(), step.detail()));
+                }
+                if (step.phase() == GeoPathNavigationSession.Phase.ARRIVED) {
+                    success = true;
+                    break;
+                }
+                if (step.phase() == GeoPathNavigationSession.Phase.FAILED
+                        || step.phase() == GeoPathNavigationSession.Phase.STALE) {
+                    double movedSoFar = Math.hypot(state.x() - start.x(), state.z() - start.z());
+                    if (movedSoFar < 0.5 && candidate + 1 < offsets.length) {
+                        candidate++;
+                        goalX = bx + offsets[candidate][0];
+                        goalZ = bz + offsets[candidate][1];
+                        session = new GeoPathNavigationSession(source,
+                                new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)),
+                                minX, minY, minZ, maxX, maxY, maxZ, 512);
+                        System.out.println(String.format(Locale.ROOT,
+                                "GEO_NAV_PROBE_RETRY candidate=%d goal=%.3f,%.3f,%.3f",
+                                candidate, goalX, goalY, goalZ));
+                        continue;
+                    }
+                    break;
+                }
+                if (Math.hypot(state.x() - goalX, state.z() - goalZ) <= 0.6
+                        && Math.abs(state.y() - goalY) <= 0.5) {
+                    success = true;
+                    break;
+                }
+            }
+            if (inputHeld) {
+                client.send(BridgeClient.releaseInput());
+            }
+            double moved = Math.hypot(last.x() - start.x(), last.z() - start.z());
+            double remaining = Math.hypot(last.x() - goalX, last.z() - goalZ);
+            System.out.println(String.format(Locale.ROOT,
+                    "GEO_NAV_PROBE_RESULT ticks=%d moved=%.3f remaining=%.3f phase=%s detail=%s",
+                    ticks, moved, remaining, session.phase(), session.detail()));
+            if (success && moved >= 3.0) {
+                System.out.println("GEO_NAV_PROBE_OK");
+                return 0;
+            }
+            System.err.println("GEO_NAV_PROBE_FAILED success=" + success + " moved=" + moved
+                    + " phase=" + session.phase() + " detail=" + session.detail());
+            return 1;
+        }
+    }
+
+    private record NavigationInput(float yaw, double forward, double sideways, boolean jump) {
+        NavigationInput(GeoPathNavigationSession.Step step) {
+            this(step.output().yawDegrees(), step.output().forward(), step.output().sideways(), step.output().jump());
+        }
+    }
+
+    private static PlayerState waitForStart(BridgeClient client, BridgeWorldStateSource source,
+                                            long deadline) throws Exception {
+        PlayerState start = null;
+        int eligible = 0;
+        while (System.currentTimeMillis() < deadline) {
+            JsonObject message = client.read();
+            if (message == null) {
+                throw new java.io.IOException("bridge closed");
+            }
+            source.apply(message);
+            if ("player_state".equals(message.get("type").getAsString())) {
+                PlayerState state = PlayerState.from(message);
+                if (state.onGround() && state.controllable()) {
+                    eligible++;
+                    if (eligible >= 10) {
+                        start = state;
+                        break;
+                    }
+                } else {
+                    eligible = 0;
+                }
+            }
+        }
+        return start;
+    }
+}

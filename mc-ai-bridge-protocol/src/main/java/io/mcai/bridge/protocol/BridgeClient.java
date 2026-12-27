@@ -82,6 +82,13 @@ public final class BridgeClient implements Closeable {
         return object;
     }
 
+    public static JsonObject setLook(float yaw, float pitch) {
+        JsonObject object = message("set_look");
+        object.addProperty("yaw", yaw);
+        object.addProperty("pitch", pitch);
+        return object;
+    }
+
     public static JsonObject releaseInput() {
         return message("release_input");
     }
