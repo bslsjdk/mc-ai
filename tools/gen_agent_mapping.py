@@ -113,6 +113,8 @@ def main():
     put("gamemode.useItem", pick_args(gm, "useItem"))
     put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
     put("gamemode.attack", pick_args(gm, "attack"))
+    put("gamemode.attack.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.player.Player")["obf"]
+        + ";L" + need(classes, "net.minecraft.world.entity.Entity")["obf"] + ";)V")
     hand = need(classes, "net.minecraft.world.InteractionHand")
     put("interactionhand.class", hand["obf"])
     put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])

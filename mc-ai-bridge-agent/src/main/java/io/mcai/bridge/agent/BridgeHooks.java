@@ -164,6 +164,10 @@ public final class BridgeHooks {
         hooksFailed = true;
     }
 
+    public static void onGameModeAttack(Object player) {
+        log("MC_AI_AGENT_GAMEMODE_ATTACK tick=" + tickCount);
+    }
+
     public static void onRemoveEntitiesPacket(Object packet) {
         try {
             if (packet == null) return;

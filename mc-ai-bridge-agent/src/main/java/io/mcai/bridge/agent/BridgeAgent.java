@@ -49,6 +49,13 @@ public final class BridgeAgent {
                         BridgeHooks.mappingProperty("level.class"),
                         java.util.Map.of(levelAdd + levelAddDesc, "onLevelAddEntity")));
             }
+            String gmAttack = BridgeHooks.mappingProperty("gamemode.attack");
+            String gmAttackDesc = BridgeHooks.mappingProperty("gamemode.attack.desc");
+            if (gmAttack != null && gmAttackDesc != null) {
+                instrumentation.addTransformer(new PacketHookTransformer(
+                        BridgeHooks.mappingProperty("gamemode.class"),
+                        java.util.Map.of(gmAttack + gmAttackDesc, "onGameModeAttack")));
+            }
             String setRemoved = BridgeHooks.mappingProperty("entity.setRemoved");
             String setRemovedDesc = BridgeHooks.mappingProperty("entity.setRemoved.desc");
             if (setRemoved != null && setRemovedDesc != null) {
