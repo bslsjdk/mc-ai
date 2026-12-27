@@ -33,6 +33,8 @@ final class BlockSampler {
     private Method getChunk;
     private Method getBlockState;
     private Method getBlock;
+    private Object blockRegistry;
+    private Method registryGetKey;
     private Method getCollisionShape;
     private Method isAir;
     private Method toAabbs;
@@ -218,6 +220,13 @@ final class BlockSampler {
         entry.addProperty("type", "shape_entry");
         entry.addProperty("stateId", id);
         entry.addProperty("air", air);
+        try {
+            Object block = getBlock.invoke(state);
+            Object key = registryGetKey.invoke(blockRegistry, block);
+            entry.addProperty("blockId", String.valueOf(key));
+        } catch (Throwable ignored) {
+            // blockId is optional; the adapter then cannot verify BLOCK_CHANGED by id
+        }
         entry.add("boxes", boxes);
         entry.add("surface", surface);
         server.send(entry);
@@ -240,6 +249,10 @@ final class BlockSampler {
         Class<?> blockGetterClass = Class.forName(required("blockgetter.class"), false, loader);
         Class<?> collisionContextClass = Class.forName(required("collisioncontext.class"), false, loader);
         getBlock = blockStateClass.getMethod(required("blockstate.getBlock"));
+        Class<?> builtinClass = Class.forName(required("builtinregistries.class"), false, loader);
+        blockRegistry = builtinClass.getField(required("builtinregistries.BLOCK")).get(null);
+        Class<?> registryClass = Class.forName(required("registry.class"), false, loader);
+        registryGetKey = registryClass.getMethod(required("registry.getKey"), Object.class);
         isAir = blockStateClass.getMethod(required("blockstate.isAir"));
         getCollisionShape = blockStateClass.getMethod(required("blockstate.getCollisionShape"),
                 blockGetterClass, blockPosClass, collisionContextClass);

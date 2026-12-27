@@ -27,12 +27,12 @@ class BridgeWorldStateSourceTest {
                  "environmentVersion":10,"epoch":1,"reliableChunkVersions":true}
                 """));
         source.apply(json("""
-                {"type":"shape_entry","stateId":1,"air":false,
+                {"type":"shape_entry","stateId":1,"air":false,"blockId":"minecraft:stone",
                  "boxes":[[0,0,0,1,1,1],[0.0,1.0,0.0,0.25,1.5,0.25]],
                  "surface":{"known":true,"slipperiness":0.6,"velocityMultiplier":1.0,"jumpVelocityMultiplier":1.0,"stepHeight":0.0}}
                 """));
         source.apply(json("""
-                {"type":"shape_entry","stateId":2,"air":true,"boxes":[],
+                {"type":"shape_entry","stateId":2,"air":true,"blockId":"minecraft:air","boxes":[],
                  "surface":{"known":true,"slipperiness":0.6,"velocityMultiplier":1.0,"jumpVelocityMultiplier":1.0,"stepHeight":0.0}}
                 """));
         // 2x2x2 region at (0,63,0): (0,63,0) and (1,63,0) are stone (1), the rest air (2)
@@ -43,6 +43,17 @@ class BridgeWorldStateSourceTest {
                  "states":[1,1,2,2,2,2,2,2]}
                 """));
         return source;
+    }
+
+    @Test
+    void blockIdsFollowShapeEntries() {
+        BridgeWorldStateSource source = loadedSource();
+        assertEquals("minecraft:stone", source.blockId(1));
+        assertEquals("minecraft:air", source.blockId(2));
+        assertEquals("minecraft:stone", source.blockIdAt(1, 63, 0));
+        assertEquals("minecraft:air", source.blockIdAt(0, 64, 0));
+        assertNull(source.blockIdAt(5, 5, 5));
+        assertNull(source.blockId(99));
     }
 
     @Test

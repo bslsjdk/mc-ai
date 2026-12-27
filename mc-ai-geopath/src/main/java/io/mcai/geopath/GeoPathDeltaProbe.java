@@ -143,8 +143,9 @@ public final class GeoPathDeltaProbe {
                                 .append(entry.getValue()).append("->").append(now).append(' ');
                     }
                     System.out.println(String.format(Locale.ROOT,
-                            "GEO_NAV_PROBE_DELTA_VERIFY stateMatches=%s snapshotState=%d deltaState=%s env=%d->%d bumpedChunks=%d %s",
-                            stateMatches, snapshotState, deltaStateId, env0, envNow, bumped, chunkDetail));
+                            "GEO_NAV_PROBE_DELTA_VERIFY stateMatches=%s snapshotState=%d deltaState=%s blockId=%s env=%d->%d bumpedChunks=%d %s",
+                            stateMatches, snapshotState, deltaStateId,
+                            source.blockIdAt(targetX, targetY, targetZ), env0, envNow, bumped, chunkDetail));
                     boolean ok = stateMatches && envBumped && bumped >= 9;
                     if (ok) {
                         System.out.println("GEO_NAV_PROBE_DELTA_OK");

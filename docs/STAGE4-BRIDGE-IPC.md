@@ -65,7 +65,7 @@ CI 作业 `bridge-ipc-experiment`（run `52024499004`，job `160856526072`）：
 - Agent 在客户端主线程逐块采样（`BlockSampler`）：
   - 区块加载状态：`ClientChunkCache.getChunk(cx, cz, ChunkStatus.FULL, false)`；未加载区块的方块状态为 `-1`，并发 `chunk_state{chunkX,chunkZ,loaded:false}`；未加载区块不当空气。
   - 方块状态：`Level.getBlockState(BlockPos)`；按 `BlockState` 实例身份去重为 `stateId`（表上限 4096）。
-  - 新状态首次出现时发 `shape_entry{stateId, air, boxes:[[minX,minY,minZ,maxX,maxY,maxZ],...], surface:{known, slipperiness, velocityMultiplier, jumpVelocityMultiplier, stepHeight}}`；`boxes` 为 `BlockState.getCollisionShape(level,pos,CollisionContext.empty()).toAabbs()` 的**方块局部坐标多盒**（不合并外接盒；空碰撞/空气为空数组），接收方加方块坐标得到世界坐标。
+  - 新状态首次出现时发 `shape_entry{stateId, air, blockId, boxes:[[minX,minY,minZ,maxX,maxY,maxZ],...], surface:{known, slipperiness, velocityMultiplier, jumpVelocityMultiplier, stepHeight}}`（`blockId` 形如 `minecraft:stone`，来自 `BuiltInRegistries.BLOCK` 的 key，供 `BLOCK_CHANGED` 验证）；`boxes` 为 `BlockState.getCollisionShape(level,pos,CollisionContext.empty()).toAabbs()` 的**方块局部坐标多盒**（不合并外接盒；空碰撞/空气为空数组），接收方加方块坐标得到世界坐标。
   - 表面属性对齐 GeoPath3D `SurfaceProperties`：`slipperiness`=Block.getFriction、`velocityMultiplier`=Block.getSpeedFactor、`jumpVelocityMultiplier`=Block.getJumpFactor、`stepHeight`=0.0（与旧 Fabric 适配器一致）；空气发 known=true 的原版中性值（0.6/1.0/1.0/0.0）；读取异常/非有限值发 `known=false`，不发伪造默认值。
   - 世界信息：世界/维度切换时发 `world_state{worldToken, dimension, minY, maxY, tick}`（worldToken 每世界会话随机生成、切换必变）；`blocks_snapshot` 与 `player_state` 带 worldToken/dimension，`blocks_snapshot` 另带 minY/maxY。
   - 快照：`blocks_snapshot{requestId, minX,minY,minZ, sizeX,sizeY,sizeZ, order:"x-fastest,z,y", unloadedBlocks, loadedBlocks, states:[stateId...]}`；`states` 长度 = 体积，顺序 x 最快、再 z、再 y。

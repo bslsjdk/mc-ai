@@ -224,6 +224,7 @@ def main():
     bir = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
     put("builtinregistries.class", bir["obf"])
     put("builtinregistries.ENTITY_TYPE", bir["fields"]["ENTITY_TYPE"])
+    put("builtinregistries.BLOCK", bir["fields"]["BLOCK"])
 
     pl = need(classes, "net.minecraft.client.multiplayer.ClientPacketListener")
     put("packetlistener.class", pl["obf"])
