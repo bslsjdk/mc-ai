@@ -14,7 +14,8 @@
 - 下行：`set_input{forward,sideways,jump}`、`set_look{yaw,pitch}`（直接设置真实玩家朝向，供寻路执行器对准路径）、`release_input`、`ping{id}`、`request_inventory{requestId}`。
 - 上行：`inventory_snapshot{requestId, selectedSlot, slots:[{slot, itemId, count}]}`（非空槽位，slot 为 `inventory.items` 下标，itemId 形如 `minecraft:stone`）；空背包时 `slots=[]`。
 - 操作命令：`action_use{hand, x?, y?, z?, face?, u?, v?}`（带 x/y/z 时对指定方块面调用 `gameMode.useItemOn`，否则 `gameMode.useItem` 对空气使用）、`action_attack{entityId}`（`gameMode.attack`）；结果用 `block_delta`/`inventory_snapshot`/`player_state.screen`/`entities_snapshot` 验证。
-- 关闭界面：`close_screen`（`player.closeContainer()`，关掉箱子/背包等界面）。
+- 关闭界面：`close_screen`（`player.closeContainer()` + `Minecraft.setScreen(null)`，关掉箱子/背包等界面并清掉客户端 `screen`）。
+- 界面打开期间 `set_input`/`set_look`/`action_*`/`request_blocks` 仍被丢弃，只应答 `ping`，并额外放行 `close_screen` 与 `request_container`（否则开着箱子既读不到容器也关不掉）。`player_state.screen` 对 `AbstractContainerScreen` 子类统一报 `ContainerScreen`（映射 `containerscreen.class`），其他界面报混淆类名（如 `fob`=ReceivingLevelScreen）。
 - 容器观测：`request_container{requestId,x?,y?,z?}` → `container_snapshot{requestId,x?,y?,z?,size,slots:[{slot,itemId,count}]}`（读取玩家当前 `containerMenu` 的 `slots`，空槽位省略；未打开容器时返回玩家背包菜单 41 格；`SCREEN_OPENED` 验证用 `player_state.screen` 的界面类名）。
 - Agent 的 `processCommands` 每 tick 排空命令队列（上限 256），保证 `set_look`/`set_input` 当 tick 生效；`BridgeClient.poll()` 非阻塞读已缓冲帧；`BridgeClient`（控制侧连接、握手、收发）；`BridgeProbe`（CI 探针：连接 → 握手 → ping/pong → 等 10 个 onGround 的 player_state → 发送前进输入 40 tick → release → 校验水平位移 ≥ 1 格）。
 

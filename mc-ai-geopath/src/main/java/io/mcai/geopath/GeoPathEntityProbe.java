@@ -63,6 +63,9 @@ public final class GeoPathEntityProbe {
                 System.err.println("GEO_ENTITY_PROBE_FAILED player never became controllable");
                 return 1;
             }
+            // The probe process may have been launched long before the client joined the world;
+            // restart the working deadline once the player is controllable.
+            deadline = System.currentTimeMillis() + 120_000L;
             int bx = (int) Math.floor(start.x());
             int by = (int) Math.floor(start.y());
             int bz = (int) Math.floor(start.z());
