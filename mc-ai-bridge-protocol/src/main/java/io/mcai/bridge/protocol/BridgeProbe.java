@@ -67,7 +67,7 @@ public final class BridgeProbe {
                     case "player_state" -> {
                         PlayerState state = PlayerState.from(message);
                         if (start == null) {
-                            if (state.onGround()) {
+                            if (state.onGround() && state.controllable()) {
                                 eligible++;
                                 if (eligible >= 10) {
                                     start = state;
@@ -76,14 +76,20 @@ public final class BridgeProbe {
                                 }
                             }
                         } else if (movedTicks < 40) {
-                            movedTicks++;
-                            if (movedTicks >= 40) {
-                                client.send(BridgeClient.releaseInput());
-                                end = state;
-                                System.out.println("BRIDGE_PROBE_INPUT_OFF tick=" + state.tick());
-                                break;
+                            double distX = state.x() - start.x();
+                            double distZ = state.z() - start.z();
+                            boolean startedMoving = movedTicks > 0
+                                    || (distX * distX + distZ * distZ) > 0.05 * 0.05;
+                            if (startedMoving) {
+                                movedTicks++;
+                                if (movedTicks >= 40) {
+                                    client.send(BridgeClient.releaseInput());
+                                    end = state;
+                                    System.out.println("BRIDGE_PROBE_INPUT_OFF tick=" + state.tick());
+                                    break;
+                                }
                             }
-                            // Keep the input command flowing so it takes effect once the loading screen closes.
+                            // Keep the input command flowing until movement is observed.
                             client.send(BridgeClient.setInput(1.0, 0.0, false));
                         }
                     }
@@ -146,8 +152,17 @@ public final class BridgeProbe {
             int states = snapshot.getAsJsonArray("states").size();
             int loaded = snapshot.get("loadedBlocks").getAsInt();
             long solidShapes = boxCounts.values().stream().filter(n -> n > 0).count();
+            String worldToken = snapshot.has("worldToken") ? snapshot.get("worldToken").getAsString() : "";
+            String dimension = snapshot.has("dimension") ? snapshot.get("dimension").getAsString() : "";
+            int minY = snapshot.has("minY") ? snapshot.get("minY").getAsInt() : 0;
+            int maxY = snapshot.has("maxY") ? snapshot.get("maxY").getAsInt() : 0;
             System.out.println("BRIDGE_PROBE_BLOCKS entries=" + boxCounts.size() + " loadedBlocks=" + loaded
-                    + " solidShapes=" + solidShapes + " states=" + states);
+                    + " solidShapes=" + solidShapes + " states=" + states + " worldToken=" + worldToken
+                    + " dimension=" + dimension + " minY=" + minY + " maxY=" + maxY);
+            if (worldToken.isEmpty() || dimension.isEmpty() || maxY <= minY) {
+                System.err.println("BRIDGE_PROBE_FAILED missing world info in blocks_snapshot");
+                return 1;
+            }
             if (states != expected || loaded <= 0 || solidShapes <= 0) {
                 System.err.println("BRIDGE_PROBE_FAILED block snapshot check failed");
                 return 1;

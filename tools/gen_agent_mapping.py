@@ -120,6 +120,16 @@ def main():
     put("chunkstatus.class", cs["obf"])
     put("chunkstatus.FULL", cs["fields"]["FULL"])
 
+    lvl = need(classes, "net.minecraft.world.level.Level")
+    put("level.dimension", pick(lvl, "net.minecraft.resources.ResourceKey dimension()"))
+    rk = need(classes, "net.minecraft.resources.ResourceKey")
+    put("resourcekey.class", rk["obf"])
+    put("resourcekey.location", pick(rk, "net.minecraft.resources.ResourceLocation location()"))
+    lha = need(classes, "net.minecraft.world.level.LevelHeightAccessor")
+    put("levelheight.class", lha["obf"])
+    put("levelheight.getMinBuildHeight", pick(lha, "int getMinBuildHeight()"))
+    put("levelheight.getMaxBuildHeight", pick(lha, "int getMaxBuildHeight()"))
+
     vec = need(classes, "net.minecraft.world.phys.Vec3")
     put("vec3.class", vec["obf"])
     for field in ("x", "y", "z"):

@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.UUID;
 
 /**
  * Tick hook used by the bridge agent: counts client ticks, samples the real player state, streams
@@ -43,6 +44,15 @@ public final class BridgeHooks {
     private static Field playerField;
     private static Field screenField;
     private static Field levelField;
+    private static Method levelDimension;
+    private static Method resourceKeyLocation;
+    private static Method getMinBuildHeight;
+    private static Method getMaxBuildHeight;
+    private static Object lastLevel;
+    private static String worldToken = "";
+    private static String dimension = "";
+    private static int minY;
+    private static int maxY;
     private static Field inputField;
     private static Field leftImpulseField;
     private static Field forwardImpulseField;
@@ -121,6 +131,7 @@ public final class BridgeHooks {
         try {
             tickCount++;
             resolve(client.getClass());
+            updateWorld(levelField.get(client));
             Object player = playerField.get(client);
             if (player == null) {
                 if (inputOn) {
@@ -168,7 +179,7 @@ public final class BridgeHooks {
                         + " moved=" + fmt(x - startX, y - startY, z - startZ));
             }
 
-            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground);
+            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -206,7 +217,12 @@ public final class BridgeHooks {
                         error.addProperty("message", "world not joined");
                         server.send(error);
                     } else {
-                        blockSampler.handle(level, command, server, client.getClass().getClassLoader());
+                        JsonObject worldInfo = new JsonObject();
+                        worldInfo.addProperty("worldToken", worldToken);
+                        worldInfo.addProperty("dimension", dimension);
+                        worldInfo.addProperty("minY", minY);
+                        worldInfo.addProperty("maxY", maxY);
+                        blockSampler.handle(level, command, server, client.getClass().getClassLoader(), worldInfo);
                     }
                 }
                 case "ping" -> {
@@ -249,7 +265,7 @@ public final class BridgeHooks {
     }
 
     private static void sendPlayerState(double x, double y, double z, double vx, double vy, double vz,
-                                        double yaw, double pitch, boolean ground) {
+                                        double yaw, double pitch, boolean ground, boolean controllable) {
         if (server == null || !server.isConnected()) {
             return;
         }
@@ -265,7 +281,37 @@ public final class BridgeHooks {
         state.addProperty("yaw", yaw);
         state.addProperty("pitch", pitch);
         state.addProperty("onGround", ground);
+        state.addProperty("controllable", controllable);
+        state.addProperty("worldToken", worldToken);
+        state.addProperty("dimension", dimension);
         server.send(state);
+    }
+
+    private static void updateWorld(Object level) throws Exception {
+        if (level == lastLevel) {
+            return;
+        }
+        lastLevel = level;
+        if (level == null) {
+            worldToken = "";
+            dimension = "";
+            return;
+        }
+        worldToken = "w-" + UUID.randomUUID();
+        Object key = levelDimension.invoke(level);
+        dimension = String.valueOf(resourceKeyLocation.invoke(key));
+        minY = (Integer) getMinBuildHeight.invoke(level);
+        maxY = (Integer) getMaxBuildHeight.invoke(level) - 1;
+        JsonObject world = new JsonObject();
+        world.addProperty("type", "world_state");
+        world.addProperty("worldToken", worldToken);
+        world.addProperty("dimension", dimension);
+        world.addProperty("minY", minY);
+        world.addProperty("maxY", maxY);
+        world.addProperty("tick", tickCount);
+        if (server != null) {
+            server.send(world);
+        }
     }
 
     private static void resolve(Class<?> clientClass) throws Exception {
@@ -276,6 +322,13 @@ public final class BridgeHooks {
         playerField = publicField(clientClass, required("minecraft.playerField"));
         screenField = publicField(clientClass, required("minecraft.screenField"));
         levelField = publicField(clientClass, required("minecraft.levelField"));
+        Class<?> levelClass = Class.forName(required("level.class"), false, loader);
+        levelDimension = levelClass.getMethod(required("level.dimension"));
+        Class<?> resourceKeyClass = Class.forName(required("resourcekey.class"), false, loader);
+        resourceKeyLocation = resourceKeyClass.getMethod(required("resourcekey.location"));
+        Class<?> heightClass = Class.forName(required("levelheight.class"), false, loader);
+        getMinBuildHeight = heightClass.getMethod(required("levelheight.getMinBuildHeight"));
+        getMaxBuildHeight = heightClass.getMethod(required("levelheight.getMaxBuildHeight"));
         Class<?> playerClass = playerField.getType();
         inputField = publicField(playerClass, required("localplayer.inputField"));
         inputClass = Class.forName(required("input.class"), true, loader);
