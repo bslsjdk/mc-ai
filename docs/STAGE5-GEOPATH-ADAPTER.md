@@ -77,6 +77,7 @@
 - 专用服务器常驻（`online-mode=false`、`level-seed=12345`、`level-type=minecraft\:flat`、`generate-structures=false`、`spawn-protection=0`、`server-port=25565`、`enforce-secure-profile=false`），客户端 launcher `--server 127.0.0.1:25565` 直连。
 - 探针取基线快照后打印 `GEO_DELTA_TARGET x y z`；脚本往服务器 stdin 写 `setblock x y z minecraft:stone`，3 秒后写 `minecraft:air`。
 - 探针校验：收到目标 `block_delta` 的 `stateId` 与随后 `request_blocks` 快照同位置一致、`environmentVersion` 递增、被改区块 + 8 邻接 `chunkVersion` 全部递增（3×3=9 个），输出 `GEO_NAV_PROBE_DELTA pos=... env=...`、`GEO_NAV_PROBE_DELTA_VERIFY ...`、`GEO_NAV_PROBE_DELTA_OK`、`GEO_NAV_PROBE_OK`；CI job `geopath-delta-probe` 同时断言 `block_delta` 条数 >0 与 OK。
+- 云端（commit `81e6282`，run `52065429283` / `52065434930`）：`geopath-delta-probe` 两个 run 均成功：`GEO_DELTA_TARGET -7 -60 -8`、`GEO_NAV_PROBE_DELTA pos=-7,-60,-8 stateId=4 env=113`、`GEO_NAV_PROBE_DELTA_VERIFY stateMatches=true snapshotState=4 deltaState=4 env=112->113 bumpedChunks=9 ...`、`GEO_NAV_PROBE_DELTA_OK`、`GEO_NAV_PROBE_OK`；同 run 的 nav/state probe 也绿。修复过程：先等客户端连服务器（容忍 socket 超时），再在 options.txt 加 `skipMultiplayerWarning:true` 跳过多人警告界面。
 - 导航中走廊内/外破坏与恢复（STALE → RecoverySession → RECOVERED）尚未做成脚本断言，待下一步补。
 
 ## 8. 尚未做（阶段 5 剩余）
