@@ -18,6 +18,27 @@ public final class BridgeAgent {
             BridgeHooks.init(mappingPath);
             instrumentation.addTransformer(new MinecraftTickTransformer(BridgeHooks.targetClass(),
                     BridgeHooks.targetMethod()));
+            java.util.Map<String, String> packetHooks = new java.util.LinkedHashMap<>();
+            for (String handler : new String[]{"handleBlockUpdate", "handleChunkBlocksUpdate",
+                    "handleLevelChunkWithLight", "handleForgetLevelChunk"}) {
+                String name = BridgeHooks.mappingProperty("packetlistener." + handler);
+                String desc = BridgeHooks.mappingProperty("packetlistener." + handler + ".desc");
+                if (name != null && desc != null) {
+                    String hook = switch (handler) {
+                        case "handleBlockUpdate" -> "onBlockUpdatePacket";
+                        case "handleChunkBlocksUpdate" -> "onChunkBlocksUpdatePacket";
+                        case "handleLevelChunkWithLight" -> "onChunkLoadPacket";
+                        default -> "onChunkUnloadPacket";
+                    };
+                    packetHooks.put(name + desc, hook);
+                }
+            }
+            if (packetHooks.size() == 4) {
+                instrumentation.addTransformer(new PacketHookTransformer(
+                        BridgeHooks.mappingProperty("packetlistener.class"), packetHooks));
+            } else {
+                BridgeHooks.markHooksFailed();
+            }
             if (BridgeHooks.headless()) {
                 instrumentation.addTransformer(new RenderSkipTransformer(BridgeHooks.targetClass(),
                         BridgeHooks.runTickMethod()));

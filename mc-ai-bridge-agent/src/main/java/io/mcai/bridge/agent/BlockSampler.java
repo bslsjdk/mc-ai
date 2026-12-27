@@ -8,6 +8,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -24,6 +25,8 @@ final class BlockSampler {
     private final Properties mapping;
     private final IdentityHashMap<Object, Integer> stateIds = new IdentityHashMap<>();
     private int nextStateId = 1;
+    private Object emptyContextObject;
+    private IncrementalTracker tracker;
 
     private boolean resolved;
     private Method getChunkSource;
@@ -54,6 +57,24 @@ final class BlockSampler {
         this.mapping = mapping;
     }
 
+    void setTracker(IncrementalTracker incrementalTracker) {
+        this.tracker = incrementalTracker;
+    }
+
+    /** Maps a BlockState to its stateId, emitting a shape_entry on first sight. */
+    int stateIdFor(Object level, Object pos, Object state, BridgeServer server) throws Exception {
+        Integer id = stateIds.get(state);
+        if (id == null) {
+            if (nextStateId > MAX_STATES) {
+                return -1;
+            }
+            id = nextStateId++;
+            stateIds.put(state, id);
+            emitShape(server, level, pos, state, id, emptyContextObject);
+        }
+        return id;
+    }
+
     void handle(Object level, JsonObject command, BridgeServer server, ClassLoader loader,
                 JsonObject worldInfo) throws Exception {
         String requestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
@@ -74,9 +95,9 @@ final class BlockSampler {
         }
         resolve(loader);
         Object chunkSource = getChunkSource.invoke(level);
-        Object context = emptyContext.invoke(null);
         Map<Long, Boolean> chunkLoaded = new HashMap<>();
         JsonArray states = new JsonArray();
+        LinkedHashMap<Integer, Object[]> reemit = new LinkedHashMap<>();
         int solidBlocks = 0;
         int unloadedBlocks = 0;
         for (int y = minY; y <= maxY; y++) {
@@ -105,20 +126,19 @@ final class BlockSampler {
                     }
                     Object pos = blockPosCtor.newInstance(x, y, z);
                     Object state = getBlockState.invoke(level, pos);
-                    Integer id = stateIds.get(state);
-                    if (id == null) {
-                        if (nextStateId > MAX_STATES) {
-                            states.add(-1);
-                            continue;
-                        }
-                        id = nextStateId++;
-                        stateIds.put(state, id);
-                        emitShape(server, level, pos, state, id, context);
+                    int id = stateIdFor(level, pos, state, server);
+                    if (id > 0 && !reemit.containsKey(id)) {
+                        reemit.put(id, new Object[]{state, pos});
                     }
                     states.add(id);
                     solidBlocks++;
                 }
             }
+        }
+        // Re-emit shape entries for every state referenced by this snapshot so a control side that
+        // connected (or started listening) after the first sight still has the full shape table.
+        for (var entry : reemit.entrySet()) {
+            emitShape(server, level, entry.getValue()[1], entry.getValue()[0], entry.getKey(), emptyContextObject);
         }
         JsonObject snapshot = new JsonObject();
         snapshot.addProperty("type", "blocks_snapshot");
@@ -138,6 +158,9 @@ final class BlockSampler {
         snapshot.addProperty("unloadedBlocks", unloadedBlocks);
         snapshot.addProperty("loadedBlocks", solidBlocks);
         snapshot.add("states", states);
+        if (tracker != null) {
+            tracker.appendSnapshotVersions(snapshot, minX, maxX, minZ, maxZ);
+        }
         server.send(snapshot);
     }
 
@@ -196,7 +219,7 @@ final class BlockSampler {
         server.send(entry);
     }
 
-    private void resolve(ClassLoader loader) throws Exception {
+    void resolve(ClassLoader loader) throws Exception {
         if (resolved) {
             return;
         }
@@ -217,6 +240,7 @@ final class BlockSampler {
         getCollisionShape = blockStateClass.getMethod(required("blockstate.getCollisionShape"),
                 blockGetterClass, blockPosClass, collisionContextClass);
         emptyContext = collisionContextClass.getMethod(required("collisioncontext.empty"));
+        emptyContextObject = emptyContext.invoke(null);
         Class<?> voxelShapeClass = Class.forName(required("voxelshape.class"), false, loader);
         toAabbs = voxelShapeClass.getMethod(required("voxelshape.toAabbs"));
         Class<?> aabbClass = Class.forName(required("aabb.class"), false, loader);
