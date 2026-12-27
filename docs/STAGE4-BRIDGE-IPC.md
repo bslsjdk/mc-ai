@@ -79,3 +79,18 @@ CI 作业 `bridge-ipc-experiment`（run `52024499004`，job `160856526072`）：
 - **动作执行**：破坏/放置/使用/攻击/交互命令与真实结果验证。
 - **表面属性未知语义**：已加 `known` 标记与读取异常处理；模组/流体是否应强制 UNKNOWN 仍需按真实方块判定（目前原版流体读取的是流体方块自身的 Block 属性）。
 - **协议**：仍是 JSON 文本帧；`request_blocks` 在主线程一次处理（8192 上限），需要分片/时间片；`chunkVersion`/`chunkLifecycleVersion` 尚未纳入。
+
+## 6. 实体观测快照（`request_entities` / `entities_snapshot`）
+
+- 控制侧命令：`{"type":"request_entities","requestId":"...","radius":32}`；半径 1..64，最多 256 个实体。
+- Agent 主线程（`EntitySampler`）：遍历 `ClientLevel.entitiesForRendering()`，跳过 removed/!alive 与半径外实体；读取
+  `entityId`、`type`（`BuiltInRegistries.ENTITY_TYPE` 的注册表 key，如 `minecraft:zombie`/`minecraft:player`）、脚底位置
+  `x/y/z`、速度 `vx/vy/vz`（方块/tick）、`width`/`height`、`alive`、`finite`；本地玩家不在列表时补入（玩家也是世界实体）。
+- 响应：`entities_snapshot{requestId, tick, radius, worldToken, dimension, entities:[{entityId,type,x,y,z,vx,vy,vz,width,height,alive,finite}...]}`。
+- **运动模型不在这里判定**：Agent 只给原始观测；`EntityMotionTracker.record` / `EntityObservation.fromClassification` /
+  `unknownMotion` / `validToTick` / 误差界 / `DynamicRevision.bump()` 由控制侧（阶段 5 的 `mc-ai-geopath` 适配器）按 GeoPath3D
+  语义处理——无法证明的未来加速度上界必须是 UNKNOWN，不能拿历史最大值冒充。
+- 真实客户端探针（run `52030418071`，提交 `a5f0c64`）实测：`BRIDGE_PROBE_ENTITIES count=11 hasPlayer=true`，同次
+  `BRIDGE_PROBE_BLOCKS entries=7 loadedBlocks=125 solidShapes=6 states=125 ...`、`BRIDGE_PROBE_MOVED ... horizontal=7.2869`。
+- 实体消失/卸载：快照对比由控制侧 `tracker.forget/retainOnly` 处理，不伪造"静止在最后位置"；增量实体更新与 `DynamicRevision`
+  仍待阶段 5 适配器实现。
