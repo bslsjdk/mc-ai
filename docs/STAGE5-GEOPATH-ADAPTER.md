@@ -82,6 +82,8 @@
 - 已知偶发：push run 场景 B 出现 `recovery failed: PLAYER_STATE_UNSTABLE player moved during planning`（恢复规划期间玩家仍在滑行，`acceptResult` 判移动 >0.5）随后探针报 `manual takeover / screen open`。处理：Agent 在屏幕打开时恢复原始输入并丢弃排队命令（`ping` 仍应答）、打 `MC_AI_AGENT_SCREEN`；`player_state` 带 `screen` 类名；探针在 `controllable=false` 时先发 `release_input` 并打 `GEO_NAV_PROBE_SCREEN`，进入恢复时也主动释放输入。已观测到的屏幕：`fob`=ReceivingLevelScreen（加载，曾因丢弃 ping 导致 bridge-ipc 失败，已修），`fnh`=DeathScreen（玩家死亡，原因未明：恢复期玩家反向移动 13.9 格后出现）。GeoPath3D 0.3.6 会把移动中的玩家改为有界重试回 INVALIDATED（待 pin）。
 - 导航中破坏场景（`run_geopath_blockchange_probe.sh`，CI job `geopath-blockchange-probe`）：探针进入 RUNNING 后写 ready 文件并暂停 controller tick，脚本据此往服务器 stdin 写 `setblock`，探针收到 `block_delta` 后恢复 tick 开始行走。场景 A 在走廊外（同区块地面）改方块 → `GEO_NAV_PROBE_GATE ok adopted` + ARRIVED；场景 B 在路径前方放墙 → `GATE stale` → `RECOVERY ...` → `RECOVERED` → ARRIVED。
 
+- 云端（commit `4a35b86`，GeoPath3D 0.3.6，run `52074535701` / `52074539877`）：build、`geopath-blockchange-probe`（场景 A/B/C）、`geopath-delta-probe`（含 fill）、`geopath-nav-probe`、`geopath-state-probe` 全部成功；push run 的 `bridge-ipc-experiment` 因随机地形下落 37.8 格后 `no blocks_snapshot received` 偶发失败（PR run 成功，既有地形抖动）。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
