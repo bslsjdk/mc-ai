@@ -167,7 +167,9 @@ public final class GeoPathNavProbe {
                 if (step.phase() == GeoPathNavigationSession.Phase.FAILED
                         || step.phase() == GeoPathNavigationSession.Phase.STALE) {
                     double movedSoFar = Math.hypot(state.x() - start.x(), state.z() - start.z());
-                    if (movedSoFar < 0.5 && candidate + 1 < candidates.size()) {
+                    boolean planFailure = step.detail() != null
+                            && (step.detail().startsWith("goal resolution") || step.detail().startsWith("plan "));
+                    if (movedSoFar < 0.5 && planFailure && candidate + 1 < candidates.size()) {
                         candidate++;
                         goal = candidates.get(candidate);
                         goalX = goal[0];

@@ -57,6 +57,7 @@ public final class GeoPathNavigationSession {
     private long requestId = 1;
     private Map<Long, EntityObservation> entities = Map.of();
     private long planDynamicRevision = -1;
+    private int collectionRestarts;
     private boolean planned;
     private boolean failed;
     private boolean terminal;
@@ -159,8 +160,15 @@ public final class GeoPathNavigationSession {
             return false;
         }
         if (!collector.versionStillMatches()) {
-            detail = "snapshot version moved during collection";
-            failed = true;
+            collectionRestarts++;
+            if (collectionRestarts > 8) {
+                detail = "snapshot version kept moving during collection (restarts=" + collectionRestarts + ")";
+                failed = true;
+                return false;
+            }
+            collector = new IncrementalSnapshotCollector(source, worldToken, dimension,
+                    minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice);
+            detail = "snapshot version moved, restarting collection " + collectionRestarts;
             return false;
         }
         IncrementalSnapshotCollector.SnapshotResult built = collector.build();

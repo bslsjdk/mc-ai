@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GeoPathNavigationSessionTest {
-    private static final class FlatWorld implements WorldStateSource {
+    private static class FlatWorld implements WorldStateSource {
         long env = 5;
 
         @Override public ChunkState chunkState(int blockX, int blockZ) { return ChunkState.LOADED; }
@@ -49,9 +49,41 @@ class GeoPathNavigationSessionTest {
         }
     }
 
+    private static final class ChurnWorld extends FlatWorld {
+        int calls;
+        boolean bumped;
+
+        @Override public Shape3D collisionShapeAt(int blockX, int blockY, int blockZ) {
+            if (!bumped && ++calls > 40) {
+                bumped = true;
+                env++;
+            }
+            return super.collisionShapeAt(blockX, blockY, blockZ);
+        }
+    }
+
     private static PlayerState player(double x, double y, double z) {
         return new PlayerState(1L, x, y, z, 0, 0, 0, 0f, 0f, true, true,
                 0.6, 1.8, false, false, false, false, false);
+    }
+
+    @Test
+    void restartsCollectionWhenWorldVersionMoves() {
+        ChurnWorld source = new ChurnWorld();
+        GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(2.5, 64.0, 0.5));
+        GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                -4, 62, -4, 4, 66, 4, 32);
+        GeoPathNavigationSession.Step step = null;
+        for (int i = 0; i < 2000; i++) {
+            step = session.tick(player(0.5, 64.0, 0.5), 100L + i, false);
+            if (step.phase() == GeoPathNavigationSession.Phase.RUNNING) {
+                break;
+            }
+            assertTrue(step.phase() == GeoPathNavigationSession.Phase.COLLECTING,
+                    "unexpected phase=" + step.phase() + " detail=" + step.detail());
+        }
+        assertEquals(GeoPathNavigationSession.Phase.RUNNING, step.phase(), "detail=" + session.detail());
+        assertTrue(source.bumped, "test world must have moved its version");
     }
 
     @Test
