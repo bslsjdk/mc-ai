@@ -214,7 +214,8 @@ public final class GeoPathContainerProbe {
                 }
             }
             System.out.println("GEO_CONTAINER_PROBE_SNAPSHOT size=" + size);
-            if (!verified || size != 27) {
+            // A 1.21.1 chest menu has 27 chest slots followed by the 36 player inventory slots.
+            if (!verified || size != 63) {
                 System.err.println("GEO_CONTAINER_PROBE_FAILED verification failed (screenOk=" + verified
                         + ", size=" + size + ")");
                 return 1;

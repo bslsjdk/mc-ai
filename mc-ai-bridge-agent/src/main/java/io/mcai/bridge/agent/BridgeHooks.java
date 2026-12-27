@@ -129,6 +129,7 @@ public final class BridgeHooks {
     private static Field containerMenuSlotsField;
     private static Method slotGetItem;
     private static Method closeContainer;
+    private static Method setScreen;
     private static Class<?> containerScreenClass;
     private static Class<?> inputClass;
 
@@ -295,7 +296,7 @@ public final class BridgeHooks {
             if (!screenOpen) {
                 processCommands(client, player);
             } else {
-                releaseWhileScreenOpen(player);
+                releaseWhileScreenOpen(client, player);
             }
             Object screen = screenField.get(client);
             String screenName = screen == null ? "" : screenName(screen);
@@ -353,7 +354,7 @@ public final class BridgeHooks {
     }
 
     /** Screen open: restore the original input and drop queued AI commands (ping still answered). */
-    private static void releaseWhileScreenOpen(Object player) throws Exception {
+    private static void releaseWhileScreenOpen(Object client, Object player) throws Exception {
         if (inputOn) {
             restoreInput(player);
         }
@@ -374,11 +375,16 @@ public final class BridgeHooks {
                 }
                 server.send(pong);
             } else if ("close_screen".equals(type)) {
-                closeContainer.invoke(player);
+                closeScreen(client, player);
             } else if ("request_container".equals(type)) {
                 handleRequestContainer(player, command);
             }
         }
+    }
+
+    private static void closeScreen(Object client, Object player) throws Exception {
+        closeContainer.invoke(player);
+        setScreen.invoke(client, (Object) null);
     }
 
     private static String screenName(Object screen) {
@@ -515,7 +521,7 @@ public final class BridgeHooks {
                         gameModeAttack.invoke(gameMode, player, entity);
                     }
                 }
-                case "close_screen" -> closeContainer.invoke(player);
+                case "close_screen" -> closeScreen(client, player);
                 case "request_container" -> handleRequestContainer(player, command);
                 case "request_inventory" -> {
                     Object inventory = getInventory.invoke(player);
@@ -785,6 +791,7 @@ public final class BridgeHooks {
         slotGetItem = slotClass.getMethod(required("slot.getItem"));
         closeContainer = playerClass2.getDeclaredMethod(required("player.closeContainer"));
         closeContainer.setAccessible(true);
+        setScreen = clientClass.getMethod(required("minecraft.setScreen"), screenField.getType());
         containerScreenClass = Class.forName(required("containerscreen.class"), false, loader);
         gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
         gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),

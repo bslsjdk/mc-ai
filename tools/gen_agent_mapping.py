@@ -85,6 +85,7 @@ def main():
     put("minecraft.playerField", mc["fields"]["player"])
     put("minecraft.levelField", mc["fields"]["level"])
     put("minecraft.screenField", mc["fields"]["screen"])
+    put("minecraft.setScreen", pick_args(mc, "setScreen"))
     put("minecraft.gameMode", mc["fields"]["gameMode"])
 
     lp = need(classes, "net.minecraft.client.player.LocalPlayer")
