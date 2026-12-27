@@ -92,7 +92,7 @@ public final class GeoPathContainerProbe {
             GoalContext ctx = new GoalContext(env, player, start.yaw(), start.tick(), java.util.Map.of(), profile,
                     GoalContext.DEFAULT_INTERACTION_REACH, GoalContext.DEFAULT_EYE_HEIGHT);
             ContainerRequest request = new ContainerRequest(new BlockDescriptor("minecraft:chest"),
-                    gx, gy, gz, "ChestScreen", 120);
+                    gx, gy, gz, "ContainerScreen", 120);
             ContainerPlan plan = new InteractionPlanner(ContactPolicy.ALLOW_TOUCHING).planContainer(request, ctx);
             System.out.println("GEO_CONTAINER_PROBE_PLAN status=" + plan.status() + " stands=" + plan.stands().size()
                     + " diagnostics=" + plan.diagnostics());
@@ -181,7 +181,7 @@ public final class GeoPathContainerProbe {
                 source.apply(message);
                 if ("player_state".equals(message.get("type").getAsString())
                         && message.has("screen")
-                        && message.get("screen").getAsString().contains("ChestScreen")) {
+                        && message.get("screen").getAsString().contains("ContainerScreen")) {
                     screenOpened = true;
                     System.out.println("GEO_CONTAINER_PROBE_SCREEN class=" + message.get("screen").getAsString());
                     break;
@@ -191,7 +191,7 @@ public final class GeoPathContainerProbe {
                 System.err.println("GEO_CONTAINER_PROBE_FAILED chest screen did not open");
                 return 1;
             }
-            boolean verified = InteractionVerifier.screenOpened(plan.verification(), "ChestScreen");
+            boolean verified = InteractionVerifier.screenOpened(plan.verification(), "ContainerScreen");
             System.out.println("GEO_CONTAINER_PROBE_VERIFY screenOk=" + verified
                     + " expected=" + plan.verification().expectedScreen());
 

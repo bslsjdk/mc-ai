@@ -139,6 +139,7 @@ def main():
     put("player.getInventory", pick_method(player, "getInventory"))
     put("player.containerMenu", player["fields"]["containerMenu"])
     put("player.closeContainer", pick_method(player, "closeContainer"))
+    put("containerscreen.class", need(classes, "net.minecraft.client.gui.screens.inventory.ContainerScreen")["obf"])
     menu = need(classes, "net.minecraft.world.inventory.AbstractContainerMenu")
     put("containermenu.class", menu["obf"])
     put("containermenu.slots", menu["fields"]["slots"])

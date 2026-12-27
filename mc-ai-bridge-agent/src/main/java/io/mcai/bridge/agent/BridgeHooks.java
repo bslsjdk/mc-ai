@@ -129,6 +129,7 @@ public final class BridgeHooks {
     private static Field containerMenuSlotsField;
     private static Method slotGetItem;
     private static Method closeContainer;
+    private static Class<?> containerScreenClass;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -297,11 +298,12 @@ public final class BridgeHooks {
                 releaseWhileScreenOpen(player);
             }
             Object screen = screenField.get(client);
-            if (screen != null && !String.valueOf(screen.getClass().getName()).equals(lastScreenName)) {
-                lastScreenName = screen.getClass().getName();
-                log("MC_AI_AGENT_SCREEN " + lastScreenName + " tick=" + tickCount);
-            } else if (screen == null) {
-                lastScreenName = "";
+            String screenName = screen == null ? "" : screenName(screen);
+            if (!screenName.equals(lastScreenName)) {
+                lastScreenName = screenName;
+                if (!screenName.isEmpty()) {
+                    log("MC_AI_AGENT_SCREEN " + lastScreenName + " tick=" + tickCount);
+                }
             }
 
             if (forwardTicks > 0 && !inputOn && screenOpen) {
@@ -371,8 +373,54 @@ public final class BridgeHooks {
                     pong.addProperty("id", command.get("id").getAsString());
                 }
                 server.send(pong);
+            } else if ("close_screen".equals(type)) {
+                closeContainer.invoke(player);
+            } else if ("request_container".equals(type)) {
+                handleRequestContainer(player, command);
             }
         }
+    }
+
+    private static String screenName(Object screen) {
+        if (containerScreenClass != null && containerScreenClass.isInstance(screen)) {
+            return "ContainerScreen";
+        }
+        return screen.getClass().getName();
+    }
+
+    private static void handleRequestContainer(Object player, JsonObject command) throws Exception {
+        Object menu = containerMenuField.get(player);
+        JsonArray slots = new JsonArray();
+        int size = 0;
+        if (menu != null) {
+            Object slotList = containerMenuSlotsField.get(menu);
+            int index = 0;
+            for (Object slot : (Iterable<?>) slotList) {
+                if (slot != null) {
+                    Object stack = slotGetItem.invoke(slot);
+                    if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                        Object item = stackGetItem.invoke(stack);
+                        Object key = registryGetKey.invoke(itemRegistry, item);
+                        JsonObject entry = new JsonObject();
+                        entry.addProperty("slot", index);
+                        entry.addProperty("itemId", String.valueOf(key));
+                        entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                        slots.add(entry);
+                    }
+                }
+                index++;
+            }
+            size = index;
+        }
+        JsonObject snapshot = new JsonObject();
+        snapshot.addProperty("type", "container_snapshot");
+        snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+        if (command.has("x")) snapshot.addProperty("x", command.get("x").getAsInt());
+        if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
+        if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
+        snapshot.addProperty("size", size);
+        snapshot.add("slots", slots);
+        server.send(snapshot);
     }
 
     private static void processCommands(Object client, Object player) throws Exception {
@@ -468,40 +516,7 @@ public final class BridgeHooks {
                     }
                 }
                 case "close_screen" -> closeContainer.invoke(player);
-                case "request_container" -> {
-                    Object menu = containerMenuField.get(player);
-                    JsonArray slots = new JsonArray();
-                    int size = 0;
-                    if (menu != null) {
-                        Object slotList = containerMenuSlotsField.get(menu);
-                        int index = 0;
-                        for (Object slot : (Iterable<?>) slotList) {
-                            if (slot != null) {
-                                Object stack = slotGetItem.invoke(slot);
-                                if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
-                                    Object item = stackGetItem.invoke(stack);
-                                    Object key = registryGetKey.invoke(itemRegistry, item);
-                                    JsonObject entry = new JsonObject();
-                                    entry.addProperty("slot", index);
-                                    entry.addProperty("itemId", String.valueOf(key));
-                                    entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
-                                    slots.add(entry);
-                                }
-                            }
-                            index++;
-                        }
-                        size = index;
-                    }
-                    JsonObject snapshot = new JsonObject();
-                    snapshot.addProperty("type", "container_snapshot");
-                    snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
-                    if (command.has("x")) snapshot.addProperty("x", command.get("x").getAsInt());
-                    if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
-                    if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
-                    snapshot.addProperty("size", size);
-                    snapshot.add("slots", slots);
-                    server.send(snapshot);
-                }
+                case "request_container" -> handleRequestContainer(player, command);
                 case "request_inventory" -> {
                     Object inventory = getInventory.invoke(player);
                     Object items = inventoryItemsField.get(inventory);
@@ -768,7 +783,9 @@ public final class BridgeHooks {
         containerMenuSlotsField = publicField(containerMenuClass, required("containermenu.slots"));
         Class<?> slotClass = Class.forName(required("slot.class"), false, loader);
         slotGetItem = slotClass.getMethod(required("slot.getItem"));
-        closeContainer = playerClass2.getMethod(required("player.closeContainer"));
+        closeContainer = playerClass2.getDeclaredMethod(required("player.closeContainer"));
+        closeContainer.setAccessible(true);
+        containerScreenClass = Class.forName(required("containerscreen.class"), false, loader);
         gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
         gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),
                 playerField.getType(), handClass, blockHitResultClass);
