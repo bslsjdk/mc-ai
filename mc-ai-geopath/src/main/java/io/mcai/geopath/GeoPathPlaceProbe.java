@@ -121,6 +121,11 @@ public final class GeoPathPlaceProbe {
                 break;
             }
             if (stand == null) {
+                for (InteractionStand candidate : sorted) {
+                    System.out.println("GEO_PLACE_PROBE_STAND_CANDIDATE feet="
+                            + candidate.feetPosition().x() + "," + candidate.feetPosition().y() + ","
+                            + candidate.feetPosition().z() + " eye=" + candidate.eyeDistance());
+                }
                 System.err.println("GEO_PLACE_PROBE_FAILED no stand within reach that keeps the target cell free");
                 return 1;
             }
