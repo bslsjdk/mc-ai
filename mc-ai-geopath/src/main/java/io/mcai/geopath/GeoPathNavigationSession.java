@@ -270,7 +270,7 @@ public final class GeoPathNavigationSession {
         return controller;
     }
 
-    private static MotionParameters motionFrom(io.mcai.bridge.protocol.PlayerState state) {
+    static MotionParameters motionFrom(io.mcai.bridge.protocol.PlayerState state) {
         if (!Double.isFinite(state.gravity()) || !Double.isFinite(state.stepHeight())
                 || !Double.isFinite(state.jumpVelocity()) || !Double.isFinite(state.groundSpeed())
                 || !Double.isFinite(state.groundSlipperiness()) || !Double.isFinite(state.airSpeed())

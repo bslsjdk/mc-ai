@@ -1,0 +1,339 @@
+package io.mcai.geopath;
+
+import com.google.gson.JsonObject;
+import io.geopath3d.action.MotionParameters;
+import io.geopath3d.action.SnapshotMotionQuery;
+import io.geopath3d.api.goal.GoalSpec;
+import io.geopath3d.collision.ContactPolicy;
+import io.geopath3d.environment.EnvironmentSnapshot;
+import io.geopath3d.math.Vector3;
+import io.geopath3d.movement.MovementProfile;
+import io.geopath3d.runtime.IncrementalSnapshotCollector;
+import io.geopath3d.runtime.MinecraftPlayerProfiles;
+import io.geopath3d.interaction.BlockDescriptor;
+import io.geopath3d.interaction.InteractionPlanner;
+import io.geopath3d.interaction.InteractionStand;
+import io.geopath3d.interaction.PlacePlan;
+import io.geopath3d.interaction.PlaceRequest;
+import io.geopath3d.interaction.Verification;
+import io.geopath3d.api.goal.Direction;
+import io.geopath3d.api.goal.GoalContext;
+import io.mcai.bridge.protocol.BridgeClient;
+import io.mcai.bridge.protocol.BridgeEndpoint;
+import io.mcai.bridge.protocol.PlayerState;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * End-to-end interaction probe: InteractionPlanner.planPlace on a real snapshot, navigate to the
+ * chosen stand with GeoPathNavigationSession, aim with set_look, send action_use, then verify the
+ * real result (block_delta + request_blocks + blockIdAt + inventory diff).
+ */
+public final class GeoPathPlaceProbe {
+    private GeoPathPlaceProbe() {
+    }
+
+    public static void main(String[] args) {
+        try {
+            int code = run(args);
+            if (code != 0) System.exit(code);
+        } catch (Exception e) {
+            System.err.println("GEO_PLACE_PROBE_ERROR " + e);
+            System.exit(2);
+        }
+    }
+
+    static int run(String[] args) throws Exception {
+        if (args.length < 1) throw new IllegalArgumentException("usage: GeoPathPlaceProbe <endpoint.json> [timeoutSeconds]");
+        Path endpointFile = Path.of(args[0]);
+        long deadline = System.currentTimeMillis() + (args.length > 1 ? Long.parseLong(args[1]) : 150) * 1000L;
+        while (!Files.isRegularFile(endpointFile)) {
+            if (System.currentTimeMillis() > deadline) throw new java.io.IOException("endpoint file not found");
+            Thread.sleep(200);
+        }
+        BridgeEndpoint endpoint = BridgeEndpoint.read(endpointFile);
+        BridgeWorldStateSource source = new BridgeWorldStateSource();
+        try (BridgeClient client = BridgeClient.connect(endpoint)) {
+            System.out.println("GEO_PLACE_PROBE_HELLO " + client.hello());
+            PlayerState start = waitForStart(client, source, deadline);
+            if (start == null) {
+                System.err.println("GEO_PLACE_PROBE_FAILED player never became controllable");
+                return 1;
+            }
+            int bx = (int) Math.floor(start.x());
+            int by = (int) Math.floor(start.y());
+            int bz = (int) Math.floor(start.z());
+            int minX = bx - 6, maxX = bx + 6;
+            int minY = by - 4, maxY = by + 4;
+            int minZ = bz - 6, maxZ = bz + 6;
+            if (!requestAndWait(client, source, "p1", minX, minY, minZ, maxX, maxY, maxZ, deadline)) {
+                System.err.println("GEO_PLACE_PROBE_FAILED no initial blocks_snapshot");
+                return 1;
+            }
+            IncrementalSnapshotCollector collector = new IncrementalSnapshotCollector(source,
+                    source.worldIdentity(), source.worldDimension(), minX, minY, minZ, maxX, maxY, maxZ, 1024);
+            int slices = 0;
+            while (!collector.isComplete() && slices++ < 10000) {
+                collector.collectSlice(1024);
+            }
+            if (!collector.isComplete() || !collector.isConsistent()) {
+                System.err.println("GEO_PLACE_PROBE_FAILED snapshot incomplete: " + collector.inconsistency());
+                return 1;
+            }
+            EnvironmentSnapshot env = collector.build().snapshot();
+            io.geopath3d.runtime.PlayerState player = io.geopath3d.runtime.PlayerState.ofMinecraftFeet(
+                    start.x(), start.y(), start.z(), start.width(),
+                    start.height(), start.onGround(), start.inWater(), start.inLava(), start.flying(),
+                    start.swimming(), start.passenger());
+            MotionParameters motion = GeoPathNavigationSession.motionFrom(start);
+            MovementProfile profile = MinecraftPlayerProfiles.fromState(player, motion,
+                    new SnapshotMotionQuery(env), env.hasSurfaceProperties());
+            GoalContext ctx = new GoalContext(env, player, start.yaw(), start.tick(), Map.of(), profile,
+                    GoalContext.DEFAULT_INTERACTION_REACH, GoalContext.DEFAULT_EYE_HEIGHT);
+            int gx = bx + 2;
+            int gz = bz;
+            int clickedX = gx, clickedY = by - 1, clickedZ = gz;
+            PlaceRequest request = new PlaceRequest(new BlockDescriptor("minecraft:stone"),
+                    clickedX, clickedY, clickedZ, Direction.UP, 0.5, 0.5, 120);
+            PlacePlan plan = new InteractionPlanner(ContactPolicy.ALLOW_TOUCHING).planPlace(request, ctx);
+            System.out.println("GEO_PLACE_PROBE_PLAN status=" + plan.status() + " stands=" + plan.stands().size()
+                    + " target=" + gx + "," + by + "," + gz + " diagnostics=" + plan.diagnostics());
+            if (!plan.executable()) {
+                System.err.println("GEO_PLACE_PROBE_FAILED plan not executable: " + plan.status());
+                return 1;
+            }
+            InteractionStand stand = InteractionVerifier.chooseStand(plan.stands(), 4.5);
+            if (stand == null) {
+                System.err.println("GEO_PLACE_PROBE_FAILED no stand within reach");
+                return 1;
+            }
+            Verification verification = plan.verification();
+            System.out.println("GEO_PLACE_PROBE_STAND feet=" + stand.feetPosition().x() + ","
+                    + stand.feetPosition().y() + "," + stand.feetPosition().z()
+                    + " yaw=" + stand.yawDegrees() + " pitch=" + stand.pitchDegrees()
+                    + " eye=" + stand.eyeDistance()
+                    + " verify=" + verification.verifyMethod() + " expected=" + verification.expectedState());
+
+            // 1) navigate to the stand
+            GeoPathNavigationSession session = new GeoPathNavigationSession(source,
+                    new GoalSpec.WorldPosition(stand.feetPosition()), minX, minY, minZ, maxX, maxY, maxZ, 512);
+            boolean inputHeld = false;
+            boolean arrived = false;
+            while (System.currentTimeMillis() < deadline) {
+                JsonObject message = readNextState(client, source);
+                if (message == null) throw new java.io.IOException("bridge closed while navigating");
+                PlayerState state = PlayerState.from(message);
+                if (!state.controllable()) {
+                    client.send(BridgeClient.releaseInput());
+                    inputHeld = false;
+                    System.out.println("GEO_PLACE_PROBE_SCREEN tick=" + state.tick());
+                    break;
+                }
+                GeoPathNavigationSession.Step step = session.tick(state, state.tick(), false);
+                if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && !step.releaseInput()) {
+                    if (Float.isFinite(step.output().yawDegrees())) {
+                        client.send(BridgeClient.setLook(step.output().yawDegrees(), 0f));
+                    }
+                    client.send(BridgeClient.setInput(step.output().forward(), step.output().sideways(),
+                            step.output().jump()));
+                    inputHeld = true;
+                } else if (inputHeld) {
+                    client.send(BridgeClient.releaseInput());
+                    inputHeld = false;
+                }
+                if (step.phase() == GeoPathNavigationSession.Phase.ARRIVED) {
+                    arrived = true;
+                    break;
+                }
+                if (step.phase() == GeoPathNavigationSession.Phase.FAILED
+                        || step.phase() == GeoPathNavigationSession.Phase.STALE) {
+                    System.out.println("GEO_PLACE_PROBE_NAV_FAILED " + step.detail());
+                    break;
+                }
+            }
+            if (inputHeld) client.send(BridgeClient.releaseInput());
+            if (!arrived) {
+                System.err.println("GEO_PLACE_PROBE_FAILED navigation to stand failed");
+                return 1;
+            }
+            System.out.println("GEO_PLACE_PROBE_ARRIVED");
+
+            // 2) aim and wait for the orientation to settle (2 degrees)
+            client.send(BridgeClient.setLook(stand.yawDegrees(), stand.pitchDegrees()));
+            if (!waitLook(client, stand.yawDegrees(), stand.pitchDegrees(), 2.0f, deadline)) {
+                System.err.println("GEO_PLACE_PROBE_FAILED look did not settle");
+                return 1;
+            }
+            System.out.println("GEO_PLACE_PROBE_LOOK_OK");
+
+            // 3) inventory before
+            Map<String, Integer> before = requestInventory(client, source, "inv1", deadline);
+            System.out.println("GEO_PLACE_PROBE_INV_BEFORE " + before);
+
+            // 4) action_use on the clicked block's UP face
+            JsonObject use = BridgeClient.message("action_use");
+            use.addProperty("hand", "main");
+            use.addProperty("x", clickedX);
+            use.addProperty("y", clickedY);
+            use.addProperty("z", clickedZ);
+            use.addProperty("face", "up");
+            use.addProperty("u", 0.5);
+            use.addProperty("v", 0.5);
+            client.send(use);
+
+            // 5) wait for block_delta at the target cell, then refresh and verify by blockId
+            boolean deltaSeen = false;
+            while (System.currentTimeMillis() < deadline) {
+                JsonObject message = client.read();
+                if (message == null) throw new java.io.IOException("bridge closed while waiting for delta");
+                source.apply(message);
+                if ("block_delta".equals(message.get("type").getAsString())) {
+                    var pos = message.getAsJsonArray("pos");
+                    int x = pos.get(0).getAsInt(), y = pos.get(1).getAsInt(), z = pos.get(2).getAsInt();
+                    if (x == gx && y == by && z == gz) {
+                        deltaSeen = true;
+                        System.out.println("GEO_PLACE_PROBE_DELTA pos=" + x + "," + y + "," + z
+                                + " stateId=" + message.get("stateId").getAsInt());
+                        break;
+                    }
+                }
+            }
+            if (!deltaSeen) {
+                System.err.println("GEO_PLACE_PROBE_FAILED no block_delta at target");
+                return 1;
+            }
+            int rMinX = gx - 3, rMaxX = gx + 3, rMinZ = gz - 3, rMaxZ = gz + 3;
+            int rMinY = by - 2, rMaxY = by + 2;
+            if (!requestAndWait(client, source, "p2", rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ, deadline)) {
+                System.err.println("GEO_PLACE_PROBE_FAILED no verify blocks_snapshot");
+                return 1;
+            }
+            String actual = source.blockIdAt(gx, by, gz);
+            boolean blockOk = InteractionVerifier.blockChanged(verification, actual);
+            System.out.println("GEO_PLACE_PROBE_VERIFY blockId=" + actual + " expected="
+                    + verification.expectedState() + " blockOk=" + blockOk);
+
+            Map<String, Integer> after = requestInventory(client, source, "inv2", deadline);
+            Map<String, Integer> diff = new HashMap<>();
+            for (Map.Entry<String, Integer> e : after.entrySet()) {
+                int delta = e.getValue() - before.getOrDefault(e.getKey(), 0);
+                if (delta != 0) diff.put(e.getKey(), delta);
+            }
+            for (Map.Entry<String, Integer> e : before.entrySet()) {
+                if (!after.containsKey(e.getKey())) diff.put(e.getKey(), -e.getValue());
+            }
+            System.out.println(String.format(Locale.ROOT, "GEO_PLACE_PROBE_INV_DIFF %s", diff));
+            if (!blockOk) {
+                System.err.println("GEO_PLACE_PROBE_FAILED block verification failed");
+                return 1;
+            }
+            System.out.println("GEO_PLACE_PROBE_OK");
+            return 0;
+        }
+    }
+
+    private static JsonObject readNextState(BridgeClient client, BridgeWorldStateSource source) throws Exception {
+        while (true) {
+            JsonObject message = client.read();
+            if (message == null) return null;
+            source.apply(message);
+            if ("player_state".equals(message.get("type").getAsString())) return message;
+        }
+    }
+
+    private static boolean requestAndWait(BridgeClient client, BridgeWorldStateSource source, String id,
+                                          int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                          long deadline) throws Exception {
+        JsonObject request = BridgeClient.message("request_blocks");
+        request.addProperty("requestId", id);
+        request.addProperty("minX", minX);
+        request.addProperty("minY", minY);
+        request.addProperty("minZ", minZ);
+        request.addProperty("maxX", maxX);
+        request.addProperty("maxY", maxY);
+        request.addProperty("maxZ", maxZ);
+        client.send(request);
+        long limit = Math.min(deadline, System.currentTimeMillis() + 15000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for blocks");
+            source.apply(message);
+            if ("blocks_snapshot".equals(message.get("type").getAsString())
+                    && id.equals(message.get("requestId").getAsString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean waitLook(BridgeClient client, float yaw, float pitch, float tolerance,
+                                    long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 5000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for look");
+            if (!"player_state".equals(message.get("type").getAsString())) continue;
+            float curYaw = message.get("yaw").getAsFloat();
+            float curPitch = message.get("pitch").getAsFloat();
+            float dy = Math.abs(((curYaw - yaw) % 360 + 540) % 360 - 180);
+            if (dy <= tolerance && Math.abs(curPitch - pitch) <= tolerance) return true;
+        }
+        return false;
+    }
+
+    private static Map<String, Integer> requestInventory(BridgeClient client, BridgeWorldStateSource source,
+                                                         String id, long deadline) throws Exception {
+        JsonObject request = BridgeClient.message("request_inventory");
+        request.addProperty("requestId", id);
+        client.send(request);
+        Map<String, Integer> counts = new HashMap<>();
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for inventory");
+            source.apply(message);
+            if ("inventory_snapshot".equals(message.get("type").getAsString())
+                    && id.equals(message.get("requestId").getAsString())) {
+                for (var element : message.getAsJsonArray("slots")) {
+                    JsonObject slot = element.getAsJsonObject();
+                    counts.merge(slot.get("itemId").getAsString(), slot.get("count").getAsInt(), Integer::sum);
+                }
+                return counts;
+            }
+        }
+        return counts;
+    }
+
+    private static PlayerState waitForStart(BridgeClient client, BridgeWorldStateSource source,
+                                            long deadline) throws Exception {
+        PlayerState start = null;
+        int eligible = 0;
+        while (System.currentTimeMillis() < deadline) {
+            JsonObject message;
+            try {
+                message = client.read();
+            } catch (java.net.SocketTimeoutException timeout) {
+                continue;
+            }
+            if (message == null) throw new java.io.IOException("bridge closed");
+            source.apply(message);
+            if ("player_state".equals(message.get("type").getAsString())) {
+                PlayerState state = PlayerState.from(message);
+                if (state.onGround() && state.controllable()) {
+                    eligible++;
+                    if (eligible >= 10) {
+                        start = state;
+                        break;
+                    }
+                } else {
+                    eligible = 0;
+                }
+            }
+        }
+        return start;
+    }
+}
