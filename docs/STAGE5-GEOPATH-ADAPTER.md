@@ -93,6 +93,8 @@
 - 背包观测：Bridge 新增 `request_inventory` → `inventory_snapshot{requestId, selectedSlot, slots:[{slot,itemId,count}]}`（Agent 反射 `player.getInventory()`、`inventory.items/selected`、`ItemStack.getItem/getCount/isEmpty`、`BuiltInRegistries.ITEM`）；探针启动时请求并打印 `GEO_NAV_PROBE_INVENTORY`。
 - 操作命令已实现：`action_use`（`gameMode.useItemOn` 带 BlockHitResult / `useItem`）、`action_attack`（`level.getEntity` + `gameMode.attack`）；delta probe 末尾用 `give Tester minecraft:stone 1` + `action_use` 对脚下地面右键，等待新位置 `block_delta` 并校验 `GEO_NAV_PROBE_USE_OK`。容器快照尚未实现。
 
+- 云端（commit `ddab40d`，run `52081279721` / `52081285659`）：全部 job 成功；`geopath-delta-probe` 验证真实放置：`GEO_DELTA_USE_TARGET 12 -60 -10`、`GEO_NAV_PROBE_USE_VERIFY placed=true env=5->38`、`GEO_NAV_PROBE_USE_OK`（先 `give Tester minecraft:stone 1`，再 `action_use` 对脚下地面右键，等新位置 `block_delta`）。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
