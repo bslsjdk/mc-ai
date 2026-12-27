@@ -61,7 +61,16 @@ final class EntitySampler {
                             .append(",alive=").append(isAlive.invoke(entity)).append(") ");
                 }
             }
-            System.out.println("MC_AI_AGENT_ENTITIES_RAW level=" + System.identityHashCode(level) + " " + raw);
+            String extra = "";
+            try {
+                Object ge = level.getClass().getMethod(required("level.getEntity"), int.class).invoke(level, 2);
+                extra = " getEntity2=" + ge;
+            } catch (Throwable t) {
+                extra = " getEntity2Err=" + t;
+            }
+            System.out.println("MC_AI_AGENT_ENTITIES_RAW level=" + System.identityHashCode(level)
+                    + " iterableClass=" + (entities == null ? "null" : entities.getClass().getName())
+                    + extra + " " + raw);
             System.out.flush();
         }
         if (entities != null) {
