@@ -91,6 +91,12 @@ public final class GeoPathNavProbe {
                 System.err.println("GEO_NAV_PROBE_FAILED no blocks_snapshot");
                 return 1;
             }
+            BridgeEntityObservations entityObservations = new BridgeEntityObservations(
+                    source.worldIdentity(), source.worldDimension());
+            JsonObject entityRequest = BridgeClient.message("request_entities");
+            entityRequest.addProperty("requestId", "nav-entities");
+            entityRequest.addProperty("radius", 16);
+            client.send(entityRequest);
             double[][] offsets = {{5.5, 0.0}, {-4.5, 0.0}, {0.0, 5.5}, {0.0, -4.5}};
             int candidate = 0;
             double goalX = bx + offsets[0][0];
@@ -112,12 +118,17 @@ public final class GeoPathNavProbe {
                     throw new java.io.IOException("bridge closed while navigating");
                 }
                 source.apply(message);
+                entityObservations.apply(message);
                 if (!"player_state".equals(message.get("type").getAsString())) {
                     continue;
                 }
                 PlayerState state = PlayerState.from(message);
                 last = state;
                 ticks++;
+                if (ticks % 40 == 0) {
+                    client.send(entityRequest);
+                }
+                session.setEntities(entityObservations.latest());
                 GeoPathNavigationSession.Step step = session.tick(state, state.tick(), !state.controllable());
                 if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && !step.releaseInput()) {
                     NavigationInput input = new NavigationInput(step);

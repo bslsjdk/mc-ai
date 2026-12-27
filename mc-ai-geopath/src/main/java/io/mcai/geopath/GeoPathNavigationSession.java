@@ -16,6 +16,8 @@ import io.geopath3d.planning.GridSpec;
 import io.geopath3d.planning.SearchAlgorithm;
 import io.geopath3d.planning.SearchBudget;
 import io.geopath3d.runtime.ChunkCoverage;
+import io.geopath3d.runtime.DynamicRevision;
+import io.geopath3d.runtime.EntityObservation;
 import io.geopath3d.runtime.IncrementalSnapshotCollector;
 import io.geopath3d.runtime.LocalSupportQuery;
 import io.geopath3d.runtime.MinecraftPlayerProfiles;
@@ -53,6 +55,8 @@ public final class GeoPathNavigationSession {
     private ChunkCoverage coverage;
     private RegionVersion planVersion;
     private long requestId = 1;
+    private Map<Long, EntityObservation> entities = Map.of();
+    private long planDynamicRevision = -1;
     private boolean planned;
     private boolean failed;
     private boolean terminal;
@@ -86,6 +90,13 @@ public final class GeoPathNavigationSession {
     }
 
     public String detail() { return detail; }
+
+    /** Dynamic entity observations from the latest entities_snapshot; used by goal resolution. */
+    public void setEntities(Map<Long, EntityObservation> observations) {
+        this.entities = observations == null ? Map.of() : Map.copyOf(observations);
+    }
+
+    public long planDynamicRevision() { return planDynamicRevision; }
 
     public Step tick(io.mcai.bridge.protocol.PlayerState state, long sessionTick, boolean manualTakeover) {
         if (terminal) {
@@ -166,7 +177,7 @@ public final class GeoPathNavigationSession {
         }
         MovementProfile profile = MinecraftPlayerProfiles.fromState(player);
         EnvironmentSnapshot snapshot = collector.build().snapshot();
-        GoalContext ctx = new GoalContext(snapshot, player, yaw, sessionTick, Map.of(), profile,
+        GoalContext ctx = new GoalContext(snapshot, player, yaw, sessionTick, entities, profile,
                 GoalContext.DEFAULT_INTERACTION_REACH, GoalContext.DEFAULT_EYE_HEIGHT);
         GoalResolution resolution = api.resolveGoal(goalSpec, ctx);
         if (!resolution.resolved()) {
@@ -178,6 +189,7 @@ public final class GeoPathNavigationSession {
                 .profile(profile).environment(snapshot)
                 .grid(GridSpec.uniform(Vector3.ZERO, 0.5, snapshot.worldBounds()))
                 .algorithm(SearchAlgorithm.ASTAR).budget(SearchBudget.unlimited()).build();
+        planDynamicRevision = DynamicRevision.current();
         PlanOutput output = api.planOutput(request, goalSpec, ctx, requestId, planVersion, null, -1L);
         if (!output.executable()) {
             detail = "plan " + output.status() + " " + output.diagnostics();

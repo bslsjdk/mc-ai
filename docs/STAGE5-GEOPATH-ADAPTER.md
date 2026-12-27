@@ -54,9 +54,17 @@
   - `GEO_NAV_PROBE_TICK tick=70 phase=RUNNING ... running 1/8` → `tick=100 ... running 7/8` → `GEO_NAV_PROBE_RESULT ticks=109 moved=4.531 remaining=0.557 phase=RUNNING detail=running 8/8` → `GEO_NAV_PROBE_OK`；
   - 同一 run 的 `geopath-state-probe` 输出新字段：`width=0.6000000238418579 height=1.7999999523162842 onGround=true inWater=false inLava=false flying=false swimming=false passenger=false`。
 
-## 5. 尚未做（阶段 5 剩余）
+## 5. 实体观测映射（`BridgeEntityObservations`）
 
-- `EntityObservation`（`EntityMotionTracker` 分类、UNKNOWN、validToTick、DynamicRevision）的映射与每 tick 驱动未做。
+- `entities_snapshot{entityId,type,x,y,z,vx,vy,vz,width,height,alive,finite}` → `EntityObservation`：局部盒 `BoxShape(AABB.of(-w/2,0,-w/2,w/2,h,w/2))`，`position`=脚底，`velocity`=vx,vy,vz，`observedTick`=snapshot.tick，`validToTick=tick+20`；非 finite、dead、宽高非法跳过。
+- 运动分类用 `EntityMotionTracker.Config(3,0.08,0.02,0.02,0.12,4.0,3.0)`，`record(entityId,tick,pos,vel)` → `fromClassification`（UNKNOWN 保持 `unknownMotion`，绝不当静止）；缺席实体 `retainOnly(present)` 遗忘。
+- 实体集合/位置/速度/类型变化时 `DynamicRevision.bump()`；`GeoPathNavigationSession.setEntities(map)` 传入 `GoalContext.withEntities`，并记录 `planDynamicRevision()`。探针每 40 tick 发 `request_entities{radius:16}`。
+- 本地：`BridgeEntityObservationsTest`（映射、修订 bump/不变、缺席遗忘、非 finite/dead 跳过）与既有测试全过。
+- 云端：待本轮 CI 结果补充。
+
+## 6. 尚未做（阶段 5 剩余）
+
+- `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
 - Bridge `player_state` 新字段已映射到 GeoPath `PlayerState` 并每 tick 驱动（见第 4 节）；旧消息兼容默认值。
 - `RecoverySession.Ports`、`WorldChangeLog` 未接；`reliableChunkVersions` 目前只来自 Agent 的钩子安装+无丢弃判断，覆盖完整性待联调。
 - 真实方块变化（破坏/放置）触发 `block_delta` 未验证（等 Action 命令）；物品栏/容器观测、Action 命令与结果验证、无画面进一步（不建 Window/GL/音频）、最小资源、内存基准仍未做。
