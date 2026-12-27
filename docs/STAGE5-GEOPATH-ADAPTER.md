@@ -113,6 +113,8 @@
 
 - 云端（commit `96b7076`，run `52090602333` / `52090609656`）：全部 job 成功；`geopath-delta-probe` 真实客户端输出 `GEO_NAV_PROBE_DELTA_VERIFY stateMatches=true snapshotState=4 deltaState=4 blockId=minecraft:stone env=2->3 bumpedChunks=9 ...`（`shape_entry.blockId` 生效）。
 
+- 端到端放置探针（`GeoPathPlaceProbe`，`--place`，脚本 `run_geopath_place_probe.sh`）：已跑到 `PLAN status=OK stands=8` → 选站位 → `ARRIVED` → `LOOK_OK` → `INV_BEFORE {minecraft:stone=16}` → `action_use` → 收到 target 的 `block_delta`，但方块未放下（`blockId=minecraft:air`、`INV_DIFF {}`）。原因：`planPlace` 的站位离目标格太近（如 target 格 `[-7,-6]`、stand 脚 `-7.1`，玩家 0.6 宽碰撞箱与目标格重叠），原版服务端拒绝在玩家碰撞箱内放方块。已把 `geopath-place-probe` 从 CI 暂时移除（探针代码与脚本保留），待 `InteractionPlanner` 站位/过滤策略确定后再启用。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
