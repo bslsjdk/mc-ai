@@ -20,7 +20,7 @@ public final class BridgeAgent {
                     BridgeHooks.targetMethod()));
             java.util.Map<String, String> packetHooks = new java.util.LinkedHashMap<>();
             for (String handler : new String[]{"handleBlockUpdate", "handleChunkBlocksUpdate",
-                    "handleLevelChunkWithLight", "handleForgetLevelChunk"}) {
+                    "handleLevelChunkWithLight", "handleForgetLevelChunk", "handleAddEntity"}) {
                 String name = BridgeHooks.mappingProperty("packetlistener." + handler);
                 String desc = BridgeHooks.mappingProperty("packetlistener." + handler + ".desc");
                 if (name != null && desc != null) {
@@ -28,12 +28,13 @@ public final class BridgeAgent {
                         case "handleBlockUpdate" -> "onBlockUpdatePacket";
                         case "handleChunkBlocksUpdate" -> "onChunkBlocksUpdatePacket";
                         case "handleLevelChunkWithLight" -> "onChunkLoadPacket";
+                        case "handleAddEntity" -> "onAddEntityPacket";
                         default -> "onChunkUnloadPacket";
                     };
                     packetHooks.put(name + desc, hook);
                 }
             }
-            if (packetHooks.size() == 4) {
+            if (packetHooks.size() == 5) {
                 instrumentation.addTransformer(new PacketHookTransformer(
                         BridgeHooks.mappingProperty("packetlistener.class"), packetHooks));
             } else {

@@ -234,9 +234,14 @@ def main():
     for handler, packet in (("handleBlockUpdate", "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket"),
                             ("handleChunkBlocksUpdate", "net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket"),
                             ("handleLevelChunkWithLight", "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket"),
-                            ("handleForgetLevelChunk", "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket")):
+                            ("handleForgetLevelChunk", "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket"),
+                            ("handleAddEntity", "net.minecraft.network.protocol.game.ClientboundAddEntityPacket")):
         put("packetlistener." + handler, pick_args(pl, handler))
         put("packetlistener." + handler + ".desc", "(" + "L" + need(classes, packet)["obf"] + ";)V")
+    addent = need(classes, "net.minecraft.network.protocol.game.ClientboundAddEntityPacket")
+    put("addentity.class", addent["obf"])
+    put("addentity.getId", pick_method(addent, "getId"))
+    put("addentity.getType", pick_method(addent, "getType"))
     put("blockupdate.class", need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")["obf"])
     bu = need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")
     put("blockupdate.getPos", pick_method(bu, "getPos"))
