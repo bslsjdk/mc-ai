@@ -224,6 +224,7 @@ public final class BridgeHooks {
                         worldInfo.addProperty("dimension", dimension);
                         worldInfo.addProperty("minY", minY);
                         worldInfo.addProperty("maxY", maxY);
+                        log("MC_AI_AGENT_BLOCKS_REQUEST tick=" + tickCount);
                         blockSampler.handle(level, command, server, client.getClass().getClassLoader(), worldInfo);
                     }
                 }

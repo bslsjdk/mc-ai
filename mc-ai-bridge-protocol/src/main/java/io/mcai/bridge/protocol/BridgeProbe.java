@@ -130,7 +130,13 @@ public final class BridgeProbe {
             Map<Integer, Integer> boxCounts = new HashMap<>();
             JsonObject snapshot = null;
             long blockDeadline = System.currentTimeMillis() + 30000L;
+            long nextBlockResend = System.currentTimeMillis() + 3000L;
             while (System.currentTimeMillis() < blockDeadline) {
+                if (System.currentTimeMillis() >= nextBlockResend) {
+                    // Idempotent retry in case the first request raced with a tick/screen transition.
+                    client.send(request);
+                    nextBlockResend = System.currentTimeMillis() + 3000L;
+                }
                 JsonObject message = client.read();
                 if (message == null) {
                     throw new IOException("bridge closed while waiting for blocks");
