@@ -1,0 +1,52 @@
+# 阶段 4 · 增量事件与版本语义设计（待实现）
+
+- 状态：**设计草案**，尚未实现；实现后本文件改为记录实测结果
+- 目标：给阶段 5 的 `WorldStateSource`（`changesBetween`/`changesSince`、`environmentVersion`、`chunkVersion`、`chunkLifecycleVersion`、`reliableChunkVersions`）提供可证明完整的增量数据
+
+## 1. 版本模型（控制侧 / Agent 共享定义）
+
+| 字段 | 语义 | 递增条件 |
+|---|---|---|
+| `environmentVersion` (long) | 世界内容版本，单调非降 | 任意方块状态变化（含邻接形状受影响）、区块加载/卸载/整包刷新、世界/维度切换、resync 开始 |
+| `chunkVersion(x,z)` (long) | 单个区块内容版本 | 区块内方块变化；**邻接形状影响**（栅栏/墙/楼梯/门/活板门等）保守地同时递增该区块及其 8 个邻居 |
+| `chunkLifecycleVersion(x,z)` (long) | 区块生命周期版本 | 区块加载/卸载/整包刷新（即使内容相同） |
+| `reliableChunkVersions` (bool) | 钩子是否覆盖全部碰撞相关变化 | 仅当方块更新、chunk delta、区块加载/卸载钩子全部安装成功，且自上次 resync 以来无丢弃/缺口时为 true；否则 false |
+
+世界切换/维度切换：`worldToken` 重新生成、所有版本重置为新会话的初值（控制侧旧历史作废）。
+
+## 2. 事件来源（Agent 侧钩子，需真实客户端验证）
+
+- 方块更新：`ClientPacketListener.handleBlockUpdate(ClientboundBlockUpdatePacket)` 入口记录 `packet.getPos()` 到本 tick 待处理集合；tick 末尾用 `level.getBlockState(pos)` 读取真实状态并映射为 `stateId`（未见过则先发 `shape_entry`）。
+- 多块更新：`ClientPacketListener.handleChunkDeltaUpdate(ClientboundSectionBlocksUpdatePacket)` 入口记录包内所有位置（逐位置处理，上限与区块大小一致）。
+- 区块加载/卸载/整包刷新：`handleLevelChunkWithLight`（加载/刷新）、`handleForgetLevelChunk`（卸载）入口记录 chunk 坐标；tick 末尾发 `chunk_event`。
+- 所有钩子只记录参数/坐标，不复制世界；tick 末尾统一发事件，单 tick 上限（如 4096 条）超出则标 `dropped=true` 并停止发增量，等待 resync。
+
+## 3. 协议消息
+
+```
+block_delta  {requestId?, seq, tick, worldToken, environmentVersion, chunkVersion, chunkLifecycleVersion,
+              pos:[x,y,z], stateId, chunkX, chunkZ, kind:"block_update"|"delta_update"}
+chunk_event  {seq, tick, worldToken, environmentVersion, kind:"load"|"unload"|"refresh",
+              chunkX, chunkZ, chunkLifecycleVersion, chunkVersion}
+world_state  {worldToken, dimension, minY, maxY, environmentVersion, reliableChunkVersions, tick}
+resync_begin {epoch, worldToken, environmentVersion, tick}      // 控制侧清空增量历史，complete=false
+resync_end   {epoch, worldToken, environmentVersion, tick}
+```
+
+- `seq`：状态流单调序号（只对 block_delta/chunk_event/world_state/resync_* 计数），控制侧发现跳号 → 增量流不完整。
+- 背压：出站队列满时丢弃并记 `droppedOutbound`，下一个可达消息带 `gap=true`；控制侧收到 gap 或跳号后把后续 `ChangeRange.complete` 置 false，触发 `resync` 或保守 STALE。
+- 控制侧有界历史（如 4096 条）：`changesBetween(from)` 若 `from` 早于最早保留版本、或期间有 gap/epoch 变化 → `complete=false`。
+
+## 4. 控制侧（阶段 5 适配器）映射
+
+- `WorldStateSource.changesSince(v)` / `changesBetween(v)` 返回 `ChangeRange(from,to,changes,complete,note)`；`BlockChange` 受影响区域：被改方块 + 8 邻域（保守覆盖邻接形状），或整列区块（由事件 kind 决定）。
+- `supportsChangeTracking()` 仅在握手声明并成功安装全部钩子时为 true。
+- `reliableChunkVersions()` 直接取 `world_state.reliableChunkVersions`；为 false 时核心走保守失效。
+- 实体/玩家事件与方块增量分开发（玩家 `player_state` 每 tick；实体 `entities_snapshot` 按请求）。
+
+## 5. 验收计划（实现后）
+
+- 真实客户端：探针/测试命令触发一次方块变化（如通过 Action 命令破坏一个方块），验证收到 `block_delta`（pos/stateId 与随后 `request_blocks` 一致）、`environmentVersion` 与 `chunkVersion` 递增、邻接区块版本递增。
+- 断流/重连：人为断开再重连后 `resync_begin/end`，旧版本 `changesBetween` 返回 `complete=false`。
+- 世界/维度切换：`worldToken` 变化、版本重置。
+- 仍待阶段 5：`ChangeRange` 与 GeoPath3D `RegionVersion`/`PathVersionGate` 的联合测试。
