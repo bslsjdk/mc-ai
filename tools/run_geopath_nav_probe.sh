@@ -20,7 +20,7 @@ echo "== generate a singleplayer world with the official server jar"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\n' > "$SERVER_DIR/server.properties"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=false\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
 ( cd "$SERVER_DIR" && java -Xmx1G -jar "$ROOT/versions/1.21.1/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
