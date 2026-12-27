@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import io.geopath3d.api.goal.GoalSpec;
 import io.geopath3d.math.Vector3;
 import io.geopath3d.runtime.RegionVersion;
+import io.geopath3d.runtime.WorldStateSource;
 import io.mcai.bridge.protocol.BridgeClient;
 import io.mcai.bridge.protocol.BridgeEndpoint;
 import io.mcai.bridge.protocol.PlayerState;
@@ -147,17 +148,27 @@ public final class GeoPathNavProbe {
             }
             System.out.println("GEO_NAV_PROBE_FRESH " + freshId + " environmentVersion="
                     + source.environmentVersion());
-            int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
-            int[] distances = {4, 3};
-            int[] heightOffsets = {0, 1, -1};
             List<double[]> candidates = new ArrayList<>();
-            for (int distance : distances) {
-                for (int[] direction : directions) {
-                    for (int dy : heightOffsets) {
-                        candidates.add(new double[]{bx + direction[0] * distance + 0.5, by + dy,
-                                bz + direction[1] * distance + 0.5});
+            for (int distance = 2; distance <= 5; distance++) {
+                for (int dx = -distance; dx <= distance; dx++) {
+                    for (int dz = -distance; dz <= distance; dz++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != distance) continue;
+                        for (int dy : new int[]{0, 1, -1}) {
+                            int gx = bx + dx;
+                            int gy = by + dy;
+                            int gz = bz + dz;
+                            if (source.chunkState(gx, gz) != WorldStateSource.ChunkState.LOADED) continue;
+                            if (source.collisionShapeAt(gx, gy - 1, gz) == null) continue;
+                            if (source.collisionShapeAt(gx, gy, gz) != null) continue;
+                            if (source.collisionShapeAt(gx, gy + 1, gz) != null) continue;
+                            candidates.add(new double[]{gx + 0.5, gy, gz + 0.5});
+                        }
                     }
                 }
+            }
+            if (candidates.isEmpty()) {
+                System.err.println("GEO_NAV_PROBE_FAILED no standable goal candidate in region");
+                return 1;
             }
             int candidate = 0;
             double[] goal = candidates.get(0);
@@ -265,8 +276,8 @@ public final class GeoPathNavProbe {
                                 candidate, goalX, goalY, goalZ));
                         continue;
                     }
-                    if ((step.phase() == GeoPathNavigationSession.Phase.STALE || planFailure)
-                            && replans < 4) {
+                    if ((step.phase() == GeoPathNavigationSession.Phase.STALE
+                            || (planFailure && movedSoFar >= 0.5)) && replans < 4) {
                         replans++;
                         session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
                         System.out.println("GEO_NAV_PROBE_REPLAN replans=" + replans
