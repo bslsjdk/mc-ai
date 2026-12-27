@@ -42,6 +42,13 @@ def pick(cls, prefix):
     raise SystemExit(f"missing member in {cls['orig']}: {prefix}")
 
 
+def pick_method(cls, name):
+    for left, right in cls["members_raw"]:
+        if re.search(r"(^|\s)" + re.escape(name) + r"\(\)$", left):
+            return right
+    raise SystemExit(f"missing method {name}() in {cls['orig']}")
+
+
 def need(classes, name):
     if name not in classes:
         raise SystemExit("missing class in mappings: " + name)
@@ -129,6 +136,17 @@ def main():
     put("levelheight.class", lha["obf"])
     put("levelheight.getMinBuildHeight", pick(lha, "int getMinBuildHeight()"))
     put("levelheight.getMaxBuildHeight", pick(lha, "int getMaxBuildHeight()"))
+
+    put("level.entitiesForRendering", pick(level, "java.lang.Iterable entitiesForRendering()"))
+    ent2 = need(classes, "net.minecraft.world.entity.Entity")
+    for method in ("getId", "getType", "getX", "getY", "getZ", "getDeltaMovement", "getBbWidth",
+                   "getBbHeight", "isAlive", "isRemoved"):
+        put("entity." + method, pick_method(ent2, method))
+    put("registry.class", need(classes, "net.minecraft.core.Registry")["obf"])
+    put("registry.getKey", pick(need(classes, "net.minecraft.core.Registry"), "net.minecraft.resources.ResourceLocation getKey("))
+    bir = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
+    put("builtinregistries.class", bir["obf"])
+    put("builtinregistries.ENTITY_TYPE", bir["fields"]["ENTITY_TYPE"])
 
     vec = need(classes, "net.minecraft.world.phys.Vec3")
     put("vec3.class", vec["obf"])

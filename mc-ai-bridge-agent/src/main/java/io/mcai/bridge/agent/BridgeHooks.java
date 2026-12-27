@@ -39,6 +39,7 @@ public final class BridgeHooks {
     private static double startZ;
     private static BridgeServer server;
     private static BlockSampler blockSampler;
+    private static EntitySampler entitySampler;
 
     private static boolean resolved;
     private static Field playerField;
@@ -79,6 +80,7 @@ public final class BridgeHooks {
         }
         targetClass = required("minecraft.class").replace('.', '/');
         blockSampler = new BlockSampler(MAPPING);
+        entitySampler = new EntitySampler(MAPPING);
         targetMethod = required("minecraft.tick");
         runTickMethod = required("minecraft.runTick");
         headless = Boolean.getBoolean("mcai.agent.headless");
@@ -222,7 +224,24 @@ public final class BridgeHooks {
                         worldInfo.addProperty("dimension", dimension);
                         worldInfo.addProperty("minY", minY);
                         worldInfo.addProperty("maxY", maxY);
+                        log("MC_AI_AGENT_BLOCKS_REQUEST tick=" + tickCount);
                         blockSampler.handle(level, command, server, client.getClass().getClassLoader(), worldInfo);
+                    }
+                }
+                case "request_entities" -> {
+                    Object level = levelField.get(client);
+                    if (level == null) {
+                        JsonObject error = new JsonObject();
+                        error.addProperty("type", "entities_error");
+                        error.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+                        error.addProperty("message", "world not joined");
+                        server.send(error);
+                    } else {
+                        JsonObject worldInfo = new JsonObject();
+                        worldInfo.addProperty("worldToken", worldToken);
+                        worldInfo.addProperty("dimension", dimension);
+                        entitySampler.handle(level, player, command, server, client.getClass().getClassLoader(),
+                                worldInfo, tickCount);
                     }
                 }
                 case "ping" -> {
