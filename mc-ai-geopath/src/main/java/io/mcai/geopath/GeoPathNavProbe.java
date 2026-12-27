@@ -264,7 +264,7 @@ public final class GeoPathNavProbe {
                     }
                     boolean planFailure = step.detail() != null
                             && (step.detail().startsWith("goal resolution") || step.detail().startsWith("plan "));
-                    if (movedSoFar < 0.5 && planFailure && candidate + 1 < candidates.size()) {
+                    if (movedSoFar < 0.5 && candidate + 1 < candidates.size()) {
                         candidate++;
                         goal = candidates.get(candidate);
                         goalX = goal[0];
@@ -277,7 +277,8 @@ public final class GeoPathNavProbe {
                         continue;
                     }
                     if ((step.phase() == GeoPathNavigationSession.Phase.STALE
-                            || (planFailure && movedSoFar >= 0.5)) && replans < 4) {
+                            || (step.phase() == GeoPathNavigationSession.Phase.FAILED && movedSoFar >= 0.5))
+                            && replans < 4) {
                         replans++;
                         session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
                         System.out.println("GEO_NAV_PROBE_REPLAN replans=" + replans
