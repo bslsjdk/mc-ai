@@ -85,6 +85,7 @@ public final class GeoPathNavigationSession {
     private boolean failed;
     private boolean terminal;
     private String detail = "";
+    private String pendingGate = "";
 
     public GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
                                     int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
@@ -117,6 +118,17 @@ public final class GeoPathNavigationSession {
     }
 
     public String detail() { return detail; }
+
+    /** One-shot gate diagnostic for the last tick (ok adopted / stale ...). */
+    public String gateNote() {
+        String note = pendingGate;
+        pendingGate = "";
+        return note;
+    }
+
+    public String recoveryState() {
+        return recovery == null ? "" : String.valueOf(recovery.state());
+    }
 
     /** Dynamic entity observations from the latest entities_snapshot; used by goal resolution. */
     public void setEntities(Map<Long, EntityObservation> observations) {
@@ -358,10 +370,17 @@ public final class GeoPathNavigationSession {
         boolean frontBlocked = frontBlocked(source, player, state.yaw());
         boolean supported = LocalSupportQuery.isSupported(source, player);
         boolean coverageValid = coverage.covers(player.box());
+        long liveEnv = live.environmentVersion();
+        long handleEnv = controller.handle().regionVersion().environmentVersion();
         NavigationExecutionController.Input input = new NavigationExecutionController.Input(player,
                 worldToken, dimension, live, frontBlocked, supported, coverageValid, manualTakeover,
                 System.nanoTime(), changes, complete, range, state.vx(), state.vy(), state.vz());
         NavigationExecutionController.Output output = controller.tick(input);
+        if (controller.state() == NavigationExecutionController.State.STALE) {
+            pendingGate = "stale " + controller.note();
+        } else if (controller.state() == NavigationExecutionController.State.RUNNING && liveEnv != handleEnv) {
+            pendingGate = "ok adopted env=" + handleEnv + "->" + liveEnv;
+        }
         switch (controller.state()) {
             case ARRIVED -> {
                 terminal = true;

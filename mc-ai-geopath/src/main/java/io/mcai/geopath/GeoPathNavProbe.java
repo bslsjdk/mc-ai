@@ -60,9 +60,9 @@ public final class GeoPathNavProbe {
             int bx = (int) Math.floor(start.x());
             int by = (int) Math.floor(start.y());
             int bz = (int) Math.floor(start.z());
-            int minX = bx - 6, maxX = bx + 6;
+            int minX = bx - 8, maxX = bx + 14;
             int minY = by - 4, maxY = by + 6;
-            int minZ = bz - 6, maxZ = bz + 6;
+            int minZ = bz - 8, maxZ = bz + 8;
             JsonObject request = BridgeClient.message("request_blocks");
             request.addProperty("requestId", "nav1");
             request.addProperty("minX", minX);
@@ -149,6 +149,14 @@ public final class GeoPathNavProbe {
             System.out.println("GEO_NAV_PROBE_FRESH " + freshId + " environmentVersion="
                     + source.environmentVersion());
             List<double[]> candidates = new ArrayList<>();
+            // Prefer a deterministic eastward goal so block-change scenarios can target fixed cells.
+            int eastX = bx + 9, eastZ = bz;
+            if (source.chunkState(eastX, eastZ) == WorldStateSource.ChunkState.LOADED
+                    && source.collisionShapeAt(eastX, by - 1, eastZ) != null
+                    && source.collisionShapeAt(eastX, by, eastZ) == null
+                    && source.collisionShapeAt(eastX, by + 1, eastZ) == null) {
+                candidates.add(new double[]{eastX + 0.5, by, eastZ + 0.5});
+            }
             for (int distance = 2; distance <= 6; distance++) {
                 for (int dx = -distance; dx <= distance; dx++) {
                     for (int dz = -distance; dz <= distance; dz++) {
@@ -189,6 +197,7 @@ public final class GeoPathNavProbe {
             String pendingSnapshotId = null;
             long nextPendingResend = 0L;
             long lastStateTick = -1L;
+            String lastRecoveryState = "";
             boolean success = false;
             while (System.currentTimeMillis() < deadline) {
                 JsonObject message = client.read();
@@ -243,6 +252,21 @@ public final class GeoPathNavProbe {
                     continue;
                 }
                 GeoPathNavigationSession.Step step = session.tick(state, state.tick(), !state.controllable());
+                String gate = session.gateNote();
+                if (!gate.isEmpty()) {
+                    System.out.println("GEO_NAV_PROBE_GATE " + gate);
+                }
+                if (step.phase() == GeoPathNavigationSession.Phase.RECOVERING) {
+                    String recoveryState = session.recoveryState();
+                    if (!recoveryState.equals(lastRecoveryState)) {
+                        lastRecoveryState = recoveryState;
+                        System.out.println("GEO_NAV_PROBE_RECOVERY state=" + recoveryState
+                                + " detail=" + step.detail());
+                    }
+                } else if (!lastRecoveryState.isEmpty()) {
+                    System.out.println("GEO_NAV_PROBE_RECOVERED state=" + step.phase());
+                    lastRecoveryState = "";
+                }
                 if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && !step.releaseInput()) {
                     NavigationInput input = new NavigationInput(step);
                     if (Float.isFinite(input.yaw())) {
@@ -260,6 +284,8 @@ public final class GeoPathNavProbe {
                             ticks, candidate, step.phase(), state.x(), state.y(), state.z(), step.detail()));
                 }
                 if (step.phase() == GeoPathNavigationSession.Phase.ARRIVED) {
+                    System.out.println("GEO_NAV_PROBE_ARRIVED ticks=" + ticks + " moved="
+                            + Math.hypot(state.x() - start.x(), state.z() - start.z()));
                     success = true;
                     break;
                 }

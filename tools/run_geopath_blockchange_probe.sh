@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Navigation-time block change probe: dedicated superflat server + real client + bridge agent.
+# Scenario A: change a ground block away from the path (same chunk) -> controller adopts the new
+# baseline and keeps RUNNING to ARRIVED. Scenario B: place a wall inside the path corridor ->
+# controller STALE + releaseInput -> RecoverySession replans -> RECOVERED -> ARRIVED.
+# Usage: run_geopath_blockchange_probe.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir>
+set -euo pipefail
+LAUNCHER="$1"
+AGENT_JAR="$2"
+GEO_PROBE_BIN="$3"
+MAPPING="$4"
+WORK="$5"
+ROOT="$WORK/root"
+GAME="$WORK/game"
+rm -rf "$WORK"
+mkdir -p "$ROOT" "$GAME"
+
+echo "== install vanilla 1.21.1"
+"$LAUNCHER" install --root "$ROOT" --version 1.21.1 --server
+
+echo "== start dedicated superflat server"
+SERVER_DIR="$WORK/server"
+mkdir -p "$SERVER_DIR"
+echo "eula=true" > "$SERVER_DIR/eula.txt"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\n' > "$SERVER_DIR/server.properties"
+mkfifo "$SERVER_DIR/stdin.fifo"
+( cd "$SERVER_DIR" && java -Xmx1G -jar "$ROOT/versions/1.21.1/server.jar" nogui \
+    < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
+SERVER_PID=$!
+exec 3>"$SERVER_DIR/stdin.fifo"
+READY=0
+for _ in $(seq 1 180); do
+  if grep -q 'Done (' "$SERVER_DIR/server.log" 2>/dev/null; then READY=1; break; fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
+  sleep 1
+done
+if [ "$READY" != 1 ]; then
+  echo "server did not start"; tail -80 "$SERVER_DIR/server.log" || true; exit 1
+fi
+
+printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
+CLIENT_LOG="$WORK/client-stdout.log"
+SESSION="$GAME/mcai-session.json"
+ENDPOINT="$WORK/endpoint.json"
+export LIBGL_ALWAYS_SOFTWARE=1
+export MESA_GL_VERSION_OVERRIDE=4.5
+xvfb-run -a -s "-screen 0 1280x720x24" \
+  "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
+  --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
+  --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
+  --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
+  > "$WORK/launcher.out" 2>&1 &
+LAUNCHER_PID=$!
+for _ in $(seq 1 180); do
+  if [ -f "$ENDPOINT" ]; then break; fi
+  if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then break; fi
+  sleep 1
+done
+if [ ! -f "$ENDPOINT" ]; then
+  echo "agent endpoint file was not written"; tail -40 "$WORK/launcher.out" || true; exit 1
+fi
+
+fail() {
+  echo "$1"
+  for f in "$WORK/nav-a.out" "$WORK/nav-b.out"; do
+    if [ -f "$f" ]; then echo "--- $f"; tail -60 "$f" || true; fi
+  done
+  echo "--- client log tail"; tail -60 "$CLIENT_LOG" | cut -c1-300 || true
+  "$LAUNCHER" stop --session "$SESSION" || true
+  echo "stop" >&3 || true
+  pkill -f 'mc-ai-launcher' || true
+  pkill -f 'net.minecraft.client.main.Main' || true
+  exit 1
+}
+
+wait_running() {
+  local out="$1"
+  local pid="$2"
+  for _ in $(seq 1 150); do
+    if grep -q 'phase=RUNNING' "$out" 2>/dev/null; then return 0; fi
+    if ! kill -0 "$pid" 2>/dev/null; then return 1; fi
+    sleep 1
+  done
+  return 1
+}
+
+echo "== scenario A: change a ground block away from the path"
+"$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-a.out" 2>&1 &
+PID_A=$!
+wait_running "$WORK/nav-a.out" "$PID_A" || fail "scenario A never reached RUNNING"
+START=$(grep -m1 '^GEO_NAV_PROBE_START ' "$WORK/nav-a.out" | sed -E 's/.*x=([-0-9.]+) y=([-0-9.]+) z=([-0-9.]+).*/\1 \2 \3/' || true)
+if [ -z "$START" ]; then fail "scenario A missing START line"; fi
+read -r SX SY SZ <<< "$START"
+BX=$(printf '%.0f' "$SX"); BY=$(printf '%.0f' "$SY"); BZ=$(printf '%.0f' "$SZ")
+OUT_X=$((BX-6)); OUT_Y=$((BY-1)); OUT_Z=$((BZ+7))
+echo "== console setblock $OUT_X $OUT_Y $OUT_Z stone (outside corridor)"
+echo "setblock $OUT_X $OUT_Y $OUT_Z minecraft:stone" >&3
+set +e
+wait "$PID_A"
+CODE_A=$?
+set -e
+cat "$WORK/nav-a.out"
+DELTAS_A=$(grep -c '^GEO_NAV_PROBE_DELTA ' "$WORK/nav-a.out" || true)
+if [ "$CODE_A" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/nav-a.out" \
+    || ! grep -q 'GEO_NAV_PROBE_GATE ok' "$WORK/nav-a.out" \
+    || ! grep -q 'GEO_NAV_PROBE_ARRIVED' "$WORK/nav-a.out" || [ "$DELTAS_A" -lt 1 ]; then
+  fail "scenario A failed (exit $CODE_A, deltas=$DELTAS_A)"
+fi
+echo "setblock $OUT_X $OUT_Y $OUT_Z minecraft:air" >&3
+sleep 2
+
+echo "== scenario B: place a wall inside the path corridor"
+echo "tp Tester $SX $SY $SZ" >&3
+sleep 3
+"$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-b.out" 2>&1 &
+PID_B=$!
+wait_running "$WORK/nav-b.out" "$PID_B" || fail "scenario B never reached RUNNING"
+IN_X=$((BX+2)); IN_Y=$BY; IN_Z=$BZ
+echo "== console setblock $IN_X $IN_Y $IN_Z stone (inside corridor)"
+echo "setblock $IN_X $IN_Y $IN_Z minecraft:stone" >&3
+set +e
+wait "$PID_B"
+CODE_B=$?
+set -e
+cat "$WORK/nav-b.out"
+DELTAS_B=$(grep -c '^GEO_NAV_PROBE_DELTA ' "$WORK/nav-b.out" || true)
+if [ "$CODE_B" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/nav-b.out" \
+    || ! grep -q 'GEO_NAV_PROBE_GATE stale' "$WORK/nav-b.out" \
+    || ! grep -q 'GEO_NAV_PROBE_RECOVERY' "$WORK/nav-b.out" \
+    || ! grep -q 'GEO_NAV_PROBE_RECOVERED' "$WORK/nav-b.out" \
+    || ! grep -q 'GEO_NAV_PROBE_ARRIVED' "$WORK/nav-b.out" || [ "$DELTAS_B" -lt 1 ]; then
+  fail "scenario B failed (exit $CODE_B, deltas=$DELTAS_B)"
+fi
+echo "setblock $IN_X $IN_Y $IN_Z minecraft:air" >&3
+echo "== stop client and server"
+"$LAUNCHER" stop --session "$SESSION" || true
+wait "$LAUNCHER_PID" || true
+echo "stop" >&3
+exec 3>&-
+wait "$SERVER_PID" || true
+if grep -q '---- Minecraft Crash Report ----' "$CLIENT_LOG" 2>/dev/null; then
+  echo "crash report found in client log"; exit 1
+fi
+echo "== geopath block-change probe passed"
