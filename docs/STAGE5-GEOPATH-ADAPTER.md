@@ -108,6 +108,8 @@
 
 - 云端（commit `30d35f2`，run `52088613729` / `52088620601`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment）；本地 `PROGRAM_RUNNER_TEST_OK` 与 `ALL_TESTS_OK`。
 
+- 云端（commit `714cb40`，run `52089567692` / `52089574509`）：全部 job 成功；本地 `PROGRAM_RUNNER_TEST_OK`、`INTERACTION_VERIFIER_TEST_OK`。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
