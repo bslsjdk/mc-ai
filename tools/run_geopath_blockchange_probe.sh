@@ -94,6 +94,7 @@ echo "== scenario A: change a ground block away from the path"
 "$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-a.out" 2>&1 &
 PID_A=$!
 wait_running "$WORK/nav-a.out" "$PID_A" || fail "scenario A never reached RUNNING"
+sleep 2
 START=$(grep -m1 '^GEO_NAV_PROBE_START ' "$WORK/nav-a.out" | sed -E 's/.*x=([-0-9.]+) y=([-0-9.]+) z=([-0-9.]+).*/\1 \2 \3/' || true)
 if [ -z "$START" ]; then fail "scenario A missing START line"; fi
 read -r SX SY SZ <<< "$START"
@@ -125,6 +126,7 @@ fi
 "$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-b.out" 2>&1 &
 PID_B=$!
 wait_running "$WORK/nav-b.out" "$PID_B" || fail "scenario B never reached RUNNING"
+sleep 2
 START_B=$(grep -m1 '^GEO_NAV_PROBE_START ' "$WORK/nav-b.out" | sed -E 's/.*x=([-0-9.]+) y=([-0-9.]+) z=([-0-9.]+).*/\1 \2 \3/' || true)
 if [ -z "$START_B" ]; then fail "scenario B missing START line"; fi
 read -r SX2 SY2 SZ2 <<< "$START_B"

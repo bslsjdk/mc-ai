@@ -243,14 +243,20 @@ public final class GeoPathNavProbe {
                 last = state;
                 ticks++;
                 if (lastStateTick >= 0 && state.tick() - lastStateTick > 1) {
+                    boolean active = session.phase() == GeoPathNavigationSession.Phase.RUNNING
+                            || session.phase() == GeoPathNavigationSession.Phase.RECOVERING;
                     if (inputHeld) {
                         client.send(BridgeClient.releaseInput());
                         inputHeld = false;
                     }
-                    session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                    if (active) {
+                        session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                    }
                     lastStateTick = state.tick();
-                    System.out.println("GEO_NAV_PROBE_GAP tick=" + state.tick() + " reset=1");
-                    continue;
+                    System.out.println("GEO_NAV_PROBE_GAP tick=" + state.tick() + " reset=" + (active ? 1 : 0));
+                    if (active) {
+                        continue;
+                    }
                 }
                 lastStateTick = state.tick();
                 if (pendingSnapshotId != null) {
