@@ -73,9 +73,9 @@ for _ in $(seq 1 300); do
         X=$(echo "$P" | awk '{print $1+3}')
         Y=$(echo "$P" | awk '{print $2}')
         Z=$(echo "$P" | awk '{print $3}')
-        echo "summon minecraft:armor_stand $X $Y $Z {Health:1.0f,NoGravity:0b}" >&3
+        echo "summon minecraft:sheep $X $Y $Z {Health:1.0f,NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
         sleep 1
-        echo "execute if entity @e[type=minecraft:armor_stand]" >&3
+        echo "execute if entity @e[type=minecraft:sheep]" >&3
         PLACED=1
       fi
     fi
