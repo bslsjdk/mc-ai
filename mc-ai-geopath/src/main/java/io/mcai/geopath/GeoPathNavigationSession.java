@@ -48,12 +48,14 @@ public final class GeoPathNavigationSession {
         }
     }
 
+    private static final int JUMP_LAUNCH_WINDOW_TICKS = 6;
+
     private final WorldStateSource source;
     private final Object worldToken;
     private final String dimension;
     private final GeoPath3D api;
     private GoalSpec goalSpec;
-    private NavigationExecutionController controller = new NavigationExecutionController();
+    private NavigationExecutionController controller = newController();
     private final int minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice;
 
     private IncrementalSnapshotCollector collector;
@@ -233,6 +235,12 @@ public final class GeoPathNavigationSession {
         return true;
     }
 
+    private static NavigationExecutionController newController() {
+        NavigationExecutionController controller = new NavigationExecutionController();
+        controller.setJumpLaunchWindowTicks(JUMP_LAUNCH_WINDOW_TICKS);
+        return controller;
+    }
+
     private static MotionParameters motionFrom(io.mcai.bridge.protocol.PlayerState state) {
         if (!Double.isFinite(state.gravity()) || !Double.isFinite(state.stepHeight())
                 || !Double.isFinite(state.jumpVelocity()) || !Double.isFinite(state.groundSpeed())
@@ -320,7 +328,7 @@ public final class GeoPathNavigationSession {
         }
         RegionVersion scoped = accepted.regionVersion().subset(
                 RegionVersion.pathChunkKeys(accepted.path().waypoints(), 0.5));
-        controller = new NavigationExecutionController();
+        controller = newController();
         controller.start(new NavigationExecutionController.ExecutionHandle(accepted.requestId(),
                 accepted.path(), worldToken, dimension, scoped, coverage));
         detail = "planned waypoints=" + accepted.path().waypoints().size()
@@ -374,7 +382,7 @@ public final class GeoPathNavigationSession {
         }
         cancelPlanning();
         this.goalSpec = newGoal;
-        this.controller = new NavigationExecutionController();
+        this.controller = newController();
         this.planned = false;
         this.failed = false;
         this.terminal = false;
@@ -389,7 +397,7 @@ public final class GeoPathNavigationSession {
         this.collector = null;
         this.coverage = null;
         this.planVersion = null;
-        this.controller = new NavigationExecutionController();
+        this.controller = newController();
         this.planned = false;
         this.failed = false;
         this.terminal = false;
