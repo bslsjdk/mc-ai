@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Stage 8 client-side memory long-run: real vanilla client + bridge agent on a dedicated
+# superflat server, repeatedly running geopath probes (nav/task/program) while sampling the
+# client JVM's RSS, thread count, heap usage and GC counters; forced GC at start/end for
+# retained heap.
+# Usage: run_client_memory_longrun.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir> [minutes]
+set -euo pipefail
+LAUNCHER="$1"
+AGENT_JAR="$2"
+GEO_PROBE_BIN="$3"
+MAPPING="$4"
+WORK="$5"
+MINUTES="${6:-20}"
+ROOT="$WORK/root"
+GAME="$WORK/game"
+rm -rf "$WORK"
+mkdir -p "$ROOT" "$GAME"
+
+echo "== install vanilla 1.21.1"
+"$LAUNCHER" install --root "$ROOT" --version 1.21.1 --server
+
+echo "== start dedicated superflat server"
+SERVER_DIR="$WORK/server"
+mkdir -p "$SERVER_DIR"
+echo "eula=true" > "$SERVER_DIR/eula.txt"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\ndifficulty=easy\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\n' > "$SERVER_DIR/server.properties"
+mkfifo "$SERVER_DIR/stdin.fifo"
+( cd "$SERVER_DIR" && java -Xmx1G -jar "$ROOT/versions/1.21.1/server.jar" nogui \
+    < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
+SERVER_PID=$!
+exec 3>"$SERVER_DIR/stdin.fifo"
+READY=0
+for _ in $(seq 1 180); do
+  if grep -q 'Done (' "$SERVER_DIR/server.log" 2>/dev/null; then READY=1; break; fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
+  sleep 1
+done
+if [ "$READY" != 1 ]; then
+  echo "server did not start"; tail -80 "$SERVER_DIR/server.log" || true; exit 1
+fi
+
+printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nsimulationDistance:5\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
+
+echo "== launch vanilla client against the dedicated server"
+CLIENT_LOG="$WORK/client-stdout.log"
+SESSION="$GAME/mcai-session.json"
+ENDPOINT="$WORK/endpoint.json"
+export LIBGL_ALWAYS_SOFTWARE=1
+export MESA_GL_VERSION_OVERRIDE=4.5
+xvfb-run -a -s "-screen 0 1280x720x24" \
+  "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
+  --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
+  --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
+  --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
+  > "$WORK/launcher.out" 2>&1 &
+LAUNCHER_PID=$!
+for _ in $(seq 1 180); do
+  if [ -f "$ENDPOINT" ]; then break; fi
+  if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then break; fi
+  sleep 1
+done
+if [ ! -f "$ENDPOINT" ]; then
+  echo "agent endpoint file was not written"; tail -40 "$WORK/launcher.out" || true; exit 1
+fi
+for _ in $(seq 1 180); do
+  if grep -q 'Tester joined the game' "$SERVER_DIR/server.log" 2>/dev/null; then break; fi
+  sleep 1
+done
+sleep 5
+
+CLIENT_PID=$(pgrep -f 'net.minecraft.client.main.Main' | head -1 || true)
+if [ -z "$CLIENT_PID" ]; then
+  echo "client pid not found"; tail -40 "$WORK/launcher.out" || true; exit 1
+fi
+echo "client pid=$CLIENT_PID"
+
+MEM_CSV="$WORK/memory.csv"
+echo "elapsed_s,round,probe,rss_mb,threads,heap_used_mb,ygc,ygct,fgc,fgct" > "$MEM_CSV"
+
+rss_mb() { awk '/VmRSS/{printf "%.1f", $2/1024}' "/proc/$CLIENT_PID/status" 2>/dev/null || echo ""; }
+threads() { awk '/^Threads:/{print $2}' "/proc/$CLIENT_PID/status" 2>/dev/null || echo ""; }
+heap_info() { jcmd "$CLIENT_PID" GC.heap_info 2>/dev/null | awk '/garbage-first heap|used /{print}' | tr '\n' ' ' || true; }
+heap_used_mb() {
+  jstat -gc "$CLIENT_PID" 2>/dev/null | awk 'NR==2{printf "%.1f", ($3+$4+$6+$8)/1024}'
+}
+jstat_cols() { jstat -gc "$CLIENT_PID" 2>/dev/null | awk 'NR==2{print $13","$14","$15","$16}'; }
+sample() {
+  local round="$1" probe="$2" elapsed="$3"
+  local cols
+  cols=$(jstat_cols || echo ",,,")
+  echo "$elapsed,$round,$probe,$(rss_mb),$(threads),$(heap_used_mb),$cols" >> "$MEM_CSV"
+}
+
+START=$(date +%s)
+echo "== forced GC baseline (retained heap)"
+jcmd "$CLIENT_PID" GC.run >/dev/null 2>&1 || true
+sleep 1
+echo "BASELINE $(heap_info)" | tee "$WORK/memory-report.txt"
+sample 0 baseline 0
+
+ROUND=0
+TASK_EVERY=3
+PROGRAM_EVERY=4
+while true; do
+  NOW=$(date +%s); ELAPSED=$((NOW - START))
+  if [ "$ELAPSED" -ge $((MINUTES * 60)) ]; then break; fi
+  ROUND=$((ROUND + 1))
+  PROBE="nav"
+  if [ $((ROUND % PROGRAM_EVERY)) -eq 0 ]; then PROBE="program"
+  elif [ $((ROUND % TASK_EVERY)) -eq 0 ]; then PROBE="task"; fi
+  OUT="$WORK/probe-$ROUND.out"
+  set +e
+  timeout 120 "$GEO_PROBE_BIN" "--$PROBE" "$ENDPOINT" 90 > "$OUT" 2>&1
+  CODE=$?
+  set -e
+  OK=0
+  case "$PROBE" in
+    nav) grep -q 'GEO_NAV_PROBE_OK' "$OUT" && OK=1 ;;
+    task) grep -q 'GEO_TASK_PROBE_OK' "$OUT" && OK=1 ;;
+    program) grep -q 'GEO_PROGRAM_PROBE_OK' "$OUT" && OK=1 ;;
+  esac
+  NOW=$(date +%s); ELAPSED=$((NOW - START))
+  sample "$ROUND" "$PROBE" "$ELAPSED"
+  echo "round=$ROUND probe=$PROBE ok=$OK exit=$CODE elapsed=${ELAPSED}s rss=$(rss_mb)MB threads=$(threads) heap=$(heap_used_mb)MB"
+  if [ "$OK" != 1 ]; then
+    echo "--- probe $ROUND ($PROBE) failed (exit $CODE), tail:"
+    tail -5 "$OUT" || true
+  fi
+  # stop early if the client died
+  if ! kill -0 "$CLIENT_PID" 2>/dev/null; then echo "client exited at round $ROUND"; break; fi
+done
+
+NOW=$(date +%s); ELAPSED=$((NOW - START))
+echo "== forced GC at end (retained heap)"
+jcmd "$CLIENT_PID" GC.run >/dev/null 2>&1 || true
+sleep 1
+echo "FINAL $(heap_info)" | tee -a "$WORK/memory-report.txt"
+sample $((ROUND + 1)) final "$ELAPSED"
+echo "== summary"
+echo "rounds=$ROUND elapsed=${ELAPSED}s"
+tail -1 "$MEM_CSV"
+echo "--- memory.csv tail"
+tail -5 "$MEM_CSV"
+cp "$MEM_CSV" "$WORK/memory-report.csv"
+
+echo "== stop client and server"
+"$LAUNCHER" stop --session "$SESSION" || true
+wait "$LAUNCHER_PID" || true
+echo "stop" >&3
+exec 3>&-
+wait "$SERVER_PID" || true
+echo "== client memory long-run finished"
