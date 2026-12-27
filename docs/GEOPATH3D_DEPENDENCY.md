@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.3.7`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.7，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.3.8`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.8，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.7`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.8`
 
 ## 固定制品与校验
 
@@ -95,7 +95,7 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
   - 每递增一次 `chunkVersion` 必须配一条能解释该版本的 `BlockChange`（3×3×3 受影响区域记录满足）；
   - `resync`/epoch 后历史清空时 `changesBetween` 必须返回 `complete=false` 或给出解释性记录；
   - 新增 `ChangeGateIntegrationTest` 覆盖 3×3×3 区域、chunk_refresh 整列、版本变但空记录、历史截断、reliable=false、world/dimension 切换、UNLOADED、控制器无关变化继续 RUNNING / 走廊变化 STALE 并 releaseInput、ChangeRange 不完整 STALE。
-- 阶段 5 固定 `0.3.7`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
+- 阶段 5 固定 `0.3.8`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
 
 ## v0.3.4（阶段 5 当前固定版本，2026-12-27）
 
@@ -130,3 +130,11 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - `geopath3d-0.3.7-sources.jar`：SHA-256 `529c5be8b13ad7f3739f02c1d33934378d357ecb1ba5131c849e91153e72eeeb`。
 - 变化：四个时间扩展规划器状态位置改为起点锚定的整数格点（消除动作终点误差累积）；距当前状态 ≤1.5 格时直接尝试到精确目标；动态障碍列表为空时不生成 WAIT 转移。
 - mc-ai 的 CI/build 已切到 `geopath3d-0.3.7.jar` 并校验该 SHA-256。
+
+## v0.3.8（阶段 5 当前固定版本，2026-12-27）
+
+- 协议版本仍 `1.0`，API 兼容；发布提交 `2476835`，tag `v0.3.8`，Actions run `52095908796` success，全量 693/693 测试通过。
+- `geopath3d-0.3.8.jar`：755,337 字节，384 classes，SHA-256 `f22c81a318f99b6300b7dfa16c2725ae76be8cc6d2998ae49c07d9a2b7d0ecce`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.8`。
+- `geopath3d-0.3.8-sources.jar`：SHA-256 `7136f708597039df50ea7de2b5c4bf9d5a74faadbaa912af3c1a5a83c5a303a0`。
+- 变化：`InteractionPlanner.planPlace` 改为环形采样（r=0.6..reach、24 方向、3 高度），先过滤掉“玩家碰撞箱与目标格 AABB 相交”的站位再按 eyeDistance 排序取前 8；新增 `placeStandsNeverOverlapTheTargetCell` 测试。超平坦放地面方块时最近合法站位在相邻格中心。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.8.jar` 并校验该 SHA-256；`GeoPathPlaceProbe` 去掉自加的碰撞箱过滤，直接用 `eyeDistance` 最小站位。
