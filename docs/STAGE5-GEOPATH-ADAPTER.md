@@ -111,6 +111,8 @@
 
 - 云端（commit `714cb40`，run `52089567692` / `52089574509`）：全部 job 成功；本地 `PROGRAM_RUNNER_TEST_OK`、`INTERACTION_VERIFIER_TEST_OK`。
 
+- 云端（commit `96b7076`，run `52090602333` / `52090609656`）：全部 job 成功；`geopath-delta-probe` 真实客户端输出 `GEO_NAV_PROBE_DELTA_VERIFY stateMatches=true snapshotState=4 deltaState=4 blockId=minecraft:stone env=2->3 bumpedChunks=9 ...`（`shape_entry.blockId` 生效）。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
