@@ -264,6 +264,21 @@ public final class GeoPathNavigationSession {
         this.detail = "";
     }
 
+    /** Drops the collected snapshot and plan; the next tick starts collection from scratch. */
+    public void reset(GoalSpec newGoal) {
+        if (newGoal == null) throw new IllegalArgumentException("goal required");
+        this.goalSpec = newGoal;
+        this.collector = null;
+        this.coverage = null;
+        this.planVersion = null;
+        this.controller = new NavigationExecutionController();
+        this.planned = false;
+        this.failed = false;
+        this.terminal = false;
+        this.collectionRestarts = 0;
+        this.detail = "";
+    }
+
     public void release() {
         if (controller.isActive()) {
             controller.stop();

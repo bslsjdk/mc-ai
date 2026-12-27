@@ -99,6 +99,26 @@ public final class GeoPathNavProbe {
             entityRequest.addProperty("requestId", "nav-entities");
             entityRequest.addProperty("radius", 16);
             client.send(entityRequest);
+            long stableVersion = source.environmentVersion();
+            int stableTicks = 0;
+            while (stableTicks < 20 && System.currentTimeMillis() < deadline) {
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new java.io.IOException("bridge closed while waiting for stable world");
+                }
+                source.apply(message);
+                entityObservations.apply(message);
+                if ("player_state".equals(message.get("type").getAsString())) {
+                    if (source.environmentVersion() == stableVersion) {
+                        stableTicks++;
+                    } else {
+                        stableVersion = source.environmentVersion();
+                        stableTicks = 0;
+                    }
+                }
+            }
+            System.out.println("GEO_NAV_PROBE_STABLE ticks=" + stableTicks
+                    + " environmentVersion=" + stableVersion);
             int[][] directions = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
             int[] distances = {4, 6, 3, 8};
             int[] heightOffsets = {0, 1, -1};
@@ -125,6 +145,7 @@ public final class GeoPathNavProbe {
             boolean inputHeld = false;
             PlayerState last = start;
             int ticks = 0;
+            int replans = 0;
             boolean success = false;
             while (System.currentTimeMillis() < deadline) {
                 JsonObject message = client.read();
@@ -179,6 +200,14 @@ public final class GeoPathNavProbe {
                         System.out.println(String.format(Locale.ROOT,
                                 "GEO_NAV_PROBE_RETRY candidate=%d goal=%.3f,%.3f,%.3f",
                                 candidate, goalX, goalY, goalZ));
+                        continue;
+                    }
+                    if ((step.phase() == GeoPathNavigationSession.Phase.STALE || planFailure)
+                            && replans < 4) {
+                        replans++;
+                        session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                        System.out.println("GEO_NAV_PROBE_REPLAN replans=" + replans
+                                + " reason=" + step.detail());
                         continue;
                     }
                     break;

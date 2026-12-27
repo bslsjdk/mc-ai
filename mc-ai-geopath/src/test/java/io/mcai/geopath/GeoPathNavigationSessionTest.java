@@ -115,5 +115,15 @@ class GeoPathNavigationSessionTest {
         assertEquals(GeoPathNavigationSession.Phase.RUNNING, retried.phase(), "detail=" + session.detail());
         assertNotNull(retried.output());
         assertTrue(retried.output().forward() > 0.0, "forward=" + retried.output().forward());
+
+        session.reset(new GoalSpec.WorldPosition(new Vector3(2.5, 64.0, 0.5)));
+        GeoPathNavigationSession.Step reset = null;
+        for (int i = 0; i < 1000; i++) {
+            reset = session.tick(player(0.5, 64.0, 0.5), 6000L + i, false);
+            if (reset.phase() == GeoPathNavigationSession.Phase.RUNNING) {
+                break;
+            }
+        }
+        assertEquals(GeoPathNavigationSession.Phase.RUNNING, reset.phase(), "detail=" + session.detail());
     }
 }
