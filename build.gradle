@@ -45,11 +45,12 @@ def fabricProject = project(':mc-ai-client-fabric')
 def launcherProject = project(':mc-ai-launcher')
 def agentProject = project(':mc-ai-bridge-agent')
 def protocolProject = project(':mc-ai-bridge-protocol')
+def geopathProject = project(':mc-ai-geopath')
 
 tasks.register('verifyBoundaries') {
     group = 'verification'
     description = 'Checks module dependency graph, imports and bytecode boundaries.'
-    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava', ':mc-ai-bridge-agent:compileJava', ':mc-ai-bridge-protocol:compileJava'
+    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava', ':mc-ai-bridge-agent:compileJava', ':mc-ai-bridge-protocol:compileJava', ':mc-ai-geopath:compileJava'
 
     doLast {
         def rootDir = layout.projectDirectory.asFile
@@ -227,6 +228,21 @@ tasks.register('verifyBoundaries') {
                         throw new GradleException("Forbidden bytecode reference '${token}' in ${rootDir.toPath().relativize(f.toPath())}")
                     }
                 }
+            }
+        }
+
+        // 4d) GeoPath3D adapter: the only module allowed to reference io.geopath3d; it may depend on
+        // gson, the bridge protocol module and the pinned GeoPath3D jar file only.
+        def geopathDeps = geopathProject.configurations.implementation.dependencies
+        def geopathProjectDeps = geopathDeps.findAll { it instanceof org.gradle.api.artifacts.ProjectDependency }
+        if (geopathProjectDeps.size() != 1 || geopathProjectDeps.first().name != 'mc-ai-bridge-protocol') {
+            throw new GradleException("mc-ai-geopath may only depend on project(':mc-ai-bridge-protocol'), found: ${geopathProjectDeps}")
+        }
+        geopathDeps.findAll { !(it instanceof org.gradle.api.artifacts.ProjectDependency) }.each { dep ->
+            def allowed = (dep.group == 'com.google.code.gson' && dep.name == 'gson')
+                    || dep instanceof org.gradle.api.artifacts.FileCollectionDependency
+            if (!allowed) {
+                throw new GradleException("mc-ai-geopath has unexpected dependency: ${dep.group}:${dep.name}")
             }
         }
 

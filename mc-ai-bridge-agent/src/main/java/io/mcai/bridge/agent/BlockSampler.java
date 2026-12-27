@@ -151,8 +151,12 @@ final class BlockSampler {
         snapshot.addProperty("sizeZ", maxZ - minZ + 1);
         snapshot.addProperty("order", "x-fastest,z,y");
         if (worldInfo != null) {
-            for (String key : worldInfo.keySet()) {
-                snapshot.add(key, worldInfo.get(key));
+            // Only identity/dimension are copied: worldInfo also carries the world height range
+            // (minY/maxY) which must NOT overwrite the snapshot's region minY/maxY fields.
+            for (String key : new String[]{"worldToken", "dimension"}) {
+                if (worldInfo.has(key)) {
+                    snapshot.add(key, worldInfo.get(key));
+                }
             }
         }
         snapshot.addProperty("unloadedBlocks", unloadedBlocks);

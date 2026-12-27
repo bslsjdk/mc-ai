@@ -93,7 +93,6 @@ public final class BridgeProbe {
                     }
                     if (start == null) {
                         start = state;
-                        attempt = 0;
                     }
                     movedTicks = 0;
                     moving = true;
@@ -135,9 +134,27 @@ public final class BridgeProbe {
             System.out.println(String.format(Locale.ROOT,
                     "BRIDGE_PROBE_MOVED dx=%.4f dy=%.4f dz=%.4f horizontal=%.4f", dx, dy, dz, horizontal));
 
-            int bx = (int) Math.floor(end.x());
-            int by = (int) Math.floor(end.y());
-            int bz = (int) Math.floor(end.z());
+            // Wait for the player to be on the ground again (a long fall may still be in progress at
+            // the end of the movement window) before requesting the block region around the feet.
+            PlayerState grounded = null;
+            long groundDeadline = System.currentTimeMillis() + 20000L;
+            while (System.currentTimeMillis() < groundDeadline) {
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new IOException("bridge closed while waiting for ground");
+                }
+                if ("player_state".equals(message.has("type") ? message.get("type").getAsString() : "")) {
+                    PlayerState candidate = PlayerState.from(message);
+                    if (candidate.onGround() && candidate.controllable()) {
+                        grounded = candidate;
+                        break;
+                    }
+                }
+            }
+            PlayerState anchor = grounded != null ? grounded : end;
+            int bx = (int) Math.floor(anchor.x());
+            int by = (int) Math.floor(anchor.y());
+            int bz = (int) Math.floor(anchor.z());
             JsonObject request = BridgeClient.message("request_blocks");
             request.addProperty("requestId", "b1");
             request.addProperty("minX", bx - 2);
@@ -179,15 +196,13 @@ public final class BridgeProbe {
             long solidShapes = boxCounts.values().stream().filter(n -> n > 0).count();
             String worldToken = snapshot.has("worldToken") ? snapshot.get("worldToken").getAsString() : "";
             String dimension = snapshot.has("dimension") ? snapshot.get("dimension").getAsString() : "";
-            int minY = snapshot.has("minY") ? snapshot.get("minY").getAsInt() : 0;
-            int maxY = snapshot.has("maxY") ? snapshot.get("maxY").getAsInt() : 0;
             long snapshotEnv = snapshot.has("environmentVersion") ? snapshot.get("environmentVersion").getAsLong() : -1;
             int versionedChunks = snapshot.has("chunkVersions") ? snapshot.getAsJsonArray("chunkVersions").size() : 0;
             System.out.println("BRIDGE_PROBE_BLOCKS entries=" + boxCounts.size() + " loadedBlocks=" + loaded
                     + " solidShapes=" + solidShapes + " states=" + states + " worldToken=" + worldToken
-                    + " dimension=" + dimension + " minY=" + minY + " maxY=" + maxY
+                    + " dimension=" + dimension
                     + " environmentVersion=" + snapshotEnv + " versionedChunks=" + versionedChunks);
-            if (worldToken.isEmpty() || dimension.isEmpty() || maxY <= minY) {
+            if (worldToken.isEmpty() || dimension.isEmpty()) {
                 System.err.println("BRIDGE_PROBE_FAILED missing world info in blocks_snapshot");
                 return 1;
             }
