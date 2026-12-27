@@ -248,6 +248,12 @@ public final class GeoPathNavProbe {
                             || step.detail().startsWith("snapshot version kept moving")
                             || step.detail().startsWith("world identity changed"));
                     if (needsFreshSnapshot) {
+                        if (step.detail().contains("not reliable")) {
+                            JsonObject resync = BridgeClient.message("resync");
+                            resync.addProperty("requestId", "nav-resync");
+                            client.send(resync);
+                            System.out.println("GEO_NAV_PROBE_RESYNC");
+                        }
                         pendingSnapshotId = "nav" + (nextSnapshotSeq++);
                         client.send(blockRequest(pendingSnapshotId, minX, minY, minZ, maxX, maxY, maxZ));
                         nextPendingResend = System.currentTimeMillis() + 3000L;
