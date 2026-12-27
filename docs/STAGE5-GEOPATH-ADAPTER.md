@@ -87,7 +87,8 @@
 - 云端（commit `5dd3cb0`，run `52075356859` / `52075364251`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment、headless-experiment、launcher-vanilla-test、fabric 两个）；探针世界已关刷怪，bridge-ipc 改用常驻超平坦服务器。
 
 - 执行期动态校验：`GeoPathNavigationSession.execute` 在 controller 有当前动作且存在实体观测时，用 `RunningDynamicMonitor.check(action, actionTick, nowTick, nowTick+600, activeProfile, DynamicAdapter.obstacles(...))`，`verdict.risk()` 直接走 `enterRecovery("dynamic risk: ...")`；恢复的 `submitPlan` 本来就传 `DynamicAdapter.obstacles(entities,...)`（无实体为空 list）。
-- 仍缺：Action/物品栏/容器观测（Bridge 需新增 `request_inventory`/`request_container` 与操作确认）、阶段 6 程序/交互运行时。
+- 仍缺：容器观测与操作命令（`request_container`/`action_use`/`action_attack`）、阶段 6 程序/交互运行时。
+- 已知偶发（commit `a3efd33` 的 PR run `52077713564` 场景 B）：恢复期间玩家移动触发 `player moved while collecting the new snapshot` 二次 INVALIDATED，随后 controller `failed: front blocked`，恢复规划 `no time-expanded path within budget (unsupported=194751 edgeRejected=194751 ...)` 重试耗尽；同提交 push run 通过。
 
 - 背包观测：Bridge 新增 `request_inventory` → `inventory_snapshot{requestId, selectedSlot, slots:[{slot,itemId,count}]}`（Agent 反射 `player.getInventory()`、`inventory.items/selected`、`ItemStack.getItem/getCount/isEmpty`、`BuiltInRegistries.ITEM`）；探针启动时请求并打印 `GEO_NAV_PROBE_INVENTORY`。
 - 容器快照与操作命令（`action_use`/`action_attack`）形状已定，尚未实现。
