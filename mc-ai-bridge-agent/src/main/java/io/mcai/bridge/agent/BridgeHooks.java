@@ -164,80 +164,12 @@ public final class BridgeHooks {
         hooksFailed = true;
     }
 
-    public static void onGameModeAttack(Object player) {
-        log("MC_AI_AGENT_GAMEMODE_ATTACK tick=" + tickCount);
-    }
 
-    public static void onRemoveEntitiesPacket(Object packet) {
-        try {
-            if (packet == null) return;
-            Object ids = packet.getClass().getMethod(required("removeentities.getEntityIds")).invoke(packet);
-            log("MC_AI_AGENT_REMOVE_ENTITIES ids=" + ids + " tick=" + tickCount);
-        } catch (Throwable failure) {
-            log("MC_AI_AGENT_REMOVE_ENTITIES_ERROR " + failure);
-        }
-    }
 
-    public static void onEntitySetRemoved(Object reason) {
-        try {
-            StackTraceElement[] stack = new Throwable().getStackTrace();
-            StringBuilder sb = new StringBuilder();
-            for (int i = 1; i < Math.min(stack.length, 6); i++) {
-                sb.append(" <- ").append(stack[i].getClassName()).append(".").append(stack[i].getMethodName());
-            }
-            log("MC_AI_AGENT_SET_REMOVED reason=" + reason + " tick=" + tickCount + sb);
-        } catch (Throwable failure) {
-            log("MC_AI_AGENT_SET_REMOVED_ERROR " + failure);
-        }
-    }
 
-    public static void onEntityLookupAdd(Object entity) {
-        try {
-            if (entity == null) return;
-            Object id = entity.getClass().getMethod(required("entity.getId")).invoke(entity);
-            log("MC_AI_AGENT_LOOKUP_ADD id=" + id + " tick=" + tickCount);
-        } catch (Throwable failure) {
-            log("MC_AI_AGENT_LOOKUP_ADD_ERROR " + failure);
-        }
-    }
 
-    public static void onEntityLookupRemove(Object entity) {
-        try {
-            if (entity == null) return;
-            Object id = entity.getClass().getMethod(required("entity.getId")).invoke(entity);
-            log("MC_AI_AGENT_LOOKUP_REMOVE id=" + id + " tick=" + tickCount);
-        } catch (Throwable failure) {
-            log("MC_AI_AGENT_LOOKUP_REMOVE_ERROR " + failure);
-        }
-    }
 
-    public static void onLevelAddEntity(Object entity) {
-        try {
-            if (entity == null) {
-                return;
-            }
-            Object id = entity.getClass().getMethod(required("entity.getId")).invoke(entity);
-            Object type = entity.getClass().getMethod(required("entity.getType")).invoke(entity);
-            Object level = entity.getClass().getMethod(required("entity.level")).invoke(entity);
-            log("MC_AI_AGENT_LEVEL_ADD_ENTITY id=" + id + " type=" + type + " tick=" + tickCount
-                    + " level=" + System.identityHashCode(level));
-        } catch (Throwable failure) {
-            log("MC_AI_AGENT_LEVEL_ADD_ENTITY_ERROR " + failure);
-        }
-    }
 
-    public static void onAddEntityPacket(Object packet) {
-        try {
-            if (packet == null) {
-                return;
-            }
-            Object id = packet.getClass().getMethod(required("addentity.getId")).invoke(packet);
-            Object type = packet.getClass().getMethod(required("addentity.getType")).invoke(packet);
-            log("MC_AI_AGENT_ADD_ENTITY id=" + id + " type=" + type + " tick=" + tickCount);
-        } catch (Throwable failure) {
-            log("MC_AI_AGENT_ADD_ENTITY_ERROR " + failure);
-        }
-    }
 
     public static void onBlockUpdatePacket(Object packet) {
         try {
@@ -554,7 +486,6 @@ public final class BridgeHooks {
                         JsonObject worldInfo = new JsonObject();
                         worldInfo.addProperty("worldToken", worldToken);
                         worldInfo.addProperty("dimension", dimension);
-                        log("MC_AI_AGENT_ENTITIES_REQUEST tick=" + tickCount);
                         entitySampler.handle(level, player, command, server, client.getClass().getClassLoader(),
                                 worldInfo, tickCount);
                     }

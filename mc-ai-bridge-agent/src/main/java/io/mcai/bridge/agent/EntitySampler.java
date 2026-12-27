@@ -51,28 +51,6 @@ final class EntitySampler {
         int count = 0;
         @SuppressWarnings("unchecked")
         Iterable<Object> entities = (Iterable<Object>) entitiesForRendering.invoke(level);
-        if (command.has("debug") && command.get("debug").getAsBoolean()) {
-            StringBuilder raw = new StringBuilder();
-            if (entities != null) {
-                for (Object entity : entities) {
-                    if (entity == null) continue;
-                    raw.append(getType.invoke(entity)).append("(id=").append(getId.invoke(entity))
-                            .append(",removed=").append(isRemoved.invoke(entity))
-                            .append(",alive=").append(isAlive.invoke(entity)).append(") ");
-                }
-            }
-            String extra = "";
-            try {
-                Object ge = level.getClass().getMethod(required("level.getEntity"), int.class).invoke(level, 2);
-                extra = " getEntity2=" + ge;
-            } catch (Throwable t) {
-                extra = " getEntity2Err=" + t;
-            }
-            System.out.println("MC_AI_AGENT_ENTITIES_RAW level=" + System.identityHashCode(level)
-                    + " iterableClass=" + (entities == null ? "null" : entities.getClass().getName())
-                    + extra + " " + raw);
-            System.out.flush();
-        }
         if (entities != null) {
             for (Object entity : entities) {
                 if (entity == null || count >= MAX_ENTITIES) {

@@ -113,8 +113,6 @@ def main():
     put("gamemode.useItem", pick_args(gm, "useItem"))
     put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
     put("gamemode.attack", pick_args(gm, "attack"))
-    put("gamemode.attack.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.player.Player")["obf"]
-        + ";L" + need(classes, "net.minecraft.world.entity.Entity")["obf"] + ";)V")
     hand = need(classes, "net.minecraft.world.InteractionHand")
     put("interactionhand.class", hand["obf"])
     put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])
@@ -220,20 +218,7 @@ def main():
     put("levelheight.getMaxBuildHeight", pick(lha, "int getMaxBuildHeight()"))
 
     put("level.entitiesForRendering", pick(level, "java.lang.Iterable entitiesForRendering()"))
-    put("level.addEntity", pick_args(level, "addEntity"))
-    put("level.addEntity.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.Entity")["obf"] + ";)V")
-    lookup = need(classes, "net.minecraft.world.level.entity.EntityLookup")
-    put("entitylookup.class", lookup["obf"])
-    put("entitylookup.add", pick_args(lookup, "add"))
-    put("entitylookup.remove", pick_args(lookup, "remove"))
-    put("entitylookup.add.desc", "(" + "L" + need(classes, "net.minecraft.world.level.entity.EntityAccess")["obf"] + ";)V")
     ent2 = need(classes, "net.minecraft.world.entity.Entity")
-    put("entity.level", pick_method(ent2, "level"))
-    put("entity.setRemoved", pick_args(ent2, "setRemoved"))
-    put("entity.setRemoved.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.Entity$RemovalReason")["obf"] + ";)V")
-    rem = need(classes, "net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket")
-    put("removeentities.class", rem["obf"])
-    put("removeentities.getEntityIds", pick_method(rem, "getEntityIds"))
     for method in ("getId", "getType", "getX", "getY", "getZ", "getDeltaMovement", "getBbWidth",
                    "getBbHeight", "isAlive", "isRemoved"):
         put("entity." + method, pick_method(ent2, method))
@@ -250,14 +235,9 @@ def main():
                             ("handleChunkBlocksUpdate", "net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket"),
                             ("handleLevelChunkWithLight", "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket"),
                             ("handleForgetLevelChunk", "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket"),
-                            ("handleAddEntity", "net.minecraft.network.protocol.game.ClientboundAddEntityPacket"),
-                            ("handleRemoveEntities", "net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket")):
+                            ):
         put("packetlistener." + handler, pick_args(pl, handler))
         put("packetlistener." + handler + ".desc", "(" + "L" + need(classes, packet)["obf"] + ";)V")
-    addent = need(classes, "net.minecraft.network.protocol.game.ClientboundAddEntityPacket")
-    put("addentity.class", addent["obf"])
-    put("addentity.getId", pick_method(addent, "getId"))
-    put("addentity.getType", pick_method(addent, "getType"))
     put("blockupdate.class", need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")["obf"])
     bu = need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")
     put("blockupdate.getPos", pick_method(bu, "getPos"))
