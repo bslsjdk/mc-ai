@@ -170,9 +170,20 @@ public final class GeoPathPlaceProbe {
             }
             System.out.println("GEO_PLACE_PROBE_LOOK_OK");
 
-            // 3) inventory before
+            // 3) inventory before (wait for the operator's give command to land)
             Map<String, Integer> before = requestInventory(client, source, "inv1", deadline);
+            long waitStoneUntil = Math.min(deadline, System.currentTimeMillis() + 15000L);
+            int tries = 0;
+            while (!before.containsKey("minecraft:stone") && System.currentTimeMillis() < waitStoneUntil) {
+                Thread.sleep(200L);
+                before = requestInventory(client, source, "inv" + (2 + tries), deadline);
+                tries++;
+            }
             System.out.println("GEO_PLACE_PROBE_INV_BEFORE " + before);
+            if (!before.containsKey("minecraft:stone")) {
+                System.err.println("GEO_PLACE_PROBE_FAILED no stone in inventory");
+                return 1;
+            }
 
             // 4) action_use on the clicked block's UP face
             JsonObject use = BridgeClient.message("action_use");
@@ -217,7 +228,7 @@ public final class GeoPathPlaceProbe {
             System.out.println("GEO_PLACE_PROBE_VERIFY blockId=" + actual + " expected="
                     + verification.expectedState() + " blockOk=" + blockOk);
 
-            Map<String, Integer> after = requestInventory(client, source, "inv2", deadline);
+            Map<String, Integer> after = requestInventory(client, source, "inv-after", deadline);
             Map<String, Integer> diff = new HashMap<>();
             for (Map.Entry<String, Integer> e : after.entrySet()) {
                 int delta = e.getValue() - before.getOrDefault(e.getKey(), 0);

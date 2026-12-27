@@ -60,11 +60,20 @@ if [ ! -f "$ENDPOINT" ]; then
   echo "agent endpoint file was not written"; tail -40 "$WORK/launcher.out" || true; exit 1
 fi
 
-echo "== give the player stone and run the place probe"
-echo "give Tester minecraft:stone 16" >&3
-sleep 2
+echo "== run the place probe (give stone once the player has arrived at the stand)"
 set +e
-"$GEO_PROBE_BIN" --place "$ENDPOINT" 150 > "$WORK/probe.out" 2>&1
+"$GEO_PROBE_BIN" --place "$ENDPOINT" 150 > "$WORK/probe.out" 2>&1 &
+PROBE_PID=$!
+GIVEN=0
+for _ in $(seq 1 200); do
+  if [ "$GIVEN" = 0 ] && [ -f "$WORK/probe.out" ] && grep -q 'GEO_PLACE_PROBE_ARRIVED' "$WORK/probe.out"; then
+    echo "give Tester minecraft:stone 16" >&3
+    GIVEN=1
+  fi
+  if ! kill -0 "$PROBE_PID" 2>/dev/null; then break; fi
+  sleep 0.5
+done
+wait "$PROBE_PID"
 PROBE_CODE=$?
 set -e
 cat "$WORK/probe.out"
