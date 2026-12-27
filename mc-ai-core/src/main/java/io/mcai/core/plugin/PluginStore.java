@@ -1,8 +1,5 @@
 package io.mcai.core.plugin;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
 import io.mcai.api.PluginDependency;
 
 import java.io.IOException;
@@ -158,10 +155,10 @@ public final class PluginStore {
         Path file = stateDir.resolve("enabled.json");
         if (!Files.isRegularFile(file)) return Set.of();
         try {
-            JsonElement root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+            Object root = Json.parse(Files.readString(file, StandardCharsets.UTF_8));
             Set<String> ids = new LinkedHashSet<>();
-            if (root.isJsonArray()) {
-                for (JsonElement element : root.getAsJsonArray()) ids.add(element.getAsString());
+            if (root instanceof java.util.List<?> list) {
+                for (Object element : list) ids.add(String.valueOf(element));
             }
             return ids;
         } catch (IOException | RuntimeException e) {
@@ -175,9 +172,8 @@ public final class PluginStore {
 
     private void saveEnabled(Set<String> ids) throws IOException {
         Files.createDirectories(stateDir);
-        JsonArray array = new JsonArray();
-        for (String id : ids) array.add(id);
-        Files.writeString(stateDir.resolve("enabled.json"), array.toString(), StandardCharsets.UTF_8);
+        java.util.List<Object> array = new ArrayList<>(ids);
+        Files.writeString(stateDir.resolve("enabled.json"), Json.write(array), StandardCharsets.UTF_8);
     }
 
     /** Stable content hash over the manifest identity and the declared file digests. */

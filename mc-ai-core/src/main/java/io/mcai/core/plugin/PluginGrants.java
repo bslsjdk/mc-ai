@@ -1,17 +1,14 @@
 package io.mcai.core.plugin;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -66,23 +63,29 @@ public final class PluginGrants {
             return;
         }
         try {
-            JsonElement root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
-            if (!root.isJsonObject()) {
+            Object root = Json.parse(Files.readString(file, StandardCharsets.UTF_8));
+            if (!(root instanceof Map<?, ?> rootMap)) {
                 return;
             }
-            JsonArray array = root.getAsJsonObject().getAsJsonArray("grants");
-            if (array == null) {
+            Object grantsValue = rootMap.get("grants");
+            if (!(grantsValue instanceof List<?> array)) {
                 return;
             }
-            for (JsonElement element : array) {
-                JsonObject object = element.getAsJsonObject();
-                Set<PluginPermission> permissions = new LinkedHashSet<>();
-                for (JsonElement permission : object.getAsJsonArray("permissions")) {
-                    permissions.add(PluginPermission.valueOf(permission.getAsString()));
+            for (Object element : array) {
+                if (!(element instanceof Map<?, ?> raw)) {
+                    continue;
                 }
-                Grant grant = new Grant(object.get("pluginId").getAsString(), object.get("version").getAsString(),
-                        object.get("contentHash").getAsString(), permissions, object.get("grantedAt").getAsString());
-                grants.put(grant.pluginId(), grant);
+                String pluginId = String.valueOf(raw.get("pluginId"));
+                String version = String.valueOf(raw.get("version"));
+                String contentHash = String.valueOf(raw.get("contentHash"));
+                String grantedAt = String.valueOf(raw.get("grantedAt"));
+                Set<PluginPermission> permissions = new LinkedHashSet<>();
+                if (raw.get("permissions") instanceof List<?> permissionList) {
+                    for (Object permission : permissionList) {
+                        permissions.add(PluginPermission.valueOf(String.valueOf(permission)));
+                    }
+                }
+                grants.put(pluginId, new Grant(pluginId, version, contentHash, permissions, grantedAt));
             }
         } catch (IOException | RuntimeException e) {
             grants.clear();
@@ -90,25 +93,25 @@ public final class PluginGrants {
     }
 
     private void save() {
-        JsonObject root = new JsonObject();
-        JsonArray array = new JsonArray();
+        List<Object> array = new ArrayList<>();
         for (Grant grant : grants.values()) {
-            JsonObject object = new JsonObject();
-            object.addProperty("pluginId", grant.pluginId());
-            object.addProperty("version", grant.version());
-            object.addProperty("contentHash", grant.contentHash());
-            JsonArray permissions = new JsonArray();
+            Map<String, Object> object = new LinkedHashMap<>();
+            object.put("pluginId", grant.pluginId());
+            object.put("version", grant.version());
+            object.put("contentHash", grant.contentHash());
+            List<Object> permissions = new ArrayList<>();
             for (PluginPermission permission : grant.permissions()) {
                 permissions.add(permission.name());
             }
-            object.add("permissions", permissions);
-            object.addProperty("grantedAt", grant.grantedAt());
+            object.put("permissions", permissions);
+            object.put("grantedAt", grant.grantedAt());
             array.add(object);
         }
-        root.add("grants", array);
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("grants", array);
         try {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, root.toString(), StandardCharsets.UTF_8);
+            Files.writeString(file, Json.write(root), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new IllegalStateException("Failed to persist plugin grants: " + e.getMessage(), e);
         }
