@@ -97,6 +97,8 @@
 
 - 云端（commit `5e46c85`，GeoPath3D 0.3.7，run `52082121901` / `52082128572`）：build、`bridge-ipc-experiment`、`geopath-nav/state/delta-probe` 成功；`geopath-blockchange-probe` 的 push run 成功，PR run 场景 A 出现 `RECOVERY INVALIDATED recovery: failed: action trajectory deviation=2.988` → ARRIVED ticks=128 → OK（断言要求无 RECOVERY 判失败）。根因是探针 ready-hold 期间没有释放输入：hold 的 22 个客户端 tick 玩家走了 4.06 格，恢复 tick 时 controller 看到的偏差 2.988 > hardDeviation 2.0。已修：进入 hold 时发 `release_input` 并跳过该拍输入（之后收到 `block_delta` 再恢复 `session.tick`）。
 
+- 云端（commit `4c6de7d`，run `52083118644` / `52083124244`）：build、`bridge-ipc-experiment`、`geopath-nav/state/delta-probe` 成功；`geopath-blockchange-probe` 的 PR run 成功（hold 释放输入修复生效，无 deviation 失败），push run 出现 `GATE stale path chunk missing: ChunkKey[x=0, z=0]`（恢复后新 handle 的 path chunk 不在恢复快照的 version 集合里）→ 恢复重试后 FAILED，随后探针按接近判定 `ARRIVED ticks=122 moved=1.92`，但 `moved < 2.0` 导致判失败。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
