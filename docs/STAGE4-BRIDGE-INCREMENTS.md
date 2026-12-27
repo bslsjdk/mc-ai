@@ -1,6 +1,6 @@
 # 阶段 4 · 增量事件与版本语义设计（待实现）
 
-- 状态：**设计草案**，尚未实现；实现后本文件改为记录实测结果
+- 状态：**已实现并通过真实客户端 CI**（2026-12-27，提交 `3463692`，CI run `52037871376`）
 - 目标：给阶段 5 的 `WorldStateSource`（`changesBetween`/`changesSince`、`environmentVersion`、`chunkVersion`、`chunkLifecycleVersion`、`reliableChunkVersions`）提供可证明完整的增量数据
 
 ## 1. 版本模型（控制侧 / Agent 共享定义）
@@ -50,3 +50,25 @@ resync_end   {epoch, worldToken, environmentVersion, tick}
 - 断流/重连：人为断开再重连后 `resync_begin/end`，旧版本 `changesBetween` 返回 `complete=false`。
 - 世界/维度切换：`worldToken` 变化、版本重置。
 - 仍待阶段 5：`ChangeRange` 与 GeoPath3D `RegionVersion`/`PathVersionGate` 的联合测试。
+
+## 6. 实现与实测结果
+
+实现（`mc-ai-bridge-agent`）：
+- `PacketHookTransformer` 在 `ClientPacketListener` 的 `handleBlockUpdate` / `handleChunkBlocksUpdate` / `handleLevelChunkWithLight` / `handleForgetLevelChunk` 入口插入钩子（按映射的 name+descriptor 精确匹配）；钩子只记录 BlockPos/区块坐标，不复制世界。
+- `IncrementalTracker`：`environmentVersion`（初始 1）、`epoch`、`seq`、每区块 `chunkVersion`/`chunkLifecycleVersion`；方块变化保守递增该区块 + 8 邻接区块的 `chunkVersion`；`block_delta`/`chunk_event` 带版本、`reliable`、`droppedOutbound`；`resync` 命令回 `resync_begin`/`resync_end` 并递增 epoch/environmentVersion、清空待处理事件与区块版本表；出站丢弃计数变化 → `reliable=false`。
+- `blocks_snapshot` 同一次主线程采样里带 `environmentVersion`/`epoch`/`reliable` 和区域内每个区块的 `{chunkX, chunkZ, chunkVersion, chunkLifecycleVersion}`（`chunkVersions` 数组）；每次快照对引用到的 state 重新发 `shape_entry`，避免控制侧后连时缺形状表。
+- `world_state` 带 `environmentVersion`/`epoch`/`reliableChunkVersions`/`droppedOutbound`。
+- 映射生成器新增 packet handler/packet/ChunkPos 条目，共 100 项。
+
+真实客户端探针（run `52037871376`，提交 `3463692`）：
+- 普通模式：`BRIDGE_PROBE_BLOCKS ... environmentVersion=4328 versionedChunks=2`、`BRIDGE_PROBE_RESYNC epoch=3 environmentVersion=4329 reliable=true`、`BRIDGE_PROBE_ENTITIES count=5 hasPlayer=true`、`BRIDGE_PROBE_OK`
+- headless 模式：`environmentVersion=25 versionedChunks=1`、resync 后 `environmentVersion=38`、`headless render-skip markers present: 14 lines`、`BRIDGE_PROBE_OK`
+- 同 run 其余作业（build、launcher、fabric 两个、headless）全部 success。
+
+## 7. 已知限制 / 待做
+
+- 方块更新钩子只在客户端主线程记录"被改坐标"，tick 末尾读真实状态；**尚未**用真实方块变化（如破坏/放置）验证 `block_delta` 事件（等 Action 命令实现后一起验）。`chunk_event` 在真实加入世界时已有（`versionedChunks`/`environmentVersion` 增长可证）。
+- 控制侧 `changesBetween`/`ChangeRange`/`complete` 逻辑、3×3×3 BlockChange 区域、chunk_event 整列区域由阶段 5 `mc-ai-geopath` 适配器实现；Agent 只发原始事件与版本。
+- `reliableChunkVersions` 目前只反映"钩子安装 + 无出站丢弃 + 未 resync"；未验证钩子在所有客户端路径（如世界加载中）的覆盖完整性，阶段 5 联调前保守处理。
+- 钩子类名/方法按 1.21.1 映射生成；版本升级需重新生成并验证。
+- 仍无 Action 命令、物品栏/容器观测、二进制编码、分片采集。

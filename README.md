@@ -31,7 +31,9 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
   world_state carries worldToken/dimension/minY/maxY on world changes (probe: minecraft:overworld, -64..319).
   Stage 4 (cont.): bounded `request_entities` entity snapshot (id/type/feet position/velocity/width/height, probe: 11 entities
   incl. player); motion classification and DynamicRevision stay on the control-side GeoPath3D adapter.
-  No incremental deltas/versions, inventory/container observation or action execution yet.
+  Stage 4 (cont.): incremental block/chunk packet hooks with environmentVersion/epoch/seq, per-chunk versions and
+  lifecycle versions, block_delta/chunk_event, resync_begin/end, snapshot version capture (probe: env 4328 -> resync 4329).
+  No real block-change delta verification yet (needs Action commands), no inventory/container observation or action execution.
 - Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
   resources, memory benchmarks, navigation integration, MCP/tool API, dynamic plugins, GeoPath3D integration.
 
