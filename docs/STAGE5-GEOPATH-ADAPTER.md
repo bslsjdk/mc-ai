@@ -95,7 +95,7 @@
 
 - 云端（commit `ddab40d`，run `52081279721` / `52081285659`）：全部 job 成功；`geopath-delta-probe` 验证真实放置：`GEO_DELTA_USE_TARGET 12 -60 -10`、`GEO_NAV_PROBE_USE_VERIFY placed=true env=5->38`、`GEO_NAV_PROBE_USE_OK`（先 `give Tester minecraft:stone 1`，再 `action_use` 对脚下地面右键，等新位置 `block_delta`）。
 
-- 云端（commit `5e46c85`，GeoPath3D 0.3.7，run `52082121901` / `52082128572`）：build、`bridge-ipc-experiment`、`geopath-nav/state/delta-probe` 成功；`geopath-blockchange-probe` 的 push run 成功，PR run 场景 A 出现新签名：`GEO_NAV_PROBE_DELTA_SEEN` 后立刻 `RECOVERY INVALIDATED recovery: failed: action trajectory deviation=2.988` → SNAPSHOT_REFRESH/PLANNING → RECOVERED RUNNING → ARRIVED ticks=128 → OK（最终仍成功，但场景 A 断言要求无 RECOVERY，故判失败）。偏差发生在探针 ready-hold 释放后的第一拍，待查是否为 0.3.7 精确目标动作的轨迹起点/时钟对齐问题。
+- 云端（commit `5e46c85`，GeoPath3D 0.3.7，run `52082121901` / `52082128572`）：build、`bridge-ipc-experiment`、`geopath-nav/state/delta-probe` 成功；`geopath-blockchange-probe` 的 push run 成功，PR run 场景 A 出现 `RECOVERY INVALIDATED recovery: failed: action trajectory deviation=2.988` → ARRIVED ticks=128 → OK（断言要求无 RECOVERY 判失败）。根因是探针 ready-hold 期间没有释放输入：hold 的 22 个客户端 tick 玩家走了 4.06 格，恢复 tick 时 controller 看到的偏差 2.988 > hardDeviation 2.0。已修：进入 hold 时发 `release_input` 并跳过该拍输入（之后收到 `block_delta` 再恢复 `session.tick`）。
 
 ## 8. 尚未做（阶段 5 剩余）
 

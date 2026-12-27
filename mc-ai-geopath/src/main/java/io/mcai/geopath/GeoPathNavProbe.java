@@ -319,9 +319,15 @@ public final class GeoPathNavProbe {
                 GeoPathNavigationSession.Step step = session.tick(state, state.tick(), !state.controllable());
                 if (!holdDone && step.phase() == GeoPathNavigationSession.Phase.RUNNING && !holdingForDelta) {
                     holdingForDelta = true;
+                    // Release any input the controller just issued so the player stops during the
+                    // hold; otherwise it keeps walking while the controller is not ticked and the
+                    // next tick's action-deviation check fails.
+                    client.send(BridgeClient.releaseInput());
+                    inputHeld = false;
                     Files.writeString(readyFile, "running\n");
                     System.out.println("GEO_NAV_PROBE_HOLD ready=" + readyFile);
                     System.out.flush();
+                    continue;
                 }
                 String gate = session.gateNote();
                 if (!gate.isEmpty()) {
