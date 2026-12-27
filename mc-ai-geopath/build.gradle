@@ -2,7 +2,7 @@ plugins {
     id 'application'
 }
 
-def geopathJar = rootProject.file(System.getProperty('geopath3dJar', 'libs/geopath3d-0.3.6.jar'))
+def geopathJar = rootProject.file(System.getProperty('geopath3dJar', 'libs/geopath3d-0.3.7.jar'))
 
 dependencies {
     implementation 'com.google.code.gson:gson:2.11.0'
