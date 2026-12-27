@@ -125,7 +125,11 @@ fi
 "$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-b.out" 2>&1 &
 PID_B=$!
 wait_running "$WORK/nav-b.out" "$PID_B" || fail "scenario B never reached RUNNING"
-IN_X=$((BX+2)); IN_Y=$BY; IN_Z=$BZ
+START_B=$(grep -m1 '^GEO_NAV_PROBE_START ' "$WORK/nav-b.out" | sed -E 's/.*x=([-0-9.]+) y=([-0-9.]+) z=([-0-9.]+).*/\1 \2 \3/' || true)
+if [ -z "$START_B" ]; then fail "scenario B missing START line"; fi
+read -r SX2 SY2 SZ2 <<< "$START_B"
+BX2=$(printf '%.0f' "$SX2"); BY2=$(printf '%.0f' "$SY2"); BZ2=$(printf '%.0f' "$SZ2")
+IN_X=$((BX2+2)); IN_Y=$BY2; IN_Z=$BZ2
 echo "== console setblock $IN_X $IN_Y $IN_Z stone (inside corridor)"
 echo "setblock $IN_X $IN_Y $IN_Z minecraft:stone" >&3
 set +e
