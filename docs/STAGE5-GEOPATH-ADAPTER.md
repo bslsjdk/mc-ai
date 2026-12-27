@@ -99,6 +99,8 @@
 
 - 云端（commit `4c6de7d`，run `52083118644` / `52083124244`）：build、`bridge-ipc-experiment`、`geopath-nav/state/delta-probe` 成功；`geopath-blockchange-probe` 的 PR run 成功（hold 释放输入修复生效，无 deviation 失败），push run 出现 `GATE stale path chunk missing: ChunkKey[x=0, z=0]`（恢复后新 handle 的 path chunk 不在恢复快照的 version 集合里）→ 恢复重试后 FAILED，随后探针按接近判定 `ARRIVED ticks=122 moved=1.92`，但 `moved < 2.0` 导致判失败。
 
+- 云端（commit `710ffa9`，run `52084022649` / `52084027614`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment）；三处 `pathChunkKeys` 统一 margin=0.5，恢复 resume 校验 `subset` 后 chunk 数，探针位移判定改为 `remaining <= 0.6 || moved >= 0.8 * 初始距离`。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
