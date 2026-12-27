@@ -55,6 +55,8 @@ public final class GeoPathNavigationSession {
     }
 
     private static final int JUMP_LAUNCH_WINDOW_TICKS = 6;
+    /** One margin for every path-scoped RegionVersion (handle, per-tick live, recovery resume). */
+    private static final double PATH_CHUNK_MARGIN = 0.5;
 
     private final WorldStateSource source;
     private final Object worldToken;
@@ -357,7 +359,7 @@ public final class GeoPathNavigationSession {
             return false;
         }
         RegionVersion scoped = accepted.regionVersion().subset(
-                RegionVersion.pathChunkKeys(accepted.path().waypoints(), 0.5));
+                RegionVersion.pathChunkKeys(accepted.path().waypoints(), PATH_CHUNK_MARGIN));
         controller = newController();
         controller.start(new NavigationExecutionController.ExecutionHandle(accepted.requestId(),
                 accepted.path(), worldToken, dimension, scoped, coverage));
@@ -370,7 +372,7 @@ public final class GeoPathNavigationSession {
     private Step execute(PlayerState player, io.mcai.bridge.protocol.PlayerState state, boolean manualTakeover,
                          long sessionTick) {
         RegionVersion live = RegionVersion.captureForChunks(source, worldToken, dimension,
-                RegionVersion.pathChunkKeys(controller.handle().path().waypoints(), 0.5));
+                RegionVersion.pathChunkKeys(controller.handle().path().waypoints(), PATH_CHUNK_MARGIN));
         WorldStateSource.ChangeRange range = source.changesBetween(
                 controller.handle().regionVersion().environmentVersion());
         List<WorldStateSource.BlockChange> changes = range == null ? List.of() : range.changes();
@@ -462,8 +464,16 @@ public final class GeoPathNavigationSession {
                     out.dynamicRevision(), DynamicRevision.current(),
                     api.capabilities().limits().maxScheduleLeadTicks());
             if (verdict.accepted()) {
-                RegionVersion scoped = out.version().subset(
-                        RegionVersion.pathChunkKeys(out.readyPath().waypoints(), 0.9));
+                var keys = RegionVersion.pathChunkKeys(out.readyPath().waypoints(), PATH_CHUNK_MARGIN);
+                RegionVersion scoped = out.version().subset(keys);
+                if (scoped.chunkCount() != keys.size()) {
+                    // subset silently drops chunks the recovery snapshot did not cover; never start
+                    // a handle whose path chunks are missing from its own version token.
+                    detail = "recovery path chunks missing from snapshot version: keys=" + keys.size()
+                            + " scoped=" + scoped.chunkCount();
+                    recovery.invalidate(sessionTick, detail, null, 0);
+                    return new Step(Phase.RECOVERING, null, detail);
+                }
                 controller = newController();
                 controller.start(new NavigationExecutionController.ExecutionHandle(out.requestId(),
                         out.readyPath(), worldToken, dimension, scoped, out.coverage()));
