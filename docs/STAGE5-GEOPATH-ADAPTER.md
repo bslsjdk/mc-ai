@@ -115,6 +115,9 @@
 
 - 端到端放置探针（`GeoPathPlaceProbe`，`--place`，脚本 `run_geopath_place_probe.sh`，CI job `geopath-place-probe`）：GeoPath3D 0.3.8 起 `planPlace` 站位不再与目标格相交，探针直接用 `eyeDistance` 最小站位。真实客户端证据（commit `e109cd6`，run `52096411438`）：`GEO_PLACE_PROBE_PLAN status=OK stands=8 target=-4,-60,-10` → `STAND feet=-3.025,-60.0,-8.677 yaw=150 pitch=59.61 eye=1.878` → `ARRIVED` → `LOOK_OK` → `INV_BEFORE {minecraft:stone=16}` → `action_use` → `DELTA pos=-4,-60,-10 stateId=5` → `VERIFY blockId=minecraft:stone expected=minecraft:stone blockOk=true` → `INV_DIFF {minecraft:stone=-1}` → `GEO_PLACE_PROBE_OK`。
 
+- 程序运行时 Host 接线（`GeoPathBridgeHost`）：`moveTo` 新建 `GeoPathNavigationSession`（`reset` 语义）并泵桥接消息直到 ARRIVED/FAILED；`waitTicks`/`lookAt` 先 `release_input` 且不推进导航会话，`lookAt` 等 yaw/pitch 到 2° 容差；`state()` 从最新 `player_state` + `blockIdAt` 采样重建 `ProgramState`。`GeoPathProgramProbe --program` + `tools/run_geopath_program_probe.sh` + CI job `geopath-program-probe`：真实客户端 `Move(东 4 格) → Wait(5) → LookAt(90,0) → Move(回起点)`，`GEO_PROGRAM_PROBE_RESULT ok=true note=program complete`、`GEO_PROGRAM_PROBE_OK`。
+- 云端（commit `7ade0c0`，run `52098870663` / `52098876990`）：全部 job 成功（含 geopath-place-probe、geopath-program-probe）；place probe 修复：忽略 target 格 stateId 与操作前相同的陈旧 `block_delta`，`GEO_PLACE_PROBE_DELTA pos=6,-60,-3 stateId=5 before=4`、`VERIFY blockOk=true`、`INV_DIFF {minecraft:stone=-1}`、`GEO_PLACE_PROBE_OK`。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
