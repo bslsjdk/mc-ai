@@ -504,6 +504,7 @@ jobs:
           path: |
             ${{ runner.temp }}/mcai-geopath-blockchange/nav-a.out
             ${{ runner.temp }}/mcai-geopath-blockchange/nav-b.out
+            ${{ runner.temp }}/mcai-geopath-blockchange/nav-c.out
             ${{ runner.temp }}/mcai-geopath-blockchange/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-blockchange/launcher.out
             ${{ runner.temp }}/mcai-geopath-blockchange/server/server.log

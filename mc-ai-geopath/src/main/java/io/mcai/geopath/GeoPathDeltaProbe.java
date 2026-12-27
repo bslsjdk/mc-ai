@@ -148,8 +148,41 @@ public final class GeoPathDeltaProbe {
                     boolean ok = stateMatches && envBumped && bumped >= 9;
                     if (ok) {
                         System.out.println("GEO_NAV_PROBE_DELTA_OK");
-                        System.out.println("GEO_NAV_PROBE_OK");
-                        return 0;
+                        System.out.flush();
+                        int fillMinX = bx - 5, fillMinZ = bz + 2, fillMaxX = bx - 2, fillMaxZ = bz + 5;
+                        int fillY = by - 1;
+                        System.out.println("GEO_DELTA_FILL_TARGET " + fillMinX + " " + fillY + " " + fillMinZ
+                                + " " + fillMaxX + " " + fillY + " " + fillMaxZ);
+                        System.out.flush();
+                        long fillEnv = envNow;
+                        int fillDeltas = 0;
+                        while (System.currentTimeMillis() < deadline) {
+                            JsonObject fillMessage = client.read();
+                            if (fillMessage == null) {
+                                throw new java.io.IOException("bridge closed while waiting for fill deltas");
+                            }
+                            source.apply(fillMessage);
+                            if ("block_delta".equals(fillMessage.get("type").getAsString())) {
+                                JsonArray fpos = fillMessage.getAsJsonArray("pos");
+                                int fx = fpos.get(0).getAsInt(), fy = fpos.get(1).getAsInt(), fz = fpos.get(2).getAsInt();
+                                if (fx >= fillMinX && fx <= fillMaxX && fy == fillY && fz >= fillMinZ && fz <= fillMaxZ) {
+                                    fillDeltas++;
+                                }
+                            }
+                            if (fillDeltas >= 2) {
+                                break;
+                            }
+                        }
+                        long fillEnvNow = source.environmentVersion();
+                        System.out.println(String.format(Locale.ROOT,
+                                "GEO_NAV_PROBE_FILL_VERIFY deltas=%d env=%d->%d", fillDeltas, fillEnv, fillEnvNow));
+                        if (fillDeltas >= 2 && fillEnvNow > fillEnv) {
+                            System.out.println("GEO_NAV_PROBE_FILL_OK");
+                            System.out.println("GEO_NAV_PROBE_OK");
+                            return 0;
+                        }
+                        System.err.println("GEO_NAV_PROBE_FAILED fill deltas missing");
+                        return 1;
                     }
                     System.err.println("GEO_NAV_PROBE_FAILED delta verification failed");
                     return 1;

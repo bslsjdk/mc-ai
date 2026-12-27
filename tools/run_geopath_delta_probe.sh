@@ -86,13 +86,29 @@ echo "== console setblock $TARGET stone"
 echo "setblock $TARGET minecraft:stone" >&3
 sleep 3
 echo "setblock $TARGET minecraft:air" >&3
+FILL=""
+for _ in $(seq 1 60); do
+  if [ -f "$WORK/probe.out" ]; then
+    FILL=$(grep -m1 '^GEO_DELTA_FILL_TARGET ' "$WORK/probe.out" | awk '{print $2" "$3" "$4" "$5" "$6" "$7}' || true)
+  fi
+  if [ -n "$FILL" ]; then break; fi
+  if ! kill -0 "$PROBE_PID" 2>/dev/null; then break; fi
+  sleep 1
+done
+if [ -z "$FILL" ]; then
+  echo "probe never printed GEO_DELTA_FILL_TARGET"; cat "$WORK/probe.out" || true; exit 1
+fi
+read -r FX1 FY1 FZ1 FX2 FY2 FZ2 <<< "$FILL"
+echo "== console fill $FX1 $FY1 $FZ1 $FX2 $FY2 $FZ2 stone"
+echo "fill $FX1 $FY1 $FZ1 $FX2 $FY2 $FZ2 minecraft:stone" >&3
 set +e
 wait "$PROBE_PID"
 PROBE_CODE=$?
 set -e
 cat "$WORK/probe.out"
 DELTAS=$(grep -c '^GEO_NAV_PROBE_DELTA ' "$WORK/probe.out" || true)
-if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/probe.out" || [ "$DELTAS" -lt 1 ]; then
+if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/probe.out" || [ "$DELTAS" -lt 1 ] \
+    || ! grep -q 'GEO_NAV_PROBE_FILL_OK' "$WORK/probe.out"; then
   echo "geopath delta probe failed (exit $PROBE_CODE, deltas=$DELTAS)"
   echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
   echo "--- client log tail"; tail -120 "$CLIENT_LOG" | cut -c1-300 || true
@@ -103,6 +119,7 @@ if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/probe.out" || [
   pkill -f 'net.minecraft.client.main.Main' || true
   exit 1
 fi
+echo "fill $FX1 $FY1 $FZ1 $FX2 $FY2 $FZ2 minecraft:air" >&3 || true
 echo "== stop client and server"
 "$LAUNCHER" stop --session "$SESSION" || true
 wait "$LAUNCHER_PID" || true

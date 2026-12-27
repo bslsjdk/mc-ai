@@ -68,7 +68,7 @@ fi
 
 fail() {
   echo "$1"
-  for f in "$WORK/nav-a.out" "$WORK/nav-b.out"; do
+  for f in "$WORK/nav-a.out" "$WORK/nav-b.out" "$WORK/nav-c.out"; do
     if [ -f "$f" ]; then echo "--- $f"; tail -60 "$f" || true; fi
   done
   echo "--- client log tail"; tail -60 "$CLIENT_LOG" | cut -c1-300 || true
@@ -148,6 +148,39 @@ if [ "$CODE_B" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/nav-b.out" \
   fail "scenario B failed (exit $CODE_B, deltas=$DELTAS_B)"
 fi
 echo "setblock $IN_X $IN_Y $IN_Z minecraft:air" >&3
+sleep 2
+
+echo "== scenario C: place and immediately retract a wall (secondary invalidation)"
+"$LAUNCHER" stop --session "$SESSION" || true
+wait "$LAUNCHER_PID" || true
+sleep 2
+if ! launch_client; then
+  fail "scenario C client did not start"
+fi
+rm -f "$WORK/ready-c"
+"$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 "$WORK/ready-c" > "$WORK/nav-c.out" 2>&1 &
+PID_C=$!
+wait_ready "$WORK/ready-c" "$PID_C" || fail "scenario C never reached RUNNING"
+START_C=$(grep -m1 '^GEO_NAV_PROBE_START ' "$WORK/nav-c.out" | sed -E 's/.*x=([-0-9.]+) y=([-0-9.]+) z=([-0-9.]+).*/\1 \2 \3/' || true)
+if [ -z "$START_C" ]; then fail "scenario C missing START line"; fi
+read -r SX3 SY3 SZ3 <<< "$START_C"
+BX3=$(printf '%.0f' "$SX3"); BY3=$(printf '%.0f' "$SY3"); BZ3=$(printf '%.0f' "$SZ3")
+IN3_X=$((BX3+2)); IN3_Y=$BY3; IN3_Z=$BZ3
+echo "== console setblock $IN3_X $IN3_Y $IN3_Z stone then air (inside corridor)"
+echo "setblock $IN3_X $IN3_Y $IN3_Z minecraft:stone" >&3
+sleep 0.3
+echo "setblock $IN3_X $IN3_Y $IN3_Z minecraft:air" >&3
+set +e
+wait "$PID_C"
+CODE_C=$?
+set -e
+cat "$WORK/nav-c.out"
+DELTAS_C=$(grep -c '^GEO_NAV_PROBE_DELTA ' "$WORK/nav-c.out" || true)
+if [ "$CODE_C" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/nav-c.out" \
+    || ! grep -q 'GEO_NAV_PROBE_ARRIVED' "$WORK/nav-c.out" || [ "$DELTAS_C" -lt 2 ]; then
+  fail "scenario C failed (exit $CODE_C, deltas=$DELTAS_C)"
+fi
+echo "setblock $IN3_X $IN3_Y $IN3_Z minecraft:air" >&3 || true
 echo "== stop client and server"
 "$LAUNCHER" stop --session "$SESSION" || true
 wait "$LAUNCHER_PID" || true
