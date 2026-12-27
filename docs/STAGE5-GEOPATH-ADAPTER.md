@@ -101,6 +101,8 @@
 
 - 云端（commit `710ffa9`，run `52084022649` / `52084027614`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment）；三处 `pathChunkKeys` 统一 margin=0.5，恢复 resume 校验 `subset` 后 chunk 数，探针位移判定改为 `remaining <= 0.6 || moved >= 0.8 * 初始距离`。
 
+- 云端（commit `cef43df`，run `52087350983` / `52087358611`）：全部 job 成功；`geopath-nav-probe` 真实客户端日志出现 `GEO_NAV_PROBE_INVENTORY selected=0 items=0`、`GEO_NAV_PROBE_CONTAINER size=46 items=0`（玩家未打开容器时为背包菜单 46 槽）。修复过程：delta 脚本改为等探针 `GEO_NAV_PROBE_DELTA_OK` 后再写 `air`（之前固定 sleep 3 导致验证快照读到已撤回的 air）；探针把 `request_inventory`/`request_container` 放到新快照之后发送，并在 poll 排空路径也记录这两个快照。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
