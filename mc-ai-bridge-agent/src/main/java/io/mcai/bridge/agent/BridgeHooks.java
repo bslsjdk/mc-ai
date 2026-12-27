@@ -171,7 +171,9 @@ public final class BridgeHooks {
             }
             Object id = entity.getClass().getMethod(required("entity.getId")).invoke(entity);
             Object type = entity.getClass().getMethod(required("entity.getType")).invoke(entity);
-            log("MC_AI_AGENT_LEVEL_ADD_ENTITY id=" + id + " type=" + type + " tick=" + tickCount);
+            Object level = entity.getClass().getMethod(required("entity.level")).invoke(entity);
+            log("MC_AI_AGENT_LEVEL_ADD_ENTITY id=" + id + " type=" + type + " tick=" + tickCount
+                    + " level=" + System.identityHashCode(level));
         } catch (Throwable failure) {
             log("MC_AI_AGENT_LEVEL_ADD_ENTITY_ERROR " + failure);
         }

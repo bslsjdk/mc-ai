@@ -221,6 +221,7 @@ def main():
     put("level.addEntity", pick_args(level, "addEntity"))
     put("level.addEntity.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.Entity")["obf"] + ";)V")
     ent2 = need(classes, "net.minecraft.world.entity.Entity")
+    put("entity.level", pick_method(ent2, "level"))
     for method in ("getId", "getType", "getX", "getY", "getZ", "getDeltaMovement", "getBbWidth",
                    "getBbHeight", "isAlive", "isRemoved"):
         put("entity." + method, pick_method(ent2, method))

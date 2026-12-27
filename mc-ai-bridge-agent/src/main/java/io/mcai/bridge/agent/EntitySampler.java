@@ -61,7 +61,7 @@ final class EntitySampler {
                             .append(",alive=").append(isAlive.invoke(entity)).append(") ");
                 }
             }
-            System.out.println("MC_AI_AGENT_ENTITIES_RAW " + raw);
+            System.out.println("MC_AI_AGENT_ENTITIES_RAW level=" + System.identityHashCode(level) + " " + raw);
             System.out.flush();
         }
         if (entities != null) {
