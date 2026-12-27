@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.3.3`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.3，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.3.4`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.4，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.3`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.4`
 
 ## 固定制品与校验
 
@@ -95,4 +95,13 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
   - 每递增一次 `chunkVersion` 必须配一条能解释该版本的 `BlockChange`（3×3×3 受影响区域记录满足）；
   - `resync`/epoch 后历史清空时 `changesBetween` 必须返回 `complete=false` 或给出解释性记录；
   - 新增 `ChangeGateIntegrationTest` 覆盖 3×3×3 区域、chunk_refresh 整列、版本变但空记录、历史截断、reliable=false、world/dimension 切换、UNLOADED、控制器无关变化继续 RUNNING / 走廊变化 STALE 并 releaseInput、ChangeRange 不完整 STALE。
-- 阶段 5 固定 `0.3.3`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
+- 阶段 5 固定 `0.3.4`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
+
+## v0.3.4（阶段 5 当前固定版本，2026-12-27）
+
+- 发布基线：GeoPath3D `bootstrap` @ `4e8cb5a`；协议版本仍 `1.0`，无 API 变更（仅失败诊断字符串与文档）。
+- `geopath3d-0.3.4.jar`：751,109 字节，383 classes，SHA-256 `9da995e889b753f69f205d73d92ffea170324d0e8b3fc09e805e815b9c725f28`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.4`。
+- `geopath3d-0.3.4-sources.jar`：SHA-256 `355261aa9d0d7087e4aa68c816810b40ca91a72b5a6871948863fc602581ad30`。
+- mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；Actions run `52058011347` success，GeoPath3D 全量 682/682 测试通过。
+- 变化：`CompactTemporalActionPlanner` 失败信息拆出 `edgeRejected/horizonRejected/supportRejected/firstEdgeReject/firstReason`；`predictionWindowEnd` 是整条计划允许到达的 tick 上限（不是观测有效期），`ADAPTER_GUIDE` §9 第 10 条已注明。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.4.jar` 并校验该 SHA-256。

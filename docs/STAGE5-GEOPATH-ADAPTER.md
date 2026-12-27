@@ -1,8 +1,8 @@
 # 阶段 5 起步 · mc-ai-geopath：WorldStateSource 适配器
 
 - 状态：**真实客户端探针通过**（2026-12-27，提交 `a63599b`，CI run `52045822416` 全绿）
-- 模块：`mc-ai-geopath`（唯一允许 `import io.geopath3d.*` 的模块；依赖固定 GeoPath3D `0.3.3` jar + Gson + `mc-ai-bridge-protocol`）
-- 依赖校验：CI 下载 `geopath3d-0.3.3.jar` 并核对 SHA-256（`9ff67307…b0efd`）；jar 不入库（`libs/` 已 gitignore）
+- 模块：`mc-ai-geopath`（唯一允许 `import io.geopath3d.*` 的模块；依赖固定 GeoPath3D `0.3.4` jar + Gson + `mc-ai-bridge-protocol`）
+- 依赖校验：CI 下载 `geopath3d-0.3.4.jar` 并核对 SHA-256（`9da995e8…5f28`）；jar 不入库（`libs/` 已 gitignore）
 
 ## 1. 实现
 
