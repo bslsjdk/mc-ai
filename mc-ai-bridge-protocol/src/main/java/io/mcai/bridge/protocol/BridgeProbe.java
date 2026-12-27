@@ -167,6 +167,42 @@ public final class BridgeProbe {
                 System.err.println("BRIDGE_PROBE_FAILED block snapshot check failed");
                 return 1;
             }
+            JsonObject entityRequest = BridgeClient.message("request_entities");
+            entityRequest.addProperty("requestId", "e1");
+            entityRequest.addProperty("radius", 32);
+            client.send(entityRequest);
+            JsonObject entitySnapshot = null;
+            long entityDeadline = System.currentTimeMillis() + 15000L;
+            while (System.currentTimeMillis() < entityDeadline) {
+                JsonObject message = client.read();
+                if (message == null) {
+                    throw new IOException("bridge closed while waiting for entities");
+                }
+                String type = message.has("type") ? message.get("type").getAsString() : "";
+                if ("entities_error".equals(type)) {
+                    throw new IOException("entities_error: " + message);
+                }
+                if ("entities_snapshot".equals(type) && "e1".equals(message.get("requestId").getAsString())) {
+                    entitySnapshot = message;
+                    break;
+                }
+            }
+            if (entitySnapshot == null) {
+                throw new IOException("no entities_snapshot received");
+            }
+            int entityCount = entitySnapshot.getAsJsonArray("entities").size();
+            boolean hasPlayer = false;
+            for (int i = 0; i < entityCount; i++) {
+                if ("minecraft:player".equals(entitySnapshot.getAsJsonArray("entities").get(i).getAsJsonObject()
+                        .get("type").getAsString())) {
+                    hasPlayer = true;
+                }
+            }
+            System.out.println("BRIDGE_PROBE_ENTITIES count=" + entityCount + " hasPlayer=" + hasPlayer);
+            if (entityCount <= 0 || !hasPlayer) {
+                System.err.println("BRIDGE_PROBE_FAILED entity snapshot check failed");
+                return 1;
+            }
             System.out.println("BRIDGE_PROBE_OK");
             return 0;
         }
