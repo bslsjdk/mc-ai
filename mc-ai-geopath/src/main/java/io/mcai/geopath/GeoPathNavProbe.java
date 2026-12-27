@@ -357,6 +357,7 @@ public final class GeoPathNavProbe {
             }
             if (inputHeld) {
                 client.send(BridgeClient.releaseInput());
+                Thread.sleep(300L);
             }
             double moved = Math.hypot(last.x() - start.x(), last.z() - start.z());
             double remaining = Math.hypot(last.x() - goalX, last.z() - goalZ);

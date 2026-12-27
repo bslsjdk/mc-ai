@@ -38,25 +38,31 @@ if [ "$READY" != 1 ]; then
   echo "server did not start"; tail -80 "$SERVER_DIR/server.log" || true; exit 1
 fi
 
-printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
+launch_client() {
+  rm -f "$ENDPOINT"
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export MESA_GL_VERSION_OVERRIDE=4.5
+  xvfb-run -a -s "-screen 0 1280x720x24" \
+    "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
+    --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
+    --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
+    --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
+    >> "$WORK/launcher.out" 2>&1 &
+  LAUNCHER_PID=$!
+  for _ in $(seq 1 180); do
+    if [ -f "$ENDPOINT" ]; then return 0; fi
+    if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then return 1; fi
+    sleep 1
+  done
+  return 1
+}
+
 CLIENT_LOG="$WORK/client-stdout.log"
 SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
-export LIBGL_ALWAYS_SOFTWARE=1
-export MESA_GL_VERSION_OVERRIDE=4.5
-xvfb-run -a -s "-screen 0 1280x720x24" \
-  "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
-  --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
-  --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
-  --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
-  > "$WORK/launcher.out" 2>&1 &
-LAUNCHER_PID=$!
-for _ in $(seq 1 180); do
-  if [ -f "$ENDPOINT" ]; then break; fi
-  if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then break; fi
-  sleep 1
-done
-if [ ! -f "$ENDPOINT" ]; then
+printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
+echo "== launch vanilla client against the dedicated server"
+if ! launch_client; then
   echo "agent endpoint file was not written"; tail -40 "$WORK/launcher.out" || true; exit 1
 fi
 
@@ -109,9 +115,13 @@ fi
 echo "setblock $OUT_X $OUT_Y $OUT_Z minecraft:air" >&3
 sleep 2
 
-echo "== scenario B: place a wall inside the path corridor"
-echo "tp Tester $SX $SY $SZ" >&3
-sleep 3
+echo "== scenario B: place a wall inside the path corridor (fresh client session)"
+"$LAUNCHER" stop --session "$SESSION" || true
+wait "$LAUNCHER_PID" || true
+sleep 2
+if ! launch_client; then
+  fail "scenario B client did not start"
+fi
 "$GEO_PROBE_BIN" --nav "$ENDPOINT" 150 > "$WORK/nav-b.out" 2>&1 &
 PID_B=$!
 wait_running "$WORK/nav-b.out" "$PID_B" || fail "scenario B never reached RUNNING"
