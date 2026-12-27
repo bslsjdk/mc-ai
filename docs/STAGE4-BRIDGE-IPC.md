@@ -10,7 +10,7 @@
 - 帧：UTF-8 换行分隔 JSON（`JsonLines`），单帧上限 1 MiB，超限拒绝。
 - 端点文件（`BridgeEndpoint`）：`{port, token, pid, protocolVersion}`，由 Agent 写到 `-Dmcai.agent.endpointFile=<path>`；只绑定 `127.0.0.1`，token 每次启动随机 16 字节十六进制。
 - 握手：控制侧发 `{"type":"auth","protocol":"1.0","token":...}`；Agent 校验 token 与协议版本，成功回 `{"type":"hello","protocol":"1.0","agent":"mc-ai-bridge-agent",...}`；不匹配回 `auth_rejected` 并断开。
-- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround}`（每 tick 一条，来自真实玩家）；`pong{id}`。
+- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround,controllable,worldToken,dimension}`（每 tick 一条，来自真实玩家；`controllable = screen == null`）；`pong{id}`。
 - 下行：`set_input{forward,sideways,jump}`、`release_input`、`ping{id}`。
 - `BridgeClient`（控制侧连接、握手、收发）；`BridgeProbe`（CI 探针：连接 → 握手 → ping/pong → 等 10 个 onGround 的 player_state → 发送前进输入 40 tick → release → 校验水平位移 ≥ 1 格）。
 
@@ -66,10 +66,11 @@ CI 作业 `bridge-ipc-experiment`（run `52024499004`，job `160856526072`）：
   - 表面属性对齐 GeoPath3D `SurfaceProperties`：`slipperiness`=Block.getFriction、`velocityMultiplier`=Block.getSpeedFactor、`jumpVelocityMultiplier`=Block.getJumpFactor、`stepHeight`=0.0（与旧 Fabric 适配器一致）；空气发 known=true 的原版中性值（0.6/1.0/1.0/0.0）；读取异常/非有限值发 `known=false`，不发伪造默认值。
   - 世界信息：世界/维度切换时发 `world_state{worldToken, dimension, minY, maxY, tick}`（worldToken 每世界会话随机生成、切换必变）；`blocks_snapshot` 与 `player_state` 带 worldToken/dimension，`blocks_snapshot` 另带 minY/maxY。
   - 快照：`blocks_snapshot{requestId, minX,minY,minZ, sizeX,sizeY,sizeZ, order:"x-fastest,z,y", unloadedBlocks, loadedBlocks, states:[stateId...]}`；`states` 长度 = 体积，顺序 x 最快、再 z、再 y。
-- 真实客户端探针（run `52027516623`，job `160866139171`）在玩家周围请求 5×5×5 区域并实测：
+- 真实客户端探针（run `52028750184`，提交 `801131b`，PR #116；早前 `52027516623` 同结果）在玩家周围请求 5×5×5 区域并实测：
   - `BRIDGE_PROBE_BLOCKS entries=4 loadedBlocks=125 solidShapes=3 states=125 worldToken=w-d4cac522-... dimension=minecraft:overworld minY=-64 maxY=319`
   - 即 4 个不同 BlockState、125 块全部来自已加载区块、3 个 state 带非空碰撞盒、数组长度 125，世界身份/维度/高度范围正确。
   - 同次探针移动验证通过（`BRIDGE_PROBE_MOVED ... horizontal=5.7275`，≥1 格阈值）。
+  - 稳定性修正：探针曾在加载界面仍打开时就开始 40 tick 输入窗口（只移动 0.2 格）。现在 `player_state` 带 `controllable`，探针等 `onGround && controllable`，并在观察到实际位移后才开始计数 40 tick；`52028750184` 通过。
 
 ### 还没做（续）
 
