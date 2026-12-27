@@ -125,6 +125,8 @@
 
 - 任务生命周期运行时（`GeoPathTaskSession`，tick 驱动解释器）：状态 `CREATED → RUNNING ⇄ PAUSED → COMPLETED|FAILED|CANCELLED`；`pause()` 立即停止推进并 `host.releaseInput()`，`resume()` 从当前步骤继续，`cancel()` 终止并释放输入，`modify(program, expectedVersion)` 乐观并发（版本不符或已终止返回 false，成功 `version++` 并换新程序从头解释）；Move 为异步（每 tick 调 `host.move(goal, tick)` 返回 RUNNING/ARRIVED/FAILED），Wait 按 tick 计数，LookAt 等朝向收敛（60 tick 超时）；Retry/Fallback/Loop/Conditional/Subroutine 语义与 `GeoPathProgramRunner` 一致，失败带帧路径。单测 `GeoPathTaskSessionTest` 5 项通过（完成、暂停释放输入/恢复、取消、版本冲突与 MODIFY 重跑、Retry+Fallback）。
 
+- 任务生命周期探针（`GeoPathTaskProbe`，`--task`，`GeoPathTaskBridgeHost`，脚本 `run_geopath_task_probe.sh`，CI job `geopath-task-probe`）：真实客户端三场景——A `Move → Wait → LookAt` 中途 PAUSE 10 tick（`movedWhilePaused=0.0`）后 RESUME 到 COMPLETED（`ticks=98`）；B `Move` 8 tick 后 MODIFY：旧版本被拒、`expectedVersion=0` 成功 `version=1` 并改跑 `Wait → LookAt` 到 COMPLETED（`ticks=3`）；C `Move` 10 tick 后 CANCEL，`movedAfterCancel=0.21` 玩家停下。云端（commit `67491b3`，run `52104947833`）：`geopath-task-probe` 成功，`GEO_TASK_PROBE_OK`。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
