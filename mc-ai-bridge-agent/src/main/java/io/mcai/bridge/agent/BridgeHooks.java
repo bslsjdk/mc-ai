@@ -723,14 +723,12 @@ public final class BridgeHooks {
         vec3Ctor = vec3Class2.getConstructor(double.class, double.class, double.class);
         blockPosCtor = blockPosClass2.getConstructor(int.class, int.class, int.class);
         levelGetEntity = clientLevelClass2.getMethod(required("level.getEntity"), int.class);
-        gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"),
-                Class.forName("net.minecraft.world.entity.player.Player", false, loader), handClass);
+        Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
+        gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
         gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),
                 playerField.getType(), handClass, blockHitResultClass);
         Class<?> entityClass2 = Class.forName(required("entity.class"), false, loader);
-        gameModeAttack = gameModeClass.getMethod(required("gamemode.attack"),
-                Class.forName("net.minecraft.world.entity.player.Player", false, loader), entityClass2);
-        Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
+        gameModeAttack = gameModeClass.getMethod(required("gamemode.attack"), playerClass2, entityClass2);
         getInventory = playerClass2.getMethod(required("player.getInventory"));
         Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);
         inventoryItemsField = inventoryClass.getField(required("inventory.items"));
