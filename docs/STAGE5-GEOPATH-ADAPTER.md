@@ -105,6 +105,8 @@
 
 - 程序运行时（`GeoPathProgramRunner`）：按 `CompiledProgram.root` 递归执行 Sequence/Move/Wait/LookAt/Stop/Conditional/Loop/NestedLoop/Retry/Fallback/Task/Subtask；Move 调 `Host.moveTo(GoalSpec)`（由导航会话实现，等 ARRIVED）、Wait 调 `Host.waitTicks(n)`、LookAt 调 `Host.lookAt(yaw,pitch)`、条件用 `ConditionEvaluator.evaluate(cond, host.state())`；步数上限按 `CompiledProgram.stepBound()` 只计叶子原语；未知子程序/超界/深度超限返回失败。`ProgramState` 由 Host 提供（脚底位置、速度、onGround、tick、blocks、entityPositions、variables）；循环 `iterationCount` 目前由 Host 维护，runner 不写回。单测 `GeoPathProgramRunnerTest`（Sequence/Conditional/Retry/Fallback/子程序/重试耗尽）通过。
 
+- 云端（commit `30d35f2`，run `52088613729` / `52088620601`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment）；本地 `PROGRAM_RUNNER_TEST_OK` 与 `ALL_TESTS_OK`。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
