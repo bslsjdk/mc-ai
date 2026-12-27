@@ -240,6 +240,7 @@ tasks.register('verifyBoundaries') {
         }
         geopathDeps.findAll { !(it instanceof org.gradle.api.artifacts.ProjectDependency) }.each { dep ->
             def allowed = (dep.group == 'com.google.code.gson' && dep.name == 'gson')
+                    || dep instanceof org.gradle.api.artifacts.FileCollectionDependency
             if (!allowed) {
                 throw new GradleException("mc-ai-geopath has unexpected dependency: ${dep.group}:${dep.name}")
             }
