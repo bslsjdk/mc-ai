@@ -242,7 +242,12 @@ public final class GeoPathNavProbe {
                 if (step.phase() == GeoPathNavigationSession.Phase.FAILED
                         || step.phase() == GeoPathNavigationSession.Phase.STALE) {
                     double movedSoFar = Math.hypot(state.x() - start.x(), state.z() - start.z());
-                    if (step.detail() != null && step.detail().startsWith("no loaded chunks")) {
+                    boolean needsFreshSnapshot = step.detail() != null
+                            && (step.detail().startsWith("no loaded chunks")
+                            || step.detail().startsWith("snapshot inconsistent")
+                            || step.detail().startsWith("snapshot version kept moving")
+                            || step.detail().startsWith("world identity changed"));
+                    if (needsFreshSnapshot) {
                         pendingSnapshotId = "nav" + (nextSnapshotSeq++);
                         client.send(blockRequest(pendingSnapshotId, minX, minY, minZ, maxX, maxY, maxZ));
                         nextPendingResend = System.currentTimeMillis() + 3000L;

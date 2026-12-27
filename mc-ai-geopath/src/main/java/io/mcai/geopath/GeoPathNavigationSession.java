@@ -149,6 +149,11 @@ public final class GeoPathNavigationSession {
         }
         if (!collector.isComplete()) {
             collector.collectSlice(blocksPerSlice);
+            if (collector.inconsistency() != null) {
+                detail = "snapshot inconsistent: " + collector.inconsistency();
+                failed = true;
+                return false;
+            }
             if (!collector.isComplete()) {
                 detail = "collecting " + collector.scannedBlocks() + " blocks";
                 return false;
