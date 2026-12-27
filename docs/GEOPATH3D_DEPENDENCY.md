@@ -153,3 +153,10 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
   - 长稳 retained heap 强制 GC 后稳定 10.8–11.2 MB（无泄漏），线程数稳定 6，GC 41 次共 127 ms（G1 ~3 ms/次）
 - 口径：这是**引擎纯 Java 基准**，不含客户端/渲染/Bridge 内存；合计内存目标 1 GB 需要和真实客户端长跑数据一起算。
 - 发现：动态规划分配是绝对大头（空障碍 186 MB/次、1 障碍 1.32 GB/次），GC 压力主要来自这里；静态链路很快（采集 6 ms、静态规划 1.3 ms、tick 7 µs）。GeoPath3D 侧下一步做动态规划临时对象分配优化（目标单次 ~10 MB 量级）后重跑同一基准对比。
+
+### 阶段 8 优化 step 1+2 对比（0.3.8，未发新版本，2026-12-27）
+
+- 来源：GeoPath3D 提交 `28e9d64`，run `52123790019`（`benchmark-stage8` success），文档 `docs/STAGE8-PERFORMANCE-BASELINE.md` 提交 `0778015`；API/语义/门禁不变，693/693 测试通过。
+- 改动：`JumpDynamics.step` 内联 `movementInputToVelocity`；`stepColliders`/`stepHeights` 每线程复用；`SnapshotMotionQuery.atFeet`/`velocityMultiplierAt` 单条目位置缓存；`ActionTrajectoryVerifier` 复用 replay/sweep 列表（合并两次 `stretch` 数值不等价，已回退）。
+- 分配对比（与 CPU 无关，可直接比）：动态规划空障碍 928.2 → 903.6 MB（-2.6%）；1 障碍 6621.2 → 6498.3 MB（-1.9%）；长稳 12 轮 2561.4 → 2474.6 MB（-3.4%）；retained heap 10.8–11.2 → 10.9–11.3 MB（无泄漏）。
+- 耗时不可比：两次 runner CPU 型号不同（EPYC 9V45 vs 9V74），P50 差异是机器差异。下一步做彻底零分配改造（可变盒/状态缓冲/Sample 缓冲）后再同型号对比。
