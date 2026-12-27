@@ -9,6 +9,7 @@ import io.geopath3d.api.goal.ResolvedGoal;
 import io.geopath3d.collision.ContactPolicy;
 import io.geopath3d.environment.EnvironmentSnapshot;
 import io.geopath3d.geometry.Shape3D;
+import io.geopath3d.math.Vector3;
 import io.geopath3d.movement.MovementProfile;
 import io.geopath3d.planning.SearchBudget;
 import io.geopath3d.runtime.ChunkCoverage;
@@ -67,6 +68,8 @@ public final class GeoPathNavigationSession {
     private CompletableFuture<NavigationCoordinator.Result> pending;
     private boolean planning;
     private Map<Long, EntityObservation> entities = Map.of();
+    private Vector3 pendingGoal;
+    private boolean dynamicAttempted;
     private long planDynamicRevision = -1;
     private int collectionRestarts;
     private boolean planned;
@@ -142,6 +145,16 @@ public final class GeoPathNavigationSession {
                 NavigationCoordinator.Result result = pending.join();
                 pending = null;
                 planning = false;
+                if (!result.usable() && dynamicAttempted
+                        && result.status() == NavigationCoordinator.Status.REJECTED
+                        && result.note() != null && result.note().contains("dynamic planning failed")) {
+                    dynamicAttempted = false;
+                    pending = coordinator.submit(collector, player, pendingGoal, 0.5,
+                            SearchBudget.unlimited(), null);
+                    planning = true;
+                    detail = "dynamic planning rejected, retrying static: " + result.note();
+                    return new Step(Phase.PLANNING, null, detail);
+                }
                 if (!applyResult(result, player, sessionTick)) {
                     terminal = true;
                     return new Step(Phase.FAILED, null, detail);
@@ -266,6 +279,8 @@ public final class GeoPathNavigationSession {
             obstacles = DynamicAdapter.obstacles(new ArrayList<>(entities.values()), worldToken, dimension,
                     sessionTick);
         }
+        pendingGoal = goal.feetPosition();
+        dynamicAttempted = obstacles != null;
         if (obstacles != null) {
             pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
                     SearchBudget.unlimited(), motion, obstacles, sessionTick, sessionTick + 20);
