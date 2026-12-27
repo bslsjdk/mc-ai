@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.3.8`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.8，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.3.9`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.9，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.8`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.9`
 
 ## 固定制品与校验
 
@@ -95,7 +95,7 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
   - 每递增一次 `chunkVersion` 必须配一条能解释该版本的 `BlockChange`（3×3×3 受影响区域记录满足）；
   - `resync`/epoch 后历史清空时 `changesBetween` 必须返回 `complete=false` 或给出解释性记录；
   - 新增 `ChangeGateIntegrationTest` 覆盖 3×3×3 区域、chunk_refresh 整列、版本变但空记录、历史截断、reliable=false、world/dimension 切换、UNLOADED、控制器无关变化继续 RUNNING / 走廊变化 STALE 并 releaseInput、ChangeRange 不完整 STALE。
-- 阶段 5 固定 `0.3.8`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
+- 阶段 5 固定 `0.3.9`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
 
 ## v0.3.4（阶段 5 当前固定版本，2026-12-27）
 
@@ -169,3 +169,9 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - 耗时跨 run 不可比（基线 EPYC 9V45、step1+2 EPYC 9V74、这次 XEON 8573C）；本地同机对比空障碍 P50 565→473 ms、1 障碍 3191→1780 ms。
 - API 只新增向后兼容的 default/重载方法（`SpatialIndex.forEachBox(double×6,…)`、`EnvironmentMotionQuery.atFeet/velocityMultiplierAt(double×3)`、`SupportModel.isSupported(profile,x,y,z)`、`SupportSurfaceIndex.anyMatch(double×6,…)`、`DynamicObstacle.boundsOverBox`、`CollisionDetector.tolerance()`、`WaitAction.validTicks/buildPrefix`）；旧 public `step`/`resolve`/`resolveAxes`/`collectColliders`/`buildPrefixes` 保留语义不变。边界行为无语义变化（`WaitAction.validTicks` 保留最长等待过 verifier 规则；`ConstantVelocityObstacle.boundsOverBox` 保留 UNKNOWN 抛错→保守处理）。
 - 待办：mc-ai 侧探针回归需要该 commit 的 jar（当前只有 0.3.8 release），等 GeoPath3D 发布新 jar 或提供 artifact 后把 pin 切过去跑一遍 `geopath-*`。
+
+## v0.3.9（阶段 5 当前固定版本，2026-12-27）
+
+- 协议版本仍 `1.0`，门禁/语义不变；发布 tag `v0.3.9`，提交 `e7f1864`（代码与零分配 step 3b 的 `46211be` 一致，只改版本号与文档），release run `52132540974` success，测试 697/697 通过。
+- `geopath3d-0.3.9.jar`：781,632 字节，391 classes，SHA-256 `6a878cd279b4af03e8abbceeb933422c955b21b123d84c16c723e2f17bbed8bd`；`geopath3d-0.3.9-sources.jar` SHA-256 `c951e43facf818f27f8c17e5764a6aa029bb115cd11678e969476d036968cc59`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.9`。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.9.jar` 并校验该 SHA-256（待探针回归确认）。
