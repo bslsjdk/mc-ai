@@ -73,9 +73,13 @@ for _ in $(seq 1 300); do
         X=$(echo "$P" | awk '{print $1+3}')
         Y=$(echo "$P" | awk '{print $2}')
         Z=$(echo "$P" | awk '{print $3}')
+        sleep 3
         echo "summon minecraft:sheep $X $Y $Z {Health:1.0f,NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
-        sleep 1
+        sleep 2
         echo "execute if entity @e[type=minecraft:sheep]" >&3
+        sleep 1
+        # a summon right after world start can be discarded by the server; summon again as a fallback
+        echo "summon minecraft:sheep $X $Y $Z {Health:1.0f,NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
         PLACED=1
       fi
     fi
