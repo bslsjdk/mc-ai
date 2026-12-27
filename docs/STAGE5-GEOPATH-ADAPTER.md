@@ -91,7 +91,7 @@
 - 已知偶发（commit `a3efd33` 的 PR run `52077713564` 场景 B）：恢复期间玩家移动触发 `player moved while collecting the new snapshot` 二次 INVALIDATED，随后 controller `failed: front blocked`，恢复规划 `no time-expanded path within budget (unsupported=194751 edgeRejected=194751 ...)` 重试耗尽；同提交 push run 通过。
 
 - 背包观测：Bridge 新增 `request_inventory` → `inventory_snapshot{requestId, selectedSlot, slots:[{slot,itemId,count}]}`（Agent 反射 `player.getInventory()`、`inventory.items/selected`、`ItemStack.getItem/getCount/isEmpty`、`BuiltInRegistries.ITEM`）；探针启动时请求并打印 `GEO_NAV_PROBE_INVENTORY`。
-- 操作命令已实现：`action_use`（`gameMode.useItemOn` 带 BlockHitResult / `useItem`）、`action_attack`（`level.getEntity` + `gameMode.attack`）；delta probe 末尾用 `give Tester minecraft:stone 1` + `action_use` 对脚下地面右键，等待新位置 `block_delta` 并校验 `GEO_NAV_PROBE_USE_OK`。容器快照尚未实现。
+- 操作命令已实现：`action_use`（`gameMode.useItemOn` 带 BlockHitResult / `useItem`）、`action_attack`（`level.getEntity` + `gameMode.attack`）；delta probe 末尾用 `give Tester minecraft:stone 1` + `action_use` 对脚下地面右键，等待新位置 `block_delta` 并校验 `GEO_NAV_PROBE_USE_OK`。容器快照也已实现：`request_container{requestId,x?,y?,z?}` → `container_snapshot{requestId,x?,y?,z?,size,slots:[{slot,itemId,count}]}`（反射 `player.containerMenu`、`AbstractContainerMenu.slots`、`Slot.getItem`），探针启动时请求并打印 `GEO_NAV_PROBE_CONTAINER`。
 
 - 云端（commit `ddab40d`，run `52081279721` / `52081285659`）：全部 job 成功；`geopath-delta-probe` 验证真实放置：`GEO_DELTA_USE_TARGET 12 -60 -10`、`GEO_NAV_PROBE_USE_VERIFY placed=true env=5->38`、`GEO_NAV_PROBE_USE_OK`（先 `give Tester minecraft:stone 1`，再 `action_use` 对脚下地面右键，等新位置 `block_delta`）。
 

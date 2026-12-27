@@ -125,6 +125,9 @@ public final class BridgeHooks {
     private static Constructor<?> vec3Ctor;
     private static Constructor<?> blockPosCtor;
     private static Method levelGetEntity;
+    private static Field containerMenuField;
+    private static Field containerMenuSlotsField;
+    private static Method slotGetItem;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -463,6 +466,40 @@ public final class BridgeHooks {
                         gameModeAttack.invoke(gameMode, player, entity);
                     }
                 }
+                case "request_container" -> {
+                    Object menu = containerMenuField.get(player);
+                    JsonArray slots = new JsonArray();
+                    int size = 0;
+                    if (menu != null) {
+                        Object slotList = containerMenuSlotsField.get(menu);
+                        int index = 0;
+                        for (Object slot : (Iterable<?>) slotList) {
+                            if (slot != null) {
+                                Object stack = slotGetItem.invoke(slot);
+                                if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                                    Object item = stackGetItem.invoke(stack);
+                                    Object key = registryGetKey.invoke(itemRegistry, item);
+                                    JsonObject entry = new JsonObject();
+                                    entry.addProperty("slot", index);
+                                    entry.addProperty("itemId", String.valueOf(key));
+                                    entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                                    slots.add(entry);
+                                }
+                            }
+                            index++;
+                        }
+                        size = index;
+                    }
+                    JsonObject snapshot = new JsonObject();
+                    snapshot.addProperty("type", "container_snapshot");
+                    snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+                    if (command.has("x")) snapshot.addProperty("x", command.get("x").getAsInt());
+                    if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
+                    if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
+                    snapshot.addProperty("size", size);
+                    snapshot.add("slots", slots);
+                    server.send(snapshot);
+                }
                 case "request_inventory" -> {
                     Object inventory = getInventory.invoke(player);
                     Object items = inventoryItemsField.get(inventory);
@@ -724,6 +761,11 @@ public final class BridgeHooks {
         blockPosCtor = blockPosClass2.getConstructor(int.class, int.class, int.class);
         levelGetEntity = clientLevelClass2.getMethod(required("level.getEntity"), int.class);
         Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
+        containerMenuField = publicField(playerClass2, required("player.containerMenu"));
+        Class<?> containerMenuClass = Class.forName(required("containermenu.class"), false, loader);
+        containerMenuSlotsField = publicField(containerMenuClass, required("containermenu.slots"));
+        Class<?> slotClass = Class.forName(required("slot.class"), false, loader);
+        slotGetItem = slotClass.getMethod(required("slot.getItem"));
         gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
         gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),
                 playerField.getType(), handClass, blockHitResultClass);

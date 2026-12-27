@@ -56,6 +56,9 @@ public final class GeoPathNavProbe {
             JsonObject inventoryRequest = BridgeClient.message("request_inventory");
             inventoryRequest.addProperty("requestId", "nav-inv");
             client.send(inventoryRequest);
+            JsonObject containerRequest = BridgeClient.message("request_container");
+            containerRequest.addProperty("requestId", "nav-cont");
+            client.send(containerRequest);
             PlayerState start = waitForStart(client, source, deadline);
             if (start == null) {
                 System.err.println("GEO_NAV_PROBE_FAILED player never became controllable");
@@ -262,6 +265,13 @@ public final class GeoPathNavProbe {
                     System.out.println("GEO_NAV_PROBE_SNAPSHOT_REFRESHED " + pendingSnapshotId);
                     pendingSnapshotId = null;
                     session.reset(new GoalSpec.WorldPosition(new Vector3(goalX, goalY, goalZ)));
+                    continue;
+                }
+                if ("container_snapshot".equals(messageType)) {
+                    System.out.println("GEO_NAV_PROBE_CONTAINER size="
+                            + (message.has("size") ? message.get("size").getAsInt() : -1)
+                            + " items=" + (message.has("slots") ? message.getAsJsonArray("slots").size() : -1));
+                    System.out.flush();
                     continue;
                 }
                 if ("inventory_snapshot".equals(messageType)) {
