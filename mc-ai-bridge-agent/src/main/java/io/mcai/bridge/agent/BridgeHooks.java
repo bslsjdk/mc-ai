@@ -263,6 +263,12 @@ public final class BridgeHooks {
             resolve(client.getClass());
             Object currentLevel = levelField.get(client);
             updateWorld(currentLevel);
+            if (server != null && server.connections() != lastConnections) {
+                lastConnections = server.connections();
+                if (currentLevel != null) {
+                    sendWorldState();
+                }
+            }
             Object player = playerField.get(client);
             if (player == null) {
                 if (inputOn) {
@@ -348,6 +354,7 @@ public final class BridgeHooks {
     }
 
     private static String lastScreenName = "";
+    private static long lastConnections;
 
     private static Object directionFor(String name) {
         return switch (name.toLowerCase(Locale.ROOT)) {

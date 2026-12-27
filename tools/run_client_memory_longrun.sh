@@ -128,6 +128,7 @@ while true; do
   fi
   # stop early if the client died
   if ! kill -0 "$CLIENT_PID" 2>/dev/null; then echo "client exited at round $ROUND"; break; fi
+  sleep 1
 done
 
 NOW=$(date +%s); ELAPSED=$((NOW - START))
