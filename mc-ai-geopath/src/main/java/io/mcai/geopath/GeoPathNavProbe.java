@@ -255,6 +255,18 @@ public final class GeoPathNavProbe {
                             System.out.flush();
                         }
                     }
+                    if ("inventory_snapshot".equals(extraType)) {
+                        System.out.println("GEO_NAV_PROBE_INVENTORY selected="
+                                + (extra.has("selectedSlot") ? extra.get("selectedSlot").getAsInt() : -1)
+                                + " items=" + (extra.has("slots") ? extra.getAsJsonArray("slots").size() : -1));
+                        System.out.flush();
+                    }
+                    if ("container_snapshot".equals(extraType)) {
+                        System.out.println("GEO_NAV_PROBE_CONTAINER size="
+                                + (extra.has("size") ? extra.get("size").getAsInt() : -1)
+                                + " items=" + (extra.has("slots") ? extra.getAsJsonArray("slots").size() : -1));
+                        System.out.flush();
+                    }
                     if ("player_state".equals(extraType)) {
                         message = extra;
                     }
