@@ -164,6 +164,29 @@ public final class BridgeHooks {
         hooksFailed = true;
     }
 
+    public static void onRemoveEntitiesPacket(Object packet) {
+        try {
+            if (packet == null) return;
+            Object ids = packet.getClass().getMethod(required("removeentities.getEntityIds")).invoke(packet);
+            log("MC_AI_AGENT_REMOVE_ENTITIES ids=" + ids + " tick=" + tickCount);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_REMOVE_ENTITIES_ERROR " + failure);
+        }
+    }
+
+    public static void onEntitySetRemoved(Object reason) {
+        try {
+            StackTraceElement[] stack = new Throwable().getStackTrace();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 1; i < Math.min(stack.length, 6); i++) {
+                sb.append(" <- ").append(stack[i].getClassName()).append(".").append(stack[i].getMethodName());
+            }
+            log("MC_AI_AGENT_SET_REMOVED reason=" + reason + " tick=" + tickCount + sb);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_SET_REMOVED_ERROR " + failure);
+        }
+    }
+
     public static void onEntityLookupAdd(Object entity) {
         try {
             if (entity == null) return;

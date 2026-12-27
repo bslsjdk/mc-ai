@@ -20,7 +20,8 @@ public final class BridgeAgent {
                     BridgeHooks.targetMethod()));
             java.util.Map<String, String> packetHooks = new java.util.LinkedHashMap<>();
             for (String handler : new String[]{"handleBlockUpdate", "handleChunkBlocksUpdate",
-                    "handleLevelChunkWithLight", "handleForgetLevelChunk", "handleAddEntity"}) {
+                    "handleLevelChunkWithLight", "handleForgetLevelChunk", "handleAddEntity",
+                    "handleRemoveEntities"}) {
                 String name = BridgeHooks.mappingProperty("packetlistener." + handler);
                 String desc = BridgeHooks.mappingProperty("packetlistener." + handler + ".desc");
                 if (name != null && desc != null) {
@@ -29,12 +30,13 @@ public final class BridgeAgent {
                         case "handleChunkBlocksUpdate" -> "onChunkBlocksUpdatePacket";
                         case "handleLevelChunkWithLight" -> "onChunkLoadPacket";
                         case "handleAddEntity" -> "onAddEntityPacket";
+                        case "handleRemoveEntities" -> "onRemoveEntitiesPacket";
                         default -> "onChunkUnloadPacket";
                     };
                     packetHooks.put(name + desc, hook);
                 }
             }
-            if (packetHooks.size() == 5) {
+            if (packetHooks.size() == 6) {
                 instrumentation.addTransformer(new PacketHookTransformer(
                         BridgeHooks.mappingProperty("packetlistener.class"), packetHooks));
             } else {
@@ -46,6 +48,13 @@ public final class BridgeAgent {
                 instrumentation.addTransformer(new PacketHookTransformer(
                         BridgeHooks.mappingProperty("level.class"),
                         java.util.Map.of(levelAdd + levelAddDesc, "onLevelAddEntity")));
+            }
+            String setRemoved = BridgeHooks.mappingProperty("entity.setRemoved");
+            String setRemovedDesc = BridgeHooks.mappingProperty("entity.setRemoved.desc");
+            if (setRemoved != null && setRemovedDesc != null) {
+                instrumentation.addTransformer(new PacketHookTransformer(
+                        BridgeHooks.mappingProperty("entity.class"),
+                        java.util.Map.of(setRemoved + setRemovedDesc, "onEntitySetRemoved")));
             }
             String lookupClass = BridgeHooks.mappingProperty("entitylookup.class");
             String lookupAdd = BridgeHooks.mappingProperty("entitylookup.add");

@@ -227,6 +227,11 @@ def main():
     put("entitylookup.add.desc", "(" + "L" + need(classes, "net.minecraft.world.level.entity.EntityAccess")["obf"] + ";)V")
     ent2 = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.level", pick_method(ent2, "level"))
+    put("entity.setRemoved", pick_args(ent2, "setRemoved"))
+    put("entity.setRemoved.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.Entity$RemovalReason")["obf"] + ";)V")
+    rem = need(classes, "net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket")
+    put("removeentities.class", rem["obf"])
+    put("removeentities.getEntityIds", pick_method(rem, "getEntityIds"))
     for method in ("getId", "getType", "getX", "getY", "getZ", "getDeltaMovement", "getBbWidth",
                    "getBbHeight", "isAlive", "isRemoved"):
         put("entity." + method, pick_method(ent2, method))
@@ -243,7 +248,8 @@ def main():
                             ("handleChunkBlocksUpdate", "net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket"),
                             ("handleLevelChunkWithLight", "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket"),
                             ("handleForgetLevelChunk", "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket"),
-                            ("handleAddEntity", "net.minecraft.network.protocol.game.ClientboundAddEntityPacket")):
+                            ("handleAddEntity", "net.minecraft.network.protocol.game.ClientboundAddEntityPacket"),
+                            ("handleRemoveEntities", "net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket")):
         put("packetlistener." + handler, pick_args(pl, handler))
         put("packetlistener." + handler + ".desc", "(" + "L" + need(classes, packet)["obf"] + ";)V")
     addent = need(classes, "net.minecraft.network.protocol.game.ClientboundAddEntityPacket")
