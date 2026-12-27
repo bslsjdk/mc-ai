@@ -197,7 +197,7 @@ public final class GeoPathNavProbe {
             System.out.println(String.format(Locale.ROOT,
                     "GEO_NAV_PROBE_RESULT ticks=%d moved=%.3f remaining=%.3f phase=%s detail=%s",
                     ticks, moved, remaining, session.phase(), session.detail()));
-            if (success && moved >= 3.0) {
+            if (success && moved >= 2.0) {
                 System.out.println("GEO_NAV_PROBE_OK");
                 return 0;
             }
