@@ -84,6 +84,8 @@
 
 - 云端（commit `4a35b86`，GeoPath3D 0.3.6，run `52074535701` / `52074539877`）：build、`geopath-blockchange-probe`（场景 A/B/C）、`geopath-delta-probe`（含 fill）、`geopath-nav-probe`、`geopath-state-probe` 全部成功；push run 的 `bridge-ipc-experiment` 因随机地形下落 37.8 格后 `no blocks_snapshot received` 偶发失败（PR run 成功，既有地形抖动）。
 
+- 云端（commit `5dd3cb0`，run `52075356859` / `52075364251`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment、headless-experiment、launcher-vanilla-test、fabric 两个）；探针世界已关刷怪，bridge-ipc 改用常驻超平坦服务器。
+
 ## 8. 尚未做（阶段 5 剩余）
 
 - `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
