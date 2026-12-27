@@ -90,7 +90,8 @@ def main():
 
     ent = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.class", ent["obf"])
-    for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround"):
+    for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround",
+                   "isInWater", "isInLava", "isFallFlying", "isSwimming", "isPassenger"):
         put("entity." + method, ent["methods"][method + "()"])
 
     level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")

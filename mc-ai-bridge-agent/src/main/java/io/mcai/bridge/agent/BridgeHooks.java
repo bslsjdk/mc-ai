@@ -78,6 +78,13 @@ public final class BridgeHooks {
     private static Method getYRot;
     private static Method getXRot;
     private static Method onGround;
+    private static Method isInWater;
+    private static Method isInLava;
+    private static Method isFallFlying;
+    private static Method isSwimming;
+    private static Method isPassenger;
+    private static Method getBbWidth;
+    private static Method getBbHeight;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -228,6 +235,13 @@ public final class BridgeHooks {
             double yaw = ((Number) getYRot.invoke(player)).doubleValue();
             double pitch = ((Number) getXRot.invoke(player)).doubleValue();
             boolean ground = (Boolean) onGround.invoke(player);
+            double width = ((Number) getBbWidth.invoke(player)).doubleValue();
+            double height = ((Number) getBbHeight.invoke(player)).doubleValue();
+            boolean inWater = (Boolean) isInWater.invoke(player);
+            boolean inLava = (Boolean) isInLava.invoke(player);
+            boolean flying = (Boolean) isFallFlying.invoke(player);
+            boolean swimming = (Boolean) isSwimming.invoke(player);
+            boolean passenger = (Boolean) isPassenger.invoke(player);
 
             // Commands stay queued while a screen (loading/title/pause) is open and are applied
             // once the player is actually in game; nothing is dropped.
@@ -254,7 +268,8 @@ public final class BridgeHooks {
                 tracker.flush(currentLevel, server, worldToken, dimension, tickCount, server.droppedOutbound(),
                         client.getClass().getClassLoader());
             }
-            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen);
+            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen,
+                    width, height, inWater, inLava, flying, swimming, passenger);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -362,7 +377,9 @@ public final class BridgeHooks {
     }
 
     private static void sendPlayerState(double x, double y, double z, double vx, double vy, double vz,
-                                        double yaw, double pitch, boolean ground, boolean controllable) {
+                                        double yaw, double pitch, boolean ground, boolean controllable,
+                                        double width, double height, boolean inWater, boolean inLava,
+                                        boolean flying, boolean swimming, boolean passenger) {
         if (server == null || !server.isConnected()) {
             return;
         }
@@ -379,6 +396,13 @@ public final class BridgeHooks {
         state.addProperty("pitch", pitch);
         state.addProperty("onGround", ground);
         state.addProperty("controllable", controllable);
+        state.addProperty("width", width);
+        state.addProperty("height", height);
+        state.addProperty("inWater", inWater);
+        state.addProperty("inLava", inLava);
+        state.addProperty("flying", flying);
+        state.addProperty("swimming", swimming);
+        state.addProperty("passenger", passenger);
         state.addProperty("worldToken", worldToken);
         state.addProperty("dimension", dimension);
         server.send(state);
@@ -464,6 +488,13 @@ public final class BridgeHooks {
         getYRot = entityClass.getMethod(required("entity.getYRot"));
         getXRot = entityClass.getMethod(required("entity.getXRot"));
         onGround = entityClass.getMethod(required("entity.onGround"));
+        isInWater = entityClass.getMethod(required("entity.isInWater"));
+        isInLava = entityClass.getMethod(required("entity.isInLava"));
+        isFallFlying = entityClass.getMethod(required("entity.isFallFlying"));
+        isSwimming = entityClass.getMethod(required("entity.isSwimming"));
+        isPassenger = entityClass.getMethod(required("entity.isPassenger"));
+        getBbWidth = entityClass.getMethod(required("entity.getBbWidth"));
+        getBbHeight = entityClass.getMethod(required("entity.getBbHeight"));
         Class<?> vecClass = Class.forName(required("vec3.class"), false, loader);
         vecX = publicField(vecClass, required("vec3.x"));
         vecY = publicField(vecClass, required("vec3.y"));

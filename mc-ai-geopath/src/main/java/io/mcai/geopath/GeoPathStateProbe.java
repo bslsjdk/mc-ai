@@ -81,7 +81,11 @@ public final class GeoPathStateProbe {
             reqBy = by;
             reqBz = bz;
             System.out.println("GEO_STATE_PROBE_PLAYER x=" + start.x() + " y=" + start.y() + " z=" + start.z()
-                    + " block=" + bx + "," + by + "," + bz);
+                    + " block=" + bx + "," + by + "," + bz
+                    + " width=" + start.width() + " height=" + start.height()
+                    + " onGround=" + start.onGround() + " inWater=" + start.inWater()
+                    + " inLava=" + start.inLava() + " flying=" + start.flying()
+                    + " swimming=" + start.swimming() + " passenger=" + start.passenger());
             JsonObject request = BridgeClient.message("request_blocks");
             request.addProperty("requestId", "geo1");
             request.addProperty("minX", bx - 2);

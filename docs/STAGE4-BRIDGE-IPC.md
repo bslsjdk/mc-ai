@@ -10,7 +10,7 @@
 - 帧：UTF-8 换行分隔 JSON（`JsonLines`），单帧上限 1 MiB，超限拒绝。
 - 端点文件（`BridgeEndpoint`）：`{port, token, pid, protocolVersion}`，由 Agent 写到 `-Dmcai.agent.endpointFile=<path>`；只绑定 `127.0.0.1`，token 每次启动随机 16 字节十六进制。
 - 握手：控制侧发 `{"type":"auth","protocol":"1.0","token":...}`；Agent 校验 token 与协议版本，成功回 `{"type":"hello","protocol":"1.0","agent":"mc-ai-bridge-agent",...}`；不匹配回 `auth_rejected` 并断开。
-- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround,controllable,worldToken,dimension}`（每 tick 一条，来自真实玩家；`controllable = screen == null`）；`pong{id}`。
+- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround,controllable,width,height,inWater,inLava,flying,swimming,passenger,worldToken,dimension}`（每 tick 一条，来自真实玩家；`controllable = screen == null`；`width/height` 是碰撞箱宽高，`flying` 是鞘翅滑翔 `isFallFlying`）；`pong{id}`。旧 Agent 缺新字段时控制侧按 0.6×1.8 站立默认与全 false 读取。
 - 下行：`set_input{forward,sideways,jump}`、`release_input`、`ping{id}`。
 - `BridgeClient`（控制侧连接、握手、收发）；`BridgeProbe`（CI 探针：连接 → 握手 → ping/pong → 等 10 个 onGround 的 player_state → 发送前进输入 40 tick → release → 校验水平位移 ≥ 1 格）。
 
