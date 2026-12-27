@@ -32,6 +32,7 @@ public final class BridgeClient implements Closeable {
         Socket socket = new Socket();
         socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), endpoint.port()), 5000);
         socket.setTcpNoDelay(true);
+        socket.setSoTimeout(15000);
         try {
             BufferedReader reader = JsonLines.reader(socket.getInputStream());
             OutputStream out = socket.getOutputStream();

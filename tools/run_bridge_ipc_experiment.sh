@@ -84,7 +84,7 @@ cat "$WORK/probe.out"
 if [ "$PROBE_CODE" != 0 ] || ! grep -q 'BRIDGE_PROBE_OK' "$WORK/probe.out"; then
   echo "bridge probe failed (exit $PROBE_CODE)"
   echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
-  echo "--- client log tail"; tail -60 "$CLIENT_LOG" || true
+  echo "--- client log tail"; tail -200 "$CLIENT_LOG" | cut -c1-300 || true
   "$LAUNCHER" stop --session "$SESSION" || true
   pkill -f 'mc-ai-launcher' || true
   pkill -f 'net.minecraft.client.main.Main' || true
