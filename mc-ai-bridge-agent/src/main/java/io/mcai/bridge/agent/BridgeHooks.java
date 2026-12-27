@@ -164,6 +164,26 @@ public final class BridgeHooks {
         hooksFailed = true;
     }
 
+    public static void onEntityLookupAdd(Object entity) {
+        try {
+            if (entity == null) return;
+            Object id = entity.getClass().getMethod(required("entity.getId")).invoke(entity);
+            log("MC_AI_AGENT_LOOKUP_ADD id=" + id + " tick=" + tickCount);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_LOOKUP_ADD_ERROR " + failure);
+        }
+    }
+
+    public static void onEntityLookupRemove(Object entity) {
+        try {
+            if (entity == null) return;
+            Object id = entity.getClass().getMethod(required("entity.getId")).invoke(entity);
+            log("MC_AI_AGENT_LOOKUP_REMOVE id=" + id + " tick=" + tickCount);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_LOOKUP_REMOVE_ERROR " + failure);
+        }
+    }
+
     public static void onLevelAddEntity(Object entity) {
         try {
             if (entity == null) {

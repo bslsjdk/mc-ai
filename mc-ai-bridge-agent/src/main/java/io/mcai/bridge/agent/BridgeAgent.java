@@ -47,6 +47,16 @@ public final class BridgeAgent {
                         BridgeHooks.mappingProperty("level.class"),
                         java.util.Map.of(levelAdd + levelAddDesc, "onLevelAddEntity")));
             }
+            String lookupClass = BridgeHooks.mappingProperty("entitylookup.class");
+            String lookupAdd = BridgeHooks.mappingProperty("entitylookup.add");
+            String lookupRemove = BridgeHooks.mappingProperty("entitylookup.remove");
+            String lookupDesc = BridgeHooks.mappingProperty("entitylookup.add.desc");
+            if (lookupClass != null && lookupAdd != null && lookupRemove != null && lookupDesc != null) {
+                java.util.Map<String, String> lookupHooks = new java.util.LinkedHashMap<>();
+                lookupHooks.put(lookupAdd + lookupDesc, "onEntityLookupAdd");
+                lookupHooks.put(lookupRemove + lookupDesc, "onEntityLookupRemove");
+                instrumentation.addTransformer(new PacketHookTransformer(lookupClass, lookupHooks));
+            }
             if (BridgeHooks.headless()) {
                 instrumentation.addTransformer(new RenderSkipTransformer(BridgeHooks.targetClass(),
                         BridgeHooks.runTickMethod()));

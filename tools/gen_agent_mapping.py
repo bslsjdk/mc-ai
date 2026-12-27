@@ -220,6 +220,11 @@ def main():
     put("level.entitiesForRendering", pick(level, "java.lang.Iterable entitiesForRendering()"))
     put("level.addEntity", pick_args(level, "addEntity"))
     put("level.addEntity.desc", "(" + "L" + need(classes, "net.minecraft.world.entity.Entity")["obf"] + ";)V")
+    lookup = need(classes, "net.minecraft.world.level.entity.EntityLookup")
+    put("entitylookup.class", lookup["obf"])
+    put("entitylookup.add", pick_args(lookup, "add"))
+    put("entitylookup.remove", pick_args(lookup, "remove"))
+    put("entitylookup.add.desc", "(" + "L" + need(classes, "net.minecraft.world.level.entity.EntityAccess")["obf"] + ";)V")
     ent2 = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.level", pick_method(ent2, "level"))
     for method in ("getId", "getType", "getX", "getY", "getZ", "getDeltaMovement", "getBbWidth",
