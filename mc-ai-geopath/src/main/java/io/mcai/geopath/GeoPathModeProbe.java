@@ -675,6 +675,11 @@ public final class GeoPathModeProbe {
         NavigationExecutionController controller = new NavigationExecutionController();
         controller.start(new NavigationExecutionController.ExecutionHandle(1L, path,
                 source.worldIdentity(), source.worldDimension(), scoped, envData.coverage));
+        // Drain any player_state backlog accumulated while planning (the probe JVM blocks in
+        // TemporalActionPlanner and does not read the bridge socket meanwhile). Without this,
+        // the controller loop would consume stale ticks faster than the client ticks and collapse
+        // the action's input sequence.
+        drainBacklog(client, source);
         boolean sprintOutSeen = false;
         boolean sneakOutSeen = false;
         boolean sprintInputSeen = false;
@@ -1274,6 +1279,19 @@ public final class GeoPathModeProbe {
             Thread.sleep(50L);
         }
         return Files.isRegularFile(file);
+    }
+
+    private static void drainBacklog(BridgeClient client, BridgeWorldStateSource source) throws Exception {
+        long quietUntil = System.currentTimeMillis() + 160L;
+        while (System.currentTimeMillis() < quietUntil) {
+            boolean any = false;
+            JsonObject message;
+            while ((message = client.poll()) != null) {
+                source.apply(message);
+                any = true;
+            }
+            if (!any) Thread.sleep(15L);
+        }
     }
 
     private static Tick nextTick(BridgeClient client, BridgeWorldStateSource source) throws Exception {
