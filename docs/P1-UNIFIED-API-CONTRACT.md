@@ -6,14 +6,16 @@
 
 ## 1. 统一消息
 
-- `operation_request{requestId, operation, arguments:{...}, deadlineTick?}`（下行）→ 先回 `operation_accepted{requestId, deadlineTick}`（可并入 result 前的事件），最终必须回 `operation_result`。
+- `operation_request{requestId, operation, arguments:{...}, deadlineTick?}`（下行，**外层统一入口**）→ 先回 `operation_accepted{requestId, deadlineTick}`（可并入 result 前的事件），最终必须回 `operation_result`。
+  - **当前实现对齐**：控制侧 `UnifiedControlClient.executeOperation(operation, arguments, timeoutMs)` 提供统一外层 API，返回稳定的 `OperationResult`；为兼容已落地 Agent，动作类 operation 在线路上仍发送对应的直接命令（`type=<command>` + `requestId`），等待 `action_result` 后映射为 `OperationResult`（`COMPLETED→VERIFIED`，`FAILED→FAILED/ACTION_FAILED`，`REJECTED→UNSUPPORTED`（错误码 UNSUPPORTED/NOT_IMPLEMENTED）或 FAILED，超时→TIMEOUT）；观察类 operation 走现有 `request_*`/快照消息后返回 `OperationResult{observation=snapshot}`。
+  - Agent 后续可选择原生接受 `operation_request`：外层 `operation` + `arguments` 与直接命令同义，`requestId` 透传，终态同时回 `operation_result`（并保留 `action_result` 作为动作细节/进度）；新旧 Agent 通过握手与 `capabilities_snapshot` 区分；在 Agent 实现前 `UnifiedControlClient` 的直接命令映射已可用。
 - `operation_result{requestId, operation, state, verified, detail, error?, observation?, tick}`：
   - `state`：REQUESTED/ACCEPTED/RUNNING/VERIFIED/FAILED/UNSUPPORTED/TIMEOUT/CANCELLED。
   - `verified=true` 只在真实游戏状态变化/观测验证通过后出现；不把“API 调用没抛异常”当成功。
   - `error{code, message, retryable, reason}`，reason 枚举：NOT_IMPLEMENTED/VERSION_UNSUPPORTED/LOADER_UNSUPPORTED/ENVIRONMENT_MISSING/NOT_VERIFIED/DISABLED_BY_CONFIGURATION/PROTOCOL_UNSUPPORTED/INTERNAL_ERROR。
 - `request_capabilities{}` → `capabilities_snapshot{version, adapterId, loader, capabilities:[{id, availability, detail, degradations, error?}]}`；availability 与 `CapabilityAvailability` 同义。
 - `api_error{requestId?, operation?, error}` 用于协议级错误；未知能力/版本不匹配必须给缺失原因。
-- `action_result{requestId, action, status, ticks, reason?, errorCode?, stateDelta?}`（稳定动作结果）：
+- `action_result{requestId, action, status, ticks, reason?, errorCode?, stateDelta?}`（稳定动作结果；由带 requestId 的动作命令产生）：
   - `action` 为动作命令名（如 `action_break`、`select_slot`、`action_drop`、`click_container_slot`、`action_interact`、`inventory_move`、`inventory_equip`、`action_use`、`action_attack`）；
   - `status`：ACCEPTED / STARTED / COMPLETED / FAILED / REJECTED；`ticks` 为动作开始后经过的客户端 tick；
   - `reason`/`errorCode`：FAILED/REJECTED 必须带 errorCode（可附人类可读 reason）；不支持能力用 REJECTED + `UNSUPPORTED`/`NOT_IMPLEMENTED`，超时用 FAILED + `TIMEOUT`；
@@ -54,7 +56,11 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 - `click_container_slot{requestId, slot, button, clickType?}` → 按原版 `ContainerInput`/`AbstractContainerMenu.clicked` 槽位语义（button 0/1/2、clickType 如 PICKUP/QUICK_MOVE/SWAP/THROW/QUICK_CRAFT/PICKUP_ALL；客户端需映射枚举）；`stateDelta` 含容器/背包变化与 `screen`。
 - `action_interact{requestId, entityId?, hand?, x?, y?, z?, face?}` → 非攻击交互（实体用 `interact`/`useItemOn` 真实结果，`stateDelta` 实体/方块/界面变化）。
 - `inventory_move{requestId, fromSlot, toSlot}`、`inventory_equip{requestId, slot, armorSlot}` → `stateDelta` 槽位物品变化；能力缺失返回 REJECTED/UNSUPPORTED。
-- `action_use`/`action_attack` 旧消息保留；新增 `requestId` 版本可选返回 `action_result`。
+- `action_use`/`action_attack` 新增 **requestId** 支持：带 requestId 时 Agent 必须回 `action_result`（action=命令名，COMPLETED 带真实物品/方块/界面 stateDelta，FAILED/REJECTED 带错误码），旧无 requestId 行为保持。
+- `action_use_hold{requestId?, hand?, ticks}`：**正式命令**（不再只是探针专用）；按住使用物品 ticks 个客户端 tick（1..200），终态回 `action_result`（COMPLETED 需物品消耗/状态变化 stateDelta，TIMEOUT/FAILED 给原因）；当前 Agent 先按此实现，`UnifiedControlClient.actionUseHold` 已支持。
+- `item.pickup`：归属**观察/等待校验操作**（不是客户端主动命令；原版自动拾取由客户端逻辑完成）；`UnifiedControlClient.executeOperation("item.pickup",{itemId,timeoutMs})` 轮询 `inventory_snapshot` 验证物品数量增加后返回 VERIFIED + 前后差值，未观察到返回 TIMEOUT；Agent 无需实现拾取动作。
+- `click_container_slot` 的 `clickType`：使用 `ContainerClickType` 枚举（PICKUP/QUICK_MOVE/SWAP/CLONE/THROW/QUICK_CRAFT/PICKUP_ALL）；当前 Agent **仅实现 PICKUP**（真实客户端已验证），其余返回 `REJECTED/UNSUPPORTED`（能力声明不得宣称已支持）；后续按版本映射 `ContainerInput`/`ClickType` 再逐项升级。
+- 握手版本兼容策略：协议仍为 **1.0**（Agents 握手只接受 1.0）；本次新增的 `action_result`、`action_use_hold`、`action_use/action_attack` 的 requestId 字段、`operation_request/result` 均为**可选增量能力**，不改变旧消息字段/语义，旧 Agent 对未知命令回 `REJECTED/UNSUPPORTED` 或不响应（控制侧超时给 TIMEOUT 错误，不当成功）；新 Agent 对旧无 requestId 命令保持旧行为。能力差异通过 `capabilities_snapshot`/版本矩阵报告；未来不兼容协议改动必须升 MAJOR 并通过握手拒绝旧版本，不静默降级。
 
 通用规则：
 - 每个 request 都有唯一 `requestId` 与 deadline；超时返回 `TIMEOUT` 并附带真实观测/未完成原因，客户端侧必须释放输入/关闭临时状态。
