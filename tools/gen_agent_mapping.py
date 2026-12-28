@@ -128,6 +128,9 @@ def main():
     put("localplayer.inputField", lp["fields"]["input"])
     if "drop(boolean)" in lp["methods"]:
         put("localplayer.drop", lp["methods"]["drop(boolean)"])
+    start_using = try_pick_args(lp, "startUsingItem")
+    if start_using is not None:
+        put("localplayer.startUsingItem", start_using)
 
     if has_class(classes, "net.minecraft.client.player.Input"):
         inp = need(classes, "net.minecraft.client.player.Input")

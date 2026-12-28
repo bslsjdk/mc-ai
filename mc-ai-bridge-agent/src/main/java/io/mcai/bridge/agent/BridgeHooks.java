@@ -65,6 +65,7 @@ public final class BridgeHooks {
     private static Method gameModeClick;
     private static Object containerInputPickup;
     private static Method gameModeInteract;
+    private static Method localPlayerStartUsing;
     private static Field containerMenuIdField;
     private static int holdUseTicks;
     private static Object holdUseHand;
@@ -366,6 +367,9 @@ public final class BridgeHooks {
                         // (resending every tick restarted consumption in the real-client probe).
                         if (holdUseCount == 0 && gameMode != null && holdUseHand != null) {
                             gameModeUseItem.invoke(gameMode, player, holdUseHand);
+                            if (localPlayerStartUsing != null) {
+                                localPlayerStartUsing.invoke(player, holdUseHand);
+                            }
                             holdUseCount++;
                         }
                     } catch (Throwable failure) {
@@ -1179,6 +1183,10 @@ public final class BridgeHooks {
         gameModeStopDestroy = gameModeClass.getMethod(required("gamemode.stopDestroyBlock"));
         if (MAPPING.getProperty("localplayer.drop") != null) {
             playerDrop = playerField.getType().getMethod(required("localplayer.drop"), boolean.class);
+        }
+        if (MAPPING.getProperty("localplayer.startUsingItem") != null) {
+            localPlayerStartUsing = playerField.getType().getMethod(
+                    required("localplayer.startUsingItem"), handClass);
         }
         if (MAPPING.getProperty("gamemode.dropItem") != null) {
             gameModeDropItem = gameModeClass.getMethod(required("gamemode.dropItem"), playerField.getType(), boolean.class);

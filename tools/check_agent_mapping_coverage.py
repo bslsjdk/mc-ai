@@ -18,7 +18,7 @@ ALTERNATE_KEYS = {
     "input.keyPresses", "input.moveVector", "inputstate.class", "inputstate.moveClass",
     "levelheight.getMinBuildHeight", "levelheight.getMaxBuildHeight",
     "levelheight.getMinY", "levelheight.getMaxY",
-    "localplayer.drop", "gamemode.dropItem", "gamemode.interact", "gamemode.click",
+    "localplayer.drop", "localplayer.startUsingItem", "gamemode.dropItem", "gamemode.interact", "gamemode.click",
     "containerinput.class", "containerinput.PICKUP", "containermenu.containerId",
     "audio.library.class", "audio.library.init", "soundengine.class", "soundengine.loadLibrary",
 }
