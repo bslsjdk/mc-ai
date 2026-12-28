@@ -64,6 +64,7 @@ public final class BridgeHooks {
     private static Method gameModeDropItem;
     private static Method gameModeClick;
     private static Object containerInputPickup;
+    private static final java.util.Map<String, Object> CONTAINER_INPUTS = new java.util.HashMap<>();
     private static Method gameModeInteract;
     private static Method localPlayerStartUsing;
     private static Method startUseItem;
@@ -610,8 +611,8 @@ public final class BridgeHooks {
     }
 
     private static void clickContainerSlot(Object client, Object player, JsonObject command, String actionName,
-                                           int slot, int button) throws Exception {
-        if (gameModeClick == null || containerInputPickup == null) {
+                                           int slot, int button, Object clickValue, String clickTypeName) throws Exception {
+        if (gameModeClick == null || clickValue == null) {
             sendActionResult(command, actionName, "REJECTED", 0,
                     "no mapped container click method", "UNSUPPORTED", new JsonObject());
             return;
@@ -624,7 +625,7 @@ public final class BridgeHooks {
         Object menu = containerMenuField.get(player);
         int containerId = menu != null && containerMenuIdField != null ? containerMenuIdField.getInt(menu) : 0;
         JsonObject beforeEvidence = containerSlotEvidence(menu, slot);
-        gameModeClick.invoke(gameModeField.get(client), containerId, slot, button, containerInputPickup, player);
+        gameModeClick.invoke(gameModeField.get(client), containerId, slot, button, clickValue, player);
         JsonObject afterEvidence = containerSlotEvidence(menu, slot);
         JsonObject delta = new JsonObject();
         JsonObject containerDelta = new JsonObject();
@@ -633,6 +634,8 @@ public final class BridgeHooks {
         containerDelta.addProperty("afterItemId", afterEvidence.get("itemId").getAsString());
         containerDelta.addProperty("beforeCount", beforeEvidence.get("count").getAsInt());
         containerDelta.addProperty("afterCount", afterEvidence.get("count").getAsInt());
+        containerDelta.addProperty("clickType", clickTypeName);
+        containerDelta.addProperty("button", button);
         delta.add("container", containerDelta);
         sendActionResult(command, actionName, "COMPLETED", 0, "", "", delta);
         log("MC_AI_AGENT_CLICK_SLOT tick=" + tickCount + " containerId=" + containerId
@@ -713,7 +716,64 @@ public final class BridgeHooks {
                 closeScreen(client, player);
             } else if ("request_container".equals(type)) {
                 handleRequestContainer(player, command);
+            } else if ("click_container_slot".equals(type)) {
+                handleClickContainerSlotCommand(client, player, command);
+            } else if ("move_item".equals(type) || "inventory_move".equals(type)
+                    || "inventory_equip".equals(type)) {
+                handleInventoryMoveCommand(client, player, command, type);
             }
+        }
+    }
+
+    private static void handleClickContainerSlotCommand(Object client, Object player, JsonObject command) {
+        try {
+            int slot = command.has("slot") ? command.get("slot").getAsInt() : -1;
+            int button = command.has("button") ? command.get("button").getAsInt() : 0;
+            String clickType = (command.has("clickType") ? command.get("clickType").getAsString() : "PICKUP")
+                    .toUpperCase(Locale.ROOT);
+            Object clickValue = CONTAINER_INPUTS.get(clickType);
+            if (clickValue == null) {
+                sendActionResult(command, "click_container_slot", "REJECTED", 0,
+                        "unsupported clickType: " + clickType, "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            boolean buttonOk = switch (clickType) {
+                case "SWAP" -> button >= 0 && button <= 8;
+                case "THROW" -> button >= 0 && button <= 1;
+                case "PICKUP", "QUICK_MOVE", "CLONE", "QUICK_CRAFT", "PICKUP_ALL" -> button >= 0 && button <= 2;
+                default -> false;
+            };
+            if (!buttonOk) {
+                sendActionResult(command, "click_container_slot", "REJECTED", 0,
+                        "bad button " + button + " for " + clickType, "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            clickContainerSlot(client, player, command, "click_container_slot", slot, button, clickValue, clickType);
+        } catch (Throwable failure) {
+            sendActionResult(command, "click_container_slot", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_CLICK_SLOT_ERROR " + failure);
+        }
+    }
+
+    private static void handleInventoryMoveCommand(Object client, Object player, JsonObject command,
+                                                   String actionName) {
+        try {
+            int from;
+            int to;
+            if ("inventory_equip".equals(actionName)) {
+                from = command.has("slot") ? command.get("slot").getAsInt() : -1;
+                to = command.has("armorSlot") ? command.get("armorSlot").getAsInt() : -1;
+            } else {
+                from = command.has("fromSlot") ? command.get("fromSlot").getAsInt() : -1;
+                to = command.has("toSlot") ? command.get("toSlot").getAsInt() : -1;
+            }
+            int button = command.has("button") ? command.get("button").getAsInt() : 0;
+            moveInventorySlots(client, player, command, actionName, from, to, button, true);
+        } catch (Throwable failure) {
+            sendActionResult(command, actionName, "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_MOVE_ITEM_ERROR " + failure);
         }
     }
 
@@ -760,6 +820,9 @@ public final class BridgeHooks {
         if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
         if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
         snapshot.addProperty("size", size);
+        if (menu != null && containerMenuIdField != null) {
+            snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
+        }
         snapshot.add("slots", slots);
         server.send(snapshot);
     }
@@ -1015,43 +1078,10 @@ public final class BridgeHooks {
                         log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);
                     }
                 }
-                case "move_item", "inventory_move", "inventory_equip" -> {
-                    String actionName = type;
-                    try {
-                        int from;
-                        int to;
-                        if ("inventory_equip".equals(actionName)) {
-                            from = command.has("slot") ? command.get("slot").getAsInt() : -1;
-                            to = command.has("armorSlot") ? command.get("armorSlot").getAsInt() : -1;
-                        } else {
-                            from = command.has("fromSlot") ? command.get("fromSlot").getAsInt() : -1;
-                            to = command.has("toSlot") ? command.get("toSlot").getAsInt() : -1;
-                        }
-                        int button = command.has("button") ? command.get("button").getAsInt() : 0;
-                        moveInventorySlots(client, player, command, actionName, from, to, button, true);
-                    } catch (Throwable failure) {
-                        sendActionResult(command, actionName, "FAILED", 0,
-                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
-                        log("MC_AI_AGENT_MOVE_ITEM_ERROR " + failure);
-                    }
-                }
-                case "click_container_slot" -> {
-                    try {
-                        int slot = command.has("slot") ? command.get("slot").getAsInt() : -1;
-                        int button = command.has("button") ? command.get("button").getAsInt() : 0;
-                        String clickType = command.has("clickType") ? command.get("clickType").getAsString() : "PICKUP";
-                        if (!"PICKUP".equalsIgnoreCase(clickType)) {
-                            sendActionResult(command, "click_container_slot", "REJECTED", 0,
-                                    "only PICKUP clickType is implemented", "UNSUPPORTED", new JsonObject());
-                            break;
-                        }
-                        clickContainerSlot(client, player, command, "click_container_slot", slot, button);
-                    } catch (Throwable failure) {
-                        sendActionResult(command, "click_container_slot", "FAILED", 0,
-                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
-                        log("MC_AI_AGENT_CLICK_SLOT_ERROR " + failure);
-                    }
-                }
+                case "move_item", "inventory_move", "inventory_equip" ->
+                        handleInventoryMoveCommand(client, player, command, type);
+                case "click_container_slot" ->
+                        handleClickContainerSlotCommand(client, player, command);
                 case "close_screen" -> closeScreen(client, player);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
@@ -1542,7 +1572,14 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("gamemode.click") != null) {
             Class<?> clickTypeClass = Class.forName(required("containerinput.class"), false, loader);
-            containerInputPickup = clickTypeClass.getField(required("containerinput.PICKUP")).get(null);
+            for (String name : new String[]{"PICKUP", "QUICK_MOVE", "SWAP", "CLONE", "THROW",
+                    "QUICK_CRAFT", "PICKUP_ALL"}) {
+                String key = "containerinput." + name;
+                if (MAPPING.getProperty(key) != null) {
+                    CONTAINER_INPUTS.put(name, clickTypeClass.getField(required(key)).get(null));
+                }
+            }
+            containerInputPickup = CONTAINER_INPUTS.get("PICKUP");
             gameModeClick = gameModeClass.getMethod(required("gamemode.click"),
                     int.class, int.class, int.class, clickTypeClass, playerClass2);
         }

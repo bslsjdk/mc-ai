@@ -215,7 +215,9 @@ def main():
         click_type = need(classes, click_type_name)
         put("gamemode.click", click_name)
         put("containerinput.class", click_type["obf"])
-        put("containerinput.PICKUP", click_type["fields"]["PICKUP"])
+        for click_name_key in ("PICKUP", "QUICK_MOVE", "SWAP", "CLONE", "THROW", "QUICK_CRAFT", "PICKUP_ALL"):
+            if click_name_key in click_type["fields"]:
+                put("containerinput." + click_name_key, click_type["fields"][click_name_key])
     interact_name = try_pick(gm,
             "net.minecraft.world.InteractionResult interact(net.minecraft.world.entity.player.Player,net.minecraft.world.entity.Entity,net.minecraft.world.InteractionHand)")
     if interact_name is not None:

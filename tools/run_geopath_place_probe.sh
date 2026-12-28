@@ -99,6 +99,8 @@ GIVEN_OPS=0
 GIVEN_USE=0
 GIVEN_PICKUP=0
 GIVEN_EQUIP=0
+GIVEN_CRAFT=0
+GIVEN_FURNACE=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -128,6 +130,25 @@ for _ in $(seq 1 420); do
         echo "give Tester minecraft:bucket 1" >&3
         echo "summon minecraft:cow $(awk -v x="$EX" 'BEGIN{printf "%.3f", x+1.5}') $EY $EZ {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
         GIVEN_EQUIP=1
+      fi
+    fi
+    if [ "$GIVEN_CRAFT" = 0 ] && grep -q '^GEO_OPS_PROBE_CRAFT_READY ' "$WORK/ops.out"; then
+      CXYZ=$(read_marker_xyz GEO_OPS_PROBE_CRAFT_READY)
+      CX=$(echo "$CXYZ" | awk '{print $1}'); CY=$(echo "$CXYZ" | awk '{print $2}'); CZ=$(echo "$CXYZ" | awk '{print $3}')
+      if [ -n "$CX" ] && [ -n "$CZ" ]; then
+        echo "setblock $CX $CY $CZ minecraft:crafting_table" >&3
+        echo "give Tester minecraft:oak_log 1" >&3
+        GIVEN_CRAFT=1
+      fi
+    fi
+    if [ "$GIVEN_FURNACE" = 0 ] && grep -q '^GEO_OPS_PROBE_FURNACE_READY ' "$WORK/ops.out"; then
+      FXYZ=$(read_marker_xyz GEO_OPS_PROBE_FURNACE_READY)
+      FX=$(echo "$FXYZ" | awk '{print $1}'); FY=$(echo "$FXYZ" | awk '{print $2}'); FZ=$(echo "$FXYZ" | awk '{print $3}')
+      if [ -n "$FX" ] && [ -n "$FZ" ]; then
+        echo "setblock $FX $FY $FZ minecraft:furnace" >&3
+        echo "give Tester minecraft:raw_iron 2" >&3
+        echo "give Tester minecraft:coal 2" >&3
+        GIVEN_FURNACE=1
       fi
     fi
   fi

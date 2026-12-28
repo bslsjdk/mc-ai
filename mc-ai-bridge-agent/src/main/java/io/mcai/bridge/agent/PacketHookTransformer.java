@@ -42,12 +42,18 @@ public final class PacketHookTransformer implements ClassFileTransformer {
                     }
                     installed[0]++;
                     return new MethodVisitor(Opcodes.ASM9, next) {
+                        // Hook at handler exit (after the packet's state is applied): recording at
+                        // entry races with the next client tick flush, which could read the old
+                        // BlockState and emit a block_delta with the stale stateId (delta-probe
+                        // stateMatches=false flake).
                         @Override
-                        public void visitCode() {
-                            super.visitCode();
-                            next.visitVarInsn(Opcodes.ALOAD, 1);
-                            next.visitMethodInsn(Opcodes.INVOKESTATIC, "io/mcai/bridge/agent/BridgeHooks",
-                                    hook, "(Ljava/lang/Object;)V", false);
+                        public void visitInsn(int opcode) {
+                            if (opcode == Opcodes.RETURN) {
+                                next.visitVarInsn(Opcodes.ALOAD, 1);
+                                next.visitMethodInsn(Opcodes.INVOKESTATIC, "io/mcai/bridge/agent/BridgeHooks",
+                                        hook, "(Ljava/lang/Object;)V", false);
+                            }
+                            super.visitInsn(opcode);
                         }
                     };
                 }
