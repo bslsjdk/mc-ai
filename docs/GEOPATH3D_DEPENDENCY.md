@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.4.1`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.1，含扩展接口与 SNEAK/SPRINT 引擎侧支持）；`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.4.6`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.6，含扩展接口、SNEAK/SPRINT 引擎侧支持与 0.4.2–0.4.6 增量）；`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.1`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.6`
 
 ## 固定制品与校验
 
