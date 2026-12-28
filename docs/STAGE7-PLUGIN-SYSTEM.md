@@ -34,9 +34,15 @@
 - 真实子进程集成测试 `PluginHostProcessTest`（31/31 core 测试全过，含 START/STOP 标记验证、坏堆与缺 api jar 拒绝）。
 - 注意：当前 `PluginHostProcess` 是独立能力，尚未接入 `PluginHost.load()` 的默认路径；宿主侧运行第三方插件时需由上层用 `apiJar` + `PluginHostMain` 引导 jar 启动。
 
+## MCP/HTTP 传输层（本轮）
+
+- `PluginMcpEndpoint`：JDK `HttpServer` 仅监听 loopback、每进程一次性 bearer token、256KB 请求体上限，端点文件写 `url`/`token`（权限由调用方目录控制）。
+- 支持 JSON-RPC `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read`（`mcai://plugins/capabilities`、`mcai://plugins/grants`）；工具调用结果序列化为 MCP content 文本，`isError` 标明失败并写进有界插件日志。
+- 工具表收敛为真实已实现的 13 个（删除尚未落地的 `create_project`/`build`/`test` 占位）。
+- `PluginMcpEndpointTest` 真实 HTTP 覆盖鉴权拒绝、initialize、tools/list、tools/call、resources/read、未知方法与缺参；core 测试 31 → 32 全过。
+
 ## 尚未做（阶段 7 剩余）
 
 - 把 `PluginHostProcess` 接进 `PluginHost`/`PluginToolSurface` 的第三方插件默认加载路径，并给子进程权限执行边界。
-- MCP/HTTP 传输层接线（JSON-RPC `tools/list` / `tools/call` 与 resources 能力包），当前只落 core 工具面。
 - AI 生成插件模板/编译/测试工具链（`plugin.create_project`/`plugin.build`/`plugin.test`）。
 - 权限授权的 UI 确认流（当前 core 已拆 request/confirm，由 UI 层调用 confirm）。

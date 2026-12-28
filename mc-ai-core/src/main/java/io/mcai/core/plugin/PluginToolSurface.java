@@ -26,8 +26,8 @@ public final class PluginToolSurface {
     private static final List<String> TOOLS = List.of(
             "plugin.get_capabilities", "plugin.list", "plugin.install", "plugin.update",
             "plugin.enable", "plugin.disable", "plugin.uninstall", "plugin.verify",
-            "plugin.get_errors", "plugin.request_grant", "plugin.get_grants",
-            "plugin.create_project", "plugin.build", "plugin.test", "plugin.check");
+            "plugin.check", "plugin.get_errors", "plugin.request_grant",
+            "plugin.get_grants", "plugin.confirm_grant");
 
     private final PluginOperations operations;
     private final PluginLog log;
@@ -43,6 +43,15 @@ public final class PluginToolSurface {
 
     public PluginLog log() {
         return log;
+    }
+
+    public PluginOperations operations() {
+        return operations;
+    }
+
+    /** Tool names advertised over MCP tools/list. */
+    public static List<String> toolNames() {
+        return TOOLS;
     }
 
     /** MCP tools/list descriptor payload for the plugin tool family. */
