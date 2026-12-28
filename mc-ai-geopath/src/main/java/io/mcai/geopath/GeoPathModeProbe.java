@@ -683,6 +683,7 @@ public final class GeoPathModeProbe {
         boolean failTriggered = false;
         boolean cleared = false;
         String finalState = "";
+        String lastNote = "";
         boolean terminal = false;
         boolean manual = false;
         for (int ticks = 0; ticks < 1500 && !terminal; ticks++) {
@@ -732,6 +733,7 @@ public final class GeoPathModeProbe {
                 }
             }
             finalState = out.state().name();
+            lastNote = out.note() == null ? "" : out.note();
             cleared = clearedHere;
             terminal = true;
         }
@@ -758,15 +760,15 @@ public final class GeoPathModeProbe {
                     + " sprintOut=" + sprintOutSeen + " sneakOut=" + sneakOutSeen
                     + " sprintIn=" + sprintInputSeen + " sneakIn=" + sneakInputSeen
                     + " paused=" + pausedTriggered + " failTriggered=" + failTriggered
-                    + " modeParamsOk=" + modeParamsOk);
+                    + " modeParamsOk=" + modeParamsOk + " note=" + lastNote);
         }
         System.out.println(String.format(Locale.ROOT,
                 "GEO_MODE_PROBE_OUTPUT mode=%s kind=%s final=%s cleared=%s sprintOut=%s sneakOut=%s "
                         + "sprintInput=%s sneakInput=%s paused=%s failTriggered=%s actions=%d "
-                        + "actionParamsMode=%s ok=%s",
+                        + "actionParamsMode=%s note=%s ok=%s",
                 mode.name(), kind, finalState, cleared, sprintOutSeen, sneakOutSeen,
                 sprintInputSeen, sneakInputSeen, pausedTriggered, failTriggered, actionCount,
-                mode == MovementMode.WALK ? "none" : mode.name(), ok));
+                mode == MovementMode.WALK ? "none" : mode.name(), lastNote, ok));
         client.send(BridgeClient.releaseInput());
         tpWait(arena, client, source, cx, by, cz, -90f);
     }
@@ -842,24 +844,36 @@ public final class GeoPathModeProbe {
         if (!sprintBlockedOk) failures.add("gap150 SPRINT was not blocked");
         if (!sneakPassOk) failures.add("gap150 SNEAK did not pass");
 
-        // Sub-1.50 gap: a 2-layer snow floor (collision top = +0.25) + top slab (bottom = +1.5)
-        // gives 1.25 clearance. Vanilla block collision shapes are on a 1/16 grid with a 1/16
-        // floor riser not expressible as a full-footprint solid (carpet/moss carpet are
-        // no-collision; a single snow layer has no collision), so 1.25 is the closest solid
-        // gap below 1.50 available in the vanilla 1.21.1 block set; engine unit tests cover the
-        // exact 1.49 boundary.
+        // Sub-1.50 gap: snow layers (collision top measured from the real client) + top slab
+        // (bottom = floor + 1.5). The exact 1.49 boundary is not expressible with vanilla block
+        // shapes (solid block heights are on a coarse grid; carpet/moss carpet have no collision
+        // and 1-layer snow has no collision), so we measure the real floor height and verify the
+        // gap is strictly below 1.5 and SNEAK is blocked; engine unit tests cover exact 1.49.
         arena.run(client,
                 String.format(Locale.ROOT, "fill %d %d %d %d %d %d air", bx + 1, by + 1, bz - 1, bx + 4, by + 1, bz + 1),
                 String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:snow[layers=2]",
                         bx, by, bz - 1, bx + 4, by, bz + 1),
                 String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:oak_slab[type=top]",
                         bx + 1, by + 1, bz - 1, bx + 4, by + 1, bz + 1),
-                String.format(Locale.ROOT, "tp Tester %.3f %.3f %.3f -90 0", cx, by + 0.5, cz));
-        double carpetY = by + 0.25;
-        if (tpHome(arena, client, source, cx, carpetY, cz, -90f) == null) {
-            failures.add("gapSub150 start state unavailable");
+                String.format(Locale.ROOT, "tp Tester %.3f %.3f %.3f -90 0", cx, by + 0.8, cz));
+        Tick onFloor = null;
+        long floorEnd = System.currentTimeMillis() + 8000L;
+        while (System.currentTimeMillis() < floorEnd) {
+            Tick t = nextTick(client, source);
+            if (t == null) break;
+            if (t.state.onGround() && Math.abs(t.state.x() - cx) < 0.12 && Math.abs(t.state.z() - cz) < 0.12
+                    && t.state.vy() < -0.05 && t.state.y() > by + 0.01 && t.state.y() < by + 0.6
+                    && t.inForward < 0.01f && !t.inJump) {
+                onFloor = t;
+                break;
+            }
+        }
+        if (onFloor == null) {
+            failures.add("gapSub150 floor state unavailable");
             return;
         }
+        double measuredFloorY = onFloor.state.y();
+        double measuredClearance = (by + 1.5) - measuredFloorY;
         client.send(BridgeClient.setLook(-90f, 0f));
         client.send(BridgeClient.setInput(1, 0, false, true, false));
         Tick subEnd = null;
@@ -870,11 +884,12 @@ public final class GeoPathModeProbe {
         }
         client.send(BridgeClient.releaseInput());
         boolean subBlockedOk = subEnd != null && subEnd.state.x() < bx + 1.05
-                && subEnd.state.onGround() && Math.abs(subEnd.state.y() - carpetY) <= 0.05;
+                && subEnd.state.onGround() && Math.abs(subEnd.state.y() - measuredFloorY) <= 0.05
+                && measuredClearance > 0.0 && measuredClearance < 1.5;
         System.out.println(String.format(Locale.ROOT,
-                "GEO_MODE_PROBE_GAP_SUB150 clearance=1.25 exact149Note=vanilla-block-grid-cannot-express-1.49 closestBelow150=true "
-                        + "sneakBlocked=%s end=%.3f,%.3f,%.3f onGround=%s",
-                subBlockedOk,
+                "GEO_MODE_PROBE_GAP_SUB150 floorY=%.4f clearance=%.4f exact149Note=vanilla-solid-heights-cannot-express-1.49 "
+                        + "closestBelow150=true sneakBlocked=%s end=%.3f,%.3f,%.3f onGround=%s",
+                measuredFloorY, measuredClearance, subBlockedOk,
                 subEnd == null ? Double.NaN : subEnd.state.x(),
                 subEnd == null ? Double.NaN : subEnd.state.y(),
                 subEnd == null ? Double.NaN : subEnd.state.z(),
