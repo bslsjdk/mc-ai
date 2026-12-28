@@ -98,15 +98,21 @@ public final class GeoPathModeProbe {
             PlayerState last = host.lastState();
             double movedWalk = Math.hypot(walk.endX - start.x(), walk.endZ - start.z());
             System.out.println(String.format(Locale.ROOT,
-                    "GEO_MODE_PROBE_WALK ticks=%d end=%.3f,%.3f,%.3f sprintSeen=%s sneakSeen=%s",
-                    walk.ticks, walk.endX, walk.endY, walk.endZ, walk.sprintSeen, walk.sneakSeen));
+                    "GEO_MODE_PROBE_MOVE_BACK1 ticks=%d start=%.3f end=%.3f,%s",
+                    back1.ticks, back1.startX, back1.endX, back1.detail));
             System.out.println(String.format(Locale.ROOT,
-                    "GEO_MODE_PROBE_SPRINT ticks=%d end=%.3f,%.3f,%.3f sprintSeen=%s sneakSeen=%s ratio=%.2f",
-                    sprint.ticks, sprint.endX, sprint.endY, sprint.endZ, sprint.sprintSeen, sprint.sneakSeen,
+                    "GEO_MODE_PROBE_MOVE_BACK2 ticks=%d start=%.3f end=%.3f,%s",
+                    back2.ticks, back2.startX, back2.endX, back2.detail));
+            System.out.println(String.format(Locale.ROOT,
+                    "GEO_MODE_PROBE_WALK ticks=%d start=%.3f end=%.3f,%.3f,%.3f sprintSeen=%s sneakSeen=%s",
+                    walk.ticks, walk.startX, walk.endX, walk.endY, walk.endZ, walk.sprintSeen, walk.sneakSeen));
+            System.out.println(String.format(Locale.ROOT,
+                    "GEO_MODE_PROBE_SPRINT ticks=%d start=%.3f end=%.3f,%.3f,%.3f sprintSeen=%s sneakSeen=%s ratio=%.2f",
+                    sprint.ticks, sprint.startX, sprint.endX, sprint.endY, sprint.endZ, sprint.sprintSeen, sprint.sneakSeen,
                     walk.ticks == 0 ? 0.0 : (double) sprint.ticks / walk.ticks));
             System.out.println(String.format(Locale.ROOT,
-                    "GEO_MODE_PROBE_SNEAK ticks=%d end=%.3f,%.3f,%.3f sprintSeen=%s sneakSeen=%s ratio=%.2f",
-                    sneak.ticks, sneak.endX, sneak.endY, sneak.endZ, sneak.sprintSeen, sneak.sneakSeen,
+                    "GEO_MODE_PROBE_SNEAK ticks=%d start=%.3f end=%.3f,%.3f,%.3f sprintSeen=%s sneakSeen=%s ratio=%.2f",
+                    sneak.ticks, sneak.startX, sneak.endX, sneak.endY, sneak.endZ, sneak.sprintSeen, sneak.sneakSeen,
                     walk.ticks == 0 ? 0.0 : (double) sneak.ticks / walk.ticks));
 
             boolean ok = sprint.ticks < walk.ticks && sneak.ticks > walk.ticks
@@ -127,12 +133,14 @@ public final class GeoPathModeProbe {
         return 1;
     }
 
-    private record MoveResult(boolean ok, int ticks, double endX, double endY, double endZ,
+    private record MoveResult(boolean ok, int ticks, double startX, double endX, double endY, double endZ,
                               boolean sprintSeen, boolean sneakSeen, String detail) {
     }
 
     private static MoveResult move(GeoPathTaskBridgeHost host, MovementMode mode, GoalSpec goal, long deadline) {
         GeoPathTaskSession session = new GeoPathTaskSession(compile(new ProgramNode.Move(mode, goal)));
+        PlayerState before = host.lastState();
+        double startX = before == null ? Double.NaN : before.x();
         session.start();
         int ticks = 0;
         boolean sprintSeen = false;
@@ -151,7 +159,7 @@ public final class GeoPathModeProbe {
         double ey = last == null ? 0 : last.y();
         double ez = last == null ? 0 : last.z();
         boolean ok = session.state() == GeoPathTaskSession.State.COMPLETED;
-        return new MoveResult(ok, ticks, ex, ey, ez, sprintSeen, sneakSeen, session.detail());
+        return new MoveResult(ok, ticks, startX, ex, ey, ez, sprintSeen, sneakSeen, session.detail());
     }
 
     private static boolean requestAndWait(BridgeClient client, BridgeWorldStateSource source, String id,
