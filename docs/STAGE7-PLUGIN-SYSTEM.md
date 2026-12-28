@@ -48,8 +48,15 @@
 - `PluginHostIsolationTest` 用真实子 JVM 覆盖无授权拒绝、默认加载路径、START/STOP 标记与状态流转；core 测试 32 → 33 全过。
 - 说明：子进程与宿主之间的权限 RPC 边界仍待接入（当前子进程只看到 api + 自己的 jar + PluginHostMain，生命周期命令走 stdin/stdout）。
 
+## AI 插件工具链（本轮）
+
+- `PluginDeveloperTools`：`plugin.create_project` 生成 mc-ai-api 模板工程（主类 + 自测类 + 占位 manifest）、`plugin.build` 用 JDK 编译器（≤64 源文件、60s 超时、`-Xlint:all -Werror`）打包 `plugin.jar` 并把真实 sha256 写回 manifest、`plugin.test` 独立类加载器运行生成的自测、`plugin.check` 检查清单/文件哈希/API 兼容/依赖/已安装冲突。
+- 工具表恢复为 16 个真实工具，经 `PluginToolSurface` 与 `PluginMcpEndpoint` 对外可用。
+- `PluginDeveloperToolsTest` 端到端覆盖 create_project → build → test → check → install → request_grant/confirm_grant → enable → disable → uninstall；core 测试 33 → 34 全过。
+- 注意：`plugin.test` 只运行插件自测，不执行真实客户端集成测试；该边界保持只有授权后在受控流程里才能进真实客户端。
+
 ## 尚未做（阶段 7 剩余）
 
 - 隔离插件与宿主之间的权限 RPC 边界（游戏状态/操作等 API 代理）。
-- AI 生成插件模板/编译/测试工具链（`plugin.create_project`/`plugin.build`/`plugin.test`）。
 - 权限授权的 UI 确认流（当前 core 已拆 request/confirm，由 UI 层调用 confirm）。
+- 真实客户端内的插件端到端验收（示例视觉/音频能力包）。

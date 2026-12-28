@@ -181,7 +181,15 @@ public final class PluginMcpEndpoint implements AutoCloseable {
             case "plugin.disable" -> { surface.operations().disable(requireId(id)); yield Map.of("disabled", id); }
             case "plugin.uninstall" -> { surface.operations().uninstall(requireId(id)); yield Map.of("uninstalled", id); }
             case "plugin.verify" -> surface.verify(requirePath(args));
-            case "plugin.check" -> surface.verify(requirePath(args));
+            case "plugin.check" -> surface.check(requirePath(args));
+            case "plugin.create_project" -> surface.createProject(requirePath(args),
+                    requireText(string(args.get("pluginId")), "pluginId"),
+                    string(args.get("version")).isEmpty() ? "1.0.0" : string(args.get("version")),
+                    requireText(string(args.get("packageName")), "packageName"),
+                    requireText(string(args.get("className")), "className"),
+                    stringList(args.get("permissions")));
+            case "plugin.build" -> surface.build(requirePath(args));
+            case "plugin.test" -> surface.test(requirePath(args));
             case "plugin.get_errors" -> surface.getErrors(id.isEmpty() ? null : id, intArg(args, "limit", 50));
             case "plugin.request_grant" -> surface.requestGrant(requireId(id));
             case "plugin.get_grants" -> surface.getGrants();
@@ -233,6 +241,16 @@ public final class PluginMcpEndpoint implements AutoCloseable {
             throw new IllegalArgumentException(field + " is required");
         }
         return value;
+    }
+
+    private static List<String> stringList(Object value) {
+        List<String> list = new ArrayList<>();
+        if (value instanceof List<?> raw) {
+            for (Object item : raw) {
+                list.add(String.valueOf(item));
+            }
+        }
+        return list;
     }
 
     private static int intArg(Map<String, Object> args, String key, int fallback) {

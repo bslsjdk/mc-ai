@@ -26,19 +26,43 @@ public final class PluginToolSurface {
     private static final List<String> TOOLS = List.of(
             "plugin.get_capabilities", "plugin.list", "plugin.install", "plugin.update",
             "plugin.enable", "plugin.disable", "plugin.uninstall", "plugin.verify",
-            "plugin.check", "plugin.get_errors", "plugin.request_grant",
-            "plugin.get_grants", "plugin.confirm_grant");
+            "plugin.check", "plugin.create_project", "plugin.build", "plugin.test",
+            "plugin.get_errors", "plugin.request_grant", "plugin.get_grants", "plugin.confirm_grant");
 
     private final PluginOperations operations;
     private final PluginLog log;
+    private final PluginDeveloperTools developerTools;
 
     public PluginToolSurface(PluginOperations operations, PluginManager manager, PluginLog log) {
         this.operations = operations;
         this.log = log;
+        this.developerTools = new PluginDeveloperTools(this);
     }
 
     public PluginToolSurface(PluginOperations operations, PluginManager manager) {
         this(operations, manager, operations.log());
+    }
+
+    public PluginDeveloperTools developerTools() {
+        return developerTools;
+    }
+
+    public Map<String, Object> createProject(java.nio.file.Path targetDir, String id, String version,
+                                             String packageName, String className, List<String> permissions)
+            throws IOException {
+        return developerTools.createProject(targetDir, id, version, packageName, className, permissions);
+    }
+
+    public Map<String, Object> build(Path projectDir) throws IOException {
+        return developerTools.build(projectDir);
+    }
+
+    public Map<String, Object> test(Path projectDir) throws IOException {
+        return developerTools.test(projectDir);
+    }
+
+    public Map<String, Object> check(Path projectDir) throws IOException {
+        return developerTools.check(projectDir);
     }
 
     public PluginLog log() {
