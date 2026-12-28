@@ -700,6 +700,13 @@ public final class GeoPathModeProbe {
                 failTriggered = true;
             }
             PlayerState s = t.state;
+            if (ticks == 0) {
+                System.out.println(String.format(Locale.ROOT,
+                        "GEO_MODE_PROBE_OUTPUT_STATE mode=%s kind=%s pos=%.4f,%.4f,%.4f onGround=%s "
+                                + "vy=%.4f inWater=%s inLava=%s flying=%s swimming=%s passenger=%s tick=%d",
+                        mode, kind, s.x(), s.y(), s.z(), s.onGround(), s.vy(), s.inWater(), s.inLava(),
+                        s.flying(), s.swimming(), s.passenger(), s.tick()));
+            }
             io.geopath3d.runtime.PlayerState engine = enginePlayer(s);
             RegionVersion live = RegionVersion.captureForChunks(source, source.worldIdentity(),
                     source.worldDimension(), keys);
