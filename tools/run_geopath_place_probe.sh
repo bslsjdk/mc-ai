@@ -109,7 +109,7 @@ for _ in $(seq 1 420); do
       GIVEN_OPS=1
     fi
     if [ "$GIVEN_USE" = 0 ] && grep -q '^GEO_OPS_PROBE_USE_READY ' "$WORK/ops.out"; then
-      echo "give Tester minecraft:bread 2" >&3
+      echo "give Tester minecraft:potion 2" >&3
       GIVEN_USE=1
     fi
     if [ "$GIVEN_PICKUP" = 0 ] && grep -q '^GEO_OPS_PROBE_PICKUP_READY ' "$WORK/ops.out"; then
