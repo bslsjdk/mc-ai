@@ -24,6 +24,11 @@ public final class GeoPathProgramRunner {
         /** Starts/continues navigating to the goal; true when ARRIVED, false when STALE/FAILED. */
         boolean moveTo(io.geopath3d.api.goal.GoalSpec goal);
 
+        /** Mode-aware move; legacy hosts support WALK only. */
+        default boolean moveTo(io.geopath3d.api.goal.GoalSpec goal, io.geopath3d.api.MovementMode mode) {
+            return mode == io.geopath3d.api.MovementMode.WALK && moveTo(goal);
+        }
+
         /** Requests the given orientation (set_look). */
         void lookAt(float yawDegrees, float pitchDegrees);
 
@@ -78,7 +83,7 @@ public final class GeoPathProgramRunner {
         }
         if (node instanceof ProgramNode.Move move) {
             if (!countStep()) return false;
-            boolean ok = host.moveTo(move.goal());
+            boolean ok = host.moveTo(move.goal(), move.mode());
             if (!ok) note = "move failed: " + move.goal();
             return ok;
         }

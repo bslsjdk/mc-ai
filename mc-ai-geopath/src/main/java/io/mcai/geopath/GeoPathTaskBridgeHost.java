@@ -24,6 +24,7 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
     private PlayerState last;
     private GeoPathNavigationSession nav;
     private GoalSpec navGoal;
+    private io.geopath3d.api.MovementMode navMode;
     private boolean inputHeld;
     private String note = "";
 
@@ -41,6 +42,11 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
 
     @Override
     public GeoPathTaskSession.MoveStatus move(GoalSpec goal, long tick) {
+        return move(goal, io.geopath3d.api.MovementMode.WALK, tick);
+    }
+
+    @Override
+    public GeoPathTaskSession.MoveStatus move(GoalSpec goal, io.geopath3d.api.MovementMode mode, long tick) {
         PlayerState state = pump();
         if (state == null) {
             release();
@@ -52,10 +58,11 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
             note = "screen open while moving";
             return GeoPathTaskSession.MoveStatus.FAILED;
         }
-        if (nav == null || !goal.equals(navGoal)) {
+        if (nav == null || !goal.equals(navGoal) || navMode != mode) {
             release();
-            nav = new GeoPathNavigationSession(source, goal, minX, minY, minZ, maxX, maxY, maxZ, 512);
+            nav = new GeoPathNavigationSession(source, goal, minX, minY, minZ, maxX, maxY, maxZ, 512, mode);
             navGoal = goal;
+            navMode = mode;
         }
         GeoPathNavigationSession.Step step = nav.tick(state, state.tick(), false);
         try {
@@ -77,11 +84,13 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
             inputHeld = false;
             nav = null;
             navGoal = null;
+            navMode = null;
             return GeoPathTaskSession.MoveStatus.FAILED;
         }
         if (step.phase() == GeoPathNavigationSession.Phase.ARRIVED) {
             nav = null;
             navGoal = null;
+            navMode = null;
             return GeoPathTaskSession.MoveStatus.ARRIVED;
         }
         if (step.phase() == GeoPathNavigationSession.Phase.FAILED
@@ -89,6 +98,7 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
             note = "move failed: " + step.detail();
             nav = null;
             navGoal = null;
+            navMode = null;
             return GeoPathTaskSession.MoveStatus.FAILED;
         }
         return GeoPathTaskSession.MoveStatus.RUNNING;

@@ -37,6 +37,11 @@ public final class GeoPathTaskSession {
     public interface Host {
         MoveStatus move(GoalSpec goal, long tick);
 
+        /** Mode-aware move; legacy hosts support WALK only. */
+        default MoveStatus move(GoalSpec goal, io.geopath3d.api.MovementMode mode, long tick) {
+            return mode == io.geopath3d.api.MovementMode.WALK ? move(goal, tick) : MoveStatus.FAILED;
+        }
+
         void lookAt(float yawDegrees, float pitchDegrees);
 
         boolean lookSettled(float yawDegrees, float pitchDegrees);
@@ -398,7 +403,7 @@ public final class GeoPathTaskSession {
             return prim.remaining <= 0;
         }
         if (node instanceof ProgramNode.Move move) {
-            MoveStatus status = host.move(move.goal(), host.state().tick());
+            MoveStatus status = host.move(move.goal(), move.mode(), host.state().tick());
             if (status == MoveStatus.ARRIVED) return true;
             if (status == MoveStatus.FAILED) {
                 fail("move failed: " + move.goal());

@@ -68,6 +68,12 @@ class GeoPathNavigationSessionTest {
                 Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN);
     }
 
+    private static PlayerState playerWithMotion(double x, double y, double z) {
+        return new PlayerState(1L, x, y, z, 0, 0, 0, 0f, 0f, true, true,
+                0.6, 1.8, false, false, false, false, false, false, false, 1.62,
+                0.08, 0.6, 0.42, 0.1, 0.6, 0.02, 0.025999999);
+    }
+
     @Test
     void restartsCollectionWhenWorldVersionMoves() throws Exception {
         ChurnWorld source = new ChurnWorld();
@@ -146,6 +152,36 @@ class GeoPathNavigationSessionTest {
         assertTrue(session.controllerState() == NavigationExecutionController.State.FAILED
                 || session.controllerState() == NavigationExecutionController.State.STOPPED,
                 "controller must be terminal-not-arrived, was " + session.controllerState());
+    }
+
+    @Test
+    void modePlanningCarriesSprintAndSneakOutputFlags() throws Exception {
+        for (io.geopath3d.api.MovementMode mode : new io.geopath3d.api.MovementMode[]{
+                io.geopath3d.api.MovementMode.SPRINT, io.geopath3d.api.MovementMode.SNEAK}) {
+            FlatWorld source = new FlatWorld();
+            GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
+            GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                    -4, 62, -4, 4, 66, 4, 64, mode);
+            GeoPathNavigationSession.Step step = null;
+            boolean sawFlag = false;
+            int ticks = 0;
+            while (ticks++ < 3000) {
+                step = session.tick(playerWithMotion(0.5, 64.0, 0.5), 100L + ticks, false);
+                Thread.sleep(1);
+                if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && step.output() != null) {
+                    if (mode == io.geopath3d.api.MovementMode.SPRINT && step.output().sprint()) sawFlag = true;
+                    if (mode == io.geopath3d.api.MovementMode.SNEAK && step.output().sneak()) sawFlag = true;
+                    if (sawFlag) break;
+                }
+                if (step.phase() == GeoPathNavigationSession.Phase.FAILED) {
+                    throw new AssertionError("mode " + mode + " planning/execution failed: " + step.detail());
+                }
+            }
+            assertNotNull(step);
+            assertTrue(sawFlag, "mode " + mode + " output did not carry flag; phase=" + step.phase()
+                    + " detail=" + step.detail());
+            session.release();
+        }
     }
 
     @Test

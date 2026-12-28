@@ -1,19 +1,23 @@
 package io.mcai.geopath;
 
 import io.geopath3d.action.Action;
+import io.geopath3d.action.ActionMotionChecker;
 import io.geopath3d.action.MotionParameters;
 import io.geopath3d.action.SnapshotMotionQuery;
 import io.geopath3d.api.GeoPath3D;
+import io.geopath3d.api.MovementMode;
 import io.geopath3d.api.goal.GoalContext;
 import io.geopath3d.api.goal.GoalResolution;
 import io.geopath3d.api.goal.GoalSpec;
 import io.geopath3d.api.goal.ResolvedGoal;
 import io.geopath3d.collision.ContactPolicy;
 import io.geopath3d.dynamic.DynamicObstacle;
+import io.geopath3d.environment.CollisionWorld;
 import io.geopath3d.environment.EnvironmentSnapshot;
 import io.geopath3d.geometry.Shape3D;
 import io.geopath3d.math.Vector3;
 import io.geopath3d.movement.MovementProfile;
+import io.geopath3d.path.Path;
 import io.geopath3d.planning.SearchBudget;
 import io.geopath3d.runtime.ChunkCoverage;
 import io.geopath3d.runtime.DynamicAdapter;
@@ -28,6 +32,8 @@ import io.geopath3d.runtime.NavigationExecutionController;
 import io.geopath3d.runtime.PlanScheduleGate;
 import io.geopath3d.runtime.RecoverySession;
 import io.geopath3d.runtime.RunningDynamicMonitor;
+import io.geopath3d.runtime.TemporalActionPlanner;
+import io.geopath3d.runtime.TimedPath;
 import io.geopath3d.runtime.RecoveryState;
 import io.geopath3d.runtime.PlayerState;
 import io.geopath3d.runtime.RegionVersion;
@@ -62,6 +68,7 @@ public final class GeoPathNavigationSession {
     private final Object worldToken;
     private final String dimension;
     private final GeoPath3D api;
+    private final MovementMode mode;
     private GoalSpec goalSpec;
     private NavigationExecutionController controller = newController();
     private final int minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice;
@@ -76,6 +83,7 @@ public final class GeoPathNavigationSession {
     });
     private NavigationCoordinator coordinator;
     private CompletableFuture<NavigationCoordinator.Result> pending;
+    private CompletableFuture<ModePlan> pendingMode;
     private boolean planning;
     private Map<Long, EntityObservation> entities = Map.of();
     private RecoverySession recovery;
@@ -98,6 +106,12 @@ public final class GeoPathNavigationSession {
     public GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
                                     int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
                                     int blocksPerSlice) {
+        this(source, goalSpec, minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice, MovementMode.WALK);
+    }
+
+    public GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
+                                    int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                    int blocksPerSlice, MovementMode mode) {
         if (source == null || goalSpec == null) throw new IllegalArgumentException("source and goal required");
         this.source = source;
         this.goalSpec = goalSpec;
@@ -108,6 +122,7 @@ public final class GeoPathNavigationSession {
         this.minX = minX; this.minY = minY; this.minZ = minZ;
         this.maxX = maxX; this.maxY = maxY; this.maxZ = maxZ;
         this.blocksPerSlice = blocksPerSlice;
+        this.mode = mode == null ? MovementMode.WALK : mode;
     }
 
     public Phase phase() {
@@ -180,9 +195,28 @@ public final class GeoPathNavigationSession {
         }
         if (!planned) {
             if (planning) {
-                if (pending == null || !pending.isDone()) {
+                boolean waiting = mode != MovementMode.WALK
+                        ? pendingMode == null || !pendingMode.isDone()
+                        : pending == null || !pending.isDone();
+                if (waiting) {
                     detail = "planning";
                     return new Step(Phase.PLANNING, null, detail);
+                }
+                if (mode != MovementMode.WALK) {
+                    ModePlan modePlan = pendingMode == null ? null : pendingMode.join();
+                    pendingMode = null;
+                    planning = false;
+                    if (modePlan == null || !modePlan.success()) {
+                        detail = modePlan == null ? "mode planning produced no result" : modePlan.note();
+                        terminal = true;
+                        return new Step(Phase.FAILED, null, detail);
+                    }
+                    if (!applyModePlan(modePlan, sessionTick)) {
+                        terminal = true;
+                        return new Step(Phase.FAILED, null, detail);
+                    }
+                    planned = true;
+                    return execute(player, state, manualTakeover, sessionTick);
                 }
                 NavigationCoordinator.Result result = pending.join();
                 pending = null;
@@ -334,6 +368,21 @@ public final class GeoPathNavigationSession {
         pendingGoal = goal.feetPosition();
         dynamicAttempted = obstacles != null;
         dynamicObstaclesEmpty = obstacles != null && obstacles.isEmpty();
+        if (mode != MovementMode.WALK) {
+            if (motion == null) {
+                detail = "mode planning requires real motion parameters";
+                return false;
+            }
+            final EnvironmentSnapshot modeEnv = snapshot;
+            final MovementProfile modeProfile = MinecraftPlayerProfiles.fromStateForMode(player, motion,
+                    new SnapshotMotionQuery(snapshot), snapshot.hasSurfaceProperties(), mode);
+            activeProfile = modeProfile;
+            final Vector3 modeStart = player.feet();
+            final Vector3 modeGoal = goal.feetPosition();
+            pendingMode = CompletableFuture.supplyAsync(() ->
+                    planWithMode(modeEnv, modeProfile, modeStart, modeGoal, sessionTick), plannerExecutor);
+            return true;
+        }
         if (obstacles != null) {
             long windowEnd = sessionTick + api.capabilities().limits().maxScheduleLeadTicks();
             pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
@@ -343,6 +392,56 @@ public final class GeoPathNavigationSession {
                     SearchBudget.unlimited(), motion);
         }
         return true;
+    }
+
+    private record ModePlan(Path path, TimedPath timedPath, boolean success, String note) {
+    }
+
+    private ModePlan planWithMode(EnvironmentSnapshot env, MovementProfile profile, Vector3 start, Vector3 goal,
+                                  long sessionTick) {
+        try {
+            CollisionWorld world = new CollisionWorld(env);
+            ActionMotionChecker checker = new ActionMotionChecker(world, profile, true, mode);
+            TemporalActionPlanner.Config cfg = new TemporalActionPlanner.Config(
+                    TemporalActionPlanner.Mode.ASTAR, 20000, 60, 5, 0.2, true);
+            TemporalActionPlanner planner = new TemporalActionPlanner(checker, profile, env, cfg);
+            long windowEnd = sessionTick + api.capabilities().limits().maxScheduleLeadTicks();
+            TemporalActionPlanner.Result result = planner.plan(start, goal, sessionTick, List.of(), windowEnd);
+            if (!result.success() || result.path() == null || result.timedPath() == null) {
+                return new ModePlan(null, null, false, "mode planning " + mode + " failed: " + result.reason());
+            }
+            return new ModePlan(result.path(), result.timedPath(), true, "mode plan " + mode
+                    + " arrival=" + result.arrivalTick());
+        } catch (RuntimeException failure) {
+            return new ModePlan(null, null, false, "mode planning " + mode + " error: " + failure);
+        }
+    }
+
+    private boolean applyModePlan(ModePlan plan, long sessionTick) {
+        try {
+            var keys = RegionVersion.pathChunkKeys(plan.path().waypoints(), PATH_CHUNK_MARGIN);
+            RegionVersion scoped = planVersion.subset(keys);
+            if (scoped.chunkCount() != keys.size()) {
+                detail = "mode plan path chunks missing from snapshot version: keys=" + keys.size()
+                        + " scoped=" + scoped.chunkCount();
+                return false;
+            }
+            PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(plan.timedPath(), sessionTick,
+                    DynamicRevision.current(), DynamicRevision.current(), 600);
+            if (!verdict.accepted()) {
+                detail = "mode plan schedule rejected: " + verdict.reason();
+                return false;
+            }
+            controller = newController();
+            controller.start(new NavigationExecutionController.ExecutionHandle(0L, plan.path(), worldToken,
+                    dimension, scoped, coverage));
+            startRecoverySession(0L);
+            detail = plan.note() + " waypoints=" + plan.path().waypoints().size();
+            return true;
+        } catch (RuntimeException failure) {
+            detail = "mode plan apply failed: " + failure;
+            return false;
+        }
     }
 
     private boolean applyResult(NavigationCoordinator.Result result, PlayerState player, long sessionTick) {
@@ -559,6 +658,7 @@ public final class GeoPathNavigationSession {
             coordinator.cancelActive();
         }
         pending = null;
+        pendingMode = null;
         planning = false;
     }
 
