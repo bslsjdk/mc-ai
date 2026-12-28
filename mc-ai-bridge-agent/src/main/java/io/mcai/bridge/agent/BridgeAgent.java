@@ -37,7 +37,7 @@ public final class BridgeAgent {
             System.out.println("MC_AI_AGENT_PACKET_SETUP target=" + packetTarget + " hooks=" + packetHooks.keySet());
             System.out.flush();
             if (packetHooks.size() == 4 && packetTarget != null && !packetTarget.isBlank()) {
-                instrumentation.addTransformer(new PacketHookTransformer(packetTarget, packetHooks));
+                instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), packetHooks));
                 System.out.println("MC_AI_AGENT_PACKET_TRANSFORMER_ADDED " + packetTarget);
                 System.out.flush();
             } else {
