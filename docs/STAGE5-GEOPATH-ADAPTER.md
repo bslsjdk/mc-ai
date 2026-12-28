@@ -137,3 +137,12 @@
 - `RecoverySession.Ports`、`WorldChangeLog` 未接；`reliableChunkVersions` 目前只来自 Agent 的钩子安装+无丢弃判断，覆盖完整性待联调。
 - 真实方块变化（破坏/放置）触发 `block_delta` 未验证（等 Action 命令）；物品栏/容器观测、Action 命令与结果验证、无画面进一步（不建 Window/GL/音频）、最小资源、内存基准仍未做。
 - `chunkVersion`/`lifecycle` 为 0 的情况（加入后未发生该区块事件）属正常初始值；阶段 5 联调时按 `RegionVersion` 语义确认是否需要非零基线。
+
+## 9. 阶段 8 客户端侧内存长跑（真实原版客户端 + Bridge + GeoPath3D 探针）
+
+- 工具：`tools/run_client_memory_longrun.sh` + CI job `client-memory-longrun`（workflow_dispatch input `longrun=true` 才跑）：专用超平面服务器 + 真实客户端（Xvfb 软渲染、`--memory 512`、GeoPath3D 0.3.9 agent），循环跑 nav/task/program 探针（task 每 3 轮、program 每 4 轮），每轮采样客户端进程 `VmRSS`、线程数、`jstat -gc` used 堆与 GC 计数，开头/结尾各强制 GC 一次看 retained heap。
+- 云端数据（run `52142808890`，commit `834b90b`，job `161235937282` success，20 分钟）：**106 轮全部成功**（nav 62、task 22、program 22，0 失败），客户端 tick 24280。
+- 内存：RSS 首轮 1137.6 MB → 峰值 1222.9 MB（第 23 轮，软件渲染 MESA 缓冲）→ 稳定在 1195 MB 左右；首 10 轮均值 1141.2 MB、末 10 轮均值 1195.7 MB（+54 MB 后走平）。used 堆 219.6–481.6 MB 波动（512MB 堆上限正常回收）。线程 43–46 稳定。
+- retained heap（强制 GC 后）：baseline 244.8 MB → 结束 233.0 MB（-11.6 MB，无泄漏）。
+- 结论：Bridge（agent 在客户端 JVM 内）+ GeoPath3D 全链路在真实客户端 20 分钟高强度探针下无泄漏、无线程/GC 堆积；软件渲染 LLVMpipe 的 GL 缓冲是 RSS 主要来源（硬件渲染下应更低）。合计 ~1GB 预算结论：`--memory 512` 下客户端 JVM used 堆 ≤480 MB + metaspace ~96 MB，服务器 JVM 1GB 上限（实际 used ~230-400 MB），引擎 retained ~11 MB——真实硬件渲染客户端整体可控，详细对账待硬件渲染数据。
+- 首次长跑（run `52138012529`，commit `3281262`）暴露 Bridge IPC 重连 bug：探针退出后 agent 的旧 writer 线程会把重连的新 socket 误判为已连接，后续探针全部卡死；已修（`closeClient` 按 socket 归属过滤 + 断开时中断 writer + 重连时重发 `world_state`，commit `8d4c3a7`），修复后 106 轮全过。
