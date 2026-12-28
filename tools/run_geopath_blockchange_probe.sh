@@ -140,11 +140,17 @@ CODE_B=$?
 set -e
 cat "$WORK/nav-b.out"
 DELTAS_B=$(grep -c '^GEO_NAV_PROBE_DELTA ' "$WORK/nav-b.out" || true)
+STALE_RECOVERY=$(grep -q 'GEO_NAV_PROBE_GATE stale' "$WORK/nav-b.out" \
+  && grep -q 'GEO_NAV_PROBE_RECOVERY' "$WORK/nav-b.out" \
+  && grep -q 'GEO_NAV_PROBE_RECOVERED' "$WORK/nav-b.out" && echo yes || echo no)
+# If the wall lands while the first plan is still on the background planner, the gate rejects
+# that plan with "plan rejected: STALE ..." and the probe retries the candidate from a fresh
+# snapshot. That is also a correct staleness path (it must never execute the stale plan).
+STALE_RETRY=$(grep -q '^GEO_NAV_PROBE_RETRY ' "$WORK/nav-b.out" \
+  && grep -q 'plan rejected: STALE' "$WORK/nav-b.out" && echo yes || echo no)
 if [ "$CODE_B" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/nav-b.out" \
-    || ! grep -q 'GEO_NAV_PROBE_GATE stale' "$WORK/nav-b.out" \
-    || ! grep -q 'GEO_NAV_PROBE_RECOVERY' "$WORK/nav-b.out" \
-    || ! grep -q 'GEO_NAV_PROBE_RECOVERED' "$WORK/nav-b.out" \
-    || ! grep -q 'GEO_NAV_PROBE_ARRIVED' "$WORK/nav-b.out" || [ "$DELTAS_B" -lt 1 ]; then
+    || ! grep -q 'GEO_NAV_PROBE_ARRIVED' "$WORK/nav-b.out" || [ "$DELTAS_B" -lt 1 ] \
+    || { [ "$STALE_RECOVERY" != yes ] && [ "$STALE_RETRY" != yes ]; }; then
   fail "scenario B failed (exit $CODE_B, deltas=$DELTAS_B)"
 fi
 echo "setblock $IN_X $IN_Y $IN_Z minecraft:air" >&3
