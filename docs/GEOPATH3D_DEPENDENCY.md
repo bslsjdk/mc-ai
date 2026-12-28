@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.3.9`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.9，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.4.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.0，阶段 7 扩展接口版本）；`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.9`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.0`
 
 ## 固定制品与校验
 
@@ -183,3 +183,10 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - retained heap 每 33 轮采样：11.0 → 10.7 → 10.7 → 10.7 → 10.7 → 10.7 MB，200 轮无增长；线程数始终 6；GC 66 次共 245 ms（G1 ~3.7 ms/次，线性无堆积）。
 - 同 run：快照 6.76 ms / 8.41 MB、静态 1.24 ms / 0.79 MB、动态空障碍 82.7 ms / 97.85 MB、1 障碍 384.3 ms / 554.68 MB、controller tick 0.007 ms / 0.13 MB。
 - 引擎侧长稳证据已齐；待 mc-ai 真实客户端长跑内存数据一起对 mc-ai + MC + 引擎合计 ~1 GB 预算。
+
+## v0.4.0（阶段 7 扩展接口版本，2026-12-28）
+
+- 制品：`geopath3d-0.4.0.jar` 786,380 字节，SHA-256 `74a53849d9f800d2d47699862fe499d6bae8b474c77fedcf903f8facb7390e3e`，392 classes；协议 1.0，`Implementation-Version: 0.4.0`。
+- 公开新增：`io.geopath3d.api.extension.PlanningExtension`（id/version/goalTypes/movementModes/actionKinds/planKinds/resolveGoal），`GeoPath3D.withExtensions(ext...)` / `new GeoPath3D(policy, List<PlanningExtension>)` / `extensions()`，扩展能力合并进 `capabilities()`，声明 GoalType 的扩展优先于内置 GoalResolver。
+- mc-ai 侧评估：`mc-ai-geopath` 现有 28 个测试在 0.4.0 下直接编译通过并全绿（javac `-Xlint:all -Werror`，本地）；0.3.9 → 0.4.0 无破坏性 API 变化，不需要新增适配层；0.4.1 同样本地编译+28/28 通过（含 SNEAK/SPRINT 引擎支持）。
+- 本轮将 mc-ai pin 从 0.3.9 升到 0.4.0；扩展点注册（`mc-ai-geopath` 代表插件注册 `PlanningExtension`）与 0.4.1 模式适配待后续接入。
