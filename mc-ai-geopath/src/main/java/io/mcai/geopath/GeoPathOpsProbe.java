@@ -196,34 +196,34 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED agent did not recover after malformed commands");
                 return 1;
             }
-            // 6) item use: hold use on a potion (drinkable without hunger) for 80 client ticks.
+            // 6) item use: hold use on a milk bucket (drinkable without hunger/components) for 80 client ticks.
             System.out.println("GEO_OPS_PROBE_USE_READY x=" + start.x() + " y=" + start.y() + " z=" + start.z());
-            Map<String, Integer> beforeUseInv = awaitItem(client, source, "minecraft:potion", 2, deadline);
+            Map<String, Integer> beforeUseInv = awaitItem(client, source, "minecraft:milk_bucket", 2, deadline);
             if (beforeUseInv == null) {
-                System.err.println("GEO_OPS_PROBE_FAILED potion was not supplied by the server");
+                System.err.println("GEO_OPS_PROBE_FAILED milk bucket was not supplied by the server");
                 return 1;
             }
             JsonObject invUse = requestInventoryMessage(client, source, "ops-use-inv", deadline);
-            int breadHotbarSlot = findHotbarSlot(invUse, "minecraft:potion");
+            int breadHotbarSlot = findHotbarSlot(invUse, "minecraft:milk_bucket");
             if (breadHotbarSlot < 0) {
-                System.err.println("GEO_OPS_PROBE_FAILED potion is not in the hotbar");
+                System.err.println("GEO_OPS_PROBE_FAILED milk bucket is not in the hotbar");
                 return 1;
             }
             send(client, "select_slot", "slot", breadHotbarSlot);
             drainTicks(client, source, 4, deadline);
-            int breadBefore = count(beforeUseInv, "minecraft:potion");
+            int breadBefore = count(beforeUseInv, "minecraft:milk_bucket");
             JsonObject hold = BridgeClient.message("action_use_hold");
             hold.addProperty("ticks", 80);
             hold.addProperty("hand", "main");
             client.send(hold);
             drainTicks(client, source, 95, deadline);
             Map<String, Integer> afterUse = requestInventory(client, source, "ops-use-after", deadline);
-            int breadAfter = count(afterUse, "minecraft:potion");
+            int breadAfter = count(afterUse, "minecraft:milk_bucket");
             boolean useOk = breadAfter < breadBefore;
-            System.out.println("GEO_OPS_PROBE_USE potionBefore=" + breadBefore + " potionAfter=" + breadAfter
+            System.out.println("GEO_OPS_PROBE_USE milkBefore=" + breadBefore + " milkAfter=" + breadAfter
                     + " hotbarSlot=" + breadHotbarSlot + " ok=" + useOk);
             if (!useOk) {
-                System.err.println("GEO_OPS_PROBE_FAILED held item use did not consume potion");
+                System.err.println("GEO_OPS_PROBE_FAILED held item use did not consume milk bucket");
                 return 1;
             }
 
