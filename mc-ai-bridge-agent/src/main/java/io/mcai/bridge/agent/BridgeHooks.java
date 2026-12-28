@@ -893,6 +893,8 @@ public final class BridgeHooks {
         vecX = publicField(vecClass, required("vec3.x"));
         vecY = publicField(vecClass, required("vec3.y"));
         vecZ = publicField(vecClass, required("vec3.z"));
+        // Snapshot block position accessors before any packet hook can record a mutable BlockPos.
+        tracker.resolveCoordinates(loader);
         resolved = true;
         log("MC_AI_AGENT_RESOLVED client=" + clientClass.getName() + " player=" + playerClass.getName()
                 + " input=" + inputClass.getName());

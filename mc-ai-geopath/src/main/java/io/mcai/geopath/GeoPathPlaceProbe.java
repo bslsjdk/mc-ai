@@ -50,20 +50,24 @@ public final class GeoPathPlaceProbe {
     static int run(String[] args) throws Exception {
         if (args.length < 1) throw new IllegalArgumentException("usage: GeoPathPlaceProbe <endpoint.json> [timeoutSeconds]");
         Path endpointFile = Path.of(args[0]);
-        long deadline = System.currentTimeMillis() + (args.length > 1 ? Long.parseLong(args[1]) : 150) * 1000L;
+        long budgetMs = (args.length > 1 ? Long.parseLong(args[1]) : 150) * 1000L;
+        long endpointDeadline = System.currentTimeMillis() + budgetMs;
         while (!Files.isRegularFile(endpointFile)) {
-            if (System.currentTimeMillis() > deadline) throw new java.io.IOException("endpoint file not found");
+            if (System.currentTimeMillis() > endpointDeadline) throw new java.io.IOException("endpoint file not found");
             Thread.sleep(200);
         }
         BridgeEndpoint endpoint = BridgeEndpoint.read(endpointFile);
         BridgeWorldStateSource source = new BridgeWorldStateSource();
         try (BridgeClient client = BridgeClient.connect(endpoint)) {
             System.out.println("GEO_PLACE_PROBE_HELLO " + client.hello());
-            PlayerState start = waitForStart(client, source, deadline);
+            // Join, navigation and interaction each get their own budget so a slow join cannot
+            // leave the action_use / block_delta verification without time.
+            PlayerState start = waitForStart(client, source, System.currentTimeMillis() + budgetMs);
             if (start == null) {
                 System.err.println("GEO_PLACE_PROBE_FAILED player never became controllable");
                 return 1;
             }
+            long deadline = System.currentTimeMillis() + budgetMs;
             int bx = (int) Math.floor(start.x());
             int by = (int) Math.floor(start.y());
             int bz = (int) Math.floor(start.z());
@@ -162,22 +166,23 @@ public final class GeoPathPlaceProbe {
                 return 1;
             }
             System.out.println("GEO_PLACE_PROBE_ARRIVED");
+            long actionDeadline = System.currentTimeMillis() + 60000L;
 
             // 2) aim and wait for the orientation to settle (2 degrees)
             client.send(BridgeClient.setLook(stand.yawDegrees(), stand.pitchDegrees()));
-            if (!waitLook(client, stand.yawDegrees(), stand.pitchDegrees(), 2.0f, deadline)) {
+            if (!waitLook(client, stand.yawDegrees(), stand.pitchDegrees(), 2.0f, actionDeadline)) {
                 System.err.println("GEO_PLACE_PROBE_FAILED look did not settle");
                 return 1;
             }
             System.out.println("GEO_PLACE_PROBE_LOOK_OK");
 
             // 3) inventory before (wait for the operator's give command to land)
-            Map<String, Integer> before = requestInventory(client, source, "inv1", deadline);
-            long waitStoneUntil = Math.min(deadline, System.currentTimeMillis() + 15000L);
+            Map<String, Integer> before = requestInventory(client, source, "inv1", actionDeadline);
+            long waitStoneUntil = Math.min(actionDeadline, System.currentTimeMillis() + 15000L);
             int tries = 0;
             while (!before.containsKey("minecraft:stone") && System.currentTimeMillis() < waitStoneUntil) {
                 Thread.sleep(200L);
-                before = requestInventory(client, source, "inv" + (2 + tries), deadline);
+                before = requestInventory(client, source, "inv" + (2 + tries), actionDeadline);
                 tries++;
             }
             System.out.println("GEO_PLACE_PROBE_INV_BEFORE " + before);
@@ -200,7 +205,8 @@ public final class GeoPathPlaceProbe {
 
             // 5) wait for block_delta at the target cell, then refresh and verify by blockId
             boolean deltaSeen = false;
-            while (System.currentTimeMillis() < deadline) {
+            long deltaDeadline = Math.min(actionDeadline, System.currentTimeMillis() + 15000L);
+            while (System.currentTimeMillis() < deltaDeadline) {
                 JsonObject message = client.read();
                 if (message == null) throw new java.io.IOException("bridge closed while waiting for delta");
                 source.apply(message);
@@ -222,7 +228,7 @@ public final class GeoPathPlaceProbe {
             }
             int rMinX = gx - 3, rMaxX = gx + 3, rMinZ = gz - 3, rMaxZ = gz + 3;
             int rMinY = by - 2, rMaxY = by + 2;
-            if (!requestAndWait(client, source, "p2", rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ, deadline)) {
+            if (!requestAndWait(client, source, "p2", rMinX, rMinY, rMinZ, rMaxX, rMaxY, rMaxZ, actionDeadline)) {
                 System.err.println("GEO_PLACE_PROBE_FAILED no verify blocks_snapshot");
                 return 1;
             }
@@ -231,7 +237,7 @@ public final class GeoPathPlaceProbe {
             System.out.println("GEO_PLACE_PROBE_VERIFY blockId=" + actual + " expected="
                     + verification.expectedState() + " blockOk=" + blockOk);
 
-            Map<String, Integer> after = requestInventory(client, source, "inv-after", deadline);
+            Map<String, Integer> after = requestInventory(client, source, "inv-after", actionDeadline);
             Map<String, Integer> diff = new HashMap<>();
             for (Map.Entry<String, Integer> e : after.entrySet()) {
                 int delta = e.getValue() - before.getOrDefault(e.getKey(), 0);

@@ -60,21 +60,91 @@ if [ ! -f "$ENDPOINT" ]; then
 fi
 
 echo "== run the mode probe"
-set +e
-"$GEO_PROBE_BIN" --mode "$ENDPOINT" 180 > "$WORK/probe.out" 2>&1
-PROBE_CODE=$?
-set -e
-cat "$WORK/probe.out"
-if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_MODE_PROBE_OK' "$WORK/probe.out"; then
-  echo "geopath mode probe failed (exit $PROBE_CODE)"
+ARENA="$WORK/arena"
+PROBE_LOG="$WORK/probe.out"
+mkdir -p "$ARENA"
+"$GEO_PROBE_BIN" --mode "$ENDPOINT" 240 "$ARENA" > "$PROBE_LOG" 2>&1 &
+PROBE_PID=$!
+
+wait_file() {
+  local f="$1"
+  for _ in $(seq 1 900); do
+    [ -f "$f" ] && return 0
+    kill -0 "$PROBE_PID" 2>/dev/null || return 1
+    sleep 0.1
+  done
+  return 1
+}
+
+wait_fill_count() {
+  local want="$1"
+  for _ in $(seq 1 200); do
+    local got
+    got=$(grep -F -c 'Successfully filled' "$SERVER_DIR/server.log" 2>/dev/null || true)
+    [ "${got:-0}" -ge "$want" ] && return 0
+    kill -0 "$PROBE_PID" 2>/dev/null || return 1
+    sleep 0.1
+  done
+  return 1
+}
+
+fail_probe() {
+  echo "$1"
+  cat "$PROBE_LOG" 2>/dev/null || true
   echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
   echo "--- client log tail"; tail -120 "$CLIENT_LOG" | cut -c1-300 || true
   echo "--- server log tail"; tail -40 "$SERVER_DIR/server.log" || true
   "$LAUNCHER" stop --session "$SESSION" || true
   echo "stop" >&3 || true
+  kill "$PROBE_PID" 2>/dev/null || true
   pkill -f 'mc-ai-launcher' || true
   pkill -f 'net.minecraft.client.main.Main' || true
   exit 1
+}
+
+# Stage 1: top-slab ceiling (1.5-block gap) - standing blocked, sneaking passes.
+if ! wait_file "$ARENA/gap.request"; then
+  fail_probe "mode probe never requested the gap arena"
+fi
+read -r BX BY BZ < "$ARENA/gap.request"
+GX1=$((BX + 1)); GX2=$((BX + 4)); GY=$((BY + 1)); GZ1=$((BZ - 1)); GZ2=$((BZ + 1))
+BEFORE_FILL=$(grep -F -c 'Successfully filled' "$SERVER_DIR/server.log" 2>/dev/null || true)
+echo "== console gap arena fill slabs $GX1 $GY $GZ1 $GX2 $GY $GZ2"
+TP=$(awk -v bx="$BX" -v by="$BY" -v bz="$BZ" 'BEGIN{printf "%.1f %d %.1f", bx+0.5, by, bz+0.5}')
+echo "tp Tester $TP -90 0" >&3
+echo "fill $GX1 $GY $GZ1 $GX2 $GY $GZ2 minecraft:oak_slab[type=top]" >&3
+if ! wait_fill_count $((BEFORE_FILL + 1)); then
+  fail_probe "gap arena slab fill did not complete"
+fi
+sleep 0.5
+touch "$ARENA/gap.ready"
+
+# Stage 2: 3-block-deep pit at the platform edge - sneaking forward must not fall.
+if ! wait_file "$ARENA/edge.request"; then
+  fail_probe "mode probe never requested the edge arena"
+fi
+read -r BX BY BZ < "$ARENA/edge.request"
+BEFORE_FILL=$(grep -F -c 'Successfully filled' "$SERVER_DIR/server.log" 2>/dev/null || true)
+echo "== console edge arena clear slabs and dig pit"
+TP=$(awk -v bx="$BX" -v by="$BY" -v bz="$BZ" 'BEGIN{printf "%.1f %d %.1f", bx+0.5, by, bz+0.5}')
+echo "tp Tester $TP -90 0" >&3
+echo "fill $((BX + 1)) $((BY + 1)) $((BZ - 1)) $((BX + 4)) $((BY + 1)) $((BZ + 1)) air" >&3
+echo "fill $((BX + 3)) $((BY - 1)) $((BZ - 1)) $((BX + 6)) $((BY - 3)) $((BZ + 1)) air" >&3
+if ! wait_fill_count $((BEFORE_FILL + 2)); then
+  fail_probe "edge arena fill commands did not complete"
+fi
+sleep 0.5
+touch "$ARENA/edge.ready"
+
+set +e
+wait "$PROBE_PID"
+PROBE_CODE=$?
+set -e
+cat "$PROBE_LOG"
+if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_MODE_PROBE_OK' "$PROBE_LOG" \
+    || ! grep -q 'GEO_MODE_PROBE_GAP .* ok=true' "$PROBE_LOG" \
+    || ! grep -q 'GEO_MODE_PROBE_EDGE .* ok=true' "$PROBE_LOG"; then
+  fail_probe "geopath mode probe failed (exit $PROBE_CODE)"
 fi
 echo "== stop client and server"
 "$LAUNCHER" stop --session "$SESSION" || true

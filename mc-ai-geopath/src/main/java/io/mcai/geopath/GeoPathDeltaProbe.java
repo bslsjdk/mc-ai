@@ -40,9 +40,10 @@ public final class GeoPathDeltaProbe {
             throw new IllegalArgumentException("usage: GeoPathDeltaProbe <endpoint.json> [timeoutSeconds]");
         }
         Path endpointFile = Path.of(args[0]);
-        long deadline = System.currentTimeMillis() + (args.length > 1 ? Long.parseLong(args[1]) : 150) * 1000L;
+        long budgetMs = (args.length > 1 ? Long.parseLong(args[1]) : 150) * 1000L;
+        long endpointDeadline = System.currentTimeMillis() + budgetMs;
         while (!Files.isRegularFile(endpointFile)) {
-            if (System.currentTimeMillis() > deadline) {
+            if (System.currentTimeMillis() > endpointDeadline) {
                 throw new java.io.IOException("endpoint file not found: " + endpointFile);
             }
             Thread.sleep(200);
@@ -51,11 +52,14 @@ public final class GeoPathDeltaProbe {
         BridgeWorldStateSource source = new BridgeWorldStateSource();
         try (BridgeClient client = BridgeClient.connect(endpoint)) {
             System.out.println("GEO_DELTA_PROBE_HELLO " + client.hello());
-            PlayerState start = waitForStart(client, source, deadline);
+            // Each phase has its own budget: a slow world join must not starve the block_delta,
+            // fill and use verification phases.
+            PlayerState start = waitForStart(client, source, System.currentTimeMillis() + budgetMs);
             if (start == null) {
                 System.err.println("GEO_NAV_PROBE_FAILED player never became controllable");
                 return 1;
             }
+            long deadline = System.currentTimeMillis() + budgetMs;
             int bx = (int) Math.floor(start.x());
             int by = (int) Math.floor(start.y());
             int bz = (int) Math.floor(start.z());
@@ -157,7 +161,8 @@ public final class GeoPathDeltaProbe {
                         System.out.flush();
                         long fillEnv = envNow;
                         int fillDeltas = 0;
-                        while (System.currentTimeMillis() < deadline) {
+                        long fillDeadline = System.currentTimeMillis() + 20000L;
+                        while (System.currentTimeMillis() < fillDeadline) {
                             JsonObject fillMessage = client.read();
                             if (fillMessage == null) {
                                 throw new java.io.IOException("bridge closed while waiting for fill deltas");
