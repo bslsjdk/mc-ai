@@ -7,8 +7,8 @@
 ## 1. 统一消息
 
 - `operation_request{requestId, operation, arguments:{...}, deadlineTick?}`（下行，**外层统一入口**）→ 先回 `operation_accepted{requestId, deadlineTick}`（可并入 result 前的事件），最终必须回 `operation_result`。
-  - **当前实现对齐**：控制侧 `UnifiedControlClient.executeOperation(operation, arguments, timeoutMs)` 提供统一外层 API，返回稳定的 `OperationResult`；为兼容已落地 Agent，动作类 operation 在线路上仍发送对应的直接命令（`type=<command>` + `requestId`），等待 `action_result` 后映射为 `OperationResult`（`COMPLETED→VERIFIED`，`FAILED→FAILED/ACTION_FAILED`，`REJECTED→UNSUPPORTED`（错误码 UNSUPPORTED/NOT_IMPLEMENTED）或 FAILED，超时→TIMEOUT）；观察类 operation 走现有 `request_*`/快照消息后返回 `OperationResult{observation=snapshot}`。
-  - Agent 后续可选择原生接受 `operation_request`：外层 `operation` + `arguments` 与直接命令同义，`requestId` 透传，终态同时回 `operation_result`（并保留 `action_result` 作为动作细节/进度）；新旧 Agent 通过握手与 `capabilities_snapshot` 区分；在 Agent 实现前 `UnifiedControlClient` 的直接命令映射已可用。
+  - **当前实现对齐（B p3 已实现外层）**：控制侧 `UnifiedControlClient.executeOperation(operation, arguments, timeoutMs)` 对动作 op 及 `player.state`/`inventory`/`container`/`capability.discovery` 现在直接发送原生 `operation_request`，等待匹配 requestId 的 `operation_result` 并解析为 `OperationResult`（中间 `action_result` 仍入 history）；超时返回 TIMEOUT + error{code=TIMEOUT, reason=TIMEOUT}，不把静默当成功。`world.blocks`/`world.entities` 暂仍走直接 `request_blocks`/`request_entities` 快照（Agent 的 operation 外层对这两个返回 UNSUPPORTED，待 B 补 observation 包装）；`item.pickup` 由控制侧轮询 inventory 验证；`executeAction` 直接命令+action_result 保留给兼容/进度场景。
+  - Agent 侧 `request_capabilities` 已返回 `capabilities_snapshot`；当前 Agent 快照把 `crafting`/`item.pickup` 标 UNAVAILABLE（item.pickup 属控制侧验证；crafting 已有真实 workbench 命令证据，B 应更新快照可用性）；`world.blocks`/`world.entities` op 外层暂 UNSUPPORTED。`action_use_hold` requestId→action_result/operation_result 仍待 B 补（schema 已正式化）。
 - `operation_result{requestId, operation, state, verified, detail, error?, observation?, tick}`：
   - `state`：REQUESTED/ACCEPTED/RUNNING/VERIFIED/FAILED/UNSUPPORTED/TIMEOUT/CANCELLED。
   - `verified=true` 只在真实游戏状态变化/观测验证通过后出现；不把“API 调用没抛异常”当成功。
@@ -57,9 +57,10 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 - `action_interact{requestId, entityId?, hand?, x?, y?, z?, face?}` → 非攻击交互（实体用 `interact`/`useItemOn` 真实结果，`stateDelta` 实体/方块/界面变化）。
 - `inventory_move{requestId, fromSlot, toSlot}`、`inventory_equip{requestId, slot, armorSlot}` → `stateDelta` 槽位物品变化；能力缺失返回 REJECTED/UNSUPPORTED。
 - `action_use`/`action_attack` 新增 **requestId** 支持：带 requestId 时 Agent 必须回 `action_result`（action=命令名，COMPLETED 带真实物品/方块/界面 stateDelta，FAILED/REJECTED 带错误码），旧无 requestId 行为保持。
-- `action_use_hold{requestId?, hand?, ticks}`：**正式命令**（不再只是探针专用）；按住使用物品 ticks 个客户端 tick（1..200），终态回 `action_result`（COMPLETED 需物品消耗/状态变化 stateDelta，TIMEOUT/FAILED 给原因）；当前 Agent 先按此实现，`UnifiedControlClient.actionUseHold` 已支持。
+- `action_use_hold{requestId?, hand?, ticks}`：**正式命令**（不再只是探针专用）；按住使用物品 ticks 个客户端 tick（1..200），终态回 `action_result`（COMPLETED 需物品消耗/状态变化 stateDelta，TIMEOUT/FAILED 给原因）；`UnifiedControlClient.actionUseHold` 已支持；B 的 1.21.1 真实客户端 milk 验证通过，requestId→action_result 待 B 补。
 - `item.pickup`：归属**观察/等待校验操作**（不是客户端主动命令；原版自动拾取由客户端逻辑完成）；`UnifiedControlClient.executeOperation("item.pickup",{itemId,timeoutMs})` 轮询 `inventory_snapshot` 验证物品数量增加后返回 VERIFIED + 前后差值，未观察到返回 TIMEOUT；Agent 无需实现拾取动作。
-- `click_container_slot` 的 `clickType`：使用 `ContainerClickType` 枚举（PICKUP/QUICK_MOVE/SWAP/CLONE/THROW/QUICK_CRAFT/PICKUP_ALL）；当前 Agent **仅实现 PICKUP**（真实客户端已验证），其余返回 `REJECTED/UNSUPPORTED`（能力声明不得宣称已支持）；后续按版本映射 `ContainerInput`/`ClickType` 再逐项升级。
+- `click_container_slot` 的 `clickType`：使用 `ContainerClickType` 枚举（PICKUP/QUICK_MOVE/SWAP/CLONE/THROW/QUICK_CRAFT/PICKUP_ALL）；B p3 已在 1.21.1 完成全部映射并通过真实客户端工作台/熔炉探针（run `52398560041` / place job `162081390581`：CRAFT/QUICK_MOVE/SWAP/THROW/RIGHT_CLICK/FURNACE），26.3 clickType 支持仍待 26.3 探针验证；不支持的类型必须返回 REJECTED/UNSUPPORTED，能力声明不得提前宣称。
+- XP/经验字段决定：**不加入 `action_result`/`operation_result` 核心字段**（避免动作结果 schema 膨胀）；后续作为可选增量在 `player_state`（`experienceLevel`/`experienceProgress`/`experienceTotal`）和/或独立观察 operation `player.experience` 提供，Agent 未提供时控制侧按缺省未知处理；当前 P1 不宣称 XP 能力，能力矩阵不列。
 - 握手版本兼容策略：协议仍为 **1.0**（Agents 握手只接受 1.0）；本次新增的 `action_result`、`action_use_hold`、`action_use/action_attack` 的 requestId 字段、`operation_request/result` 均为**可选增量能力**，不改变旧消息字段/语义，旧 Agent 对未知命令回 `REJECTED/UNSUPPORTED` 或不响应（控制侧超时给 TIMEOUT 错误，不当成功）；新 Agent 对旧无 requestId 命令保持旧行为。能力差异通过 `capabilities_snapshot`/版本矩阵报告；未来不兼容协议改动必须升 MAJOR 并通过握手拒绝旧版本，不静默降级。
 
 通用规则：

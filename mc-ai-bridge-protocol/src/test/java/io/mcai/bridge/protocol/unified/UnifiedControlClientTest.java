@@ -49,7 +49,27 @@ class UnifiedControlClientTest {
                         if (command == null) break;
                         received.add(command);
                         commandType = command.has("type") ? command.get("type").getAsString() : "";
-                        if ("action_use".equals(commandType)) {
+                        if ("operation_request".equals(commandType)) {
+                            String requestId = command.get("requestId").getAsString();
+                            String operation = command.get("operation").getAsString();
+                            if ("action_break".equals(operation)) {
+                                JsonLines.write(out, json("{\"type\":\"operation_result\",\"requestId\":\""
+                                        + requestId + "\",\"operation\":\"action_break\",\"state\":\"VERIFIED\","
+                                        + "\"verified\":true,\"detail\":\"block changed\",\"observation\":{"
+                                        + "\"afterBlockId\":\"air\"},\"tick\":6}"));
+                            } else if ("item.use".equals(operation)) {
+                                JsonLines.write(out, json("{\"type\":\"operation_result\",\"requestId\":\""
+                                        + requestId + "\",\"operation\":\"item.use\",\"state\":\"VERIFIED\","
+                                        + "\"verified\":true,\"detail\":\"used\",\"observation\":{"
+                                        + "\"itemUsed\":true},\"tick\":6}"));
+                            } else if ("inventory".equals(operation)) {
+                                JsonLines.write(out, json("{\"type\":\"operation_result\",\"requestId\":\""
+                                        + requestId + "\",\"operation\":\"inventory\",\"state\":\"VERIFIED\","
+                                        + "\"verified\":true,\"detail\":\"inventory\",\"observation\":{"
+                                        + "\"type\":\"inventory_snapshot\",\"selectedSlot\":0,\"slots\":[]},"
+                                        + "\"tick\":6}"));
+                            }
+                        } else if ("action_use".equals(commandType)) {
                             String requestId = command.get("requestId").getAsString();
                             JsonLines.write(out, json("{\"type\":\"action_result\",\"requestId\":\""
                                     + requestId + "\",\"action\":\"action_use\",\"status\":\"COMPLETED\","
@@ -72,11 +92,11 @@ class UnifiedControlClientTest {
                             String requestId = command.get("requestId").getAsString();
                             inventoryCalls++;
                             JsonArray slots = new JsonArray();
-                            if (inventoryCalls >= 4) {
+                            if (inventoryCalls >= 3) {
                                 JsonObject stack = new JsonObject();
                                 stack.addProperty("slot", 0);
                                 stack.addProperty("itemId", "stone");
-                                stack.addProperty("count", inventoryCalls - 3);
+                                stack.addProperty("count", inventoryCalls - 2);
                                 slots.add(stack);
                             }
                             JsonObject snapshot = json("{\"type\":\"inventory_snapshot\",\"requestId\":\""

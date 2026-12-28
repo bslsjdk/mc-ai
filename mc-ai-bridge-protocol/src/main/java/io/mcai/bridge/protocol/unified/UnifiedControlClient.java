@@ -207,31 +207,13 @@ public final class UnifiedControlClient implements Closeable {
             throws IOException {
         if (operation == null || operation.isBlank()) throw new IllegalArgumentException("operation required");
         JsonObject args = arguments == null ? new JsonObject() : arguments.deepCopy();
-        if (isActionOperation(operation)) {
-            return executeActionOperation(operation, args, timeoutMs);
+        if (isActionOperation(operation) || UnifiedOperations.PLAYER_STATE.equals(operation)
+                || UnifiedOperations.INVENTORY.equals(operation)
+                || UnifiedOperations.CONTAINER.equals(operation)
+                || UnifiedOperations.CAPABILITY_DISCOVERY.equals(operation)) {
+            return executeNativeOperation(operation, args, timeoutMs);
         }
         return switch (operation) {
-            case UnifiedOperations.PLAYER_STATE -> {
-                PlayerState state = latestPlayer != null ? latestPlayer : awaitPlayerState(p -> true, timeoutMs);
-                if (state == null) {
-                    yield operationFailure(operation, ExecutionState.TIMEOUT, "player hasn't reported state yet",
-                            new ApiError("TIMEOUT", "no player_state within " + timeoutMs + "ms", false,
-                                    ErrorReason.TIMEOUT));
-                }
-                yield new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
-                        "player_state observed", null,
-                        lastPlayerMessage == null ? new JsonObject() : lastPlayerMessage.deepCopy(),
-                        state.tick());
-            }
-            case UnifiedOperations.INVENTORY -> {
-                JsonObject snapshot = requestInventory(timeoutMs);
-                yield snapshot == null
-                        ? operationFailure(operation, ExecutionState.TIMEOUT, "inventory_snapshot timeout",
-                        new ApiError("TIMEOUT", "no inventory_snapshot within " + timeoutMs + "ms", false,
-                                ErrorReason.TIMEOUT))
-                        : new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
-                        "inventory_snapshot observed", null, snapshot, latestTick);
-            }
             case UnifiedOperations.WORLD_BLOCKS -> {
                 JsonObject snapshot = requestBlocks(args.get("minX").getAsInt(), args.get("minY").getAsInt(),
                         args.get("minZ").getAsInt(), args.get("maxX").getAsInt(), args.get("maxY").getAsInt(),
@@ -253,33 +235,38 @@ public final class UnifiedControlClient implements Closeable {
                         : new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
                         "entities_snapshot observed", null, snapshot, latestTick);
             }
-            case UnifiedOperations.CONTAINER -> {
-                Integer x = args.has("x") ? args.get("x").getAsInt() : null;
-                Integer y = args.has("y") ? args.get("y").getAsInt() : null;
-                Integer z = args.has("z") ? args.get("z").getAsInt() : null;
-                JsonObject snapshot = requestContainer(x, y, z, timeoutMs);
-                yield snapshot == null
-                        ? operationFailure(operation, ExecutionState.TIMEOUT, "container_snapshot timeout",
-                        new ApiError("TIMEOUT", "no container_snapshot within " + timeoutMs + "ms", false,
-                                ErrorReason.TIMEOUT))
-                        : new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
-                        "container_snapshot observed", null, snapshot, latestTick);
-            }
-            case UnifiedOperations.CAPABILITY_DISCOVERY -> {
-                CapabilitySnapshot snapshot = requestCapabilities(timeoutMs);
-                yield snapshot == null
-                        ? operationFailure(operation, ExecutionState.TIMEOUT, "capabilities_snapshot timeout",
-                        new ApiError("TIMEOUT", "no capabilities_snapshot within " + timeoutMs + "ms", false,
-                                ErrorReason.TIMEOUT))
-                        : new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
-                        "capabilities_snapshot observed", null, snapshot.toJson(), latestTick);
-            }
             case UnifiedOperations.ITEM_PICKUP -> waitForPickup(operation, args, timeoutMs);
             default -> operationFailure(operation, ExecutionState.UNSUPPORTED,
                     "unknown unified operation: " + operation,
                     new ApiError("NOT_IMPLEMENTED", "operation not implemented: " + operation, false,
                             ErrorReason.NOT_IMPLEMENTED));
         };
+    }
+
+    private OperationResult executeNativeOperation(String operation, JsonObject args, long timeoutMs)
+            throws IOException {
+        String requestId = nextRequestId("op");
+        JsonObject request = new JsonObject();
+        request.addProperty("type", UnifiedOperations.MESSAGE_OPERATION_REQUEST);
+        request.addProperty("requestId", requestId);
+        request.addProperty("operation", operation);
+        request.add("arguments", args.deepCopy());
+        bridge.send(request);
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        while (true) {
+            JsonObject message = nextMessage(deadline);
+            if (message == null) {
+                return new OperationResult(requestId, operation, ExecutionState.TIMEOUT, false,
+                        "timed out waiting for operation_result",
+                        new ApiError("TIMEOUT", "no operation_result within " + timeoutMs + "ms", false,
+                                ErrorReason.TIMEOUT), new JsonObject(), latestTick);
+            }
+            ingest(message);
+            if (UnifiedOperations.MESSAGE_OPERATION_RESULT.equals(type(message))
+                    && requestId.equals(string(message, "requestId"))) {
+                return OperationResult.from(message);
+            }
+        }
     }
 
     private OperationResult executeActionOperation(String operation, JsonObject args, long timeoutMs)
