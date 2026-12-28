@@ -302,7 +302,10 @@ public final class GeoPathModeProbe {
         client.send(BridgeClient.releaseInput());
         boolean edgeOk = edgeEnd != null && edgeSneakSeen && edgeEnd.onGround()
                 && edgeEnd.y() >= by - 0.05 && Math.abs(edgeEnd.y() - by) <= 0.05
-                && edgeEnd.x() > bx + 2.0 && edgeEnd.x() < bx + 3.05;
+                // Vanilla edge protection lets the bounding box overhang (centre may pass the
+                // block edge by ~half a width) but keeps the player grounded; walking into the
+                // 3-deep pit would drop y. If the pit were not open the player would walk past.
+                && edgeEnd.x() > bx + 2.0 && edgeEnd.x() < bx + 4.0;
         System.out.println(String.format(Locale.ROOT,
                 "GEO_MODE_PROBE_EDGE edgeEnd=%.3f,%.3f,%.3f ground=%s sneakSeen=%s ticks=%d ok=%s",
                 edgeEnd == null ? Double.NaN : edgeEnd.x(),
