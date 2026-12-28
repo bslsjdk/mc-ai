@@ -210,37 +210,18 @@ public final class UnifiedControlClient implements Closeable {
         if (isActionOperation(operation) || UnifiedOperations.PLAYER_STATE.equals(operation)
                 || UnifiedOperations.INVENTORY.equals(operation)
                 || UnifiedOperations.CONTAINER.equals(operation)
-                || UnifiedOperations.CAPABILITY_DISCOVERY.equals(operation)) {
+                || UnifiedOperations.CAPABILITY_DISCOVERY.equals(operation)
+                || UnifiedOperations.WORLD_BLOCKS.equals(operation)
+                || UnifiedOperations.ENTITIES.equals(operation)) {
             return executeNativeOperation(operation, args, timeoutMs);
         }
-        return switch (operation) {
-            case UnifiedOperations.WORLD_BLOCKS -> {
-                JsonObject snapshot = requestBlocks(args.get("minX").getAsInt(), args.get("minY").getAsInt(),
-                        args.get("minZ").getAsInt(), args.get("maxX").getAsInt(), args.get("maxY").getAsInt(),
-                        args.get("maxZ").getAsInt(), timeoutMs);
-                yield snapshot == null
-                        ? operationFailure(operation, ExecutionState.TIMEOUT, "blocks_snapshot timeout",
-                        new ApiError("TIMEOUT", "no blocks_snapshot within " + timeoutMs + "ms", false,
-                                ErrorReason.TIMEOUT))
-                        : new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
-                        "blocks_snapshot observed", null, snapshot, latestTick);
-            }
-            case UnifiedOperations.ENTITIES -> {
-                int radius = args.has("radius") ? args.get("radius").getAsInt() : 32;
-                JsonObject snapshot = requestEntities(radius, timeoutMs);
-                yield snapshot == null
-                        ? operationFailure(operation, ExecutionState.TIMEOUT, "entities_snapshot timeout",
-                        new ApiError("TIMEOUT", "no entities_snapshot within " + timeoutMs + "ms", false,
-                                ErrorReason.TIMEOUT))
-                        : new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
-                        "entities_snapshot observed", null, snapshot, latestTick);
-            }
-            case UnifiedOperations.ITEM_PICKUP -> waitForPickup(operation, args, timeoutMs);
-            default -> operationFailure(operation, ExecutionState.UNSUPPORTED,
-                    "unknown unified operation: " + operation,
-                    new ApiError("NOT_IMPLEMENTED", "operation not implemented: " + operation, false,
-                            ErrorReason.NOT_IMPLEMENTED));
-        };
+        if (UnifiedOperations.ITEM_PICKUP.equals(operation)) {
+            return waitForPickup(operation, args, timeoutMs);
+        }
+        return operationFailure(operation, ExecutionState.UNSUPPORTED,
+                "unknown unified operation: " + operation,
+                new ApiError("NOT_IMPLEMENTED", "operation not implemented: " + operation, false,
+                        ErrorReason.NOT_IMPLEMENTED));
     }
 
     private OperationResult executeNativeOperation(String operation, JsonObject args, long timeoutMs)

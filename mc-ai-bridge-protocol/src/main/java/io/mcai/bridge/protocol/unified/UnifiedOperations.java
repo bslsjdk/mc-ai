@@ -35,6 +35,8 @@ public final class UnifiedOperations {
     public static final String ACTION_USE = "action_use";
     public static final String ACTION_ATTACK = "action_attack";
     public static final String ITEM_USE = "item.use";
+    public static final String CLICK_MENU_BUTTON = "click_menu_button";
+    public static final String ANVIL_RENAME = "anvil_rename";
     public static final String INVENTORY_MOVE_COMMAND = "inventory_move";
     public static final String INVENTORY_EQUIP_COMMAND = "inventory_equip";
     public static final String EXECUTION_RESULTS = "execution.results";
