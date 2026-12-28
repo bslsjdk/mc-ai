@@ -9,10 +9,15 @@ import io.geopath3d.action.ActionTrajectoryVerifier;
 import io.geopath3d.action.JumpDynamics;
 import io.geopath3d.action.MotionParameters;
 import io.geopath3d.action.SnapshotMotionQuery;
+import io.geopath3d.runtime.ChunkCoverage;
+import io.geopath3d.runtime.LocalSupportQuery;
+import io.geopath3d.runtime.NavigationExecutionController;
+import io.geopath3d.runtime.RegionVersion;
+import io.geopath3d.runtime.TemporalActionPlanner;
+import io.geopath3d.runtime.WorldStateSource;
 import io.geopath3d.api.Capabilities;
 import io.geopath3d.api.GeoPath3D;
 import io.geopath3d.api.MovementMode;
-import io.geopath3d.api.goal.GoalSpec;
 import io.geopath3d.collision.ContactPolicy;
 import io.geopath3d.environment.CollisionWorld;
 import io.geopath3d.environment.EnvironmentSnapshot;
@@ -21,8 +26,6 @@ import io.geopath3d.geometry.BoxShape;
 import io.geopath3d.math.Vector3;
 import io.geopath3d.motion.MotionState;
 import io.geopath3d.movement.MovementProfile;
-import io.geopath3d.program.ProgramCompiler;
-import io.geopath3d.program.ProgramNode;
 import io.geopath3d.runtime.IncrementalSnapshotCollector;
 import io.geopath3d.runtime.MinecraftPlayerProfiles;
 import io.mcai.bridge.protocol.BridgeClient;
@@ -78,22 +81,13 @@ public final class GeoPathModeProbe {
         }
     }
 
-    private static ProgramCompiler.CompiledProgram compile(ProgramNode root) {
-        Capabilities base = new GeoPath3D().capabilities();
-        Set<MovementMode> modes = new LinkedHashSet<>(base.supportedMovementModes());
-        modes.add(MovementMode.SPRINT);
-        modes.add(MovementMode.SNEAK);
-        Capabilities caps = new Capabilities(base.protocolVersion(), base.supportedGoalTypes(), modes,
-                base.supportedActions(), base.supportedPlanKinds(), base.limits(), base.motionModel(),
-                base.dynamicEntityModel(), base.worldStateRequirements());
-        ProgramCompiler.CompileResult result = ProgramCompiler.compile(root, Map.of(), caps, caps.limits());
-        if (!result.ok()) throw new IllegalStateException("compile errors: " + result.errors());
-        return result.requireProgram();
-    }
-
     /** One player_state including the agent's applied-input echo. */
     private record Tick(PlayerState state, float inForward, float inSideways, boolean inJump,
                         boolean inSneak, boolean inSprint, long tickDelta) {
+    }
+
+    private record EnvData(EnvironmentSnapshot snapshot, ChunkCoverage coverage, RegionVersion version,
+                           int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
     }
 
     private record SteadyResult(String label, boolean sneak, boolean sprint, double speed,
@@ -103,13 +97,6 @@ public final class GeoPathModeProbe {
 
     private record JumpResult(String label, double groundDx, double jumpDx, double boost,
                               boolean airborne, double height) {
-    }
-
-    private record MoveResult(boolean ok, int ticks, int movingTicks, double distance, double speed,
-                              double startX, double endX, double endY, double endZ,
-                              boolean sprintOutputSeen, boolean sneakOutputSeen,
-                              boolean sprintInputSeen, boolean sneakInputSeen,
-                              boolean inputClearedAfterArrival, String detail) {
     }
 
     static int run(String[] args) throws Exception {
@@ -158,7 +145,8 @@ public final class GeoPathModeProbe {
                 System.err.println("GEO_MODE_PROBE_FAILED player never settled at home");
                 return 1;
             }
-            EnvironmentSnapshot envFlat = collectEnv(source, minX, minY, minZ, maxX, maxY, maxZ);
+            EnvData envFlatData = collectEnv(source, minX, minY, minZ, maxX, maxY, maxZ);
+            EnvironmentSnapshot envFlat = envFlatData.snapshot();
 
             // ---------------------------------------------------------------- 2.2 / 2.4 steady speed
             SteadyResult walk = steady(arena, client, source, bx, by, bz, "WALK", false, false);
@@ -246,15 +234,16 @@ public final class GeoPathModeProbe {
             // ---------------------------------------------------------------- 2.7 replay/tamper + 2.9 gate
             runReplayAndGate(client, source, arena, envFlat, bx, by, bz, failures);
 
-            // ---------------------------------------------------------------- 2.8 navigation output/input writeback
-            runNavigationFlagChecks(arena, client, source, bx, by, bz, failures);
+            // ---------------------------------------------------------------- 2.8/2.9 output writeback + capability gate
+            EnvData envOutput = collectEnv(source, minX, minY, minZ, maxX, maxY, maxZ);
+            runOutputGateChecks(arena, client, source, envOutput, bx, by, bz, failures);
 
             // ---------------------------------------------------------------- 2.6 ceiling gaps
             runGapScenarios(arena, client, source, bx, by, bz, failures);
 
             // ---------------------------------------------------------------- 2.5 platform edge + replay/backoff
-            EnvironmentSnapshot envPlatform = buildPlatformArena(arena, client, source, bx, by, bz);
-            runPlatformScenarios(arena, client, source, envPlatform, bx, by, bz, failures);
+            EnvData envPlatformData = buildPlatformArena(arena, client, source, bx, by, bz);
+            runPlatformScenarios(arena, client, source, envPlatformData.snapshot(), bx, by, bz, failures);
 
             if (!failures.isEmpty()) {
                 for (String failure : failures) {
@@ -591,158 +580,195 @@ public final class GeoPathModeProbe {
         }
     }
 
-    // ---------------------------------------------------------------------------------- nav flags / pause
+    // ---------------------------------------------------------------------------------- 2.8 outputs + 2.9 gate
 
-    private static void runNavigationFlagChecks(Arena arena, BridgeClient client, BridgeWorldStateSource source,
-                                                int bx, int by, int bz, List<String> failures) throws Exception {
+    private static void runOutputGateChecks(Arena arena, BridgeClient client, BridgeWorldStateSource source,
+                                            EnvData envData, int bx, int by, int bz,
+                                            List<String> failures) throws Exception {
         double cx = bx + 0.5;
         double cz = bz + 0.5;
-        // Raw steady-state / physics were already measured; these session moves exercise the
-        // mode-aware Output.sprint()/sneak() write-back through GeoPathTaskBridgeHost.
-        GeoPathTaskBridgeHost host = new GeoPathTaskBridgeHost(client, source,
-                bx - 4, by - 4, bz - 6, bx + 10, by + 4, bz + 6);
-        GoalSpec home = new GoalSpec.WorldPosition(new Vector3(cx, by, cz));
-        GoalSpec east = new GoalSpec.WorldPosition(new Vector3(bx + 4.5, by, cz));
-        if (tpHome(arena, client, source, cx, by, cz, -90f) == null) {
-            failures.add("player did not settle before navigation flag checks");
-            return;
-        }
-        MoveResult walk = navMove(host, client, MovementMode.WALK, east);
-        MoveResult back1 = navMove(host, client, MovementMode.WALK, home);
-        MoveResult sprint = navMove(host, client, MovementMode.SPRINT, east);
-        MoveResult back2 = navMove(host, client, MovementMode.WALK, home);
-        MoveResult sneak = navMove(host, client, MovementMode.SNEAK, east);
-        for (MoveResult r : List.of(walk, back1, sprint, back2, sneak)) {
-            if (!r.ok) failures.add("navigation move failed: " + r.detail);
-        }
-        if (walk.sprintOutputSeen || walk.sneakOutputSeen || walk.sprintInputSeen || walk.sneakInputSeen) {
-            failures.add("WALK navigation move carried sprint/sneak input");
-        }
-        if (!sprint.sprintOutputSeen || !sprint.sprintInputSeen || sprint.sneakInputSeen) {
-            failures.add("SPRINT navigation move did not write sprint input only");
-        }
-        if (!sneak.sneakOutputSeen || !sneak.sneakInputSeen || sneak.sprintInputSeen) {
-            failures.add("SNEAK navigation move did not write sneak input only");
-        }
-        if (!sprint.inputClearedAfterArrival || !sneak.inputClearedAfterArrival) {
-            failures.add("sprint/sneak input not cleared after arrival");
-        }
-        System.out.println(String.format(Locale.ROOT,
-                "GEO_MODE_PROBE_NAV_FLAGS walk(sprintSeen=%s,sneakSeen=%s) sprint(out=%s,in=%s,cleared=%s) "
-                        + "sneak(out=%s,in=%s,cleared=%s)",
-                walk.sprintOutputSeen, walk.sneakOutputSeen,
-                sprint.sprintOutputSeen, sprint.sprintInputSeen, sprint.inputClearedAfterArrival,
-                sneak.sneakOutputSeen, sneak.sneakInputSeen, sneak.inputClearedAfterArrival));
-
-        // Pause an in-flight SPRINT navigation move: pause must release sprint/sneak input.
-        if (tpHome(arena, client, source, cx, by, cz, -90f) == null) {
-            failures.add("player did not settle before pause check");
-            return;
-        }
-        GeoPathTaskSession pauseSession = new GeoPathTaskSession(
-                compile(new ProgramNode.Move(MovementMode.SPRINT, east)));
-        pauseSession.start();
-        boolean sprintInputSeen = false;
-        for (int i = 0; i < 200; i++) {
-            pauseSession.tick(host);
-            if (host.lastInputSprint()) sprintInputSeen = true;
-            if (sprintInputSeen && pauseSession.state() == GeoPathTaskSession.State.RUNNING) break;
-        }
-        pauseSession.pause();
-        boolean cleared = false;
-        for (int i = 0; i < 8; i++) {
-            PlayerState state = host.pump();
-            if (state == null) break;
-            if (!host.lastInputSprint() && !host.lastInputSneak()) {
-                cleared = true;
-                break;
+        boolean sprintGated = false;
+        boolean sneakGated = false;
+        for (MovementMode mode : new MovementMode[]{MovementMode.SPRINT, MovementMode.SNEAK}) {
+            Tick settled = tpHome(arena, client, source, cx, by, cz, -90f);
+            if (settled == null) {
+                failures.add(mode + " capability-gate start state unavailable");
+                continue;
             }
+            GeoPathNavigationSession gated = new GeoPathNavigationSession(source,
+                    new io.geopath3d.api.goal.GoalSpec.WorldPosition(new Vector3(cx + 3.0, by, cz)),
+                    envData.minX, envData.minY, envData.minZ, envData.maxX, envData.maxY, envData.maxZ, 512, mode);
+            GeoPathNavigationSession.Step step = null;
+            for (int i = 0; i < 1000; i++) {
+                Tick t = nextTick(client, source);
+                if (t == null) break;
+                step = gated.tick(t.state, t.state.tick(), false);
+                if (step.phase() == GeoPathNavigationSession.Phase.FAILED) break;
+            }
+            boolean rejected = step != null && step.phase() == GeoPathNavigationSession.Phase.FAILED
+                    && gated.detail().contains("not supported by capabilities");
+            if (mode == MovementMode.SPRINT) sprintGated = rejected; else sneakGated = rejected;
+            gated.release();
         }
-        pauseSession.cancel();
-        if (!sprintInputSeen) failures.add("pause check never saw sprint input");
-        if (!cleared) failures.add("pause did not clear sprint/sneak input");
-        System.out.println("GEO_MODE_PROBE_PAUSE_RELEASE sprintInputSeen=" + sprintInputSeen
-                + " inputClearedOnPause=" + cleared);
+        if (!sprintGated) failures.add("capability gate did not reject undeclared SPRINT in adapter");
+        if (!sneakGated) failures.add("capability gate did not reject undeclared SNEAK in adapter");
+        System.out.println("GEO_MODE_PROBE_CAPABILITY_GATE sponsor=same-as-before "
+                + "adapterRejectsUndeclaredSprint=" + sprintGated
+                + " adapterRejectsUndeclaredSneak=" + sneakGated
+                + " facadeModeUsed=false note=adapter-checks-capabilities-before-low-level-mode");
 
-        // Release input and settle back at home before arena phases.
-        client.send(BridgeClient.releaseInput());
-        if (tpHome(arena, client, source, cx, by, cz, -90f) == null) {
-            failures.add("player did not settle after pause check");
-        }
+        runOutputMode(arena, client, source, envData, bx, by, bz, MovementMode.WALK, "NORMAL", failures);
+        runOutputMode(arena, client, source, envData, bx, by, bz, MovementMode.SPRINT, "NORMAL", failures);
+        runOutputMode(arena, client, source, envData, bx, by, bz, MovementMode.SNEAK, "NORMAL", failures);
+        runOutputMode(arena, client, source, envData, bx, by, bz, MovementMode.SPRINT, "PAUSE", failures);
+        runOutputMode(arena, client, source, envData, bx, by, bz, MovementMode.SNEAK, "FAIL", failures);
     }
 
-    private static MoveResult navMove(GeoPathTaskBridgeHost host, BridgeClient client, MovementMode mode,
-                                      GoalSpec goal) throws Exception {
-        GeoPathTaskSession session = new GeoPathTaskSession(compile(new ProgramNode.Move(mode, goal)));
-        PlayerState before = calm(host, client);
-        double startX = before == null ? Double.NaN : before.x();
-        PlayerState prev = before;
-        session.start();
-        int ticks = 0;
-        int movingTicks = 0;
-        double distance = 0;
-        boolean sprintOutputSeen = false;
-        boolean sneakOutputSeen = false;
+    private static void runOutputMode(Arena arena, BridgeClient client, BridgeWorldStateSource source,
+                                      EnvData envData, int bx, int by, int bz, MovementMode mode, String kind,
+                                      List<String> failures) throws Exception {
+        double cx = bx + 0.5;
+        double cz = bz + 0.5;
+        Tick start = tpHome(arena, client, source, cx, by, cz, -90f);
+        if (start == null) {
+            failures.add("output " + mode + "/" + kind + " start state unavailable");
+            return;
+        }
+        MotionParameters motion = GeoPathNavigationSession.motionFrom(start.state);
+        if (motion == null) {
+            failures.add("output " + mode + "/" + kind + " missing motion parameters");
+            return;
+        }
+        MovementProfile profile = minecraftProfile(start.state, motion, envData.snapshot, mode);
+        CollisionWorld world = new CollisionWorld(envData.snapshot);
+        ActionMotionChecker checker = new ActionMotionChecker(world, profile, true, mode);
+        TemporalActionPlanner planner = new TemporalActionPlanner(checker, profile, envData.snapshot,
+                new TemporalActionPlanner.Config(TemporalActionPlanner.Mode.ASTAR, 20000, 60, 5, 0.2, true));
+        long planTick = start.state.tick();
+        TemporalActionPlanner.Result plan = planner.plan(new Vector3(cx, by, cz), new Vector3(cx + 3.0, by, cz),
+                planTick, List.of(), planTick + 600);
+        if (!plan.success() || plan.path() == null) {
+            failures.add("output " + mode + "/" + kind + " plan failed: " + plan.reason());
+            return;
+        }
+        io.geopath3d.path.Path path = plan.path();
+        int actionCount = 0;
+        boolean modeParamsOk = true;
+        for (var segment : path.segments()) {
+            if (segment.action() == null) continue;
+            actionCount++;
+            String paramsMode = segment.action().params().get("mode");
+            if (mode == MovementMode.WALK) {
+                if (paramsMode != null) modeParamsOk = false;
+            } else if (!mode.name().equals(paramsMode)) {
+                modeParamsOk = false;
+            }
+        }
+        if (actionCount == 0) failures.add("output " + mode + "/" + kind + " path has no actions");
+        if (!modeParamsOk) failures.add("output " + mode + "/" + kind + " action params mode mismatch");
+        var keys = RegionVersion.pathChunkKeys(path.waypoints(), 0.5);
+        RegionVersion scoped = envData.version.subset(keys);
+        if (scoped.chunkCount() != keys.size()) {
+            failures.add("output " + mode + "/" + kind + " path chunks missing from snapshot version");
+            return;
+        }
+        NavigationExecutionController controller = new NavigationExecutionController();
+        controller.start(new NavigationExecutionController.ExecutionHandle(1L, path,
+                source.worldIdentity(), source.worldDimension(), scoped, envData.coverage));
+        boolean sprintOutSeen = false;
+        boolean sneakOutSeen = false;
         boolean sprintInputSeen = false;
         boolean sneakInputSeen = false;
-        long deadline = System.currentTimeMillis() + 30000L;
-        while (session.state() == GeoPathTaskSession.State.RUNNING && ticks < 3000) {
-            session.tick(host);
-            ticks++;
-            PlayerState state = host.lastState();
-            if (state != null) {
-                if (prev != null) {
-                    double step = Math.hypot(state.x() - prev.x(), state.z() - prev.z());
-                    if (step > 0.002) {
-                        movingTicks++;
-                        distance += step;
-                    }
-                }
-                sprintOutputSeen |= state.sprinting();
-                sneakOutputSeen |= state.sneaking();
-                sprintInputSeen |= host.lastInputSprint();
-                sneakInputSeen |= host.lastInputSneak();
-                prev = state;
-            }
-            if (System.currentTimeMillis() > deadline) break;
-        }
-        PlayerState last = host.lastState();
-        double ex = last == null ? 0 : last.x();
-        double ey = last == null ? 0 : last.y();
-        double ez = last == null ? 0 : last.z();
-        boolean ok = session.state() == GeoPathTaskSession.State.COMPLETED;
-        // The host sends release_input on arrival; verify the echoed input clears.
+        boolean pausedTriggered = false;
+        boolean failTriggered = false;
         boolean cleared = false;
-        for (int i = 0; i < 8; i++) {
-            PlayerState p = host.pump();
-            if (p == null) break;
-            if (!host.lastInputSprint() && !host.lastInputSneak()) {
-                cleared = true;
-                break;
+        String finalState = "";
+        boolean terminal = false;
+        boolean manual = false;
+        for (int ticks = 0; ticks < 1500 && !terminal; ticks++) {
+            Tick t = nextTick(client, source);
+            if (t == null) break;
+            sprintInputSeen |= t.inSprint;
+            sneakInputSeen |= t.inSneak;
+            if ("PAUSE".equals(kind) && !pausedTriggered && (t.inSprint || t.inSneak)) {
+                controller.pause();
+                pausedTriggered = true;
             }
+            if ("FAIL".equals(kind) && !failTriggered && (t.inSprint || t.inSneak)) {
+                manual = true;
+                failTriggered = true;
+            }
+            PlayerState s = t.state;
+            io.geopath3d.runtime.PlayerState engine = enginePlayer(s);
+            RegionVersion live = RegionVersion.captureForChunks(source, source.worldIdentity(),
+                    source.worldDimension(), keys);
+            WorldStateSource.ChangeRange range = source.changesBetween(scoped.environmentVersion());
+            List<WorldStateSource.BlockChange> changes = range == null ? List.of() : range.changes();
+            boolean complete = range != null && range.complete();
+            boolean supported = LocalSupportQuery.isSupported(source, engine);
+            boolean coverageValid = envData.coverage.covers(engine.box());
+            NavigationExecutionController.Input input = new NavigationExecutionController.Input(engine,
+                    source.worldIdentity(), source.worldDimension(), live, false, supported, coverageValid,
+                    manual, System.nanoTime(), changes, complete, range, s.vx(), s.vy(), s.vz());
+            NavigationExecutionController.Output out = controller.tick(input);
+            sprintOutSeen |= out.sprint();
+            sneakOutSeen |= out.sneak();
+            if (out.state() == NavigationExecutionController.State.RUNNING && !out.releaseInput()) {
+                if (Float.isFinite(out.yawDegrees())) {
+                    client.send(BridgeClient.setLook(out.yawDegrees(), 0f));
+                }
+                client.send(BridgeClient.setInput(out.forward(), out.sideways(), out.jump(),
+                        out.sneak(), out.sprint()));
+                continue;
+            }
+            client.send(BridgeClient.releaseInput());
+            boolean clearedHere = false;
+            for (int i = 0; i < 10; i++) {
+                Tick nt = nextTick(client, source);
+                if (nt == null) break;
+                if (!nt.inSprint && !nt.inSneak && nt.inForward < 0.01f) {
+                    clearedHere = true;
+                    break;
+                }
+            }
+            finalState = out.state().name();
+            cleared = clearedHere;
+            terminal = true;
         }
-        double speed = movingTicks == 0 ? 0.0 : distance / movingTicks;
+        controller.stop();
+        if (!terminal) failures.add("output " + mode + "/" + kind + " never reached a terminal/controlled state");
+        boolean ok;
+        if ("NORMAL".equals(kind)) {
+            ok = "ARRIVED".equals(finalState) && cleared && modeParamsOk;
+            if (mode == MovementMode.WALK) {
+                ok &= !sprintOutSeen && !sneakOutSeen && !sprintInputSeen && !sneakInputSeen;
+            } else if (mode == MovementMode.SPRINT) {
+                ok &= sprintOutSeen && sprintInputSeen && !sneakOutSeen && !sneakInputSeen;
+            } else {
+                ok &= sneakOutSeen && sneakInputSeen && !sprintOutSeen && !sprintInputSeen;
+            }
+        } else if ("PAUSE".equals(kind)) {
+            ok = pausedTriggered && cleared && "PAUSED".equals(finalState) && sprintOutSeen && sprintInputSeen;
+        } else {
+            ok = failTriggered && cleared && ("FAILED".equals(finalState) || "STOPPED".equals(finalState))
+                    && sneakOutSeen && sneakInputSeen;
+        }
+        if (!ok) {
+            failures.add("output " + mode + "/" + kind + " failed: state=" + finalState + " cleared=" + cleared
+                    + " sprintOut=" + sprintOutSeen + " sneakOut=" + sneakOutSeen
+                    + " sprintIn=" + sprintInputSeen + " sneakIn=" + sneakInputSeen
+                    + " paused=" + pausedTriggered + " failTriggered=" + failTriggered
+                    + " modeParamsOk=" + modeParamsOk);
+        }
         System.out.println(String.format(Locale.ROOT,
-                "GEO_MODE_PROBE_NAV_MOVE mode=%s ok=%s ticks=%d movingTicks=%d distance=%.3f speed=%.4f "
-                        + "start=%.3f end=%.3f,%.3f,%.3f sprintSeen=%s sneakSeen=%s sprintInputSeen=%s "
-                        + "sneakInputSeen=%s clearedAfterArrival=%s detail=%s",
-                mode, ok, ticks, movingTicks, distance, speed, startX, ex, ey, ez,
-                sprintOutputSeen, sneakOutputSeen, sprintInputSeen, sneakInputSeen, cleared, session.detail()));
-        return new MoveResult(ok, ticks, movingTicks, distance, speed, startX, ex, ey, ez,
-                sprintOutputSeen, sneakOutputSeen, sprintInputSeen, sneakInputSeen, cleared, session.detail());
-    }
-
-    private static PlayerState calm(GeoPathTaskBridgeHost host, BridgeClient client) throws Exception {
+                "GEO_MODE_PROBE_OUTPUT mode=%s kind=%s final=%s cleared=%s sprintOut=%s sneakOut=%s "
+                        + "sprintInput=%s sneakInput=%s paused=%s failTriggered=%s actions=%d "
+                        + "actionParamsMode=%s ok=%s",
+                mode.name(), kind, finalState, cleared, sprintOutSeen, sneakOutSeen,
+                sprintInputSeen, sneakInputSeen, pausedTriggered, failTriggered, actionCount,
+                mode == MovementMode.WALK ? "none" : mode.name(), ok));
         client.send(BridgeClient.releaseInput());
-        PlayerState state = host.lastState();
-        long limit = System.currentTimeMillis() + 5000L;
-        for (int i = 0; i < 40 && System.currentTimeMillis() < limit; i++) {
-            PlayerState next = host.pump();
-            if (next == null) return state;
-            state = next;
-            if (next.onGround() && Math.hypot(next.vx(), next.vz()) < 0.01) break;
-        }
-        return state;
+        tpWait(arena, client, source, cx, by, cz, -90f);
     }
 
     // ---------------------------------------------------------------------------------- ceiling gaps
@@ -863,9 +889,9 @@ public final class GeoPathModeProbe {
                               List<Tick> ticks) {
     }
 
-    private static EnvironmentSnapshot buildPlatformArena(Arena arena, BridgeClient client,
-                                                          BridgeWorldStateSource source,
-                                                          int bx, int by, int bz) throws Exception {
+    private static EnvData buildPlatformArena(Arena arena, BridgeClient client,
+                                              BridgeWorldStateSource source,
+                                              int bx, int by, int bz) throws Exception {
         double cx = bx + 0.5;
         double cz = bz + 0.5;
         double platformY = by + 3.0;
@@ -1125,8 +1151,8 @@ public final class GeoPathModeProbe {
                 s.onGround(), s.inWater(), s.inLava(), s.flying(), s.swimming(), s.passenger());
     }
 
-    private static EnvironmentSnapshot collectEnv(BridgeWorldStateSource source,
-                                                  int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+    private static EnvData collectEnv(BridgeWorldStateSource source,
+                                      int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
         IncrementalSnapshotCollector collector = new IncrementalSnapshotCollector(source,
                 source.worldIdentity(), source.worldDimension(),
                 minX, minY, minZ, maxX, maxY, maxZ, 4096);
@@ -1137,7 +1163,8 @@ public final class GeoPathModeProbe {
         if (!collector.isComplete() || !collector.isConsistent()) {
             throw new IllegalStateException("environment snapshot incomplete: " + collector.inconsistency());
         }
-        return collector.build().snapshot();
+        return new EnvData(collector.build().snapshot(), collector.build().coverage(), collector.completedVersion(),
+                minX, minY, minZ, maxX, maxY, maxZ);
     }
 
     private static final class Arena {
