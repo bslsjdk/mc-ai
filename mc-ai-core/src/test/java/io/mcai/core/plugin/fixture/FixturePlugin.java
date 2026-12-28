@@ -24,6 +24,9 @@ public final class FixturePlugin implements McAiPlugin {
     private static void record(String line) throws IOException {
         String marker = System.getProperty("mcai.test.marker");
         if (marker == null || marker.isBlank()) {
+            marker = System.getenv("MCAI_TEST_MARKER");
+        }
+        if (marker == null || marker.isBlank()) {
             return;
         }
         Files.writeString(Path.of(marker), line + "\n", StandardCharsets.UTF_8,

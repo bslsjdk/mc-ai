@@ -27,9 +27,16 @@
 - `PluginStore.sha256Public` 供调用方做来源文件哈希校验。
 - core 测试 28 → 30 全过（`javac -Xmx512m -Xlint:all -Werror`）。
 
+## 独立插件宿主进程（本轮）
+
+- `PluginHostProcess` + `PluginHostMain`：第三方/AI 插件在独立 JVM 运行，子进程 classpath 只包含 `mc-ai-api`、`PluginHostMain` 和插件自己的 jar；有界堆（32–512 MB）、READY/启动超时（默认 10s）、5s 优雅停止后强杀、stdin/stdout 行协议 START/STOP/PING，日志有界收集。
+- `PluginHostMain.IsolatedContext` 不向宿主注册服务、不暴露宿主类、游戏状态或凭据；崩溃只影响子进程。
+- 真实子进程集成测试 `PluginHostProcessTest`（31/31 core 测试全过，含 START/STOP 标记验证、坏堆与缺 api jar 拒绝）。
+- 注意：当前 `PluginHostProcess` 是独立能力，尚未接入 `PluginHost.load()` 的默认路径；宿主侧运行第三方插件时需由上层用 `apiJar` + `PluginHostMain` 引导 jar 启动。
+
 ## 尚未做（阶段 7 剩余）
 
+- 把 `PluginHostProcess` 接进 `PluginHost`/`PluginToolSurface` 的第三方插件默认加载路径，并给子进程权限执行边界。
 - MCP/HTTP 传输层接线（JSON-RPC `tools/list` / `tools/call` 与 resources 能力包），当前只落 core 工具面。
-- 独立插件宿主进程（AI 生成/第三方插件隔离），当前同进程 child-first loader。
 - AI 生成插件模板/编译/测试工具链（`plugin.create_project`/`plugin.build`/`plugin.test`）。
 - 权限授权的 UI 确认流（当前 core 已拆 request/confirm，由 UI 层调用 confirm）。
