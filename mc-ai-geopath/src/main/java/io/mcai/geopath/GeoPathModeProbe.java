@@ -655,6 +655,17 @@ public final class GeoPathModeProbe {
         }
         if (actionCount == 0) failures.add("output " + mode + "/" + kind + " path has no actions");
         if (!modeParamsOk) failures.add("output " + mode + "/" + kind + " action params mode mismatch");
+        StringBuilder actionSummary = new StringBuilder();
+        for (var segment : path.segments()) {
+            if (segment.action() == null) continue;
+            Action act = segment.action();
+            actionSummary.append(act.kind()).append(":").append(act.ticks())
+                    .append("(").append(String.format(Locale.ROOT, "%.2f,%.2f->%.2f,%.2f",
+                            act.start().x(), act.start().z(), act.end().x(), act.end().z())).append(") ");
+        }
+        System.out.println(String.format(Locale.ROOT,
+                "GEO_MODE_PROBE_OUTPUT_PLAN mode=%s kind=%s start=%.3f,%.3f,%.3f goal=%.3f,%.3f,%.3f actions=[%s]",
+                mode, kind, cx, by, cz, cx + 3.0, by, cz, actionSummary.toString().trim()));
         var keys = RegionVersion.pathChunkKeys(path.waypoints(), 0.5);
         RegionVersion scoped = envData.version.subset(keys);
         if (scoped.chunkCount() != keys.size()) {
@@ -674,6 +685,7 @@ public final class GeoPathModeProbe {
         String finalState = "";
         String lastNote = "";
         boolean terminal = false;
+        java.util.ArrayDeque<String> trace = new java.util.ArrayDeque<>();
         boolean manual = false;
         for (int ticks = 0; ticks < 1500 && !terminal; ticks++) {
             Tick t = nextTick(client, source);
@@ -715,6 +727,11 @@ public final class GeoPathModeProbe {
                     source.worldIdentity(), source.worldDimension(), live, false, supported, coverageValid,
                     manual, System.nanoTime(), changes, complete, range, s.vx(), s.vy(), s.vz());
             NavigationExecutionController.Output out = controller.tick(input);
+            trace.addLast(String.format(Locale.ROOT,
+                    "tick=%d pos=%.4f,%.4f,%.4f out=%s note=%s fwd=%.3f rel=%s echoFwd=%.2f",
+                    t.state.tick(), s.x(), s.y(), s.z(), out.state(), out.note(), out.forward(),
+                    out.releaseInput(), t.inForward));
+            while (trace.size() > 8) trace.removeFirst();
             sprintOutSeen |= out.sprint();
             sneakOutSeen |= out.sneak();
             if (out.state() == NavigationExecutionController.State.RUNNING && !out.releaseInput()) {
@@ -763,7 +780,7 @@ public final class GeoPathModeProbe {
                     + " sprintOut=" + sprintOutSeen + " sneakOut=" + sneakOutSeen
                     + " sprintIn=" + sprintInputSeen + " sneakIn=" + sneakInputSeen
                     + " paused=" + pausedTriggered + " failTriggered=" + failTriggered
-                    + " modeParamsOk=" + modeParamsOk + " note=" + lastNote);
+                    + " modeParamsOk=" + modeParamsOk + " note=" + lastNote + " trace=" + trace);
         }
         System.out.println(String.format(Locale.ROOT,
                 "GEO_MODE_PROBE_OUTPUT mode=%s kind=%s final=%s cleared=%s sprintOut=%s sneakOut=%s "
