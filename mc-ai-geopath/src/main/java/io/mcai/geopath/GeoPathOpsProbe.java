@@ -738,7 +738,18 @@ public final class GeoPathOpsProbe {
             }
             selectSlot(client, cartSlot);
             drainTicks(client, source, 6, deadline);
-            useBlock(client, vehicleGroundX, vehicleGroundY, vehicleGroundZ);
+            int railX = vehicleGroundX;
+            int railY = vehicleGroundY + 1;
+            int railZ = vehicleGroundZ;
+            requestBlocks(client, source, "ops-vehicle-rail", railX, railY, railZ, railX, railY, railZ, deadline);
+            if (!"minecraft:rail".equals(source.blockIdAt(railX, railY, railZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED rail missing for minecart: "
+                        + source.blockIdAt(railX, railY, railZ));
+                return 1;
+            }
+            // MinecartItem.useOn requires the clicked block itself to be in BlockTags.RAILS;
+            // click the rail block directly (no raycast/aim dependency).
+            useBlock(client, railX, railY, railZ);
             drainTicks(client, source, 12, deadline);
             long cartDeadline = System.currentTimeMillis() + 8000L;
             boolean cartSeen = false;

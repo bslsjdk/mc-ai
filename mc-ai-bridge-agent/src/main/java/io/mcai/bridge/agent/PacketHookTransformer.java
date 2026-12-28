@@ -20,7 +20,14 @@ public final class PacketHookTransformer implements ClassFileTransformer {
         // ClassFileTransformer receives JVM internal names (a/b/C), while identity mappings
         // (26.3) store dotted names; normalize so both mapped and identity properties match.
         this.targetClass = targetClass == null ? null : targetClass.replace('.', '/');
-        this.hooksByMethodKey = hooksByMethodKey;
+        // Identity mappings (26.3) produce dotted descriptors; JVM descriptors use slashes.
+        java.util.Map<String, String> normalized = new java.util.LinkedHashMap<>();
+        if (hooksByMethodKey != null) {
+            for (Map.Entry<String, String> entry : hooksByMethodKey.entrySet()) {
+                normalized.put(entry.getKey().replace('.', '/'), entry.getValue());
+            }
+        }
+        this.hooksByMethodKey = normalized;
     }
 
     @Override
