@@ -282,7 +282,17 @@ public final class GeoPathOpsProbe {
             long cowId = -1;
             while (System.currentTimeMillis() < cowDeadline && cowId < 0) {
                 JsonObject entities = requestEntities(client, source, "ops-cow", 8, cowDeadline);
-                if (entities != null) cowId = findEntity(entities, "minecraft:cow");
+                if (entities != null) {
+                    StringBuilder types = new StringBuilder();
+                    for (var element : entities.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        types.append(entity.get("type").getAsString()).append('@')
+                                .append(String.format(Locale.ROOT, "%.2f,%.2f", entity.get("x").getAsDouble(),
+                                        entity.get("z").getAsDouble())).append(' ');
+                    }
+                    System.out.println("GEO_OPS_PROBE_ENTITIES " + types);
+                    cowId = findEntity(entities, "minecraft:cow");
+                }
                 if (cowId < 0) drainTicks(client, source, 10, cowDeadline);
             }
             if (cowId < 0) {
@@ -304,9 +314,10 @@ public final class GeoPathOpsProbe {
             drainTicks(client, source, 40, deadline);
             Map<String, Integer> invAfterInteract = requestInventory(client, source, "ops-int-after", deadline);
             int milk = count(invAfterInteract, "minecraft:milk_bucket");
+            int milkBefore = count(inventoryCounts(invBeforeInteract), "minecraft:milk_bucket");
             int bucketBefore = count(inventoryCounts(invBeforeInteract), "minecraft:bucket");
             int bucketAfter = count(invAfterInteract, "minecraft:bucket");
-            boolean interactOk = milk >= 1 && bucketAfter == bucketBefore - 1;
+            boolean interactOk = milk == milkBefore + 1 && bucketAfter == bucketBefore - 1;
             System.out.println("GEO_OPS_PROBE_INTERACT cowId=" + cowId + " milk=" + milk
                     + " bucketBefore=" + bucketBefore + " bucketAfter=" + bucketAfter + " ok=" + interactOk);
             if (!interactOk) {
