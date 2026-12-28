@@ -204,6 +204,6 @@
 - 开表后真实验证项：
   - `GeoPath3D.capabilities().supportedMovementModes()` 包含 SPRINT/SNEAK；不含 SWIM/CLIMB（探针 `GEO_MODE_PROBE_CAPABILITY_GATE supportedModes=... sprintDeclared=true sneakDeclared=true swimAbsent=true climbAbsent=true`）。
   - facade `PlannerRequestBuilder.mode(SPRINT|SNEAK)` 构造请求并 `plan` 出有效路径；`mode(SWIM|CLIMB)` 被 builder 以 IllegalArgumentException 拒绝（探针 `GEO_MODE_PROBE_FACADE_MODE` / `FACADE_SUMMARY`）。
-  - 适配器默认 session 对 SPRINT/SNEAK 进入 RUNNING；SWIM/CLIMB 仍被能力门禁拒绝（探针 `GEO_MODE_PROBE_CAPABILITY_GATE_ADAPTER adapterSprintAllowed=true adapterSneakAllowed=true adapterRejectsUndeclaredSwim=true adapterRejectsUndeclaredClimb=true`）。
+  - 适配器默认 session 对 SPRINT/SNEAK 进入 RUNNING，并在模式规划前通过 `api.request()...mode(mode).build()` 校验 facade 模式请求（SWIM/CLIMB 仍被能力门禁拒绝；探针 `GEO_MODE_PROBE_CAPABILITY_GATE_ADAPTER adapterSprintAllowed=true adapterSneakAllowed=true adapterRejectsUndeclaredSwim=true adapterRejectsUndeclaredClimb=true`）。
   - 全部 `geopath-*` 探针（含 `geopath-mode-probe` 的稳态、jump、平台边缘、缝隙、逐 tick 重放、输出清零）全绿；单元测试 36/36（新增 facade mode 验证与 0.5.0 capabilities 断言）。
   - 0.5.0 capabilities 变化后，mode probe 的四模式稳态/重放/输出证据仍与 0.4.7 时一致（探针只依赖引擎 API，不修改引擎）。
