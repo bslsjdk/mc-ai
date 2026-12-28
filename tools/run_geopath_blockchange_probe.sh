@@ -108,8 +108,15 @@ CODE_A=$?
 set -e
 cat "$WORK/nav-a.out"
 DELTAS_A=$(grep -c '^GEO_NAV_PROBE_DELTA ' "$WORK/nav-a.out" || true)
+# GeoPath3D 0.4.7 PHASE-45 PathVersionGate is intentionally conservative: a changed path chunk
+# version that no change record can explain (neighbour chunk version bump from a block outside the
+# path) is STALE. Either gate-adopt or stale -> recovery -> recovered is a valid outcome here.
+GATE_A=$(grep -q 'GEO_NAV_PROBE_GATE ok' "$WORK/nav-a.out" \
+  || { grep -q 'GEO_NAV_PROBE_GATE stale' "$WORK/nav-a.out" \
+       && grep -q 'GEO_NAV_PROBE_RECOVERY' "$WORK/nav-a.out" \
+       && grep -q 'GEO_NAV_PROBE_RECOVERED' "$WORK/nav-a.out"; } && echo yes || echo no)
 if [ "$CODE_A" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/nav-a.out" \
-    || ! grep -q 'GEO_NAV_PROBE_GATE ok' "$WORK/nav-a.out" \
+    || [ "$GATE_A" != yes ] \
     || ! grep -q 'GEO_NAV_PROBE_ARRIVED' "$WORK/nav-a.out" || [ "$DELTAS_A" -lt 1 ]; then
   fail "scenario A failed (exit $CODE_A, deltas=$DELTAS_A)"
 fi
