@@ -361,6 +361,13 @@ def main():
     for field in ("x", "y", "z"):
         put("vec3." + field, vec["fields"][field])
 
+    sound_engine = classes.get("net.minecraft.client.sounds.SoundEngine")
+    if sound_engine is not None:
+        load_library = try_pick_method(sound_engine, "loadLibrary")
+        if load_library is not None:
+            put("soundengine.class", sound_engine["obf"])
+            put("soundengine.loadLibrary", load_library)
+
     with open(sys.argv[2], "w", encoding="utf-8") as handle:
         handle.write("# generated from official client mappings; do not edit\n")
         handle.write("\n".join(out) + "\n")

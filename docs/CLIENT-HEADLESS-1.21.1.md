@@ -78,6 +78,21 @@ launcher 进程与客户端 JVM 进程分开的启动前/峰值/结束 RSS 与�
     客户端 RSS 在探针周期内 200→峰值 1080.7 MB，探针期间客户端 JVM CPU 25.96 s（多线程/软渲染
     包含资源与渲染线程）；launcher JVM 73.4 MB RSS / CPU 10 ms。
 
+## 3.1 音频初始化跳过实验（headless 深化）
+
+- 依据 1.21.1 官方 mappings 定位 `net.minecraft.client.sounds.SoundEngine.loadLibrary()` 与
+  `com.mojang.blaze3d.audio.Library.init(String,boolean)`：世界加入前 `SoundEngine.reload()`
+  会调用 `loadLibrary()`，后者调用 OpenAL `Library.init` 打开设备/上下文。
+- 本轮新增 `MethodSkipTransformer`：headless 时把 `SoundEngine.loadLibrary()`（`()V`）替换为
+  立即 `RETURN`；客户端仍构造 `SoundEngine`/`SoundManager`，但不会调用 OpenAL 初始化，
+  SoundEngine 保持未加载（原版在音频启动失败时已有 loaded=false 的降级路径）。安装日志：
+  `MC_AI_AGENT_SOUND_SKIP_INSTALLED`（mapping 缺键时 `MC_AI_AGENT_SOUND_SKIP_SKIPPED`）。
+- 这是**音频降级实验**：不声称真正无头；是否可保持全部逻辑/交互以真实客户端探针与 headless CI
+  结果为准（若 1.21.1 回归失败则回退/改为可选项）。26.3 的 `SoundEngine.loadLibrary` 映射键
+  已在 26.3 generator 覆盖中验证存在，但 26.3 真实客户端未验证，不提前宣称生效。
+- 纹理/模型/字体、GL 上下文与窗口仍在初始化（render-skip 只跳绘制）；要完全去掉需更深层
+  资源/渲染器替换，仍记为降级方案。
+
 ## 4. 后续方向（按版本实测，不套用单一版本）
 
 - 继续降低：只加载逻辑所需的资源（资源包/字体/纹理按需）、在确认不影响世界加载的前提下

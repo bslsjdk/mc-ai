@@ -91,18 +91,25 @@
      `input.moveVector`/`Input` record/Vec2、`ResourceKey.identifier`、`Registry.getKey` 返回
      `Identifier`、`LevelHeightAccessor.getMinY/getMaxY`（inclusive）、`MobEffects.JUMP_BOOST`、
      chunk packet `x()/z()`、`MultiPlayerGameMode.dropItem`；
-   - 实测：`python3 tools/synth_mappings_from_jar.py /tmp/mc2641/client-26.3.jar /tmp/.../mappings-synth.txt`
-     → `python3 tools/gen_agent_mapping.py ...` 成功产出 **172 mapping 条目**（所有键解析成功）；
+   - 实测（第二批操作/音频键追加后）：`synth_mappings_from_jar.py` 157,241 行 → `gen_agent_mapping.py`
+     成功产出 **178 mapping 条目**；`python3 tools/check_agent_mapping_coverage.py <mapping> mc-ai-bridge-agent/src/main/java/io/mcai/bridge/agent`
+     输出 `missing_unexpected=0`（仅 10 个 1.21.1 专用条件键缺失，均为版本分支的另一侧）；
+     1.21.1 官方 mappings 输出 178 条目且与改动前旧键值 diff 0；
 2. **BridgeHooks 双路径适配**（保持 1.21.1 路径不变）：mapping 含 `minecraft.guiField`/`gui.screen`
    时通过 `gui.screen()` 检测界面、`setScreenAndShow` 开关界面；含 `input.keyPresses` 时用
    `Input` record + `ClientInput.moveVector` 注入并回显；`Inventory.items/selected` 通过
    declared-field 回退访问；`levelheight.getMaxY` inclusive 语义；`localplayer.drop` 缺失时用
    `gamemode.dropItem(LocalPlayer,boolean)`；26.3 映射 172 项全部生成，本地 `javac -Xlint:all` 通过；
-3. 探针脚本版本参数化：`tools/run_geopath_state_probe.sh` / `tools/run_geopath_place_probe.sh`
+3. 映射覆盖检查：`tools/check_agent_mapping_coverage.py` 静态检查 bridge-agent 源码引用的全部
+   mapping 键；26.3 输出 `source_keys=170 mapping_keys=174 missing_unexpected=0`（10 个条件键为
+   1.21.1 专用分支）；1.21.1 输出同样 `missing_unexpected=0`。新键包含
+   `soundengine.class/soundengine.loadLibrary`（headless 音频跳过实验）、
+   `gamemode.click`/`containerinput.class`/`containerinput.PICKUP`、`containermenu.containerId`。
+4. 探针脚本版本参数化：`tools/run_geopath_state_probe.sh` / `tools/run_geopath_place_probe.sh`
    支持 `MCAI_MC_VERSION`（默认 1.21.1）、`MCAI_JAVA`（26.3 server 需 Java25）、
    `MCAI_LAUNCHER_ARGS`（例如 `--rendered` 或等待 A 的默认 headless 开关）；
    1.21.1 默认调用保持原样；
-4. 26.3 真实客户端 CI job 仍需 A 落地（launcher install/launch 26.3 + Java25；render-skip 26.3
+5. 26.3 真实客户端 CI job 仍需 A 落地（launcher install/launch 26.3 + Java25；render-skip 26.3
    验证；见上方阻塞）；在真实客户端日志出现 `MC_AI_AGENT_RESOLVED`/状态/探针 OK 之前，26.3 只记
    `unverified`。
 

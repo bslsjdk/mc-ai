@@ -42,6 +42,15 @@ public final class BridgeAgent {
             if (BridgeHooks.headless()) {
                 instrumentation.addTransformer(new RenderSkipTransformer(BridgeHooks.targetClass(),
                         BridgeHooks.runTickMethod()));
+                String soundClass = BridgeHooks.mappingProperty("soundengine.class");
+                String soundLoad = BridgeHooks.mappingProperty("soundengine.loadLibrary");
+                if (soundClass != null && !soundClass.isBlank() && soundLoad != null && !soundLoad.isBlank()) {
+                    instrumentation.addTransformer(new MethodSkipTransformer(
+                            soundClass.replace('.', '/'), soundLoad));
+                } else {
+                    System.out.println("MC_AI_AGENT_SOUND_SKIP_SKIPPED mapping keys absent");
+                    System.out.flush();
+                }
             }
             System.out.println("MC_AI_AGENT_PREMAIN target=" + BridgeHooks.targetClass() + "."
                     + BridgeHooks.targetMethod() + " mapping=" + mappingPath);
