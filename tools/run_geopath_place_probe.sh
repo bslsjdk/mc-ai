@@ -101,6 +101,8 @@ GIVEN_PICKUP=0
 GIVEN_EQUIP=0
 GIVEN_CRAFT=0
 GIVEN_FURNACE=0
+GIVEN_FARM=0
+GIVEN_BREED=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -149,6 +151,29 @@ for _ in $(seq 1 420); do
         echo "give Tester minecraft:raw_iron 2" >&3
         echo "give Tester minecraft:coal 2" >&3
         GIVEN_FURNACE=1
+      fi
+    fi
+    if [ "$GIVEN_FARM" = 0 ] && grep -q '^GEO_OPS_PROBE_FARM_READY ' "$WORK/ops.out"; then
+      AX=$(read_marker_xyz GEO_OPS_PROBE_FARM_READY | awk '{print $1}')
+      AY=$(read_marker_xyz GEO_OPS_PROBE_FARM_READY | awk '{print $2}')
+      AZ=$(read_marker_xyz GEO_OPS_PROBE_FARM_READY | awk '{print $3}')
+      if [ -n "$AX" ] && [ -n "$AZ" ]; then
+        echo "setblock $AX $AY $AZ minecraft:dirt" >&3
+        echo "clear Tester minecraft:oak_planks" >&3
+        echo "give Tester minecraft:diamond_hoe 1" >&3
+        echo "give Tester minecraft:wheat_seeds 1" >&3
+        echo "give Tester minecraft:bone_meal 4" >&3
+        GIVEN_FARM=1
+      fi
+    fi
+    if [ "$GIVEN_BREED" = 0 ] && grep -q '^GEO_OPS_PROBE_BREED_READY ' "$WORK/ops.out"; then
+      BXYZ=$(read_marker_xyz GEO_OPS_PROBE_BREED_READY)
+      BX=$(echo "$BXYZ" | awk '{print $1}'); BY=$(echo "$BXYZ" | awk '{print $2}'); BZ=$(echo "$BXYZ" | awk '{print $3}')
+      if [ -n "$BX" ] && [ -n "$BZ" ]; then
+        echo "give Tester minecraft:wheat 2" >&3
+        echo "summon minecraft:cow $(awk -v x="$BX" 'BEGIN{printf "%.3f", x+1.5}') $BY $BZ {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
+        echo "summon minecraft:cow $(awk -v x="$BX" 'BEGIN{printf "%.3f", x+2.5}') $BY $BZ {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
+        GIVEN_BREED=1
       fi
     fi
   fi

@@ -167,6 +167,20 @@ final class BlockSampler {
         if (tracker != null) {
             tracker.appendSnapshotVersions(snapshot, minX, maxX, minZ, maxZ);
         }
+        if (command.has("operationRequest")) {
+            JsonObject result = new JsonObject();
+            result.addProperty("type", "operation_result");
+            result.addProperty("requestId", requestId);
+            result.addProperty("operation", command.get("operationRequest").getAsString());
+            result.addProperty("state", "VERIFIED");
+            result.addProperty("verified", true);
+            result.addProperty("detail", "blocks snapshot");
+            result.add("observation", snapshot);
+            result.addProperty("tick", worldInfo != null && worldInfo.has("tick")
+                    ? worldInfo.get("tick").getAsLong() : 0L);
+            server.send(result);
+            return;
+        }
         server.send(snapshot);
     }
 
