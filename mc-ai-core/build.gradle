@@ -1,3 +1,11 @@
+plugins {
+    id 'application'
+}
+
 dependencies {
     implementation project(':mc-ai-api')
+}
+
+application {
+    mainClass = 'io.mcai.core.plugin.PluginDevCli'
 }

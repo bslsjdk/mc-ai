@@ -135,6 +135,27 @@ public final class PluginHost implements AutoCloseable {
         }
     }
 
+    /** Starts one loaded plugin (isolated or in-process) without affecting other plugins on failure. */
+    public void start(String id) {
+        PluginHostProcess child = isolated.get(id);
+        if (child != null) {
+            if (startedIsolated.contains(id)) {
+                return;
+            }
+            try {
+                child.send("START");
+                startedIsolated.add(id);
+                log.record(id, "INFO", "Started isolated host");
+            } catch (IOException e) {
+                log.record(id, "ERROR", "Isolated start failed: " + e.getMessage());
+                throw new PluginException(id, "Failed to start isolated plugin: " + e.getMessage(), e);
+            }
+            return;
+        }
+        manager.start(id);
+        log.record(id, "INFO", "Started");
+    }
+
     public void stopAll() {
         for (Map.Entry<String, PluginHostProcess> entry : isolated.entrySet()) {
             try {

@@ -89,6 +89,9 @@ loom {
             if (project.findProperty('quickPlayWorld') != null) {
                 programArgs '--quickPlaySingleplayer', project.property('quickPlayWorld').toString()
             }
+            if (project.findProperty('mcaiPluginsDir') != null) {
+                property 'mcai.plugins.dir', project.property('mcaiPluginsDir').toString()
+            }
         }
         server {
             server()
