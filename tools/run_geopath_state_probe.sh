@@ -22,7 +22,7 @@ echo "== generate a singleplayer world with the official server jar"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\n' > "$SERVER_DIR/server.properties"
+printf 'online-mode=false\nlevel-seed=12345\nwhite-list=false\nenforce-whitelist=false\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
 ( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
@@ -51,7 +51,7 @@ CLIENT_LOG="$WORK/client-stdout.log"
 SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
-export MESA_GL_VERSION_OVERRIDE=4.5
+export MESA_GL_VERSION_OVERRIDE="${MESA_GL_VERSION_OVERRIDE:-4.5}"
 xvfb-run -a -s "-screen 0 1280x720x24" \
   "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
   --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
