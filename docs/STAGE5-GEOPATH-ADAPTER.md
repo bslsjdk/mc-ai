@@ -146,12 +146,20 @@
 
 ## 9. 阶段 8 客户端侧内存长跑（真实原版客户端 + Bridge + GeoPath3D 探针）
 
-- 工具：`tools/run_client_memory_longrun.sh` + CI job `client-memory-longrun`（workflow_dispatch input `longrun=true` 才跑）：专用超平面服务器 + 真实客户端（Xvfb 软渲染、`--memory 512`、GeoPath3D 0.3.9 agent），循环跑 nav/task/program 探针（task 每 3 轮、program 每 4 轮），每轮采样客户端进程 `VmRSS`、线程数、`jstat -gc` used 堆与 GC 计数，开头/结尾各强制 GC 一次看 retained heap。
+- 工具：`tools/run_client_memory_longrun.sh` + CI job `client-memory-longrun`（workflow_dispatch input `longrun=true`、`longrun_minutes` 才跑，matrix `rendered` + `headless` 两个 profile）：专用超平面服务器 + 真实客户端（Xvfb、`--memory 512`、当前 pin 的 GeoPath3D agent），循环跑 nav/task/program 探针（task 每 3 轮、program 每 4 轮），每轮采样客户端进程 `VmRSS`、线程数、`jstat -gc` used 堆与 GC 计数，开头/结尾各强制 GC 一次看 retained heap。`headless` profile 传 `-Dmcai.agent.headless=true`，要求日志出现 `MC_AI_AGENT_RENDER_SKIPPED` 标记（无画面）否则失败。
 - 云端数据（run `52142808890`，commit `834b90b`，job `161235937282` success，20 分钟）：**106 轮全部成功**（nav 62、task 22、program 22，0 失败），客户端 tick 24280。
 - 内存：RSS 首轮 1137.6 MB → 峰值 1222.9 MB（第 23 轮，软件渲染 MESA 缓冲）→ 稳定在 1195 MB 左右；首 10 轮均值 1141.2 MB、末 10 轮均值 1195.7 MB（+54 MB 后走平）。used 堆 219.6–481.6 MB 波动（512MB 堆上限正常回收）。线程 43–46 稳定。
 - retained heap（强制 GC 后）：baseline 244.8 MB → 结束 233.0 MB（-11.6 MB，无泄漏）。
 - 结论：Bridge（agent 在客户端 JVM 内）+ GeoPath3D 全链路在真实客户端 20 分钟高强度探针下无泄漏、无线程/GC 堆积；软件渲染 LLVMpipe 的 GL 缓冲是 RSS 主要来源（硬件渲染下应更低）。合计 ~1GB 预算结论：`--memory 512` 下客户端 JVM used 堆 ≤480 MB + metaspace ~96 MB，服务器 JVM 1GB 上限（实际 used ~230-400 MB），引擎 retained ~11 MB——真实硬件渲染客户端整体可控，详细对账待硬件渲染数据。
 - 首次长跑（run `52138012529`，commit `3281262`）暴露 Bridge IPC 重连 bug：探针退出后 agent 的旧 writer 线程会把重连的新 socket 误判为已连接，后续探针全部卡死；已修（`closeClient` 按 socket 归属过滤 + 断开时中断 writer + 重连时重发 `world_state`，commit `8d4c3a7`），修复后 106 轮全过。
+
+### 2026-12-28 软件渲染 vs 无画面 20 分钟实测（GeoPath3D 0.4.6，commit `654cd7e`）
+
+- workflow_dispatch run `52309919636`（ref `mc-ai`，`longrun_minutes=20`）两个 matrix job 均 success：
+  - `rendered`（Xvfb + Mesa llvmpipe 软渲染）：job `161778390897`，91 轮，88 轮探针 OK（3 轮 `GEO_STATE_PROBE_ERROR path with >=2 waypoints required`，已由后续 recovery 单 waypoint 守卫修复）；RSS 首轮 1114.9 MB → 峰值 1281.8 MB → 末轮 1246.2 MB，首 10 轮均值 1154.5 MB、末 10 轮均值 1245.8 MB；线程 45–49；used 堆 223.5–475.4 MB；强制 GC 后 retained heap 241,223K → 230,594K（-10,629K），Metaspace used 94.2 MB → 96.1 MB。
+  - `headless`（agent render-skip，日志 `headless render-skip active: 23 markers`）：job `161778391052`，95 轮，93 轮 OK（2 轮同一单 waypoint recovery 错误，已修）；RSS 首轮 1092.2 MB → 峰值 1160.2 MB → 末轮 1140.5 MB，首 10 轮均值 1108.0 MB、末 10 轮均值 1158.2 MB；线程 40–47；used 堆 224.8–464.5 MB；retained heap 230,178K → 230,813K（+635K，稳定），Metaspace used 93.8 MB → 95.3 MB。
+- 对比：render-skip 相对软渲染末 10 轮均值低约 87.6 MB、峰值低约 121.6 MB；客户端 RSS 仍约 1.1–1.28 GB（大头是 JVM 堆上限/元空间/原生库/GL 上下文与窗口系统，渲染帧缓冲只是一部分）。
+- 硬件渲染限制：GitHub `ubuntu-latest` runner 没有 GPU，Xvfb 下只能用 Mesa llvmpipe 软渲染，无法在 CI 实测真实 GPU 硬件渲染 RSS；硬件渲染数据仍需 GPU runner 或真实设备补测。合计 ~1GB 预算的缺口需按“客户端 RSS + 服务器 JVM 实际 used”分进程对账，不能只看引擎堆。
 
 ## ARRIVED 状态一致性修复与真实客户端验收（2026-12-28）
 
