@@ -70,7 +70,7 @@ public final class LauncherService {
 
         CommandBuilder.LaunchContext context = new CommandBuilder.LaunchContext(java, root, options.versionId(),
                 version, gameDir, assetsDir, nativesDir, installed.logConfig(), options.account(),
-                options.memoryMb(), options.jvmArgs(), options.gameArgs());
+                options.memoryMb(), options.jvmArgs(), options.gameArgs(), options.headless());
         List<String> command = CommandBuilder.build(context);
 
         ProcessBuilder builder = new ProcessBuilder(command);

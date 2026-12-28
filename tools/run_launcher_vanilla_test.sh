@@ -78,38 +78,78 @@ fi
 cp -r "$SERVER_DIR/world" "$GAME/saves/world"
 printf 'renderDistance:4\nsimulationDistance:5\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
 
-echo "== launch vanilla client under Xvfb"
+echo "== launch vanilla client under Xvfb / SDL"
 CLIENT_LOG="$WORK/client-stdout.log"
 SESSION="$GAME/mcai-session.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
-LAUNCH_START_MS=$(date +%s%3N)
-xvfb-run -a -s "-screen 0 1280x720x24" \
-  "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
-  --java "$JAVA_BIN" --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
-  > "$WORK/launcher.out" 2>&1 &
-LAUNCHER_PID=$!
-
+LAUNCHER_PID=""
+LAUNCH_START_MS=0
 JOINED=0
-for _ in $(seq 1 300); do
-  if [ -f "$CLIENT_LOG" ] && grep -q 'joined the game' "$CLIENT_LOG" \
-      && grep -q 'Time elapsed:' "$CLIENT_LOG" && grep -q 'Loaded [0-9]* advancements' "$CLIENT_LOG"; then
-    JOINED=1; break
+ATTEMPT=0
+LAST_ATTEMPT=""
+for ATTEMPT in 1 2 3 4; do
+  case "$ATTEMPT" in
+    1) LAST_ATTEMPT="xvfb-gl45"; ATTEMPT_LOG="$WORK/client-xvfb-gl45.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-gl45.json"
+       ATTEMPT_OUT="$WORK/launcher-xvfb-gl45.out"; ATTEMPT_ENV=(MESA_GL_VERSION_OVERRIDE=4.5); USE_XVFB=1; XVFB_SCREEN="1280x720x24" ;;
+    2) LAST_ATTEMPT="xvfb-gl46"; ATTEMPT_LOG="$WORK/client-xvfb-gl46.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-gl46.json"
+       ATTEMPT_OUT="$WORK/launcher-xvfb-gl46.out"; ATTEMPT_ENV=(MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460); USE_XVFB=1; XVFB_SCREEN="1280x720x24" ;;
+    3) LAST_ATTEMPT="xvfb-egl"; ATTEMPT_LOG="$WORK/client-xvfb-egl.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-egl.json"
+       ATTEMPT_OUT="$WORK/launcher-xvfb-egl.out"; ATTEMPT_ENV=(SDL_VIDEO_X11_FORCE_EGL=1 SDL_OPENGL_FORCE_EGL=1 MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460); USE_XVFB=1; XVFB_SCREEN="1280x720x24" ;;
+    4) LAST_ATTEMPT="sdl-offscreen"; ATTEMPT_LOG="$WORK/client-sdl-offscreen.log"; ATTEMPT_SESSION="$GAME/mcai-session-sdl-offscreen.json"
+       ATTEMPT_OUT="$WORK/launcher-sdl-offscreen.out"; ATTEMPT_ENV=(SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460); USE_XVFB=0; XVFB_SCREEN="1280x720x24" ;;
+  esac
+  rm -f "$ATTEMPT_LOG"
+  echo "LAUNCH_ATTEMPT $ATTEMPT label=$LAST_ATTEMPT"
+  LAUNCH_START_MS=$(date +%s%3N)
+  if [ "$USE_XVFB" = 1 ]; then
+    env "${ATTEMPT_ENV[@]}" xvfb-run -a -s "-screen 0 $XVFB_SCREEN" \
+      "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
+      --java "$JAVA_BIN" --memory 512 --quick-play-singleplayer world --log "$ATTEMPT_LOG" --session "$ATTEMPT_SESSION" \
+      > "$ATTEMPT_OUT" 2>&1 &
+  else
+    env "${ATTEMPT_ENV[@]}" \
+      "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
+      --java "$JAVA_BIN" --memory 512 --quick-play-singleplayer world --log "$ATTEMPT_LOG" --session "$ATTEMPT_SESSION" \
+      > "$ATTEMPT_OUT" 2>&1 &
   fi
-  if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then break; fi
+  LAUNCHER_PID=$!
+  WAIT_LIMIT=90
+  for _ in $(seq 1 $WAIT_LIMIT); do
+    if [ -f "$ATTEMPT_LOG" ] && grep -q 'joined the game' "$ATTEMPT_LOG" \
+        && grep -q 'Time elapsed:' "$ATTEMPT_LOG" && grep -q 'Loaded [0-9]* advancements' "$ATTEMPT_LOG"; then
+      JOINED=1; break
+    fi
+    if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  if [ "$JOINED" = 1 ]; then
+    CLIENT_LOG="$ATTEMPT_LOG"
+    SESSION="$ATTEMPT_SESSION"
+    echo "LAUNCH_ATTEMPT_OK label=$LAST_ATTEMPT"
+    cp "$ATTEMPT_OUT" "$WORK/launcher.out" 2>/dev/null || true
+    break
+  fi
+  echo "LAUNCH_ATTEMPT_FAIL label=$LAST_ATTEMPT"
+  if [ -f "$ATTEMPT_OUT" ]; then tail -8 "$ATTEMPT_OUT" || true; fi
+  if [ -f "$ATTEMPT_LOG" ]; then grep -E 'Failed to create|Exception|ERROR|Error' "$ATTEMPT_LOG" | tail -6 || true; fi
+  "$LAUNCHER" stop --session "$ATTEMPT_SESSION" 2>/dev/null || true
+  wait "$LAUNCHER_PID" 2>/dev/null || true
+  pkill -f 'net.minecraft.client.main.Main' 2>/dev/null || true
   sleep 1
 done
 if [ "$JOINED" != 1 ]; then
   echo "client did not enter the world"
-  echo "--- launcher.out"; tail -60 "$WORK/launcher.out" || true
-  echo "--- client log tail"; tail -160 "$CLIENT_LOG" || true
+  echo "--- launcher.out"; cat "$WORK/launcher-xvfb-gl45.out" 2>/dev/null || true
+  echo "--- client log tail"; tail -160 "$WORK/client-xvfb-gl45.log" 2>/dev/null || true
   pkill -f 'mc-ai-launcher' || true
   pkill -f 'net.minecraft.client.main.Main' || true
   exit 1
 fi
 JOIN_MS=$(( $(date +%s%3N) - LAUNCH_START_MS ))
-echo "JOIN_METRICS version=$VERSION assets=$ASSET_POLICY join_ms=$JOIN_MS"
+echo "JOIN_METRICS version=$VERSION assets=$ASSET_POLICY attempt=$LAST_ATTEMPT join_ms=$JOIN_MS"
 grep -E 'joined the game|Time elapsed:|Loaded [0-9]+ advancements' "$CLIENT_LOG" | tail -6 || true
+cp "$CLIENT_LOG" "$WORK/client-stdout.log" 2>/dev/null || true
 echo "== client entered the world; stopping via launcher"
 "$LAUNCHER" stop --session "$SESSION" || true
 wait "$LAUNCHER_PID" || true

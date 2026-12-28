@@ -196,16 +196,21 @@ public final class Main {
             gameArgs.add("--quickPlayMultiplayer");
             gameArgs.add(first(options, "server"));
         }
+        boolean headless = !flag(options, "rendered")
+                && !("false".equalsIgnoreCase(value(options, "headless", "true")));
         LaunchOptions launchOptions = new LaunchOptions(root, version, gameDir, Account.offline(name),
                 options.containsKey("java") ? Path.of(first(options, "java")) : null,
                 Integer.parseInt(value(options, "memory", "512")),
                 options.getOrDefault("jvm-arg", List.of()),
                 gameArgs,
                 options.containsKey("log") ? Path.of(first(options, "log")) : null,
-                options.containsKey("session") ? Path.of(first(options, "session")) : null);
+                options.containsKey("session") ? Path.of(first(options, "session")) : null,
+                headless);
         LauncherService service = new LauncherService(root);
         LauncherService.Launched launched = service.launch(launchOptions);
-        System.out.println("started pid=" + launched.process().pid() + " log=" + launched.session().logFile());
+        System.out.println("started pid=" + launched.process().pid() + " log=" + launched.session().logFile()
+                + " headless=" + (headless && launchOptions.jvmArgs().stream()
+                .noneMatch(a -> a.startsWith("-Dmcai.agent.headless="))));
         System.out.flush();
         int exit = launched.waitFor();
         String crash = CrashDetector.detect(launched.session().logFile(), exit);
@@ -273,6 +278,7 @@ public final class Main {
                   launch --root DIR --version ID --game-dir DIR --name PLAYER --offline [--memory MB]
                          [--java PATH] [--quick-play-singleplayer WORLD] [--server HOST:PORT]
                          [--log FILE] [--session FILE] [--jvm-arg ARG]... [--game-arg ARG]...
+                         [--rendered | --headless false]  (default: headless -Dmcai.agent.headless=true)
                   stop --session FILE
                   status --session FILE
                   logs --log FILE [--lines N]

@@ -96,13 +96,14 @@ class LauncherUnitTest {
         JavaInfo java = new JavaInfo(Path.of("/opt/java/bin/java"), 21, "openjdk", false);
         CommandBuilder.LaunchContext context = new CommandBuilder.LaunchContext(java, root, "1.21.1", version,
                 gameDir, root.resolve("assets"), natives, logConfig, Account.offline("Tester"), 512,
-                List.of("-XX:+UseG1GC"), List.of("--quickPlaySingleplayer", "world"));
+                List.of("-XX:+UseG1GC"), List.of("--quickPlaySingleplayer", "world"), true);
         List<String> command = CommandBuilder.build(context);
         assertEquals("/opt/java/bin/java", command.get(0));
         assertTrue(command.contains("-Djava.library.path=" + natives.toAbsolutePath()));
         assertTrue(command.contains("-Dlog4j.configurationFile=" + logConfig.toAbsolutePath()));
         assertTrue(command.contains("-Xmx512m"));
         assertTrue(command.contains("-XX:+UseG1GC"));
+        assertTrue(command.contains("-Dmcai.agent.headless=true"));
         int main = command.indexOf("net.minecraft.client.main.Main");
         assertTrue(main > 0);
         assertEquals("--username", command.get(main + 1));

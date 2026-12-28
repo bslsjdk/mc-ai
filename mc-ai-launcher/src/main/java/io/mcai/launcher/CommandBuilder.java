@@ -19,7 +19,7 @@ public final class CommandBuilder {
 
     public record LaunchContext(JavaInfo java, Path root, String versionId, VersionJson version, Path gameDir,
                                 Path assetsDir, Path nativesDir, Path logConfig, Account account, int memoryMb,
-                                List<String> extraJvmArgs, List<String> extraGameArgs) {
+                                List<String> extraJvmArgs, List<String> extraGameArgs, boolean headless) {
     }
 
     private CommandBuilder() {
@@ -89,6 +89,15 @@ public final class CommandBuilder {
         if (context.memoryMb() > 0) {
             command.add("-Xms" + context.memoryMb() + "m");
             command.add("-Xmx" + context.memoryMb() + "m");
+        }
+        boolean headlessFlagSpecified = false;
+        for (String arg : context.extraJvmArgs()) {
+            if (arg.startsWith("-Dmcai.agent.headless=")) headlessFlagSpecified = true;
+        }
+        if (context.headless() && !headlessFlagSpecified) {
+            command.add("-Dmcai.agent.headless=true");
+        } else if (!context.headless() && !headlessFlagSpecified) {
+            command.add("-Dmcai.agent.headless=false");
         }
         command.addAll(context.extraJvmArgs());
         command.add(version.mainClass());
