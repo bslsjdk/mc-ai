@@ -146,3 +146,22 @@
 - retained heap（强制 GC 后）：baseline 244.8 MB → 结束 233.0 MB（-11.6 MB，无泄漏）。
 - 结论：Bridge（agent 在客户端 JVM 内）+ GeoPath3D 全链路在真实客户端 20 分钟高强度探针下无泄漏、无线程/GC 堆积；软件渲染 LLVMpipe 的 GL 缓冲是 RSS 主要来源（硬件渲染下应更低）。合计 ~1GB 预算结论：`--memory 512` 下客户端 JVM used 堆 ≤480 MB + metaspace ~96 MB，服务器 JVM 1GB 上限（实际 used ~230-400 MB），引擎 retained ~11 MB——真实硬件渲染客户端整体可控，详细对账待硬件渲染数据。
 - 首次长跑（run `52138012529`，commit `3281262`）暴露 Bridge IPC 重连 bug：探针退出后 agent 的旧 writer 线程会把重连的新 socket 误判为已连接，后续探针全部卡死；已修（`closeClient` 按 socket 归属过滤 + 断开时中断 writer + 重连时重发 `world_state`，commit `8d4c3a7`），修复后 106 轮全过。
+
+## ARRIVED 状态一致性修复与真实客户端验收（2026-12-28）
+
+- 问题：旧 `GeoPathNavProbe` 在玩家距目标 ≤0.6 且高度差 ≤0.5 时自行打印 `ARRIVED` 并退出，即使 `NavigationExecutionController` 仍 `RUNNING`（旧日志：`moved=8.444 remaining=0.556 phase=RUNNING`）；最终成功判定还接受 `moved ≥ 0.8×初始距离` 而未要求终态。
+- 修复（commit `2b48113`）：
+  - 删除探针基于距离自行宣称到达的分支，只有 `GeoPathNavigationSession.phase() == ARRIVED`（即控制器状态 `ARRIVED`）才进入到达流程；`GEO_NAV_PROBE_OK` 必须通过终态校验。
+  - 新增 `NavigationArrivalVerifier`：分别校验 session phase=ARRIVED、controller state=ARRIVED、水平距离 ≤0.6、目标高度差 ≤0.5、`onGround=true`、`LocalSupportQuery.isSupported=true`、移动输入已释放；失败/STALE/手动接管即使位置在容差内也不接受。
+  - 到达时显式发 `release_input` 并输出 `GEO_NAV_PROBE_INPUT_RELEASED`；结果行打印 `phase`、`controller`、`onGround`、`inputReleased`、水平/垂直误差。
+  - `NavigationArrivalVerifierTest` 先复现旧风险（RUNNING + 0.55 格内被拒），覆盖 FAILED/STALE、输入未释放、水平/高度超差、未着地、无支撑；`GeoPathNavigationSessionTest` 新增手动接管终态断言。
+- 真实 Fabric 客户端证据（run `52279256319` job `161675716192`，commit `2b48113`；同 commit 另一 run `52279249629` 也成功）：
+  - `GEO_NAV_PROBE_START x=4.500 y=-60.000 z=-2.500 goal=13.500,-60.000,-2.500`
+  - 途中路径失效重规划：`GEO_NAV_PROBE_RECOVERY state=INVALIDATED detail=recovery: failed: action WALK exceeded its trajectory by 20 ticks` → `SNAPSHOT_REFRESH` → `PLANNING` → `GEO_NAV_PROBE_RECOVERED state=RUNNING`（后续 `running 1/1`）
+  - 最终：`x=13.489 y=-60.000 z=-2.500`、`moved=8.989 remaining=0.011 vertical=0.000 phase=ARRIVED controller=ARRIVED onGround=true inputReleased=true`、`GEO_NAV_PROBE_ARRIVAL_CHECK accepted=true`、`GEO_NAV_PROBE_OK`
+- 手动接管真实客户端探针（commit `488bba4`，run `52282513279` job `161686470785`，CI job `geopath-takeover-probe`）：
+  - 起点 `x=6.500 y=-60.000 z=1.500`，目标 `15.500,-60.000,1.500`；tick 30 发送 `open_inventory` 打开真实容器界面触发接管
+  - `GEO_NAV_PROBE_TAKEOVER_DETECTED ticks=32 phase=FAILED controller=STOPPED inputHeld=false detail=manual takeover / screen open`、`GEO_NAV_PROBE_RESULT ... phase=FAILED controller=STOPPED inputReleased=true`、`GEO_NAV_PROBE_TAKEOVER_NOT_ARRIVED phase=FAILED arrived=false`、`GEO_NAV_TAKEOVER_PROBE_OK`
+  - 说明：手动接管调用 `session.release()` → `controller.stop()`，控制器终态为 `STOPPED`（会话 `FAILED`），不是 `ARRIVED`。
+- 任务取消真实客户端证据（run `52279919167` job `161677918654`，job `geopath-task-probe` success）：`GEO_TASK_PROBE_PAUSE_OK ticks=98`、`GEO_TASK_PROBE_CANCEL cancelled=true state=CANCELLED movedAfterCancel=0.2766`、`GEO_TASK_PROBE_CANCEL_OK`、`GEO_TASK_PROBE_OK`。
+- 仍存在：超时（deadline）场景的独立真实客户端探针未单独建立（由 verifier 拒绝非 ARRIVED 终态保证不会误报成功）；路径失效重规划在 nav 探针中触发并恢复成功属实测，不是合成数据。
