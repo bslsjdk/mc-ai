@@ -738,7 +738,26 @@ public final class GeoPathOpsProbe {
             }
             selectSlot(client, cartSlot);
             drainTicks(client, source, 6, deadline);
-            useBlock(client, vehicleGroundX, vehicleGroundY, vehicleGroundZ);
+            int railX = vehicleGroundX;
+            int railY = vehicleGroundY + 1;
+            int railZ = vehicleGroundZ;
+            requestBlocks(client, source, "ops-vehicle-rail", railX, railY, railZ, railX, railY, railZ, deadline);
+            if (!"minecraft:rail".equals(source.blockIdAt(railX, railY, railZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED rail missing for minecart: "
+                        + source.blockIdAt(railX, railY, railZ));
+                return 1;
+            }
+            double eyeY = start.y() + 1.62;
+            double dx = railX + 0.5 - start.x();
+            double dy = railY + 0.5 - eyeY;
+            double dz = railZ + 0.5 - start.z();
+            float railYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+            float railPitch = (float) (-Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
+            client.send(BridgeClient.setLook(railYaw, railPitch));
+            drainTicks(client, source, 8, deadline);
+            JsonObject cartUse = BridgeClient.message("action_use");
+            cartUse.addProperty("hand", "main");
+            client.send(cartUse);
             drainTicks(client, source, 12, deadline);
             long cartDeadline = System.currentTimeMillis() + 8000L;
             boolean cartSeen = false;

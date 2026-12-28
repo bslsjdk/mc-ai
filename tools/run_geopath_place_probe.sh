@@ -195,6 +195,7 @@ for _ in $(seq 1 420); do
         echo "clear Tester minecraft:bone_meal" >&3
         echo "clear Tester minecraft:wheat_seeds" >&3
         echo "clear Tester minecraft:diamond_hoe" >&3
+        echo "setblock $VX $((VY+1)) $VZ minecraft:rail" >&3
         echo "give Tester minecraft:minecart 1" >&3
         GIVEN_VEHICLE=1
       fi
