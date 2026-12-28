@@ -22,6 +22,15 @@ public final class GeoPathStateProbe {
 
     public static void main(String[] args) {
         try {
+            if (args.length > 0 && "--mode".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathModeProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
             if (args.length > 0 && "--task".equals(args[0])) {
                 String[] rest = new String[args.length - 1];
                 System.arraycopy(args, 1, rest, 0, rest.length);
