@@ -90,6 +90,15 @@ launcher 进程与客户端 JVM 进程分开的启动前/峰值/结束 RSS 与�
 - 这是**音频降级实验**：不声称真正无头；是否可保持全部逻辑/交互以真实客户端探针与 headless CI
   结果为准（若 1.21.1 回归失败则回退/改为可选项）。26.3 的 `SoundEngine.loadLibrary` 映射键
   已在 26.3 generator 覆盖中验证存在，但 26.3 真实客户端未验证，不提前宣称生效。
+- 实测（run `52375026748`，commit `385e74c`，headless job `162001488429` success）：client log
+  出现 `MC_AI_AGENT_SOUND_SKIP_INSTALLED gvc.j`、`MC_AI_AGENT_RENDER_SKIP_INSTALLED fgo.c`、
+  `MC_AI_AGENT_RESOLVED`、`BRIDGE_PROBE_OK`、`headless render-skip markers present: 18 lines`；
+  不再出现 OpenAL `Failed to open OpenAL device` 错误。资源：`startupMs=2017
+  clientRssBeforeMiB=134.6 clientRssPeakMiB=1088.3 clientRssAfterMiB=1094.6 clientCpuDeltaMs=38420
+  launcherRss...73.5/72.2MB`。与未跳过音频的 headless 单次（run `52367711506`：startup 1147ms、
+  peak 1080.7MB、CPU 25.96s）相比**未观察到 RSS 降低**（CI 无音频设备，原本 OpenAL 初始化就失败；
+  跳过只避免失败初始化开销/错误日志；CPU/启动波动噪声）；真实音频设备上的收益未测，不能宣称
+  省内存。
 - 纹理/模型/字体、GL 上下文与窗口仍在初始化（render-skip 只跳绘制）；要完全去掉需更深层
   资源/渲染器替换，仍记为降级方案。
 

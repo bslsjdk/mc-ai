@@ -92,7 +92,7 @@
      `Identifier`、`LevelHeightAccessor.getMinY/getMaxY`（inclusive）、`MobEffects.JUMP_BOOST`、
      chunk packet `x()/z()`、`MultiPlayerGameMode.dropItem`；
    - 实测（第二批操作/音频键追加后）：`synth_mappings_from_jar.py` 157,241 行 → `gen_agent_mapping.py`
-     成功产出 **178 mapping 条目**；`python3 tools/check_agent_mapping_coverage.py <mapping> mc-ai-bridge-agent/src/main/java/io/mcai/bridge/agent`
+     成功产出 **180 mapping 条目**；`python3 tools/check_agent_mapping_coverage.py <mapping> mc-ai-bridge-agent/src/main/java/io/mcai/bridge/agent`
      输出 `missing_unexpected=0`（仅 10 个 1.21.1 专用条件键缺失，均为版本分支的另一侧）；
      1.21.1 官方 mappings 输出 178 条目且与改动前旧键值 diff 0；
 2. **BridgeHooks 双路径适配**（保持 1.21.1 路径不变）：mapping 含 `minecraft.guiField`/`gui.screen`
@@ -101,7 +101,7 @@
    declared-field 回退访问；`levelheight.getMaxY` inclusive 语义；`localplayer.drop` 缺失时用
    `gamemode.dropItem(LocalPlayer,boolean)`；26.3 映射 172 项全部生成，本地 `javac -Xlint:all` 通过；
 3. 映射覆盖检查：`tools/check_agent_mapping_coverage.py` 静态检查 bridge-agent 源码引用的全部
-   mapping 键；26.3 输出 `source_keys=170 mapping_keys=174 missing_unexpected=0`（10 个条件键为
+   mapping 键；26.3 输出 `source_keys=172 mapping_keys=176 missing_unexpected=0`（10 个条件键为
    1.21.1 专用分支）；1.21.1 输出同样 `missing_unexpected=0`。新键包含
    `soundengine.class/soundengine.loadLibrary`（headless 音频跳过实验）、
    `gamemode.click`/`containerinput.class`/`containerinput.PICKUP`、`containermenu.containerId`。
@@ -130,11 +130,18 @@
   `MC_AI_AGENT_TRANSFORM_ERROR java.lang.IllegalArgumentException: Unsupported class file major version 69`
   —— `mc-ai-bridge-agent/build.gradle` 打包的 ASM 9.7.1 不支持 Java 25（major 69），
   `MinecraftTickTransformer` 未完成转换，`Minecraft.tick` 没有注入 `onClientTick`；不是 hook 目标错。
-- 修复：`mc-ai-bridge-agent/build.gradle` ASM 9.7.1 → **9.11.1**（commit `385e74c`，分支
-  `phase2/agent-b-p2`）；本地用 ASM 9.11.1 对 26.3 `client-26.3.jar` 实测
+- 修复：`mc-ai-bridge-agent/build.gradle` ASM 9.7.1 → **9.9**（先试 9.11.1 但 CI 的 Maven
+  Central 返回 429；ASM 9.9 实测同样支持 major 69，已回退到 9.9，commit 见 p2 最新）；
+  本地用 ASM 9.9 对 26.3 `client-26.3.jar` 实测
   `MinecraftTickTransformer` 转换成功（`MC_AI_AGENT_TRANSFORMED net.minecraft.client.Minecraft.tick`，
   151,134 B）以及对 `SoundEngine.loadLibrary` 的 `MethodSkipTransformer` 转换成功（28,298 B）。
-- 待 A 将 `385e74c` 带入 `p1/platform` 并重跑 26.3 state probe；在真实客户端输出
+- 第二次真实客户端失败（A run `52379484575` job `162016715973`）：`Minecraft.tick` 已转换成功，
+  但 `MC_AI_AGENT_HOOK_ERROR java.lang.NoSuchFieldException: x`（5 次）；根因 26.3
+  `net.minecraft.world.level.ChunkPos` 是 Record，`x/z` 为 private final，BridgeHooks 用
+  `getField` → 改 `fieldAny`（declared+setAccessible）；审计其余：`AABB`/`Vec3` 字段仍 public，
+  `Inventory.items/selected`、`ForgetLevelChunkPacket.pos`、`ContainerMenu.containerId` 已用
+  fieldAny/declared。
+- 待 A 将 ChunkPos/ASM9.9 修复带入 `p1/platform`/p2 合并后重跑 26.3 state probe；在真实客户端输出
   `MC_AI_AGENT_RESOLVED` / `GEO_STATE_PROBE_OK` 前 26.3 仍为 `unverified`。
 
 ## 5. 本机验证证据

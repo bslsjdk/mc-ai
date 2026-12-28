@@ -107,6 +107,9 @@ def main():
     put("minecraft.class", mc["obf"])
     put("minecraft.tick", mc["methods"]["tick()"])
     put("minecraft.runTick", mc["methods"]["runTick(boolean)"])
+    start_use = try_pick_method(mc, "startUseItem")
+    if start_use is not None:
+        put("minecraft.startUseItem", start_use)
     put("minecraft.playerField", mc["fields"]["player"])
     put("minecraft.levelField", mc["fields"]["level"])
     if "screen" in mc["fields"]:
