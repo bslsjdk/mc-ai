@@ -123,6 +123,20 @@ def main():
         put("gui.setScreen", pick_args(gui, "setScreen"))
         put("minecraft.setScreen", pick_args(mc, "setScreenAndShow"))
     put("minecraft.gameMode", mc["fields"]["gameMode"])
+    if "options" in mc["fields"]:
+        put("minecraft.optionsField", mc["fields"]["options"])
+    options = classes.get("net.minecraft.client.Options")
+    if options is not None and "keyUse" in options["fields"]:
+        put("options.keyUse", options["fields"]["keyUse"])
+    keymapping = classes.get("net.minecraft.client.KeyMapping")
+    if keymapping is not None:
+        set_down = try_pick_args(keymapping, "setDown")
+        if set_down is not None:
+            put("keymapping.class", keymapping["obf"])
+            put("keymapping.setDown", set_down)
+            is_down = try_pick_method(keymapping, "isDown")
+            if is_down is not None:
+                put("keymapping.isDown", is_down)
     inv = need(classes, "net.minecraft.client.gui.screens.inventory.InventoryScreen")
     put("inventoryscreen.class", inv["obf"])
 
