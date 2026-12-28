@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.4.6`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.6，含扩展接口、SNEAK/SPRINT 引擎侧支持与 0.4.2–0.4.6 增量）；`v0.4.5`/`v0.4.1`/`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.4.7`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.7，含扩展接口、SNEAK/SPRINT 引擎侧支持与 0.4.2–0.4.7 增量）；`v0.4.6`/`v0.4.5`/`v0.4.1`/`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.6`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.7`
 
 ## 固定制品与校验
 
@@ -203,3 +203,9 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - 运行时修复：UNKNOWN 实体预测保守包络按 `speed * max(0, hi - observedTick)` 计算（避免宽相剪枝漏风险）；`RecoverySession` 的 `dynamicRiskInEnvelope` 始终检查，不再依赖 revision 支持。
 - mc-ai pin 升级：PR #121（commit `1f958a1`，merge `476671186ba71bd224f3c031b8338fcd5394083e`）把 CI/build/README/文档从 0.4.1 切到 0.4.6 并校验上述 SHA-256；两个 CI run `52304140598`、`52304101427` 全部 success（build + 单测 + 全部 `geopath-*` 真客户端探针，含 mode/delta/place/blockchange/nav/entity/container/program/task/takeover/state）。本地用 0.4.6 jar 并 `-Xlint:all -Werror` 编译 geopath，单测 30/30 通过（升级当时）。
 - `Capabilities` 仍不含 SPRINT/SNEAK（UNSUPPORTED）；`api.request()...mode()` 的 facade 简化与扩展点 `PlanningExtension` 注册仍留待后续（不属于本 pin PR）。
+
+## v0.4.7（PHASE-45/46 边界加固，2026-12-28）
+
+- 制品：`geopath3d-0.4.7.jar` 793,049 字节，SHA-256 `54266cf489b0a6f93445b3394f821e3fbaf5bd74e51efc83ae0800a185f22499`（tag `v0.4.7` → `7f3d51b64427b021dc3ef3bd469cff4419b738b3`）；sources SHA-256 `0624b0ed59b30581afacbe321e2b1f2d682b4a1b820c6b7a5d0637d8dbd099d0`；协议 1.0，`Implementation-Version: 0.4.7`；公开 API 签名与 0.4.6 逐行一致，`Capabilities` 仍不含 SPRINT/SNEAK。
+- 引擎修复：`EntityObservation` 构造拒绝负/无限 `errorRatePerTick`；`PathVersionGate` 对未被变更记录覆盖的变化 path chunk 保守 STALE；`RecoverySession` 非计划 Output 携带真实 generation/requestId（PHASE-45/46，733/733 测试）。
+- mc-ai pin 升级：PR #123 将 CI/build/README/文档从 0.4.6 切到 0.4.7 并校验上述 SHA-256；本地用 0.4.7 jar `javac -Xlint:all -Werror` 编译 geopath、单测 30/30 通过；真实客户端 `geopath-*` 全部探针以 PR CI 结果为准。
