@@ -134,6 +134,18 @@ def main():
     start_using = try_pick_args(lp, "startUsingItem")
     if start_using is not None:
         put("localplayer.startUsingItem", start_using)
+    busy = try_pick_method(lp, "isHandsBusy")
+    if busy is not None:
+        put("localplayer.isHandsBusy", busy)
+    using = try_pick_method(lp, "isUsingItem")
+    if using is not None:
+        put("localplayer.isUsingItem", using)
+    remaining = try_pick_method(lp, "getUseItemRemainingTicks")
+    if remaining is not None:
+        put("localplayer.getUseItemRemainingTicks", remaining)
+    mc_hit = mc["fields"].get("hitResult")
+    if mc_hit is not None:
+        put("minecraft.hitResultField", mc_hit)
 
     if has_class(classes, "net.minecraft.client.player.Input"):
         inp = need(classes, "net.minecraft.client.player.Input")
@@ -191,6 +203,14 @@ def main():
     put("gamemode.startDestroyBlock", pick_args(gm, "startDestroyBlock"))
     put("gamemode.continueDestroyBlock", pick_args(gm, "continueDestroyBlock"))
     put("gamemode.stopDestroyBlock", pick_method(gm, "stopDestroyBlock"))
+    destroying = try_pick_method(gm, "isDestroying")
+    if destroying is not None:
+        put("gamemode.isDestroying", destroying)
+    ensure_carried = try_pick_method(gm, "ensureHasSentCarriedItem")
+    if ensure_carried is not None:
+        put("gamemode.ensureHasSentCarriedItem", ensure_carried)
+    if "carriedIndex" in gm["fields"]:
+        put("gamemode.carriedIndexField", gm["fields"]["carriedIndex"])
     hand = need(classes, "net.minecraft.world.InteractionHand")
     put("interactionhand.class", hand["obf"])
     put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])
