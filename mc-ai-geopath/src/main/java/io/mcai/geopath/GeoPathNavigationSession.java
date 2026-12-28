@@ -293,7 +293,8 @@ public final class GeoPathNavigationSession {
                     state.groundSlipperiness(), state.groundSpeed(), base.groundSpeedFactor(),
                     state.airSpeed(), state.sprintAirSpeed(), state.jumpVelocity(), base.sprintJumpBoost(),
                     state.stepHeight(), base.velocityMultiplier(), base.velocityZeroThreshold(),
-                    base.inputScale(), base.jumpCooldownTicks());
+                    base.inputScale(), base.jumpCooldownTicks(),
+                    base.sprintGroundSpeedFactor(), base.sneakGroundSpeedFactor(), base.sneakEdgeBackOff());
         } catch (IllegalArgumentException e) {
             return null;
         }

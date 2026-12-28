@@ -378,7 +378,8 @@ public final class GeoPathNavProbe {
                     if (Float.isFinite(input.yaw())) {
                         client.send(BridgeClient.setLook(input.yaw(), 0f));
                     }
-                    client.send(BridgeClient.setInput(input.forward(), input.sideways(), input.jump()));
+                    client.send(BridgeClient.setInput(input.forward(), input.sideways(), input.jump(),
+                            input.sneak(), input.sprint()));
                     inputHeld = true;
                 } else if (inputHeld || step.phase() == GeoPathNavigationSession.Phase.RECOVERING) {
                     client.send(BridgeClient.releaseInput());
@@ -541,9 +542,11 @@ public final class GeoPathNavProbe {
         return request;
     }
 
-    private record NavigationInput(float yaw, double forward, double sideways, boolean jump) {
+    private record NavigationInput(float yaw, double forward, double sideways, boolean jump, boolean sneak,
+                                   boolean sprint) {
         NavigationInput(GeoPathNavigationSession.Step step) {
-            this(step.output().yawDegrees(), step.output().forward(), step.output().sideways(), step.output().jump());
+            this(step.output().yawDegrees(), step.output().forward(), step.output().sideways(), step.output().jump(),
+                    step.output().sneak(), step.output().sprint());
         }
     }
 

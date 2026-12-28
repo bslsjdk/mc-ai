@@ -140,7 +140,7 @@ public final class GeoPathPlaceProbe {
                         client.send(BridgeClient.setLook(step.output().yawDegrees(), 0f));
                     }
                     client.send(BridgeClient.setInput(step.output().forward(), step.output().sideways(),
-                            step.output().jump()));
+                            step.output().jump(), step.output().sneak(), step.output().sprint()));
                     inputHeld = true;
                 } else if (inputHeld) {
                     client.send(BridgeClient.releaseInput());

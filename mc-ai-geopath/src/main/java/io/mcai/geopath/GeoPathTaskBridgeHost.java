@@ -64,7 +64,7 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
                     client.send(BridgeClient.setLook(step.output().yawDegrees(), 0f));
                 }
                 client.send(BridgeClient.setInput(step.output().forward(), step.output().sideways(),
-                        step.output().jump()));
+                        step.output().jump(), step.output().sneak(), step.output().sprint()));
                 inputHeld = true;
                 return GeoPathTaskSession.MoveStatus.RUNNING;
             }

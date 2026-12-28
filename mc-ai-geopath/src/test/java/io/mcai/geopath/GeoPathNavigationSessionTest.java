@@ -147,4 +147,16 @@ class GeoPathNavigationSessionTest {
                 || session.controllerState() == NavigationExecutionController.State.STOPPED,
                 "controller must be terminal-not-arrived, was " + session.controllerState());
     }
+
+    @Test
+    void motionParametersCarrySprintAndSneakDefaultsFromEngine() {
+        PlayerState state = new PlayerState(2L, 0.5, 64.0, 0.5, 0.0, 0.0, 0.0, 0f, 0f, true, true,
+                0.6, 1.8, false, false, false, false, false, false, false, 1.62,
+                0.08, 0.6, 0.42, 0.1, 0.6, 0.02, 0.025999999);
+        io.geopath3d.action.MotionParameters motion = GeoPathNavigationSession.motionFrom(state);
+        assertNotNull(motion);
+        assertEquals(1.3, motion.sprintGroundSpeedFactor());
+        assertEquals(0.3, motion.sneakGroundSpeedFactor());
+        assertEquals(0.05, motion.sneakEdgeBackOff());
+    }
 }
