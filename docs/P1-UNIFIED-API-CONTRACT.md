@@ -66,4 +66,12 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 
 - 已存在消息（player_state/inventory/block/entity/container/action_use/action_attack/set_input/set_look）继续可用；`operation_request` 的 action 操作由 Agent 侧映射到原版 `MultiPlayerGameMode`/`Player` 调用，并在后续 tick 用真实观测校验后发 `operation_result`。
 - 版本能力模型（`mc-ai-version-api`）与协议能力 ID 对齐（字符串常量一致；协议侧不依赖版本 API 模块，保持纯协议 DTO）；客户端侧启动/连接后通过 `request_capabilities` 上报当前版本/loader/能力声明。
-- 控制侧（GeoPath3D/任务层）负责把统一操作转成具体任务，本阶段先落协议 DTO/契约与能力登记；Agent B 实现新操作后回填真实客户端证据。
+- 控制侧可调用实现：`mc-ai-bridge-protocol` 的 `io.mcai.bridge.protocol.unified.UnifiedControlClient`（单线程控制侧 facade）：
+  - `connect(endpoint)`、`hello()`、`drain()`、`awaitControllablePlayerState(timeoutMs)` 观察玩家状态；
+  - `requestInventory/requestBlocks/requestEntities/requestContainer/requestCapabilities` 按 requestId 等对应 snapshot；
+  - `setInput/setLook/releaseInput` 控制；
+  - `executeAction(action, arguments, timeoutMs)` 发送带 requestId 的动作命令并等待 `action_result` 终态（STARTED/ACCEPTED 中间态记录在 history）；超时返回 FAILED/TIMEOUT ActionResult，绝不把无响应当成功；
+  - 便捷方法 `actionBreak/selectSlot/actionDrop/clickContainerSlot/actionInteract/inventoryMove/inventoryEquip`。
+  - 已用脚本化回环 TCP 对端单测（`UnifiedControlClientTest`，5 tests total protocol）验证观察/快照/动作结果/拒绝/超时；真实客户端动作结果由 B 的 21.1/26.3 ops 探针按同 schema 验证并回填。
+  - `request_capabilities` 由 agent 后续实现；在实现前客户端 `requestCapabilities` 超时返回 null/保留已有 snapshot，能力缺失可通过版本矩阵/`CapabilitySnapshot`/`action_result.errorCode=UNSUPPORTED` 获得。
+- 控制侧（GeoPath3D/任务层）负责把统一操作转成具体任务；Agent B 实现新操作并回填真实客户端证据。
