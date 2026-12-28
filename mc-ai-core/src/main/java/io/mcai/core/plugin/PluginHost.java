@@ -21,11 +21,21 @@ import java.util.Set;
 public final class PluginHost implements AutoCloseable {
     private final PluginStore store;
     private final PluginManager manager;
+    private final PluginLog log;
     private final Map<String, PluginLoader.LoadedPlugin> loaded = new LinkedHashMap<>();
 
     public PluginHost(PluginStore store, PluginManager manager) {
+        this(store, manager, new PluginLog());
+    }
+
+    public PluginHost(PluginStore store, PluginManager manager, PluginLog log) {
         this.store = store;
         this.manager = manager;
+        this.log = log;
+    }
+
+    public PluginLog log() {
+        return log;
     }
 
     /** Loads an installed plugin into the kernel after checking its permission grant. */
@@ -36,18 +46,28 @@ public final class PluginHost implements AutoCloseable {
         PluginStore.InstalledPlugin installed = store.find(id)
                 .orElseThrow(() -> new PluginException(id, "Plugin '" + id + "' is not installed", null));
         if (!store.grants().isGranted(installed.manifest(), installed.contentHash())) {
-            throw new PluginException(id, "Permissions for '" + id + "@" + installed.version()
-                    + "' have not been granted (or changed since the last grant)", null);
+            String message = "Permissions for '" + id + "@" + installed.version()
+                    + "' have not been granted (or changed since the last grant)";
+            log.record(id, "ERROR", message);
+            throw new PluginException(id, message, null);
         }
-        PluginLoader.LoadedPlugin loadedPlugin = PluginLoader.load(installed.dir(), installed.manifest());
+        PluginLoader.LoadedPlugin loadedPlugin;
         PluginDescriptor descriptor = descriptorOf(installed.manifest());
+        try {
+            loadedPlugin = PluginLoader.load(installed.dir(), installed.manifest());
+        } catch (RuntimeException e) {
+            log.record(id, "ERROR", "Load failed: " + e.getMessage());
+            throw e;
+        }
         try {
             manager.register(loadedPlugin.plugin(), descriptor);
         } catch (RuntimeException e) {
             loadedPlugin.close();
+            log.record(id, "ERROR", "Register failed: " + e.getMessage());
             throw e;
         }
         loaded.put(id, loadedPlugin);
+        log.record(id, "INFO", "Loaded " + installed.version());
         return descriptor;
     }
 
@@ -62,20 +82,42 @@ public final class PluginHost implements AutoCloseable {
 
     /** Starts all loaded plugins in deterministic dependency order. */
     public void startAll() {
-        manager.startAll();
+        try {
+            manager.startAll();
+        } catch (RuntimeException e) {
+            log.record("plugin.host", "ERROR", "startAll failed: " + e.getMessage());
+            throw e;
+        }
+        for (String id : loaded.keySet()) {
+            log.record(id, "INFO", "Started");
+        }
     }
 
     public void stopAll() {
-        manager.stopAll();
+        try {
+            manager.stopAll();
+        } catch (RuntimeException e) {
+            log.record("plugin.host", "ERROR", "stopAll failed: " + e.getMessage());
+            throw e;
+        }
+        for (String id : loaded.keySet()) {
+            log.record(id, "INFO", "Stopped");
+        }
     }
 
     public void unload(String id) {
-        if (loaded.containsKey(id) && manager.stateOf(id) == PluginState.STARTED) {
-            manager.stop(id);
-        }
-        PluginLoader.LoadedPlugin plugin = loaded.remove(id);
-        if (plugin != null) {
-            plugin.close();
+        try {
+            if (loaded.containsKey(id) && manager.stateOf(id) == PluginState.STARTED) {
+                manager.stop(id);
+            }
+            PluginLoader.LoadedPlugin plugin = loaded.remove(id);
+            if (plugin != null) {
+                plugin.close();
+                log.record(id, "INFO", "Unloaded");
+            }
+        } catch (RuntimeException e) {
+            log.record(id, "ERROR", "Unload failed: " + e.getMessage());
+            throw e;
         }
     }
 

@@ -277,6 +277,11 @@ public final class PluginStore {
         return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2])};
     }
 
+    /** Hex SHA-256 helper for manifest verification by callers outside the store package. */
+    public static String sha256Public(byte[] data) {
+        return sha256(data);
+    }
+
     private static String sha256(byte[] data) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

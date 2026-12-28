@@ -25,6 +25,10 @@ public final class PluginOperations {
         this.host = host;
     }
 
+    public PluginLog log() {
+        return host.log();
+    }
+
     public PluginStore store() {
         return store;
     }

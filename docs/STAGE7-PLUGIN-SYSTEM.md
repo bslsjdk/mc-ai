@@ -20,9 +20,16 @@
 - `PluginHostTest`（2）：无授权拒绝加载 → 授权后加载/启动/停止（隔离 classloader 内真实 FixturePlugin jar）/卸载；坏 entrypoint 报 PluginException 不残留。
 - `PluginOperationsTest`（2）：list/install/update/enable/disable/uninstall 全流程（含 enable 需授权、坏 entrypoint 保持 enabled 标记与 NOT_LOADED 状态）、被依赖时拒绝卸载。
 
+## 工具面补齐（本轮）
+
+- `PluginLog`：按插件 id 的有界日志（256 条上限、新到旧查询、按 id 清理），`PluginHost` 记录加载/启停/卸载与失败原因，不写凭据。
+- `PluginToolSurface`：`plugin.get_capabilities`（apiVersion、工具表、权限枚举、已安装能力包）、`plugin.verify`（清单/文件哈希/依赖与危险权限检查）、`plugin.get_errors`、`plugin.request_grant` / `plugin.get_grants` / `plugin.confirmGrant`（危险权限只返回待确认，必须按精确 contentHash 用户确认后才落 grant）、`plugin.check` 校验入口；MCP/HTTP 传输层尚未接线。
+- `PluginStore.sha256Public` 供调用方做来源文件哈希校验。
+- core 测试 28 → 30 全过（`javac -Xmx512m -Xlint:all -Werror`）。
+
 ## 尚未做（阶段 7 剩余）
 
-- MCP/HTTP 工具接线（`plugin.get_capabilities`、`plugin.get_errors`、resources 能力包）。
+- MCP/HTTP 传输层接线（JSON-RPC `tools/list` / `tools/call` 与 resources 能力包），当前只落 core 工具面。
 - 独立插件宿主进程（AI 生成/第三方插件隔离），当前同进程 child-first loader。
-- AI 生成插件模板/编译/测试工具链（`plugin.create_project`/`plugin.build`/`plugin.test`/`plugin.check`）。
-- 日志按插件 id 收集与查询；权限授权的 UI 确认流（当前由测试/调用方直接写 grant）。
+- AI 生成插件模板/编译/测试工具链（`plugin.create_project`/`plugin.build`/`plugin.test`）。
+- 权限授权的 UI 确认流（当前 core 已拆 request/confirm，由 UI 层调用 confirm）。
