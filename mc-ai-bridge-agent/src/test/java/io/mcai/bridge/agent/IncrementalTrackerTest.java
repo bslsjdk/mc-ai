@@ -7,6 +7,8 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Regression tests for the incremental block-delta queue. */
 class IncrementalTrackerTest {
@@ -90,5 +92,25 @@ class IncrementalTrackerTest {
         List<int[]> pending = tracker.pendingBlockPositions();
         assertEquals(1, pending.size());
         assertArrayEquals(new int[]{1, 2, 3}, pending.get(0));
+    }
+
+    @Test
+    void hookFailureMarksChunkVersionsUnreliable() throws Exception {
+        IncrementalTracker tracker = new IncrementalTracker(mapping(), null);
+        tracker.resolveCoordinates(FakeLevel.class.getClassLoader());
+        assertTrue(tracker.reliable());
+        tracker.markUnreliable();
+        assertFalse(tracker.reliable(), "a failed packet hook must drop reliableChunkVersions");
+        tracker.onWorldChange(new Object());
+        assertTrue(tracker.reliable(), "a fresh world baseline resets a transient hook error");
+    }
+
+    @Test
+    void unavailablePacketHooksStayUnreliableAcrossWorldChanges() throws Exception {
+        IncrementalTracker tracker = new IncrementalTracker(mapping(), null);
+        tracker.markHooksUnavailable();
+        assertFalse(tracker.reliable());
+        tracker.onWorldChange(new Object());
+        assertFalse(tracker.reliable(), "world changes cannot restore missing packet hooks");
     }
 }

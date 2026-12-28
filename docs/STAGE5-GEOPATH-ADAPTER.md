@@ -132,11 +132,17 @@
 
 ## 8. 尚未做（阶段 5 剩余）
 
-- `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
-- Bridge `player_state` 新字段已映射到 GeoPath `PlayerState` 并每 tick 驱动（见第 4 节）；旧消息兼容默认值。
-- `RecoverySession.Ports`、`WorldChangeLog` 未接；`reliableChunkVersions` 目前只来自 Agent 的钩子安装+无丢弃判断，覆盖完整性待联调。
-- 真实方块变化（破坏/放置）触发 `block_delta` 未验证（等 Action 命令）；物品栏/容器观测、Action 命令与结果验证、无画面进一步（不建 Window/GL/音频）、最小资源、内存基准仍未做。
-- `chunkVersion`/`lifecycle` 为 0 的情况（加入后未发生该区块事件）属正常初始值；阶段 5 联调时按 `RegionVersion` 语义确认是否需要非零基线。
+- 已完成（2026-12-28 补全）：
+  - 实体动态障碍：WALK 的 `NavigationCoordinator`、SPRINT/SNEAK 的 `TemporalActionPlanner` 都接收 `DynamicAdapter.obstacles(...)`；执行期 `RunningDynamicMonitor` 对当前 action 检查动态风险（`sessionTick + maxScheduleLeadTicks`），风险直接进入 recovery。单测 `modePlanningFeedsEntityObstaclesToTemporalPlanner`、`runningModeActionChecksDynamicMonitor` 覆盖。
+  - 后台规划线程：模式规划在提交前拷贝 obstacle 列表并只捕获不可变 `EnvironmentSnapshot`；单测 `backgroundModePlanningReadsOnlyTheImmutableSnapshot` 断言后台线程不读 `WorldStateSource`。`BridgeRecoveryPorts` 也在调用线程构建快照后提交后台规划。
+  - `RecoverySession.Ports`：`BridgeRecoveryPorts` 已实现快照收集、live version、change tracking、dynamic revision、`dynamicRiskInEnvelope`、后台 `submitPlan`（含 `TimedPath` 校验），经 `GeoPathNavigationSession.recoveryTick` 实际接线，`BridgeRecoveryPortsTest` 覆盖。
+  - 变更账本：mc-ai 的桥接流带 agent 显式 `environmentVersion`/`chunkVersion`/`chunkLifecycleVersion`/`epoch`/`seq`/`droppedOutbound`，因此由 `BridgeWorldStateSource` 维护同契约的有界历史与完整性校验（epoch、seq 连续、丢弃计数、eviction floor；`BridgeWorldStateSourceTest` 覆盖），不直接改用自动编号的 `io.geopath3d.runtime.WorldChangeLog`；语义等价且保留桥接显式版本号。
+  - `reliableChunkVersions` 覆盖完整性：Agent 侧 `hookError` 会把 tracker 标为 unreliable，包钩子无法安装（`markHooksFailed`）会永久 `hooksUnavailable` 并让 world_state/snapshot/resync 都报 unreliable；`IncrementalTrackerTest` 覆盖。队列溢出/出站丢弃仍会把 reliable 置 false。
+- 仍未做/后续：
+  - 真实方块变化（破坏/放置）已由 delta/place 探针验证触发 `block_delta`；无画面进一步（不建 Window/GL/音频）、最小资源、内存基准待阶段 8。
+  - `chunkVersion`/`lifecycle` 为 0 的情况（加入后未发生该区块事件）属正常初始值；按 `RegionVersion` 语义无需非零基线。
+  - `WorldChangeLog` 若未来出现直接读实时世界的适配器可复用；桥接适配器当前自持等价账本。
+  - `PlanningExtension` 扩展点注册与 `api.request()...mode()` facade 简化仍待后续。
 
 ## 9. 阶段 8 客户端侧内存长跑（真实原版客户端 + Bridge + GeoPath3D 探针）
 

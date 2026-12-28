@@ -10,6 +10,10 @@ on:
         description: 'Run the client memory long-run job'
         type: boolean
         default: false
+      longrun_minutes:
+        description: 'Minutes per client memory long-run profile'
+        type: string
+        default: '20'
 
 permissions:
   contents: read
@@ -975,8 +979,12 @@ jobs:
   client-memory-longrun:
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.longrun == true
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [rendered, headless]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -1008,7 +1016,9 @@ jobs:
           python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
           python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
 
-      - name: Run client memory long-run (20 minutes of nav/task/program probes)
+      - name: Run client memory long-run (${{ matrix.profile }})
+        env:
+          MCAI_MEMORY_MODE: ${{ matrix.profile }}
         run: |
           chmod +x tools/run_client_memory_longrun.sh
           tools/run_client_memory_longrun.sh \
@@ -1016,18 +1026,19 @@ jobs:
             "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
             "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
             "$RUNNER_TEMP/agent-mapping.properties" \
-            "$RUNNER_TEMP/mcai-client-memory" \
-            20
+            "$RUNNER_TEMP/mcai-client-memory-${{ matrix.profile }}" \
+            "${{ inputs.longrun_minutes }}" \
+            "${{ matrix.profile }}"
 
       - name: Upload client memory long-run artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: client-memory-longrun
+          name: client-memory-longrun-${{ matrix.profile }}
           path: |
-            ${{ runner.temp }}/mcai-client-memory/memory.csv
-            ${{ runner.temp }}/mcai-client-memory/memory-report.txt
-            ${{ runner.temp }}/mcai-client-memory/launcher.out
-            ${{ runner.temp }}/mcai-client-memory/server/server.log
-            ${{ runner.temp }}/mcai-client-memory/client-stdout.log
+            ${{ runner.temp }}/mcai-client-memory-${{ matrix.profile }}/memory.csv
+            ${{ runner.temp }}/mcai-client-memory-${{ matrix.profile }}/memory-report.txt
+            ${{ runner.temp }}/mcai-client-memory-${{ matrix.profile }}/launcher.out
+            ${{ runner.temp }}/mcai-client-memory-${{ matrix.profile }}/server/server.log
+            ${{ runner.temp }}/mcai-client-memory-${{ matrix.profile }}/client-stdout.log
           if-no-files-found: ignore
