@@ -59,7 +59,7 @@ class PluginDeveloperToolsTest {
         assertEquals("example.demo", installed.get("id"));
         assertThrows(PluginException.class, () -> operations.enable("example.demo"), "grant required");
         Map<String, Object> pending = surface.requestGrant("example.demo");
-        assertEquals("PENDING_USER_CONFIRMATION", pending.get("status"));
+        assertEquals("PENDING", pending.get("status"));
         surface.confirmGrant("example.demo", String.valueOf(installed.get("contentHash")));
         operations.enable("example.demo");
         assertTrue(host.isLoaded("example.demo"));

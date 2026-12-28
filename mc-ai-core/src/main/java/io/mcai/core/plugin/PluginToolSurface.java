@@ -27,16 +27,21 @@ public final class PluginToolSurface {
             "plugin.get_capabilities", "plugin.list", "plugin.install", "plugin.update",
             "plugin.enable", "plugin.disable", "plugin.uninstall", "plugin.verify",
             "plugin.check", "plugin.create_project", "plugin.build", "plugin.test",
-            "plugin.get_errors", "plugin.request_grant", "plugin.get_grants", "plugin.confirm_grant");
+            "plugin.get_errors", "plugin.request_grant", "plugin.get_grant_requests", "plugin.get_grants");
 
     private final PluginOperations operations;
     private final PluginLog log;
     private final PluginDeveloperTools developerTools;
+    private final PluginGrantRequests grantRequests = new PluginGrantRequests();
 
     public PluginToolSurface(PluginOperations operations, PluginManager manager, PluginLog log) {
         this.operations = operations;
         this.log = log;
         this.developerTools = new PluginDeveloperTools(this);
+    }
+
+    public PluginGrantRequests grantRequests() {
+        return grantRequests;
     }
 
     public PluginToolSurface(PluginOperations operations, PluginManager manager) {
@@ -160,16 +165,22 @@ public final class PluginToolSurface {
         PluginStore.InstalledPlugin installed = operations.store().find(pluginId)
                 .orElseThrow(() -> new PluginException(pluginId,
                         "Plugin '" + pluginId + "' is not installed", null));
-        Map<String, Object> request = new LinkedHashMap<>();
-        request.put("status", "PENDING_USER_CONFIRMATION");
-        request.put("pluginId", pluginId);
-        request.put("version", installed.version());
-        request.put("contentHash", installed.contentHash());
-        request.put("permissions", installed.manifest().permissions().stream()
-                .map(Enum::name).toList());
-        request.put("dangerousPermissions", installed.manifest().permissions().stream()
-                .filter(PluginPermission::dangerous).map(Enum::name).toList());
-        return request;
+        return grantRequests.request(installed);
+    }
+
+    /** Pending grant requests for the UI confirmation layer. */
+    public List<Map<String, Object>> getGrantRequests() {
+        return grantRequests.pending();
+    }
+
+    /** UI layer approves a specific pending request; writes the grant after hash re-check. */
+    public Map<String, Object> approveGrant(String requestId) throws IOException {
+        return grantRequests.approve(operations.store(), requestId);
+    }
+
+    /** UI layer denies a pending grant request. */
+    public Map<String, Object> denyGrant(String requestId) {
+        return grantRequests.deny(requestId);
     }
 
     /** Confirms a grant after the user has approved the exact version/content hash. */
@@ -181,6 +192,6 @@ public final class PluginToolSurface {
             throw new PluginException(pluginId, "Grant content hash does not match installed plugin", null);
         }
         operations.store().grants().grant(installed.manifest(), installed.contentHash());
-        return requestGrant(pluginId);
+        return grantRequests.request(installed);
     }
 }

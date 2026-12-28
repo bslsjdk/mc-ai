@@ -64,11 +64,16 @@ class PluginToolSurfaceTest {
         Map<String, Object> installed = ops.install(src);
         String hash = String.valueOf(installed.get("contentHash"));
         Map<String, Object> pending = surface.requestGrant("example.visual");
-        assertEquals("PENDING_USER_CONFIRMATION", pending.get("status"));
+        assertEquals("PENDING", pending.get("status"));
         assertFalse(store.grants().isGranted(store.find("example.visual").orElseThrow().manifest(), hash));
         assertThrows(PluginException.class, () -> surface.confirmGrant("example.visual", "bad-hash"));
-        Map<String, Object> confirmed = surface.confirmGrant("example.visual", hash);
+        assertFalse(store.grants().isGranted(store.find("example.visual").orElseThrow().manifest(), hash));
+        assertEquals(1, surface.getGrantRequests().size());
+        String requestId = String.valueOf(pending.get("requestId"));
+        Map<String, Object> confirmed = surface.approveGrant(requestId);
+        assertEquals("APPROVED", confirmed.get("status"));
         assertTrue(store.grants().isGranted(store.find("example.visual").orElseThrow().manifest(), hash));
+        assertTrue(surface.getGrantRequests().isEmpty());
         assertEquals(1, surface.getGrants().size());
         assertTrue((Boolean) surface.getGrants().get(0).get("granted"));
 

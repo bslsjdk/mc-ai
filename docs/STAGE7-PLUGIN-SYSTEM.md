@@ -62,7 +62,13 @@
 - `PluginIsolationConfig` 增加可选 backend；`PluginHost` 为每个隔离插件构造 broker 并传给子进程。
 - 新增 `PluginRpcBrokerTest`（2 项）与 `PluginHostIsolationTest.hostRpcIsPermissionGatedForIsolatedPlugins`（真实子 JVM：授权插件拿到后端结果、未授权插件拿到 DENIED 且不触达后端）；core 测试 34 → 37 全过。
 
+## 权限授权确认流（本轮）
+
+- `PluginGrantRequests`：外部 Agent 调用 `plugin.request_grant` 只生成 `PENDING` 请求（带 requestId、版本、contentHash、权限、10 分钟过期、最多 64 条待处理）；同一插件待处理时复用请求。
+- UI 层接口 `approveGrant(requestId)` / `denyGrant(requestId)`，批准时重新核对已安装 contentHash，变化则标记 `STALE` 并拒绝；拒绝/过期后不可再批准。
+- MCP 工具表移除可被外部 Agent 自行调用的 `plugin.confirm_grant`，新增只读 `plugin.get_grant_requests`，授权仍只能由 UI 层点确认。
+- `PluginGrantRequestsTest`（批准/拒绝/过期/哈希变更）与更新后的工具面、工具链测试全过；core 测试 37 → 39。
+
 ## 尚未做（阶段 7 剩余）
 
-- 权限授权的 UI 确认流（当前 core 已拆 request/confirm，由 UI 层调用 confirm）。
 - 真实客户端内的插件端到端验收（示例视觉/音频能力包）。

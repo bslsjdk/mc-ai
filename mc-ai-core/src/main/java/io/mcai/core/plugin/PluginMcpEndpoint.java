@@ -171,7 +171,6 @@ public final class PluginMcpEndpoint implements AutoCloseable {
 
     private Object invoke(String name, Map<String, Object> args) throws IOException {
         String id = string(args.get("id")) + string(args.get("pluginId"));
-        String hash = string(args.get("contentHash"));
         return switch (name) {
             case "plugin.get_capabilities" -> surface.getCapabilities();
             case "plugin.list" -> surface.operations().list();
@@ -192,8 +191,8 @@ public final class PluginMcpEndpoint implements AutoCloseable {
             case "plugin.test" -> surface.test(requirePath(args));
             case "plugin.get_errors" -> surface.getErrors(id.isEmpty() ? null : id, intArg(args, "limit", 50));
             case "plugin.request_grant" -> surface.requestGrant(requireId(id));
+            case "plugin.get_grant_requests" -> surface.getGrantRequests();
             case "plugin.get_grants" -> surface.getGrants();
-            case "plugin.confirm_grant" -> surface.confirmGrant(requireId(id), requireText(hash, "contentHash"));
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         };
     }
