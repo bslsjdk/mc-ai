@@ -665,7 +665,7 @@ public final class GeoPathModeProbe {
         }
         System.out.println(String.format(Locale.ROOT,
                 "GEO_MODE_PROBE_OUTPUT_PLAN mode=%s kind=%s start=%.3f,%.3f,%.3f goal=%.3f,%.3f,%.3f actions=[%s]",
-                mode, kind, cx, by, cz, cx + 3.0, by, cz, actionSummary.toString().trim()));
+                mode, kind, cx, (double) by, cz, cx + 3.0, (double) by, cz, actionSummary.toString().trim()));
         var keys = RegionVersion.pathChunkKeys(path.waypoints(), 0.5);
         RegionVersion scoped = envData.version.subset(keys);
         if (scoped.chunkCount() != keys.size()) {
