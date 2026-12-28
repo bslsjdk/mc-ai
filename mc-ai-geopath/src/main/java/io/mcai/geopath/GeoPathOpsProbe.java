@@ -390,7 +390,11 @@ public final class GeoPathOpsProbe {
             for (var element : craftAfterMove.getAsJsonArray("slots")) {
                 JsonObject slot = element.getAsJsonObject();
                 int sid = slot.get("slot").getAsInt();
-                if (sid >= 10 && sid <= 36) { sourceSwapSlot = sid; break; }
+                if (sid >= 10 && sid <= 45 && sid != hotbarStoneSlot
+                        && !"minecraft:stone".equals(slot.get("itemId").getAsString())) {
+                    sourceSwapSlot = sid;
+                    break;
+                }
             }
             if (hotbarStoneSlot >= 0 && sourceSwapSlot >= 0) {
                 String sourceBefore = containerSlotItem(craftAfterMove, sourceSwapSlot);
