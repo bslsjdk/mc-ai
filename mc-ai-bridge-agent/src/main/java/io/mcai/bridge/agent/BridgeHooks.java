@@ -361,7 +361,10 @@ public final class BridgeHooks {
                 if (holdUseTicks > 0) {
                     try {
                         Object gameMode = gameModeField.get(client);
-                        if (gameMode != null && holdUseHand != null) {
+                        // A single useItem call starts the vanilla use action; the server/client
+                        // finish the 32-tick use over subsequent ticks without resending the packet
+                        // (resending every tick restarted consumption in the real-client probe).
+                        if (holdUseCount == 0 && gameMode != null && holdUseHand != null) {
                             gameModeUseItem.invoke(gameMode, player, holdUseHand);
                             holdUseCount++;
                         }

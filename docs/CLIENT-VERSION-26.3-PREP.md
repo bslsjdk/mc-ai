@@ -121,6 +121,22 @@
 - 更新版本下载脚本：26.3 无 official mappings，不要调用 `fetch_client_mappings.py 26.3`；
   改用客户端 jar 的 identity 映射生成路径（B 提供脚本/键表）。
 
+## 4.1 26.3 真实客户端首轮失败与根因（A run `52373279313` job `161995375025`）
+
+- 现象：launcher 26.3 + Java25 能安装/启动/进入渲染/生成世界，但 probe `GEO_STATE_PROBE_HELLO` 后
+  `SocketTimeoutException`；client log 只有 `MC_AI_AGENT_PREMAIN target=net/minecraft/client/Minecraft.tick`、
+  `MC_AI_AGENT_IPC_LISTENING/CONNECTED`，没有 `MC_AI_AGENT_RESOLVED`/player_state。
+- 根因（从 artifact `geopath-state-probe-263` client-stdout.log 定位）：
+  `MC_AI_AGENT_TRANSFORM_ERROR java.lang.IllegalArgumentException: Unsupported class file major version 69`
+  —— `mc-ai-bridge-agent/build.gradle` 打包的 ASM 9.7.1 不支持 Java 25（major 69），
+  `MinecraftTickTransformer` 未完成转换，`Minecraft.tick` 没有注入 `onClientTick`；不是 hook 目标错。
+- 修复：`mc-ai-bridge-agent/build.gradle` ASM 9.7.1 → **9.11.1**（commit `385e74c`，分支
+  `phase2/agent-b-p2`）；本地用 ASM 9.11.1 对 26.3 `client-26.3.jar` 实测
+  `MinecraftTickTransformer` 转换成功（`MC_AI_AGENT_TRANSFORMED net.minecraft.client.Minecraft.tick`，
+  151,134 B）以及对 `SoundEngine.loadLibrary` 的 `MethodSkipTransformer` 转换成功（28,298 B）。
+- 待 A 将 `385e74c` 带入 `p1/platform` 并重跑 26.3 state probe；在真实客户端输出
+  `MC_AI_AGENT_RESOLVED` / `GEO_STATE_PROBE_OK` 前 26.3 仍为 `unverified`。
+
 ## 5. 本机验证证据
 
 - manifest 实时查询（26.3 release URL `.../bf32ea63.../26.3.json`）；
