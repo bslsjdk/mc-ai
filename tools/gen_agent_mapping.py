@@ -206,6 +206,11 @@ def main():
     destroying = try_pick_method(gm, "isDestroying")
     if destroying is not None:
         put("gamemode.isDestroying", destroying)
+    ensure_carried = try_pick_method(gm, "ensureHasSentCarriedItem")
+    if ensure_carried is not None:
+        put("gamemode.ensureHasSentCarriedItem", ensure_carried)
+    if "carriedIndex" in gm["fields"]:
+        put("gamemode.carriedIndexField", gm["fields"]["carriedIndex"])
     hand = need(classes, "net.minecraft.world.InteractionHand")
     put("interactionhand.class", hand["obf"])
     put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])

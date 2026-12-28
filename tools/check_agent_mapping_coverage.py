@@ -20,7 +20,8 @@ ALTERNATE_KEYS = {
     "levelheight.getMinY", "levelheight.getMaxY",
     "localplayer.drop", "localplayer.startUsingItem", "gamemode.dropItem", "minecraft.startUseItem",
     "localplayer.isHandsBusy", "localplayer.isUsingItem", "localplayer.getUseItemRemainingTicks",
-    "minecraft.hitResultField", "gamemode.isDestroying", "gamemode.interact", "gamemode.click",
+    "minecraft.hitResultField", "gamemode.isDestroying", "gamemode.ensureHasSentCarriedItem",
+    "gamemode.carriedIndexField", "gamemode.interact", "gamemode.click",
     "containerinput.class", "containerinput.PICKUP", "containermenu.containerId",
     "audio.library.class", "audio.library.init", "soundengine.class", "soundengine.loadLibrary",
 }

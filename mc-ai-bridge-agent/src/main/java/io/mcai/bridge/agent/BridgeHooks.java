@@ -72,6 +72,8 @@ public final class BridgeHooks {
     private static Method localPlayerIsUsingItem;
     private static Method localPlayerUseRemaining;
     private static Field hitResultField;
+    private static Method gameModeEnsureCarried;
+    private static Field gameModeCarriedIndexField;
     private static Object blockRegistry;
     private static String activeBreakRequestId;
     private static String activeBreakAction = "";
@@ -379,6 +381,7 @@ public final class BridgeHooks {
                         // finish the 32-tick use over subsequent ticks without resending the packet
                         // (resending every tick restarted consumption in the real-client probe).
                         if (holdUseCount == 0 && gameMode != null && holdUseHand != null) {
+                            syncCarriedSlot(client);
                             if (startUseItem != null) {
                                 // Same entry point as the vanilla right-click key: selects the
                                 // looked-at target, sends the use packet, swings and starts item use.
@@ -473,6 +476,22 @@ public final class BridgeHooks {
 
     private static String lastScreenName = "";
     private static long lastConnections;
+
+    /** Push the client-selected hotbar slot to the server and make the vanilla tracker resend it. */
+    private static void syncCarriedSlot(Object client) {
+        try {
+            Object gameMode = gameModeField.get(client);
+            if (gameMode == null) return;
+            if (gameModeCarriedIndexField != null) {
+                gameModeCarriedIndexField.setInt(gameMode, -1);
+            }
+            if (gameModeEnsureCarried != null) {
+                gameModeEnsureCarried.invoke(gameMode);
+            }
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_CARRIED_SLOT_ERROR " + failure);
+        }
+    }
 
     private static String blockId(Object state) {
         try {
@@ -867,6 +886,7 @@ public final class BridgeHooks {
                         }
                         Object inventory = getInventory.invoke(player);
                         inventorySelectedField.setInt(inventory, slot);
+                        syncCarriedSlot(client);
                         JsonObject delta = new JsonObject();
                         delta.addProperty("selectedSlot", inventorySelectedField.getInt(inventory));
                         sendActionResult(command, "select_slot", "COMPLETED", 0, "", "", delta);
@@ -889,6 +909,7 @@ public final class BridgeHooks {
                             }
                             Object inv = getInventory.invoke(player);
                             inventorySelectedField.setInt(inv, dropSlot);
+                            syncCarriedSlot(client);
                         } else {
                             Object inv = getInventory.invoke(player);
                             dropSlot = inventorySelectedField.getInt(inv);
@@ -1442,6 +1463,14 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("minecraft.hitResultField") != null) {
             hitResultField = fieldAny(clientClass, required("minecraft.hitResultField"));
+        }
+        if (MAPPING.getProperty("gamemode.ensureHasSentCarriedItem") != null) {
+            gameModeEnsureCarried = gameModeClass.getDeclaredMethod(
+                    required("gamemode.ensureHasSentCarriedItem"));
+            gameModeEnsureCarried.setAccessible(true);
+        }
+        if (MAPPING.getProperty("gamemode.carriedIndexField") != null) {
+            gameModeCarriedIndexField = fieldAny(gameModeClass, required("gamemode.carriedIndexField"));
         }
         if (MAPPING.getProperty("gamemode.isDestroying") != null) {
             gameModeIsDestroying = gameModeClass.getMethod(required("gamemode.isDestroying"));
