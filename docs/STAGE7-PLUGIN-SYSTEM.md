@@ -69,6 +69,14 @@
 - MCP 工具表移除可被外部 Agent 自行调用的 `plugin.confirm_grant`，新增只读 `plugin.get_grant_requests`，授权仍只能由 UI 层点确认。
 - `PluginGrantRequestsTest`（批准/拒绝/过期/哈希变更）与更新后的工具面、工具链测试全过；core 测试 37 → 39。
 
+## 真实客户端插件验收（本轮）
+
+- `PluginDevCli`（`mc-ai-core` application 入口）提供 create-project / build / test / check / install [--approve] / enable，用于自动化环境走完整创建→构建→自测→检查→安装→授权→启用流程。
+- `mc-ai-client-fabric` 启动时读取 `-Dmcai.plugins.dir`：用 `PluginStore` 扫描、`PluginHost` 逐插件授权加载并启动（单个失败不影响其它插件和客户端），关闭时停止释放；输出 `MC_AI_PLUGIN_HOST_READY`、`MC_AI_PLUGIN_STARTED id=...`、`MC_AI_EXTERNAL_PLUGINS_STOPPED` 标记。
+- CI 新增 `plugin-client-probe` job：构建 CLI → 生成示例插件 `example.client` 并 build/test/check → `install --approve` → Xvfb 真实 Fabric 客户端带插件目录启动 → 校验插件加载/启动/停止标记。
+- 云端 run `52272240099` / `52272234302` 的 `plugin-client-probe` 均 success（build 也绿；其余探针当时在跑）。
+
 ## 尚未做（阶段 7 剩余）
 
-- 真实客户端内的插件端到端验收（示例视觉/音频能力包）。
+- 示例视觉/音频能力包的真实客户端按需安装验收。
+- `mc-ai-geopath` 对接 GeoPath3D 0.4.0 扩展接口（`PlanningExtension`），当前 pin 仍 0.3.9，协议 1.0。
