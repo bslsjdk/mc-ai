@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -21,27 +21,30 @@ class PluginHostProcessTest {
 
     @Test
     void realChildJvmStartsStopAndRejectsBadHeap() throws Exception {
-        Path apiClasses = temp.resolve("classes");
-        Files.createDirectories(apiClasses);
         Path apiJar = temp.resolve("mc-ai-api.jar");
         Path coreJar = temp.resolve("mc-ai-core.jar");
-        Path apiClassDir = Path.of(PluginHostProcessTest.class.getClassLoader()
-                .getResource("io/mcai/api/McAiPlugin.class").toURI()).getParent();
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(apiJar))) {
-            for (Path file : Files.list(apiClassDir).filter(Files::isRegularFile).toList()) {
-                out.putNextEntry(new java.util.zip.ZipEntry("io/mcai/api/" + file.getFileName()));
-                out.write(Files.readAllBytes(file));
-                out.closeEntry();
+            for (String name : List.of("McAiPlugin.class", "PluginApiVersion.class", "PluginCapability.class",
+                    "PluginContext.class", "PluginDependency.class", "PluginDescriptor.class",
+                    "PluginException.class", "PluginState.class", "PluginValidation.class")) {
+                String entry = "io/mcai/api/" + name;
+                try (InputStream in = PluginHostProcessTest.class.getClassLoader().getResourceAsStream(entry)) {
+                    if (in == null) continue;
+                    out.putNextEntry(new java.util.zip.ZipEntry(entry));
+                    in.transferTo(out);
+                    out.closeEntry();
+                }
             }
         }
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(coreJar))) {
             for (String name : List.of("io/mcai/core/plugin/PluginHostMain.class",
                     "io/mcai/core/plugin/PluginHostMain$IsolatedContext.class")) {
-                var url = PluginHostProcessTest.class.getClassLoader().getResource(name);
-                if (url == null) continue;
-                out.putNextEntry(new java.util.zip.ZipEntry(name));
-                out.write(Files.readAllBytes(Path.of(url.toURI())));
-                out.closeEntry();
+                try (InputStream in = PluginHostProcessTest.class.getClassLoader().getResourceAsStream(name)) {
+                    if (in == null) continue;
+                    out.putNextEntry(new java.util.zip.ZipEntry(name));
+                    in.transferTo(out);
+                    out.closeEntry();
+                }
             }
         }
         Path fixtureJar = temp.resolve("fixture.jar");
@@ -58,7 +61,6 @@ class PluginHostProcessTest {
         Files.copy(fixtureJar, src.resolve("fixture.jar"));
         Files.writeString(src.resolve("plugin.json"), "{\"id\":\"example.isolated\",\"version\":\"1.0.0\","
                 + "\"apiVersion\":\"1.0\",\"entrypoint\":\"io.mcai.core.plugin.fixture.FixturePlugin\","
-                + "\"permissions\":[],"
                 + "\"permissions\":[\"READ_GAME_STATE\"],"
                 + "\"files\":[{\"path\":\"fixture.jar\",\"sha256\":\""
                 + PluginStore.sha256Public(Files.readAllBytes(fixtureJar)) + "\"}]}");
@@ -66,7 +68,7 @@ class PluginHostProcessTest {
         PluginStore.InstalledPlugin installed = store.install(src);
 
         assertThrows(IllegalArgumentException.class,
-                () -> PluginHostProcess.start(installed, apiClasses.toString(), 16, 5000));
+                () -> PluginHostProcess.start(installed, apiJar.toString(), 16, 5000));
         assertThrows(IllegalStateException.class,
                 () -> PluginHostProcess.start(installed, temp.resolve("missing.jar").toString(), 64, 5000));
         // The child classpath has only mc-ai-api + PluginHostMain + the plugin's own jar.
