@@ -94,16 +94,17 @@ def main():
 
     inp = need(classes, "net.minecraft.client.player.Input")
     put("input.class", inp["obf"])
-    for field in ("leftImpulse", "forwardImpulse", "up", "jumping"):
+    for field in ("leftImpulse", "forwardImpulse", "up", "jumping", "shiftKeyDown"):
         put("input." + field, inp["fields"][field])
 
     ent = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.class", ent["obf"])
     for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround",
                    "isInWater", "isInLava", "isSwimming", "isPassenger",
-                   "getGravity", "maxUpStep", "getBlockPosBelowThatAffectsMyMovement"):
+                   "getGravity", "maxUpStep", "getBlockPosBelowThatAffectsMyMovement",
+                   "isCrouching", "isSprinting", "getEyeHeight"):
         put("entity." + method, ent["methods"][method + "()"])
-    for method in ("setYRot", "setXRot"):
+    for method in ("setYRot", "setXRot", "setSprinting"):
         put("entity." + method, pick_args(ent, method))
     living = need(classes, "net.minecraft.world.entity.LivingEntity")
     put("livingentity.class", living["obf"])

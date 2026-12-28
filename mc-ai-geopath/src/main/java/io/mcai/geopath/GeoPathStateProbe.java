@@ -149,6 +149,8 @@ public final class GeoPathStateProbe {
                     + " onGround=" + start.onGround() + " inWater=" + start.inWater()
                     + " inLava=" + start.inLava() + " flying=" + start.flying()
                     + " swimming=" + start.swimming() + " passenger=" + start.passenger()
+                    + " sneaking=" + start.sneaking() + " sprinting=" + start.sprinting()
+                    + " eyeHeight=" + start.eyeHeight()
                     + " gravity=" + start.gravity() + " stepHeight=" + start.stepHeight()
                     + " jumpVelocity=" + start.jumpVelocity() + " groundSpeed=" + start.groundSpeed()
                     + " groundSlipperiness=" + start.groundSlipperiness()

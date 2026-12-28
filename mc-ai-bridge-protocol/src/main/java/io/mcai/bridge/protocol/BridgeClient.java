@@ -80,10 +80,16 @@ public final class BridgeClient implements Closeable {
     }
 
     public static JsonObject setInput(double forward, double sideways, boolean jump) {
+        return setInput(forward, sideways, jump, false, false);
+    }
+
+    public static JsonObject setInput(double forward, double sideways, boolean jump, boolean sneak, boolean sprint) {
         JsonObject object = message("set_input");
         object.addProperty("forward", forward);
         object.addProperty("sideways", sideways);
         object.addProperty("jump", jump);
+        object.addProperty("sneak", sneak);
+        object.addProperty("sprint", sprint);
         return object;
     }
 

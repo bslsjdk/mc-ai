@@ -64,7 +64,7 @@ class GeoPathNavigationSessionTest {
 
     private static PlayerState player(double x, double y, double z) {
         return new PlayerState(1L, x, y, z, 0, 0, 0, 0f, 0f, true, true,
-                0.6, 1.8, false, false, false, false, false,
+                0.6, 1.8, false, false, false, false, false, false, false, 1.62,
                 Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN);
     }
 

@@ -70,6 +70,13 @@ public final class BridgeHooks {
     private static Field forwardImpulseField;
     private static Field upField;
     private static Field jumpingField;
+    private static Field shiftKeyDownField;
+    private static Method isCrouching;
+    private static Method isSprinting;
+    private static Method setSprinting;
+    private static Method getEyeHeight;
+    private static boolean injectedSprint;
+    private static boolean originalSprinting;
     private static Field vecX;
     private static Field vecY;
     private static Field vecZ;
@@ -301,6 +308,9 @@ public final class BridgeHooks {
             boolean flying = (Boolean) isFallFlying.invoke(player);
             boolean swimming = (Boolean) isSwimming.invoke(player);
             boolean passenger = (Boolean) isPassenger.invoke(player);
+            boolean sneaking = (Boolean) isCrouching.invoke(player);
+            boolean sprinting = (Boolean) isSprinting.invoke(player);
+            double eyeHeight = ((Number) getEyeHeight.invoke(player)).doubleValue();
             double[] motionParams = currentLevel == null ? null : sampleMotion(currentLevel, player);
 
             // While a screen is open the AI must not drive the player: only release_input is
@@ -340,7 +350,8 @@ public final class BridgeHooks {
                         client.getClass().getClassLoader());
             }
             sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen,
-                    width, height, inWater, inLava, flying, swimming, passenger, motionParams);
+                    width, height, inWater, inLava, flying, swimming, passenger,
+                    sneaking, sprinting, eyeHeight, motionParams);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -457,7 +468,9 @@ public final class BridgeHooks {
                 case "set_input" -> installInput(player,
                         (float) command.get("forward").getAsDouble(),
                         (float) command.get("sideways").getAsDouble(),
-                        command.has("jump") && command.get("jump").getAsBoolean());
+                        command.has("jump") && command.get("jump").getAsBoolean(),
+                        command.has("sneak") && command.get("sneak").getAsBoolean(),
+                        command.has("sprint") && command.get("sprint").getAsBoolean());
                 case "release_input" -> restoreInput(player);
                 case "set_look" -> {
                     setYRot.invoke(player, (float) command.get("yaw").getAsDouble());
@@ -582,9 +595,16 @@ public final class BridgeHooks {
         }
     }
 
-    private static void installInput(Object player, float forward, float sideways, boolean jump) throws Exception {
+    private static void installInput(Object player, float forward, float sideways, boolean jump)
+            throws Exception {
+        installInput(player, forward, sideways, jump, false, false);
+    }
+
+    private static void installInput(Object player, float forward, float sideways, boolean jump,
+                                     boolean sneak, boolean sprint) throws Exception {
         if (!inputOn) {
             originalInput = inputField.get(player);
+            originalSprinting = (Boolean) isSprinting.invoke(player);
             inputOn = true;
         }
         Object injected = inputField.get(player);
@@ -596,13 +616,20 @@ public final class BridgeHooks {
         forwardImpulseField.setFloat(injected, forward);
         upField.setBoolean(injected, forward > 0.0f);
         jumpingField.setBoolean(injected, jump);
+        shiftKeyDownField.setBoolean(injected, sneak);
+        injectedSprint = sprint;
+        setSprinting.invoke(player, sprint);
     }
 
     private static void restoreInput(Object player) throws Exception {
         if (inputOn && originalInput != null) {
             inputField.set(player, originalInput);
         }
+        if (inputOn) {
+            setSprinting.invoke(player, originalSprinting);
+        }
         inputOn = false;
+        injectedSprint = false;
         originalInput = null;
     }
 
@@ -639,6 +666,7 @@ public final class BridgeHooks {
                                         double yaw, double pitch, boolean ground, boolean controllable,
                                         double width, double height, boolean inWater, boolean inLava,
                                         boolean flying, boolean swimming, boolean passenger,
+                                        boolean sneaking, boolean sprinting, double eyeHeight,
                                         double[] motionParams) {
         if (server == null || !server.isConnected()) {
             return;
@@ -664,6 +692,9 @@ public final class BridgeHooks {
         state.addProperty("flying", flying);
         state.addProperty("swimming", swimming);
         state.addProperty("passenger", passenger);
+        state.addProperty("sneaking", sneaking);
+        state.addProperty("sprinting", sprinting);
+        state.addProperty("eyeHeight", eyeHeight);
         if (motionParams != null) {
             state.addProperty("gravity", motionParams[0]);
             state.addProperty("stepHeight", motionParams[1]);
@@ -750,6 +781,7 @@ public final class BridgeHooks {
         forwardImpulseField = publicField(inputClass, required("input.forwardImpulse"));
         upField = publicField(inputClass, required("input.up"));
         jumpingField = publicField(inputClass, required("input.jumping"));
+        shiftKeyDownField = publicField(inputClass, required("input.shiftKeyDown"));
         Class<?> entityClass = Class.forName(required("entity.class"), false, loader);
         getX = entityClass.getMethod(required("entity.getX"));
         getY = entityClass.getMethod(required("entity.getY"));
@@ -764,10 +796,14 @@ public final class BridgeHooks {
         isFallFlying = livingClass.getMethod(required("livingentity.isFallFlying"));
         isSwimming = entityClass.getMethod(required("entity.isSwimming"));
         isPassenger = entityClass.getMethod(required("entity.isPassenger"));
+        isCrouching = entityClass.getMethod(required("entity.isCrouching"));
+        isSprinting = entityClass.getMethod(required("entity.isSprinting"));
         getBbWidth = entityClass.getMethod(required("entity.getBbWidth"));
         getBbHeight = entityClass.getMethod(required("entity.getBbHeight"));
         setYRot = entityClass.getMethod(required("entity.setYRot"), float.class);
         setXRot = entityClass.getMethod(required("entity.setXRot"), float.class);
+        setSprinting = entityClass.getMethod(required("entity.setSprinting"), boolean.class);
+        getEyeHeight = entityClass.getMethod(required("entity.getEyeHeight"));
         getGravity = entityClass.getMethod(required("entity.getGravity"));
         maxUpStep = entityClass.getMethod(required("entity.maxUpStep"));
         getBlockPosBelow = entityClass.getMethod(required("entity.getBlockPosBelowThatAffectsMyMovement"));

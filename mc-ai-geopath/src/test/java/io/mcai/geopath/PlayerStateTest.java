@@ -27,6 +27,9 @@ class PlayerStateTest {
         assertFalse(state.flying());
         assertFalse(state.swimming());
         assertFalse(state.passenger());
+        assertFalse(state.sneaking());
+        assertFalse(state.sprinting());
+        assertEquals(1.62, state.eyeHeight());
         assertTrue(Double.isNaN(state.gravity()));
         assertTrue(Double.isNaN(state.groundSlipperiness()));
         assertTrue(state.onGround());
@@ -49,6 +52,19 @@ class PlayerStateTest {
         assertTrue(state.swimming());
         assertFalse(state.passenger());
         assertFalse(state.onGround());
+    }
+
+    @Test
+    void sneakAndSprintFieldsAreRead() {
+        PlayerState state = PlayerState.from(json("""
+                {"tick":10,"x":1.5,"y":64.0,"z":-2.5,"vx":0.1,"vy":0.0,"vz":-0.1,
+                 "yaw":90.0,"pitch":0.0,"onGround":true,"controllable":true,
+                 "width":0.6,"height":1.5,"sneaking":true,"sprinting":false,"eyeHeight":1.27}
+                """));
+        assertTrue(state.sneaking());
+        assertFalse(state.sprinting());
+        assertEquals(1.27, state.eyeHeight());
+        assertEquals(1.5, state.height());
     }
 
     @Test
