@@ -196,9 +196,203 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED agent did not recover after malformed commands");
                 return 1;
             }
+            // 6) item use: hold use on a milk bucket (drinkable without hunger/components) for 80 client ticks.
+            System.out.println("GEO_OPS_PROBE_USE_READY x=" + start.x() + " y=" + start.y() + " z=" + start.z());
+            Map<String, Integer> beforeUseInv = awaitItem(client, source, "minecraft:milk_bucket", 2, deadline);
+            if (beforeUseInv == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED milk bucket was not supplied by the server");
+                return 1;
+            }
+            JsonObject invUse = requestInventoryMessage(client, source, "ops-use-inv", deadline);
+            int breadHotbarSlot = findHotbarSlot(invUse, "minecraft:milk_bucket");
+            if (breadHotbarSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED milk bucket is not in the hotbar");
+                return 1;
+            }
+            send(client, "select_slot", "slot", breadHotbarSlot);
+            drainTicks(client, source, 4, deadline);
+            int breadBefore = count(beforeUseInv, "minecraft:milk_bucket");
+            JsonObject hold = BridgeClient.message("action_use_hold");
+            hold.addProperty("ticks", 80);
+            hold.addProperty("hand", "main");
+            client.send(hold);
+            drainTicks(client, source, 95, deadline);
+            Map<String, Integer> afterUse = requestInventory(client, source, "ops-use-after", deadline);
+            int breadAfter = count(afterUse, "minecraft:milk_bucket");
+            boolean useOk = breadAfter < breadBefore;
+            System.out.println("GEO_OPS_PROBE_USE milkBefore=" + breadBefore + " milkAfter=" + breadAfter
+                    + " hotbarSlot=" + breadHotbarSlot + " ok=" + useOk);
+            if (!useOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED held item use did not consume milk bucket");
+                return 1;
+            }
+
+            // 7) item pickup: server summons a dropped dirt item at the player's feet.
+            System.out.println("GEO_OPS_PROBE_PICKUP_READY x=" + start.x() + " y=" + start.y() + " z=" + start.z());
+            Map<String, Integer> picked = awaitItem(client, source, "minecraft:dirt", 2, deadline);
+            boolean pickupOk = picked != null;
+            System.out.println("GEO_OPS_PROBE_PICKUP dirt=" + count(picked, "minecraft:dirt")
+                    + " ok=" + pickupOk);
+            if (!pickupOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED dropped item was not picked up");
+                return 1;
+            }
+
+            // 8) equipment move + entity non-attack interaction (cow + bucket -> milk).
+            System.out.println("GEO_OPS_PROBE_EQUIP_READY x=" + start.x() + " y=" + start.y() + " z=" + start.z());
+            long equipDeadline = System.currentTimeMillis() + 15000L;
+            JsonObject invEquip = null;
+            while (System.currentTimeMillis() < equipDeadline) {
+                invEquip = requestInventoryMessage(client, source, "ops-equip-wait", equipDeadline);
+                if (invEquip != null && count(inventoryCounts(invEquip), "minecraft:diamond_chestplate") >= 1
+                        && count(inventoryCounts(invEquip), "minecraft:bucket") >= 1) {
+                    break;
+                }
+                drainTicks(client, source, 10, equipDeadline);
+            }
+            if (invEquip == null || count(inventoryCounts(invEquip), "minecraft:diamond_chestplate") < 1
+                    || count(inventoryCounts(invEquip), "minecraft:bucket") < 1) {
+                System.err.println("GEO_OPS_PROBE_FAILED chestplate/bucket were not supplied");
+                return 1;
+            }
+            JsonObject containerBefore = requestContainer(client, source, "ops-eq-before", deadline);
+            int chestSlot = findContainerSlot(containerBefore, "minecraft:diamond_chestplate");
+            if (chestSlot < 0 || chestSlot == 6) {
+                System.err.println("GEO_OPS_PROBE_FAILED chestplate slot not found: " + chestSlot);
+                return 1;
+            }
+            JsonObject move = BridgeClient.message("move_item");
+            move.addProperty("fromSlot", chestSlot);
+            move.addProperty("toSlot", 6);
+            move.addProperty("button", 0);
+            client.send(move);
+            drainTicks(client, source, 12, deadline);
+            JsonObject containerAfter = requestContainer(client, source, "ops-eq-after", deadline);
+            String armorItem = containerSlotItem(containerAfter, 6);
+            String sourceAfter = containerSlotItem(containerAfter, chestSlot);
+            boolean equipOk = "minecraft:diamond_chestplate".equals(armorItem) && sourceAfter == null;
+            System.out.println("GEO_OPS_PROBE_EQUIP fromSlot=" + chestSlot + " toSlot=6 armorItem=" + armorItem
+                    + " sourceAfter=" + sourceAfter + " ok=" + equipOk);
+            if (!equipOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED equipment move verification failed");
+                return 1;
+            }
+
+            long cowDeadline = System.currentTimeMillis() + 15000L;
+            long cowId = -1;
+            while (System.currentTimeMillis() < cowDeadline && cowId < 0) {
+                JsonObject entities = requestEntities(client, source, "ops-cow", 8, cowDeadline);
+                if (entities != null) cowId = findEntity(entities, "minecraft:cow");
+                if (cowId < 0) drainTicks(client, source, 10, cowDeadline);
+            }
+            if (cowId < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED cow was not observed");
+                return 1;
+            }
+            JsonObject invBeforeInteract = requestInventoryMessage(client, source, "ops-int-before", deadline);
+            int bucketSlot = findHotbarSlot(invBeforeInteract, "minecraft:bucket");
+            if (bucketSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED bucket is not in the hotbar");
+                return 1;
+            }
+            send(client, "select_slot", "slot", bucketSlot);
+            drainTicks(client, source, 4, deadline);
+            JsonObject interact = BridgeClient.message("action_interact");
+            interact.addProperty("entityId", cowId);
+            interact.addProperty("hand", "main");
+            client.send(interact);
+            drainTicks(client, source, 40, deadline);
+            Map<String, Integer> invAfterInteract = requestInventory(client, source, "ops-int-after", deadline);
+            int milk = count(invAfterInteract, "minecraft:milk_bucket");
+            int bucketBefore = count(inventoryCounts(invBeforeInteract), "minecraft:bucket");
+            int bucketAfter = count(invAfterInteract, "minecraft:bucket");
+            boolean interactOk = milk >= 1 && bucketAfter == bucketBefore - 1;
+            System.out.println("GEO_OPS_PROBE_INTERACT cowId=" + cowId + " milk=" + milk
+                    + " bucketBefore=" + bucketBefore + " bucketAfter=" + bucketAfter + " ok=" + interactOk);
+            if (!interactOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED entity interaction did not produce milk_bucket");
+                return 1;
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
+    }
+
+    private static int findHotbarSlot(JsonObject inv, String itemId) {
+        if (inv == null) return -1;
+        for (var element : inv.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (itemId.equals(slot.get("itemId").getAsString()) && slot.get("slot").getAsInt() < 9) {
+                return slot.get("slot").getAsInt();
+            }
+        }
+        return -1;
+    }
+
+    private static JsonObject requestContainer(BridgeClient client, BridgeWorldStateSource source,
+                                               String id, long deadline) throws Exception {
+        JsonObject request = BridgeClient.message("request_container");
+        request.addProperty("requestId", id);
+        client.send(request);
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for container");
+            source.apply(message);
+            if ("container_snapshot".equals(message.get("type").getAsString())
+                    && id.equals(message.get("requestId").getAsString())) {
+                return message;
+            }
+        }
+        return null;
+    }
+
+    private static int findContainerSlot(JsonObject snapshot, String itemId) {
+        if (snapshot == null) return -1;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (itemId.equals(slot.get("itemId").getAsString())) return slot.get("slot").getAsInt();
+        }
+        return -1;
+    }
+
+    private static String containerSlotItem(JsonObject snapshot, int slotId) {
+        if (snapshot == null) return null;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (slot.get("slot").getAsInt() == slotId) return slot.get("itemId").getAsString();
+        }
+        return null;
+    }
+
+    private static JsonObject requestEntities(BridgeClient client, BridgeWorldStateSource source,
+                                              String id, int radius, long deadline) throws Exception {
+        JsonObject request = BridgeClient.message("request_entities");
+        request.addProperty("requestId", id);
+        request.addProperty("radius", radius);
+        client.send(request);
+        long limit = Math.min(deadline, System.currentTimeMillis() + 5000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for entities");
+            source.apply(message);
+            if ("entities_snapshot".equals(message.get("type").getAsString())
+                    && id.equals(message.get("requestId").getAsString())) {
+                return message;
+            }
+        }
+        return null;
+    }
+
+    private static long findEntity(JsonObject snapshot, String type) {
+        for (var element : snapshot.getAsJsonArray("entities")) {
+            JsonObject entity = element.getAsJsonObject();
+            if (type.equals(entity.get("type").getAsString())) {
+                return entity.get("entityId").getAsLong();
+            }
+        }
+        return -1;
     }
 
     private static int[] chooseSpot(BridgeWorldStateSource source, int bx, int by, int bz) {
@@ -328,7 +522,7 @@ public final class GeoPathOpsProbe {
     private static void drainTicks(BridgeClient client, BridgeWorldStateSource source, int ticks, long deadline)
             throws Exception {
         int seen = 0;
-        long limit = Math.min(deadline, System.currentTimeMillis() + 5000L);
+        long limit = Math.min(deadline, System.currentTimeMillis() + Math.max(5000L, ticks * 100L + 2000L));
         while (seen < ticks && System.currentTimeMillis() < limit) {
             JsonObject message = client.read();
             if (message == null) throw new java.io.IOException("bridge closed while draining ticks");

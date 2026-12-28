@@ -107,6 +107,9 @@ def main():
     put("minecraft.class", mc["obf"])
     put("minecraft.tick", mc["methods"]["tick()"])
     put("minecraft.runTick", mc["methods"]["runTick(boolean)"])
+    start_use = try_pick_method(mc, "startUseItem")
+    if start_use is not None:
+        put("minecraft.startUseItem", start_use)
     put("minecraft.playerField", mc["fields"]["player"])
     put("minecraft.levelField", mc["fields"]["level"])
     if "screen" in mc["fields"]:
@@ -128,6 +131,9 @@ def main():
     put("localplayer.inputField", lp["fields"]["input"])
     if "drop(boolean)" in lp["methods"]:
         put("localplayer.drop", lp["methods"]["drop(boolean)"])
+    start_using = try_pick_args(lp, "startUsingItem")
+    if start_using is not None:
+        put("localplayer.startUsingItem", start_using)
 
     if has_class(classes, "net.minecraft.client.player.Input"):
         inp = need(classes, "net.minecraft.client.player.Input")
@@ -165,6 +171,23 @@ def main():
     put("gamemode.useItem", pick_args(gm, "useItem"))
     put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
     put("gamemode.attack", pick_args(gm, "attack"))
+    # container slot click: 1.21.1 handleInventoryMouseClick(...,ClickType,...), 26.3 handleContainerInput(...,ContainerInput,...)
+    click_name = try_pick_args(gm, "handleInventoryMouseClick")
+    click_type_name = None
+    if click_name is not None:
+        click_type_name = "net.minecraft.world.inventory.ClickType"
+    else:
+        click_name = try_pick_args(gm, "handleContainerInput")
+        click_type_name = "net.minecraft.world.inventory.ContainerInput"
+    if click_name is not None and has_class(classes, click_type_name):
+        click_type = need(classes, click_type_name)
+        put("gamemode.click", click_name)
+        put("containerinput.class", click_type["obf"])
+        put("containerinput.PICKUP", click_type["fields"]["PICKUP"])
+    interact_name = try_pick(gm,
+            "net.minecraft.world.InteractionResult interact(net.minecraft.world.entity.player.Player,net.minecraft.world.entity.Entity,net.minecraft.world.InteractionHand)")
+    if interact_name is not None:
+        put("gamemode.interact", interact_name)
     put("gamemode.startDestroyBlock", pick_args(gm, "startDestroyBlock"))
     put("gamemode.continueDestroyBlock", pick_args(gm, "continueDestroyBlock"))
     put("gamemode.stopDestroyBlock", pick_method(gm, "stopDestroyBlock"))
@@ -200,6 +223,8 @@ def main():
     menu = need(classes, "net.minecraft.world.inventory.AbstractContainerMenu")
     put("containermenu.class", menu["obf"])
     put("containermenu.slots", menu["fields"]["slots"])
+    if "containerId" in menu["fields"]:
+        put("containermenu.containerId", menu["fields"]["containerId"])
     slot = need(classes, "net.minecraft.world.inventory.Slot")
     put("slot.class", slot["obf"])
     put("slot.getItem", pick_method(slot, "getItem"))
@@ -341,6 +366,13 @@ def main():
     put("vec3.class", vec["obf"])
     for field in ("x", "y", "z"):
         put("vec3." + field, vec["fields"][field])
+
+    sound_engine = classes.get("net.minecraft.client.sounds.SoundEngine")
+    if sound_engine is not None:
+        load_library = try_pick_method(sound_engine, "loadLibrary")
+        if load_library is not None:
+            put("soundengine.class", sound_engine["obf"])
+            put("soundengine.loadLibrary", load_library)
 
     with open(sys.argv[2], "w", encoding="utf-8") as handle:
         handle.write("# generated from official client mappings; do not edit\n")

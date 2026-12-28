@@ -15,10 +15,11 @@
 | 丢弃物品 | **本轮新增** | `action_drop {fullStack}`；`GeoPathOpsProbe` | 真实 `LocalPlayer.drop(boolean)` 后 `request_inventory` 石头计数 -1 |
 | 背包/容器读取 | 已有 | `request_inventory` / `request_container`；`GeoPathContainerProbe` | chest 屏幕打开 + `request_container` 快照 + 关闭 |
 | 实体攻击 | 已有 | `action_attack {entityId}`；`GeoPathEntityProbe` | 实体从 `request_entities` 存活变为死亡 |
-| 容器槽位点击/合成/熔炉 | **未做（后续批次）** | 需 `AbstractContainerMenu.clicked` / `ContainerInput` 新协议命令 | 待实现 |
-| 装备/背包移动物品 | **未做（后续批次）** | 需 container slot click 或 `setItem` 原版路径 | 待实现 |
-| 物品使用（食物/药水/工具）/拾取 | 部分：`action_use` 已有无坐标分支调用 `useItem`；未做真实客户端专项 | 需持续 hold use + 状态验证 | 待实现 |
-| 实体交互（非攻击 use） | **未做** | 26.3 有 `MultiPlayerGameMode.interact`；1.21.1 需加映射与命令 | 待实现 |
+| 物品使用（持续 hold use） | **本轮新增** | `action_use_hold {ticks,hand}`（每 tick 调原版 `useItem`）；`GeoPathOpsProbe` | 面包数量真实减少（`GEO_OPS_PROBE_USE`） |
+| 物品拾取 | **本轮新增（真实客户端）** | 服务器 `summon minecraft:item`（dirt）到玩家脚边；`GeoPathOpsProbe` | `request_inventory` 出现 dirt 数量增加（`GEO_OPS_PROBE_PICKUP`） |
+| 装备/背包移动 | **本轮新增** | `move_item {fromSlot,toSlot,button}`（经 `MultiPlayerGameMode.handleInventoryMouseClick`/`handleContainerInput` 原版槽位点击）；`GeoPathOpsProbe` | `request_container` 验证胸甲从背包槽移到护甲槽 6、源槽清空（`GEO_OPS_PROBE_EQUIP`） |
+| 实体非攻击交互 | **本轮新增** | `action_interact {entityId,hand}`（原版 `MultiPlayerGameMode.interact`）；`GeoPathOpsProbe` | 牛 + 空桶 → `milk_bucket` + 桶 -1（`GEO_OPS_PROBE_INTERACT`） |
+| 容器槽位点击/工作台合成/熔炉 | 部分：底层 `move_item` 槽位点击已具备；合成/熔炉配方流程未做 | 需 A 的 `action_result` + 槽位命令 schema | 待实现 |
 | 工作台合成 | **未做** | 需 container 交互 + 合成输出槽验证 | 待实现 |
 
 ## 2. 本轮新增实现细节
@@ -45,6 +46,25 @@
   客户端/服务器会话里运行 `--ops` 探针，并把输出追加到 artifact `probe.out`；没有改
   `.github/workflows/ci.yml`（B 不抢改共享 CI）。
 
+## 2.1 与 A 的 P1 统一接口对齐（PR #128 `c617cbf`）
+
+- A 已落 `mc-ai-bridge-protocol` 的 `ActionResult`/`ActionStatus` 与
+  `docs/P1-UNIFIED-API-CONTRACT.md`；B 侧 `BridgeHooks` 已按该 schema 对带 `requestId` 的命令发送
+  `action_result{requestId, action, status, ticks, reason?, errorCode?, stateDelta}`（不带
+  requestId 时保持旧行为，不破坏既有探针）：
+  - `action_break`：`STARTED` + 结束 `COMPLETED/FAILED`（`stateDelta.beforeBlockId/afterBlockId/pos`）；
+  - `select_slot`：`COMPLETED`（`stateDelta.selectedSlot`）；
+  - `action_drop {slot?, all?}`：支持 A 的 `slot`/`all` 字段并回 `stateDelta.inventory`；
+  - `action_interact`：回 `stateDelta.entityId/hand/result`（真实实体结果由探针验证）；
+  - `move_item`（旧别名）+ A 名称 `inventory_move {fromSlot,toSlot}`、
+    `inventory_equip {slot,armorSlot}`、`click_container_slot {slot,button,clickType?}`：
+    使用原版槽位点击并回 `stateDelta.inventory/container`；`clickType` 目前只实现 `PICKUP`，
+    其他返回 `REJECTED/UNSUPPORTED`。
+- 仍待 A 落/对齐：`operation_request`/`operation_result` 外層（item.use/block.place 等 operation
+  名）、action_use 的 requestId 回执（旧消息可选）、`item.pickup` 的 action_result 归属
+  （本轮由探针通过服务器 summon item + inventory_snapshot 验证）；`action_use_hold` 是 B 的扩展
+  命令（不在 A schema 中）。
+
 ## 3. 协议缺口（需 Agent A 落地）
 
 1. 稳定 `action_result` 响应消息（建议字段：`type=action_result, requestId, action, status
@@ -54,7 +74,12 @@
 2. 将 `action_break`、`select_slot`、`action_drop` 及后续 container slot click / entity
    interact 的命令与错误码写入协议文档/能力声明（当前是 Agent 侧新增命令，握手协议版本未变）。
 3. 后续 container/crafting/furnace/equip 需要协议级槽位操作命令与结果反馈（含 server
-   container 同步校验）；待 A 定义后 B 接入。
+   container 同步校验）；本轮已先用原版 `handleInventoryMouseClick`/`handleContainerInput` 路径
+   提供 `move_item` 命令；需 A 将其纳入协议文档/能力声明并定义槽位操作结果回执。
+4. 本轮新增命令建议 schema（供 A 落协议）：
+   - `action_use_hold {ticks?:1..200, hand?:main|off, requestId?}` -> `action_result`（含 calls/ticks、消费/使用结果）；
+   - `action_interact {entityId, hand?:main|off, requestId?}` -> `action_result`（Result 类型/实体状态变化）；
+   - `move_item {fromSlot, toSlot, button?:0, requestId?}` -> `action_result`（slotBefore/slotAfter/containerId）。
 
 ## 4. 真实客户端证据
 
