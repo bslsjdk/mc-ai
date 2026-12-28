@@ -525,6 +525,48 @@ public final class GeoPathOpsProbe {
             drainTicks(client, source, 8, deadline);
             System.out.println("GEO_OPS_PROBE_FURNACE_OK");
 
+            // 11) protocol alignment: capability snapshot + operation_request/action_result/operation_result.
+            JsonObject capRequest = BridgeClient.message("request_capabilities");
+            capRequest.addProperty("requestId", "ops-cap");
+            client.send(capRequest);
+            JsonObject caps = awaitMessage(client, source, "capabilities_snapshot", null, deadline);
+            boolean capOk = caps != null && caps.has("capabilities");
+            if (caps != null) {
+                for (var element : caps.getAsJsonArray("capabilities")) {
+                    JsonObject cap = element.getAsJsonObject();
+                    if ("player.state".equals(cap.get("id").getAsString())) {
+                        capOk &= "AVAILABLE".equals(cap.get("availability").getAsString());
+                    }
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_CAPABILITIES ok=" + capOk);
+            if (!capOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED capabilities_snapshot missing player.state");
+                return 1;
+            }
+            JsonObject opRequest = BridgeClient.message("operation_request");
+            opRequest.addProperty("requestId", "ops-op-select");
+            opRequest.addProperty("operation", "select_slot");
+            JsonObject opArgs = new JsonObject();
+            opArgs.addProperty("slot", 1);
+            opRequest.add("arguments", opArgs);
+            client.send(opRequest);
+            JsonObject opResult = awaitMessage(client, source, "operation_result", "ops-op-select", deadline);
+            boolean opOk = opResult != null && "VERIFIED".equals(opResult.get("state").getAsString())
+                    && opResult.has("observation")
+                    && opResult.getAsJsonObject("observation").has("selectedSlot")
+                    && opResult.getAsJsonObject("observation").get("selectedSlot").getAsInt() == 1;
+            System.out.println("GEO_OPS_PROBE_OPERATION state="
+                    + (opResult == null ? "null" : opResult.get("state").getAsString())
+                    + " verified=" + (opResult != null && opResult.has("verified")
+                    && opResult.get("verified").getAsBoolean()) + " ok=" + opOk);
+            if (!opOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED operation_request select_slot not VERIFIED");
+                return 1;
+            }
+            send(client, "select_slot", "slot", 0);
+            drainTicks(client, source, 4, deadline);
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
@@ -700,6 +742,21 @@ public final class GeoPathOpsProbe {
                 return snapshot;
             }
             drainTicks(client, source, 8, limit);
+        }
+        return null;
+    }
+
+    private static JsonObject awaitMessage(BridgeClient client, BridgeWorldStateSource source, String type,
+                                           String requestId, long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for " + type);
+            source.apply(message);
+            if (type.equals(message.get("type").getAsString())
+                    && (requestId == null || requestId.equals(message.get("requestId").getAsString()))) {
+                return message;
+            }
         }
         return null;
     }
