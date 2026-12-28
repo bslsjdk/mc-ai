@@ -392,23 +392,12 @@ public final class GeoPathModeProbe {
         double cz = bz + 0.5;
         boolean sneak = mode == MovementMode.SNEAK;
         boolean sprint = mode == MovementMode.SPRINT;
-        if (tpHome(arena, client, source, cx, by, cz, -90f) == null) {
+        Tick start = tpHome(arena, client, source, cx, by, cz, -90f);
+        if (start == null) {
             failures.add(mode + " replay start did not settle at home");
+            throw new java.io.IOException("replay start state unavailable " + mode);
         }
         // Capture a rest-to-rest segment with applied-input echo.
-        Tick start = null;
-        long endWait = System.currentTimeMillis() + 8000L;
-        while (System.currentTimeMillis() < endWait) {
-            Tick t = nextTick(client, source);
-            if (t == null) break;
-            if (t.state.onGround() && Math.abs(t.state.x() - cx) < 0.12 && Math.abs(t.state.z() - cz) < 0.12
-                    && Math.abs(t.state.y() - by) < 0.12 && Math.hypot(t.state.vx(), t.state.vz()) < 1e-9
-                    && t.state.vy() < -0.05 && t.inForward < 0.01f && !t.inJump) {
-                start = t;
-                break;
-            }
-        }
-        if (start == null) throw new java.io.IOException("replay start state unavailable " + mode);
         List<Tick> capture = new ArrayList<>();
         capture.add(start);
         client.send(BridgeClient.setInput(1, 0, false, sneak, sprint));
@@ -418,7 +407,7 @@ public final class GeoPathModeProbe {
             capture.add(t);
         }
         client.send(BridgeClient.releaseInput());
-        endWait = System.currentTimeMillis() + 8000L;
+        long endWait = System.currentTimeMillis() + 8000L;
         while (System.currentTimeMillis() < endWait) {
             Tick t = nextTick(client, source);
             if (t == null) break;
@@ -1242,13 +1231,20 @@ public final class GeoPathModeProbe {
                                double x, double y, double z, float yaw) throws Exception {
         client.send(BridgeClient.setLook(yaw, 0f));
         long end = System.currentTimeMillis() + 5000L;
+        int stable = 0;
         while (System.currentTimeMillis() < end) {
             Tick t = nextTick(client, source);
             if (t == null) return null;
-            if (t.state.onGround() && Math.abs(t.state.x() - x) < 0.12 && Math.abs(t.state.z() - z) < 0.12
-                    && Math.abs(t.state.y() - y) < 0.12 && Math.hypot(t.state.vx(), t.state.vz()) < 0.005
-                    && t.inForward < 0.01f && !t.inJump) {
-                return t;
+            boolean good = t.state.onGround() && Math.abs(t.state.x() - x) < 0.12
+                    && Math.abs(t.state.z() - z) < 0.12 && Math.abs(t.state.y() - y) < 0.12
+                    && Math.hypot(t.state.vx(), t.state.vz()) < 1e-9 && t.state.vy() < -0.05
+                    && t.inForward < 0.01f && !t.inJump;
+            if (good) {
+                // Three consecutive settled ticks: skips the teleport-reset tick (vy=0) and the
+                // single onGround=false transient that follows it.
+                if (++stable >= 3) return t;
+            } else {
+                stable = 0;
             }
         }
         return null;
