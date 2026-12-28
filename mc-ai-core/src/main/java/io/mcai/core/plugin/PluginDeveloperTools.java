@@ -37,7 +37,7 @@ import java.util.zip.ZipOutputStream;
  * AI plugin scaffolding and bounded build/test/check toolchain. Code generation writes a minimal
  * mc-ai-api plugin template; build compiles with the JDK compiler under a source cap and timeout
  * and seals the jar hash into plugin.json; test runs the generated self-test in an isolated
- * class loader. No Minecraft or engine types are referenced.
+ * class loader. No game or engine types are referenced.
  */
 public final class PluginDeveloperTools {
     public static final int MAX_SOURCES = 64;
