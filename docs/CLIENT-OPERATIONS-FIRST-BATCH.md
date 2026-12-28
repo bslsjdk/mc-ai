@@ -96,5 +96,23 @@
   container/entity/delta/task/program 等真实客户端回归。
 - `GEO_OPS_PROBE` 从真实客户端状态验证（block_delta + blocks_snapshot + inventory_snapshot），
   未用模拟环境；原始 client/server 日志在 artifact `geopath-place-probe`。
+- **最终真实客户端验收通过**（p2 commit `0f905f8207e19427427fe0eac1c87e7829be4dea`，CI run
+  `52392403372`，`geopath-place-probe` job `162060712365` success；同一真实客户端/服务器会话）：
+  - `GEO_PLACE_PROBE_OK`（旧放置回归）
+  - `GEO_OPS_PROBE_PLACE block=minecraft:stone state=5 stoneBefore=31 stoneAfter=30 ok=true`
+  - `GEO_OPS_PROBE_SELECT slot1=1 slot0=0 ok=true`
+  - `GEO_OPS_PROBE_BREAK block=minecraft:air state=4 beforeState=5 ok=true`
+  - `GEO_OPS_PROBE_DROP stoneBefore=30 stoneAfter=29 ok=true`
+  - `GEO_OPS_PROBE_RECOVERY selectedSlot=0 invReadable=true ok=true`
+  - `GEO_OPS_PROBE_USE milkBefore=2 milkAfter=1 hotbarSlot=1 ok=true`（持续 use 真实消耗）
+  - `GEO_OPS_PROBE_PICKUP dirt=2 ok=true`（服务器 summon item → 真实拾取）
+  - `GEO_OPS_PROBE_EQUIP fromSlot=40 toSlot=6 armorItem=minecraft:diamond_chestplate sourceAfter=null ok=true`
+  - `GEO_OPS_PROBE_INTERACT cowId=23 milk=2 bucketBefore=2 bucketAfter=1 ok=true`（原版 interact 牛+桶）
+  - `GEO_OPS_PROBE_OK`
+  - 关键修复：`action_use_hold` 必须保持原版 `Options.keyUse` 按下（否则 `Minecraft.handleKeybinds`
+    在 `player.isUsingItem()` 且 keyUse 未按下时每 tick `releaseUsingItem` 取消使用）；`select_slot`
+    需经 `MultiPlayerGameMode.ensureHasSentCarriedItem` 同步服务端选中槽；break 完成后必须
+    `stopDestroyBlock` 清 `isDestroying`；`run_geopath_place_probe.sh` 的 dedicated server
+    需 `spawn-animals=true`（否则刷出的 cow 会被 `ServerLevel.tickNonPassenger` 丢弃）。
 - 本地静态/编译：`mc-ai-bridge-agent` + `mc-ai-geopath` 主源码 `javac -Xlint:all` 通过；
   真实客户端是否通过以上述 CI 为准（不以本地静态检查冒充真实客户端验收）。

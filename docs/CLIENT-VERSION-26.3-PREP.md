@@ -92,7 +92,7 @@
      `Identifier`、`LevelHeightAccessor.getMinY/getMaxY`（inclusive）、`MobEffects.JUMP_BOOST`、
      chunk packet `x()/z()`、`MultiPlayerGameMode.dropItem`；
    - 实测（第二批操作/音频键追加后）：`synth_mappings_from_jar.py` 157,241 行 → `gen_agent_mapping.py`
-     成功产出 **180 mapping 条目**；`python3 tools/check_agent_mapping_coverage.py <mapping> mc-ai-bridge-agent/src/main/java/io/mcai/bridge/agent`
+     成功产出 **192 mapping 条目**；`python3 tools/check_agent_mapping_coverage.py <mapping> mc-ai-bridge-agent/src/main/java/io/mcai/bridge/agent`
      输出 `missing_unexpected=0`（仅 10 个 1.21.1 专用条件键缺失，均为版本分支的另一侧）；
      1.21.1 官方 mappings 输出 178 条目且与改动前旧键值 diff 0；
 2. **BridgeHooks 双路径适配**（保持 1.21.1 路径不变）：mapping 含 `minecraft.guiField`/`gui.screen`
@@ -101,7 +101,7 @@
    declared-field 回退访问；`levelheight.getMaxY` inclusive 语义；`localplayer.drop` 缺失时用
    `gamemode.dropItem(LocalPlayer,boolean)`；26.3 映射 172 项全部生成，本地 `javac -Xlint:all` 通过；
 3. 映射覆盖检查：`tools/check_agent_mapping_coverage.py` 静态检查 bridge-agent 源码引用的全部
-   mapping 键；26.3 输出 `source_keys=172 mapping_keys=176 missing_unexpected=0`（10 个条件键为
+   mapping 键；26.3 输出 `source_keys=183 mapping_keys=188 missing_unexpected=0`（10 个条件键为
    1.21.1 专用分支）；1.21.1 输出同样 `missing_unexpected=0`。新键包含
    `soundengine.class/soundengine.loadLibrary`（headless 音频跳过实验）、
    `gamemode.click`/`containerinput.class`/`containerinput.PICKUP`、`containermenu.containerId`。
@@ -147,8 +147,13 @@
   `getField` → 改 `fieldAny`（declared+setAccessible）；审计其余：`AABB`/`Vec3` 字段仍 public，
   `Inventory.items/selected`、`ForgetLevelChunkPacket.pos`、`ContainerMenu.containerId` 已用
   fieldAny/declared。
-- 待 A 将 ChunkPos/ASM9.9 修复带入 `p1/platform`/p2 合并后重跑 26.3 state probe；在真实客户端输出
-  `MC_AI_AGENT_RESOLVED` / `GEO_STATE_PROBE_OK` 前 26.3 仍为 `unverified`。
+- **26.3 真实客户端 state probe 已通过**：A 的 PR #129 分支 `p1/263-probe`（merge `fc4facfd`，含
+  p2 的 `51d4597`）job `geopath-state-probe-263` `162044449790` **completed success**（run 见 A 交接）。
+  这验证了 26.3 identity 映射生成、`Minecraft.tick`/runTick/packet hook 入口、ChunkPos/私有字段
+  `fieldAny`、`gui.screen` 与 26.3 基础状态采样在真实客户端可运行。**状态仍按分层口径**：
+  26.3 目前仅 state probe/world join 有真实证据（A 的 version matrix 记 EXPERIMENTAL）；无画面/
+  导航/第一批操作/container 等 26.3 证据未齐，B 不宣称 26.3 全能力 supported；后续用最新 192
+  条目映射（含 options/keyUse、carried slot、startUseItem 等键）重跑并补操作/无画面证据。
 
 ## 5. 本机验证证据
 
