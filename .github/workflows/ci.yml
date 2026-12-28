@@ -260,7 +260,7 @@ jobs:
             ${{ runner.temp }}/mcai-vanilla/game/logs/latest.log
           if-no-files-found: ignore
 
-  launcher-vanilla-26.3-test:
+  launcher-vanilla-263-test:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -291,7 +291,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: launcher-vanilla-26.3-test
+          name: launcher-vanilla-263-test
           path: |
             ${{ runner.temp }}/mcai-vanilla-26.3/client-stdout.log
             ${{ runner.temp }}/mcai-vanilla-26.3/launcher.out
