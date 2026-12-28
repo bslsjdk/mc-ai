@@ -68,6 +68,11 @@ public final class BridgeClient implements Closeable {
         return JsonLines.read(reader);
     }
 
+    /** Non-blocking: returns one already-buffered line, or null when none is ready yet. */
+    public JsonObject poll() throws IOException {
+        return reader.ready() ? JsonLines.read(reader) : null;
+    }
+
     public static JsonObject message(String type) {
         JsonObject object = new JsonObject();
         object.addProperty("type", type);
@@ -75,10 +80,23 @@ public final class BridgeClient implements Closeable {
     }
 
     public static JsonObject setInput(double forward, double sideways, boolean jump) {
+        return setInput(forward, sideways, jump, false, false);
+    }
+
+    public static JsonObject setInput(double forward, double sideways, boolean jump, boolean sneak, boolean sprint) {
         JsonObject object = message("set_input");
         object.addProperty("forward", forward);
         object.addProperty("sideways", sideways);
         object.addProperty("jump", jump);
+        object.addProperty("sneak", sneak);
+        object.addProperty("sprint", sprint);
+        return object;
+    }
+
+    public static JsonObject setLook(float yaw, float pitch) {
+        JsonObject object = message("set_look");
+        object.addProperty("yaw", yaw);
+        object.addProperty("pitch", pitch);
         return object;
     }
 

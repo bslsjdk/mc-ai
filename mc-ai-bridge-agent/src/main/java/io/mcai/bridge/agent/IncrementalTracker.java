@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -22,7 +23,7 @@ final class IncrementalTracker {
 
     private final Properties mapping;
     private final BlockSampler sampler;
-    private final LinkedHashSet<Object> pendingBlocks = new LinkedHashSet<>();
+    private final LinkedHashSet<BlockKey> pendingBlocks = new LinkedHashSet<>();
     private final List<int[]> pendingLoads = new ArrayList<>();
     private final List<int[]> pendingUnloads = new ArrayList<>();
     private final Map<Long, Long> chunkVersions = new HashMap<>();
@@ -35,10 +36,15 @@ final class IncrementalTracker {
     private Object lastLevel;
 
     private boolean resolved;
+    private boolean positionsResolved;
     private Method getBlockState;
     private Method vecGetX;
     private Method vecGetY;
     private Method vecGetZ;
+    private Constructor<?> blockPosCtor;
+
+    private record BlockKey(int x, int y, int z) {
+    }
 
     IncrementalTracker(Properties mapping, BlockSampler sampler) {
         this.mapping = mapping;
@@ -78,11 +84,36 @@ final class IncrementalTracker {
         if (blockPos == null) {
             return;
         }
+        if (!positionsResolved) {
+            throw new IllegalStateException("block position accessors not resolved");
+        }
+        int x;
+        int y;
+        int z;
+        try {
+            x = ((Number) vecGetX.invoke(blockPos)).intValue();
+            y = ((Number) vecGetY.invoke(blockPos)).intValue();
+            z = ((Number) vecGetZ.invoke(blockPos)).intValue();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("failed to read block position", e);
+        }
         if (pendingBlocks.size() >= MAX_PENDING_BLOCKS) {
             reliable = false;
             return;
         }
-        pendingBlocks.add(blockPos);
+        // Snapshot the coordinates: packet hooks (ClientboundSectionBlocksUpdatePacket.runUpdates)
+        // reuse one MutableBlockPos for every update, so storing the object aliases every entry to
+        // the last coordinate and loses block_delta updates.
+        pendingBlocks.add(new BlockKey(x, y, z));
+    }
+
+    /** Diagnostics/tests: snapshot of pending block coordinates recorded since the last flush. */
+    synchronized List<int[]> pendingBlockPositions() {
+        List<int[]> result = new ArrayList<>(pendingBlocks.size());
+        for (BlockKey key : pendingBlocks) {
+            result.add(new int[]{key.x(), key.y(), key.z()});
+        }
+        return result;
     }
 
     synchronized void recordChunkLoad(int chunkX, int chunkZ) {
@@ -129,10 +160,11 @@ final class IncrementalTracker {
                     droppedOutbound));
         }
         pendingUnloads.clear();
-        for (Object pos : pendingBlocks) {
-            int x = ((Number) vecGetX.invoke(pos)).intValue();
-            int y = ((Number) vecGetY.invoke(pos)).intValue();
-            int z = ((Number) vecGetZ.invoke(pos)).intValue();
+        for (BlockKey key : pendingBlocks) {
+            int x = key.x();
+            int y = key.y();
+            int z = key.z();
+            Object pos = blockPosCtor.newInstance(x, y, z);
             int cx = x >> 4;
             int cz = z >> 4;
             Object state = getBlockState.invoke(level, pos);
@@ -260,6 +292,19 @@ final class IncrementalTracker {
         if (resolved) {
             return;
         }
+        resolveCoordinates(loader);
+        sampler.resolve(loader);
+        resolved = true;
+    }
+
+    /**
+     * Resolves only the block-position accessors; called as soon as the client classes are
+     * available so packet hooks can snapshot mutable positions before the first flush.
+     */
+    synchronized void resolveCoordinates(ClassLoader loader) throws Exception {
+        if (positionsResolved) {
+            return;
+        }
         Class<?> levelClass = Class.forName(required("level.class"), false, loader);
         Class<?> blockPosClass = Class.forName(required("blockpos.class"), false, loader);
         getBlockState = levelClass.getMethod(required("level.getBlockState"), blockPosClass);
@@ -267,8 +312,8 @@ final class IncrementalTracker {
         vecGetX = vec3iClass.getMethod(required("vec3i.getX"));
         vecGetY = vec3iClass.getMethod(required("vec3i.getY"));
         vecGetZ = vec3iClass.getMethod(required("vec3i.getZ"));
-        sampler.resolve(loader);
-        resolved = true;
+        blockPosCtor = blockPosClass.getConstructor(int.class, int.class, int.class);
+        positionsResolved = true;
     }
 
     private String required(String key) {

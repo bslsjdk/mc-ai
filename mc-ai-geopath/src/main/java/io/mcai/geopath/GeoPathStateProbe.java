@@ -22,6 +22,78 @@ public final class GeoPathStateProbe {
 
     public static void main(String[] args) {
         try {
+            if (args.length > 0 && "--mode".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathModeProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
+            if (args.length > 0 && "--task".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathTaskProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
+            if (args.length > 0 && "--entity".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathEntityProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
+            if (args.length > 0 && "--container".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathContainerProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
+            if (args.length > 0 && "--program".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathProgramProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
+            if (args.length > 0 && "--place".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathPlaceProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
+            if (args.length > 0 && "--delta".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathDeltaProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
+            if (args.length > 0 && "--nav".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathNavProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
             int code = run(args);
             if (code != 0) {
                 System.exit(code);
@@ -81,7 +153,17 @@ public final class GeoPathStateProbe {
             reqBy = by;
             reqBz = bz;
             System.out.println("GEO_STATE_PROBE_PLAYER x=" + start.x() + " y=" + start.y() + " z=" + start.z()
-                    + " block=" + bx + "," + by + "," + bz);
+                    + " block=" + bx + "," + by + "," + bz
+                    + " width=" + start.width() + " height=" + start.height()
+                    + " onGround=" + start.onGround() + " inWater=" + start.inWater()
+                    + " inLava=" + start.inLava() + " flying=" + start.flying()
+                    + " swimming=" + start.swimming() + " passenger=" + start.passenger()
+                    + " sneaking=" + start.sneaking() + " sprinting=" + start.sprinting()
+                    + " eyeHeight=" + start.eyeHeight()
+                    + " gravity=" + start.gravity() + " stepHeight=" + start.stepHeight()
+                    + " jumpVelocity=" + start.jumpVelocity() + " groundSpeed=" + start.groundSpeed()
+                    + " groundSlipperiness=" + start.groundSlipperiness()
+                    + " airSpeed=" + start.airSpeed() + " sprintAirSpeed=" + start.sprintAirSpeed());
             JsonObject request = BridgeClient.message("request_blocks");
             request.addProperty("requestId", "geo1");
             request.addProperty("minX", bx - 2);

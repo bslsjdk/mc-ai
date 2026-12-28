@@ -36,6 +36,7 @@ public final class BridgeWorldStateSource implements WorldStateSource {
     }
 
     private final Map<Integer, ShapeEntry> shapes = new HashMap<>();
+    private final Map<Integer, String> blockIds = new HashMap<>();
     private final Map<Long, Chunk> chunks = new HashMap<>();
     private final Map<Long, Long> chunkVersions = new HashMap<>();
     private final Map<Long, Long> lifecycleVersions = new HashMap<>();
@@ -101,6 +102,7 @@ public final class BridgeWorldStateSource implements WorldStateSource {
     private void resetWorld(String token) {
         worldToken = token;
         shapes.clear();
+        blockIds.clear();
         chunks.clear();
         chunkVersions.clear();
         lifecycleVersions.clear();
@@ -167,6 +169,9 @@ public final class BridgeWorldStateSource implements WorldStateSource {
         double jump = known ? surface.get("jumpVelocityMultiplier").getAsDouble() : 0;
         double step = known ? surface.get("stepHeight").getAsDouble() : 0;
         shapes.put(stateId, new ShapeEntry(List.copyOf(boxes), known, slipperiness, velocity, jump, step));
+        if (message.has("blockId")) {
+            blockIds.put(stateId, message.get("blockId").getAsString());
+        }
     }
 
     private void applyChunkState(JsonObject message) {
@@ -494,6 +499,17 @@ public final class BridgeWorldStateSource implements WorldStateSource {
     }
 
     /** Diagnostics: raw stateId at a block position, or null when not sampled. */
+    /** Block id (e.g. minecraft:stone) for a stateId reported by shape_entry, or null. */
+    public String blockId(int stateId) {
+        return blockIds.get(stateId);
+    }
+
+    /** Block id at a block position from the latest snapshot/delta state, or null when unknown. */
+    public String blockIdAt(int x, int y, int z) {
+        Integer stateId = stateIdAt(x, y, z);
+        return stateId == null ? null : blockIds.get(stateId);
+    }
+
     public Integer stateIdAt(int x, int y, int z) {
         Chunk chunk = chunks.get(chunkKey(x >> 4, z >> 4));
         return chunk == null ? null : chunk.blocks.get(blockKey(x, y, z));

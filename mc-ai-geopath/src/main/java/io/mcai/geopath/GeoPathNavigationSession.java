@@ -1,0 +1,692 @@
+package io.mcai.geopath;
+
+import io.geopath3d.action.Action;
+import io.geopath3d.action.ActionMotionChecker;
+import io.geopath3d.action.MotionParameters;
+import io.geopath3d.action.SnapshotMotionQuery;
+import io.geopath3d.api.GeoPath3D;
+import io.geopath3d.api.MovementMode;
+import io.geopath3d.api.goal.GoalContext;
+import io.geopath3d.api.goal.GoalResolution;
+import io.geopath3d.api.goal.GoalSpec;
+import io.geopath3d.api.goal.ResolvedGoal;
+import io.geopath3d.collision.ContactPolicy;
+import io.geopath3d.dynamic.DynamicObstacle;
+import io.geopath3d.environment.CollisionWorld;
+import io.geopath3d.environment.EnvironmentSnapshot;
+import io.geopath3d.geometry.Shape3D;
+import io.geopath3d.math.Vector3;
+import io.geopath3d.movement.MovementProfile;
+import io.geopath3d.path.Path;
+import io.geopath3d.planning.SearchBudget;
+import io.geopath3d.runtime.ChunkCoverage;
+import io.geopath3d.runtime.DynamicAdapter;
+import io.geopath3d.dynamic.DynamicObstacle;
+import io.geopath3d.runtime.DynamicRevision;
+import io.geopath3d.runtime.EntityObservation;
+import io.geopath3d.runtime.IncrementalSnapshotCollector;
+import io.geopath3d.runtime.LocalSupportQuery;
+import io.geopath3d.runtime.MinecraftPlayerProfiles;
+import io.geopath3d.runtime.NavigationCoordinator;
+import io.geopath3d.runtime.NavigationExecutionController;
+import io.geopath3d.runtime.PlanScheduleGate;
+import io.geopath3d.runtime.RecoverySession;
+import io.geopath3d.runtime.RunningDynamicMonitor;
+import io.geopath3d.runtime.TemporalActionPlanner;
+import io.geopath3d.runtime.TimedPath;
+import io.geopath3d.runtime.RecoveryState;
+import io.geopath3d.runtime.PlayerState;
+import io.geopath3d.runtime.RegionVersion;
+import io.geopath3d.runtime.WorldStateSource;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Stage 5 chain over the bridge state source: IncrementalSnapshotCollector -> GoalResolver ->
+ * PlanOutput -> NavigationExecutionController. One {@link #tick} per client tick; the caller
+ * applies the returned input to the real player and releases it when not RUNNING.
+ */
+public final class GeoPathNavigationSession {
+    public enum Phase { COLLECTING, PLANNING, RUNNING, RECOVERING, ARRIVED, FAILED, STALE }
+
+    public record Step(Phase phase, NavigationExecutionController.Output output, String detail) {
+        public boolean releaseInput() {
+            return output == null || phase != Phase.RUNNING || output.releaseInput();
+        }
+    }
+
+    private static final int JUMP_LAUNCH_WINDOW_TICKS = 6;
+    /** One margin for every path-scoped RegionVersion (handle, per-tick live, recovery resume). */
+    private static final double PATH_CHUNK_MARGIN = 0.5;
+
+    private final WorldStateSource source;
+    private final Object worldToken;
+    private final String dimension;
+    private final GeoPath3D api;
+    private final MovementMode mode;
+    private GoalSpec goalSpec;
+    private NavigationExecutionController controller = newController();
+    private final int minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice;
+
+    private IncrementalSnapshotCollector collector;
+    private ChunkCoverage coverage;
+    private RegionVersion planVersion;
+    private final ExecutorService plannerExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "geopath-planner");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private NavigationCoordinator coordinator;
+    private CompletableFuture<NavigationCoordinator.Result> pending;
+    private CompletableFuture<ModePlan> pendingMode;
+    private boolean planning;
+    private Map<Long, EntityObservation> entities = Map.of();
+    private RecoverySession recovery;
+    private BridgeRecoveryPorts recoveryPorts;
+    private MotionParameters activeMotion;
+    private MovementProfile activeProfile;
+    private final RunningDynamicMonitor dynamicMonitor = new RunningDynamicMonitor(ContactPolicy.ALLOW_TOUCHING);
+    private boolean recovering;
+    private Vector3 pendingGoal;
+    private boolean dynamicAttempted;
+    private boolean dynamicObstaclesEmpty;
+    private long planDynamicRevision = -1;
+    private int collectionRestarts;
+    private boolean planned;
+    private boolean failed;
+    private boolean terminal;
+    private String detail = "";
+    private String pendingGate = "";
+
+    public GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
+                                    int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                    int blocksPerSlice) {
+        this(source, goalSpec, minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice, MovementMode.WALK);
+    }
+
+    public GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
+                                    int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                    int blocksPerSlice, MovementMode mode) {
+        if (source == null || goalSpec == null) throw new IllegalArgumentException("source and goal required");
+        this.source = source;
+        this.goalSpec = goalSpec;
+        this.worldToken = source.worldIdentity();
+        this.dimension = source.worldDimension();
+        if (worldToken == null || dimension == null) throw new IllegalArgumentException("source world identity/dimension required");
+        this.api = new GeoPath3D(ContactPolicy.ALLOW_TOUCHING);
+        this.minX = minX; this.minY = minY; this.minZ = minZ;
+        this.maxX = maxX; this.maxY = maxY; this.maxZ = maxZ;
+        this.blocksPerSlice = blocksPerSlice;
+        this.mode = mode == null ? MovementMode.WALK : mode;
+    }
+
+    public Phase phase() {
+        if (terminal) {
+            return switch (controller.state()) {
+                case ARRIVED -> Phase.ARRIVED;
+                case STALE -> Phase.STALE;
+                case FAILED, STOPPED -> Phase.FAILED;
+                default -> Phase.FAILED;
+            };
+        }
+        if (planned) {
+            return Phase.RUNNING;
+        }
+        return planning ? Phase.PLANNING : Phase.COLLECTING;
+    }
+
+    public String detail() { return detail; }
+
+    /** Underlying controller state, exposed for acceptance checks and diagnostics. */
+    public NavigationExecutionController.State controllerState() {
+        return controller.state();
+    }
+
+    /** Goal feet position resolved for the current plan (NaN-free once resolved). */
+    public Vector3 resolvedGoalFeet() {
+        return pendingGoal;
+    }
+
+    /** One-shot gate diagnostic for the last tick (ok adopted / stale ...). */
+    public String gateNote() {
+        String note = pendingGate;
+        pendingGate = "";
+        return note;
+    }
+
+    public String recoveryState() {
+        return recovery == null ? "" : String.valueOf(recovery.state());
+    }
+
+    /** Dynamic entity observations from the latest entities_snapshot; used by goal resolution. */
+    public void setEntities(Map<Long, EntityObservation> observations) {
+        this.entities = observations == null ? Map.of() : Map.copyOf(observations);
+    }
+
+    public long planDynamicRevision() { return planDynamicRevision; }
+
+    public Step tick(io.mcai.bridge.protocol.PlayerState state, long sessionTick, boolean manualTakeover) {
+        if (terminal) {
+            return new Step(phase(), null, detail);
+        }
+        PlayerState player;
+        try {
+            player = PlayerState.ofMinecraftFeet(state.x(), state.y(), state.z(), state.width(), state.height(),
+                    state.onGround(), state.inWater(), state.inLava(), state.flying(), state.swimming(),
+                    state.passenger());
+        } catch (IllegalArgumentException e) {
+            terminal = true;
+            detail = "invalid player state: " + e.getMessage();
+            return new Step(Phase.FAILED, null, detail);
+        }
+        if (manualTakeover || !state.controllable()) {
+            release();
+            terminal = true;
+            detail = "manual takeover / screen open";
+            return new Step(Phase.FAILED, null, detail);
+        }
+        if (recovering) {
+            return recoveryTick(player, state, sessionTick);
+        }
+        if (!planned) {
+            if (planning) {
+                boolean waiting = mode != MovementMode.WALK
+                        ? pendingMode == null || !pendingMode.isDone()
+                        : pending == null || !pending.isDone();
+                if (waiting) {
+                    detail = "planning";
+                    return new Step(Phase.PLANNING, null, detail);
+                }
+                if (mode != MovementMode.WALK) {
+                    ModePlan modePlan = pendingMode == null ? null : pendingMode.join();
+                    pendingMode = null;
+                    planning = false;
+                    if (modePlan == null || !modePlan.success()) {
+                        detail = modePlan == null ? "mode planning produced no result" : modePlan.note();
+                        terminal = true;
+                        return new Step(Phase.FAILED, null, detail);
+                    }
+                    if (!applyModePlan(modePlan, sessionTick)) {
+                        terminal = true;
+                        return new Step(Phase.FAILED, null, detail);
+                    }
+                    planned = true;
+                    return execute(player, state, manualTakeover, sessionTick);
+                }
+                NavigationCoordinator.Result result = pending.join();
+                pending = null;
+                planning = false;
+                if (!result.usable() && dynamicAttempted && dynamicObstaclesEmpty
+                        && result.status() == NavigationCoordinator.Status.REJECTED
+                        && result.note() != null && result.note().contains("dynamic planning failed")) {
+                    dynamicAttempted = false;
+                    pending = coordinator.submit(collector, player, pendingGoal, 0.5,
+                            SearchBudget.unlimited(), null);
+                    planning = true;
+                    detail = "dynamic planning rejected, retrying static: " + result.note();
+                    return new Step(Phase.PLANNING, null, detail);
+                }
+                if (!applyResult(result, player, sessionTick)) {
+                    terminal = true;
+                    return new Step(Phase.FAILED, null, detail);
+                }
+                planned = true;
+            } else {
+                if (!collect(player)) {
+                    if (failed) {
+                        terminal = true;
+                        return new Step(Phase.FAILED, null, detail);
+                    }
+                    return new Step(Phase.COLLECTING, null, detail);
+                }
+                if (!startPlanning(player, state, sessionTick)) {
+                    terminal = true;
+                    return new Step(Phase.FAILED, null, detail);
+                }
+                planning = true;
+                detail = "planning submitted";
+                return new Step(Phase.PLANNING, null, detail);
+            }
+        }
+        return execute(player, state, manualTakeover, sessionTick);
+    }
+
+    private boolean collect(PlayerState player) {
+        if (collector == null) {
+            if (source.worldIdentity() == null || !worldToken.equals(source.worldIdentity())
+                    || !dimension.equals(source.worldDimension())) {
+                detail = "world identity changed";
+                failed = true;
+                return false;
+            }
+            collector = new IncrementalSnapshotCollector(source, worldToken, dimension,
+                    minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice);
+        }
+        if (!collector.isComplete()) {
+            collector.collectSlice(blocksPerSlice);
+            if (collector.inconsistency() != null) {
+                detail = "snapshot inconsistent: " + collector.inconsistency();
+                failed = true;
+                return false;
+            }
+            if (!collector.isComplete()) {
+                detail = "collecting " + collector.scannedBlocks() + " blocks";
+                return false;
+            }
+        }
+        if (collector.isComplete() && collector.scannedBlocks() == 0) {
+            detail = "no loaded chunks in region (fresh snapshot required)";
+            failed = true;
+            return false;
+        }
+        if (!collector.isConsistent()) {
+            detail = "snapshot inconsistent: " + collector.inconsistency();
+            failed = true;
+            return false;
+        }
+        if (!collector.versionStillMatches()) {
+            collectionRestarts++;
+            if (collectionRestarts > 8) {
+                detail = "snapshot version kept moving during collection (restarts=" + collectionRestarts + ")";
+                failed = true;
+                return false;
+            }
+            collector = new IncrementalSnapshotCollector(source, worldToken, dimension,
+                    minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice);
+            detail = "snapshot version moved, restarting collection " + collectionRestarts;
+            return false;
+        }
+        IncrementalSnapshotCollector.SnapshotResult built = collector.build();
+        coverage = built.coverage();
+        planVersion = collector.completedVersion();
+        detail = "collected " + collector.scannedBlocks() + " blocks revision=" + built.revision();
+        return true;
+    }
+
+    private static NavigationExecutionController newController() {
+        NavigationExecutionController controller = new NavigationExecutionController();
+        controller.setJumpLaunchWindowTicks(JUMP_LAUNCH_WINDOW_TICKS);
+        return controller;
+    }
+
+    static MotionParameters motionFrom(io.mcai.bridge.protocol.PlayerState state) {
+        if (!Double.isFinite(state.gravity()) || !Double.isFinite(state.stepHeight())
+                || !Double.isFinite(state.jumpVelocity()) || !Double.isFinite(state.groundSpeed())
+                || !Double.isFinite(state.groundSlipperiness()) || !Double.isFinite(state.airSpeed())
+                || !Double.isFinite(state.sprintAirSpeed())) {
+            return null;
+        }
+        MotionParameters base = MotionParameters.minecraftDefaults();
+        try {
+            return new MotionParameters(state.gravity(), base.verticalDrag(), base.horizontalDrag(),
+                    state.groundSlipperiness(), state.groundSpeed(), base.groundSpeedFactor(),
+                    state.airSpeed(), state.sprintAirSpeed(), state.jumpVelocity(), base.sprintJumpBoost(),
+                    state.stepHeight(), base.velocityMultiplier(), base.velocityZeroThreshold(),
+                    base.inputScale(), base.jumpCooldownTicks(),
+                    base.sprintGroundSpeedFactor(), base.sneakGroundSpeedFactor(), base.sneakEdgeBackOff());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private boolean startPlanning(PlayerState player, io.mcai.bridge.protocol.PlayerState state,
+                                  long sessionTick) {
+        float yaw = state.yaw();
+        if (!player.groundNavigationEligible()) {
+            detail = "player not eligible for ground navigation";
+            return false;
+        }
+        EnvironmentSnapshot snapshot = collector.build().snapshot();
+        MotionParameters motion = motionFrom(state);
+        activeMotion = motion;
+        MovementProfile profile = MinecraftPlayerProfiles.fromState(player, motion,
+                new SnapshotMotionQuery(snapshot), snapshot.hasSurfaceProperties());
+        activeProfile = profile;
+        GoalContext ctx = new GoalContext(snapshot, player, yaw, sessionTick, entities, profile,
+                GoalContext.DEFAULT_INTERACTION_REACH, GoalContext.DEFAULT_EYE_HEIGHT);
+        GoalResolution resolution = api.resolveGoal(goalSpec, ctx);
+        if (!resolution.resolved()) {
+            detail = "goal resolution " + resolution.status();
+            return false;
+        }
+        ResolvedGoal goal = resolution.best();
+        if (coordinator == null) {
+            coordinator = new NavigationCoordinator(plannerExecutor);
+        }
+        coordinator.bindWorld(worldToken, dimension);
+        planDynamicRevision = DynamicRevision.current();
+        List<DynamicObstacle> obstacles = null;
+        if (motion != null && snapshot.hasSurfaceProperties()) {
+            obstacles = DynamicAdapter.obstacles(new ArrayList<>(entities.values()), worldToken, dimension,
+                    sessionTick);
+        }
+        pendingGoal = goal.feetPosition();
+        dynamicAttempted = obstacles != null;
+        dynamicObstaclesEmpty = obstacles != null && obstacles.isEmpty();
+        if (mode != MovementMode.WALK) {
+            if (motion == null) {
+                detail = "mode planning requires real motion parameters";
+                return false;
+            }
+            final EnvironmentSnapshot modeEnv = snapshot;
+            final MovementProfile modeProfile = MinecraftPlayerProfiles.fromStateForMode(player, motion,
+                    new SnapshotMotionQuery(snapshot), snapshot.hasSurfaceProperties(), mode);
+            activeProfile = modeProfile;
+            final Vector3 modeStart = player.feet();
+            final Vector3 modeGoal = goal.feetPosition();
+            pendingMode = CompletableFuture.supplyAsync(() ->
+                    planWithMode(modeEnv, modeProfile, modeStart, modeGoal, sessionTick), plannerExecutor);
+            return true;
+        }
+        if (obstacles != null) {
+            long windowEnd = sessionTick + api.capabilities().limits().maxScheduleLeadTicks();
+            pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
+                    SearchBudget.unlimited(), motion, obstacles, sessionTick, windowEnd);
+        } else {
+            pending = coordinator.submit(collector, player, goal.feetPosition(), 0.5,
+                    SearchBudget.unlimited(), motion);
+        }
+        return true;
+    }
+
+    private record ModePlan(Path path, TimedPath timedPath, boolean success, String note) {
+    }
+
+    private ModePlan planWithMode(EnvironmentSnapshot env, MovementProfile profile, Vector3 start, Vector3 goal,
+                                  long sessionTick) {
+        try {
+            CollisionWorld world = new CollisionWorld(env);
+            ActionMotionChecker checker = new ActionMotionChecker(world, profile, true, mode);
+            TemporalActionPlanner.Config cfg = new TemporalActionPlanner.Config(
+                    TemporalActionPlanner.Mode.ASTAR, 20000, 60, 5, 0.2, true);
+            TemporalActionPlanner planner = new TemporalActionPlanner(checker, profile, env, cfg);
+            long windowEnd = sessionTick + api.capabilities().limits().maxScheduleLeadTicks();
+            TemporalActionPlanner.Result result = planner.plan(start, goal, sessionTick, List.of(), windowEnd);
+            if (!result.success() || result.path() == null || result.timedPath() == null) {
+                return new ModePlan(null, null, false, "mode planning " + mode + " failed: " + result.reason());
+            }
+            return new ModePlan(result.path(), result.timedPath(), true, "mode plan " + mode
+                    + " arrival=" + result.arrivalTick());
+        } catch (RuntimeException failure) {
+            return new ModePlan(null, null, false, "mode planning " + mode + " error: " + failure);
+        }
+    }
+
+    private boolean applyModePlan(ModePlan plan, long sessionTick) {
+        try {
+            var keys = RegionVersion.pathChunkKeys(plan.path().waypoints(), PATH_CHUNK_MARGIN);
+            RegionVersion scoped = planVersion.subset(keys);
+            if (scoped.chunkCount() != keys.size()) {
+                detail = "mode plan path chunks missing from snapshot version: keys=" + keys.size()
+                        + " scoped=" + scoped.chunkCount();
+                return false;
+            }
+            PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(plan.timedPath(), sessionTick,
+                    DynamicRevision.current(), DynamicRevision.current(), 600);
+            if (!verdict.accepted()) {
+                detail = "mode plan schedule rejected: " + verdict.reason();
+                return false;
+            }
+            controller = newController();
+            controller.start(new NavigationExecutionController.ExecutionHandle(0L, plan.path(), worldToken,
+                    dimension, scoped, coverage));
+            startRecoverySession(0L);
+            detail = plan.note() + " waypoints=" + plan.path().waypoints().size();
+            return true;
+        } catch (RuntimeException failure) {
+            detail = "mode plan apply failed: " + failure;
+            return false;
+        }
+    }
+
+    private boolean applyResult(NavigationCoordinator.Result result, PlayerState player, long sessionTick) {
+        if (result == null) {
+            detail = "no planning result";
+            return false;
+        }
+        if (!result.usable()) {
+            detail = "plan " + result.status() + " " + result.note();
+            return false;
+        }
+        RegionVersion live = RegionVersion.capture(source, worldToken, dimension,
+                collector.minX(), collector.minZ(), collector.maxX(), collector.maxZ());
+        NavigationCoordinator.Result accepted = coordinator.acceptResult(result, worldToken, player,
+                live, dimension, DynamicRevision.current());
+        if (accepted == null || !accepted.usable()) {
+            detail = "plan rejected: " + (accepted == null ? "null"
+                    : accepted.status() + " " + accepted.note());
+            return false;
+        }
+        PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(accepted.timedPath(), sessionTick,
+                accepted.dynamicRevision(), DynamicRevision.current(), 600);
+        if (!verdict.accepted()) {
+            detail = "plan schedule rejected: " + verdict.reason();
+            return false;
+        }
+        RegionVersion scoped = accepted.regionVersion().subset(
+                RegionVersion.pathChunkKeys(accepted.path().waypoints(), PATH_CHUNK_MARGIN));
+        controller = newController();
+        controller.start(new NavigationExecutionController.ExecutionHandle(accepted.requestId(),
+                accepted.path(), worldToken, dimension, scoped, coverage));
+        startRecoverySession(accepted.requestId());
+        detail = "planned waypoints=" + accepted.path().waypoints().size()
+                + " status=" + accepted.status();
+        return true;
+    }
+
+    private Step execute(PlayerState player, io.mcai.bridge.protocol.PlayerState state, boolean manualTakeover,
+                         long sessionTick) {
+        RegionVersion live = RegionVersion.captureForChunks(source, worldToken, dimension,
+                RegionVersion.pathChunkKeys(controller.handle().path().waypoints(), PATH_CHUNK_MARGIN));
+        WorldStateSource.ChangeRange range = source.changesBetween(
+                controller.handle().regionVersion().environmentVersion());
+        List<WorldStateSource.BlockChange> changes = range == null ? List.of() : range.changes();
+        boolean complete = range != null && range.complete();
+        boolean frontBlocked = frontBlocked(source, player, state.yaw());
+        boolean supported = LocalSupportQuery.isSupported(source, player);
+        boolean coverageValid = coverage.covers(player.box());
+        long liveEnv = live.environmentVersion();
+        long handleEnv = controller.handle().regionVersion().environmentVersion();
+        Action currentAction = controller.currentAction();
+        if (currentAction != null && activeProfile != null && !entities.isEmpty()) {
+            List<DynamicObstacle> obstacles = DynamicAdapter.obstacles(
+                    new ArrayList<>(entities.values()), worldToken, dimension, sessionTick);
+            var verdict = dynamicMonitor.check(currentAction, controller.actionTick(), sessionTick,
+                    sessionTick + 600, activeProfile, obstacles);
+            if (verdict.risk()) {
+                return enterRecovery(sessionTick, "dynamic risk: " + verdict.reason());
+            }
+        }
+        NavigationExecutionController.Input input = new NavigationExecutionController.Input(player,
+                worldToken, dimension, live, frontBlocked, supported, coverageValid, manualTakeover,
+                System.nanoTime(), changes, complete, range, state.vx(), state.vy(), state.vz());
+        NavigationExecutionController.Output output = controller.tick(input);
+        if (controller.state() == NavigationExecutionController.State.STALE) {
+            pendingGate = "stale " + controller.note();
+        } else if (controller.state() == NavigationExecutionController.State.RUNNING && liveEnv != handleEnv) {
+            pendingGate = "ok adopted env=" + handleEnv + "->" + liveEnv;
+        }
+        switch (controller.state()) {
+            case ARRIVED -> {
+                terminal = true;
+                detail = "arrived";
+                return new Step(Phase.ARRIVED, output, detail);
+            }
+            case STALE -> {
+                return enterRecovery(sessionTick, "stale: " + controller.note());
+            }
+            case FAILED -> {
+                return enterRecovery(sessionTick, "failed: " + controller.note());
+            }
+            case PAUSED -> {
+                return enterRecovery(sessionTick, "paused: " + controller.note());
+            }
+            case STOPPED -> {
+                terminal = true;
+                detail = "failed: " + controller.note();
+                return new Step(Phase.FAILED, output, detail);
+            }
+            default -> {
+                detail = "running " + controller.currentWaypointIndex() + "/"
+                        + (controller.handle().path().waypoints().size() - 1);
+                return new Step(Phase.RUNNING, output, detail);
+            }
+        }
+    }
+
+    private void startRecoverySession(long requestId) {
+        if (recoveryPorts != null) recoveryPorts.shutdown();
+        recoveryPorts = new BridgeRecoveryPorts(source, activeMotion, () -> entities);
+        recovery = new RecoverySession(3, 0, 1024, 600);
+        recovery.setMotion(activeMotion);
+        recovery.setLocalBlocksPerSlice(1024);
+        recovery.beginExecution(pendingGoal, requestId, worldToken, dimension);
+        recovering = false;
+    }
+
+    private Step enterRecovery(long sessionTick, String reason) {
+        if (recovery == null) {
+            terminal = true;
+            detail = reason;
+            return new Step(Phase.FAILED, null, detail);
+        }
+        if (coordinator != null) coordinator.cancelActive();
+        if (controller.state() == NavigationExecutionController.State.PAUSED) {
+            controller.stop();
+        }
+        recovery.invalidate(sessionTick, reason, controller.currentAction(), controller.actionTick());
+        recovering = true;
+        detail = "recovery: " + reason;
+        return new Step(Phase.RECOVERING, null, detail);
+    }
+
+    private Step recoveryTick(PlayerState player, io.mcai.bridge.protocol.PlayerState state, long sessionTick) {
+        recoveryPorts.setNowTick(sessionTick);
+        RecoverySession.Output out = recovery.tick(sessionTick, new RecoverySession.RealState(player,
+                state.vx(), state.vy(), state.vz(), state.yaw(), false, worldToken, dimension), recoveryPorts);
+        if (out.readyPath() != null) {
+            PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(out.timedPath(), sessionTick,
+                    out.dynamicRevision(), DynamicRevision.current(),
+                    api.capabilities().limits().maxScheduleLeadTicks());
+            if (verdict.accepted()) {
+                var keys = RegionVersion.pathChunkKeys(out.readyPath().waypoints(), PATH_CHUNK_MARGIN);
+                RegionVersion scoped = out.version().subset(keys);
+                if (scoped.chunkCount() != keys.size()) {
+                    // subset silently drops chunks the recovery snapshot did not cover; never start
+                    // a handle whose path chunks are missing from its own version token.
+                    detail = "recovery path chunks missing from snapshot version: keys=" + keys.size()
+                            + " scoped=" + scoped.chunkCount();
+                    recovery.invalidate(sessionTick, detail, null, 0);
+                    return new Step(Phase.RECOVERING, null, detail);
+                }
+                controller = newController();
+                controller.start(new NavigationExecutionController.ExecutionHandle(out.requestId(),
+                        out.readyPath(), worldToken, dimension, scoped, out.coverage()));
+                recovering = false;
+                detail = "recovery resumed";
+                return new Step(Phase.RUNNING, null, detail);
+            }
+            detail = "recovery schedule rejected: " + verdict.reason();
+        }
+        if (recovery.isTerminalFailure()) {
+            recovering = false;
+            terminal = true;
+            detail = "recovery failed: " + recovery.failure() + " " + recovery.failureDetail();
+            return new Step(Phase.FAILED, null, detail);
+        }
+        if (out.state() == RecoveryState.BRAKING || out.state() == RecoveryState.AIRBORNE_RECOVERY) {
+            NavigationExecutionController.Output control = new NavigationExecutionController.Output(
+                    NavigationExecutionController.State.RUNNING, out.forward(), out.sideways(),
+                    out.yawDegrees(), null, 0, false, "recovery " + out.state(), out.jump(),
+                    NavigationExecutionController.ActionPhase.NONE, null);
+            detail = "recovery " + out.state();
+            return new Step(Phase.RUNNING, control, detail);
+        }
+        detail = "recovery " + out.state() + " " + out.detail();
+        return new Step(Phase.RECOVERING, null, detail);
+    }
+
+    /** Re-plans for a new goal against the already collected snapshot without re-collecting. */
+    public void retry(GoalSpec newGoal) {
+        if (newGoal == null) throw new IllegalArgumentException("goal required");
+        if (collector == null || !collector.isComplete() || !collector.isConsistent()) {
+            throw new IllegalStateException("no consistent collected snapshot to retry on");
+        }
+        cancelPlanning();
+        clearRecovery();
+        this.goalSpec = newGoal;
+        this.controller = newController();
+        this.planned = false;
+        this.failed = false;
+        this.terminal = false;
+        this.detail = "";
+    }
+
+    /** Drops the collected snapshot and plan; the next tick starts collection from scratch. */
+    public void reset(GoalSpec newGoal) {
+        if (newGoal == null) throw new IllegalArgumentException("goal required");
+        this.goalSpec = newGoal;
+        cancelPlanning();
+        clearRecovery();
+        this.collector = null;
+        this.coverage = null;
+        this.planVersion = null;
+        this.controller = newController();
+        this.planned = false;
+        this.failed = false;
+        this.terminal = false;
+        this.collectionRestarts = 0;
+        this.detail = "";
+    }
+
+    private void clearRecovery() {
+        recovering = false;
+        recovery = null;
+        if (recoveryPorts != null) {
+            recoveryPorts.shutdown();
+            recoveryPorts = null;
+        }
+    }
+
+    private void cancelPlanning() {
+        if (coordinator != null) {
+            coordinator.cancelActive();
+        }
+        pending = null;
+        pendingMode = null;
+        planning = false;
+    }
+
+    public void release() {
+        cancelPlanning();
+        clearRecovery();
+        plannerExecutor.shutdownNow();
+        if (controller.isActive()) {
+            controller.stop();
+        }
+    }
+
+    private static boolean frontBlocked(WorldStateSource source, PlayerState player, float yaw) {
+        double radians = Math.toRadians(yaw);
+        double x = player.x() - Math.sin(radians) * 0.45;
+        double z = player.z() + Math.cos(radians) * 0.45;
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        if (source.chunkState(bx, bz) != WorldStateSource.ChunkState.LOADED) {
+            return true;
+        }
+        for (int dy = 0; dy <= 1; dy++) {
+            int by = (int) Math.floor(player.y() + 0.5 + dy);
+            Shape3D shape = source.collisionShapeAt(bx, by, bz);
+            if (shape != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

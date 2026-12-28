@@ -10,9 +10,14 @@
 - 帧：UTF-8 换行分隔 JSON（`JsonLines`），单帧上限 1 MiB，超限拒绝。
 - 端点文件（`BridgeEndpoint`）：`{port, token, pid, protocolVersion}`，由 Agent 写到 `-Dmcai.agent.endpointFile=<path>`；只绑定 `127.0.0.1`，token 每次启动随机 16 字节十六进制。
 - 握手：控制侧发 `{"type":"auth","protocol":"1.0","token":...}`；Agent 校验 token 与协议版本，成功回 `{"type":"hello","protocol":"1.0","agent":"mc-ai-bridge-agent",...}`；不匹配回 `auth_rejected` 并断开。
-- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround,controllable,worldToken,dimension}`（每 tick 一条，来自真实玩家；`controllable = screen == null`）；`pong{id}`。
-- 下行：`set_input{forward,sideways,jump}`、`release_input`、`ping{id}`。
-- `BridgeClient`（控制侧连接、握手、收发）；`BridgeProbe`（CI 探针：连接 → 握手 → ping/pong → 等 10 个 onGround 的 player_state → 发送前进输入 40 tick → release → 校验水平位移 ≥ 1 格）。
+- 上行：`player_state{tick,x,y,z,vx,vy,vz,yaw,pitch,onGround,controllable,screen,width,height,inWater,inLava,flying,swimming,passenger,gravity,stepHeight,jumpVelocity,groundSpeed,groundSlipperiness,airSpeed,sprintAirSpeed,worldToken,dimension}`（每 tick 一条，来自真实玩家；`controllable = screen == null`；`width/height` 是碰撞箱宽高，`flying` 是鞘翅滑翔 `isFallFlying`；`screen` 是打开中的界面类名，空串表示可控）；屏幕打开时 Agent 恢复原始输入并丢弃排队的 AI 命令（不再只排队，避免注入的 Input 在暂停/加载界面持续前进），并打 `MC_AI_AGENT_SCREEN <class>` 日志；`pong{id}`。旧 Agent 缺新字段时控制侧按 0.6×1.8 站立默认与全 false 读取；motion 字段缺失或脚下区块未加载时为 NaN/缺省，适配器退回静态规划（不伪造 0.6）。motion 字段来自真实玩家：`getGravity`、`maxUpStep`、`getAttributeValue(JUMP_STRENGTH/MOVEMENT_SPEED)`（含 Jump Boost）、`getBlockPosBelowThatAffectsMyMovement` 方块 `getFriction`；airSpeed/sprintAirSpeed 用原版常量 0.02/0.026。
+- 下行：`set_input{forward,sideways,jump}`、`set_look{yaw,pitch}`（直接设置真实玩家朝向，供寻路执行器对准路径）、`release_input`、`ping{id}`、`request_inventory{requestId}`。
+- 上行：`inventory_snapshot{requestId, selectedSlot, slots:[{slot, itemId, count}]}`（非空槽位，slot 为 `inventory.items` 下标，itemId 形如 `minecraft:stone`）；空背包时 `slots=[]`。
+- 操作命令：`action_use{hand, x?, y?, z?, face?, u?, v?}`（带 x/y/z 时对指定方块面调用 `gameMode.useItemOn`，否则 `gameMode.useItem` 对空气使用）、`action_attack{entityId}`（`gameMode.attack`）；结果用 `block_delta`/`inventory_snapshot`/`player_state.screen`/`entities_snapshot` 验证。
+- 关闭界面：`close_screen`（`player.closeContainer()` + `Minecraft.setScreen(null)`，关掉箱子/背包等界面并清掉客户端 `screen`）。
+- 界面打开期间 `set_input`/`set_look`/`action_*`/`request_blocks` 仍被丢弃，只应答 `ping`，并额外放行 `close_screen` 与 `request_container`（否则开着箱子既读不到容器也关不掉）。`player_state.screen` 对 `AbstractContainerScreen` 子类统一报 `ContainerScreen`（映射 `containerscreen.class`），其他界面报混淆类名（如 `fob`=ReceivingLevelScreen）。
+- 容器观测：`request_container{requestId,x?,y?,z?}` → `container_snapshot{requestId,x?,y?,z?,size,slots:[{slot,itemId,count}]}`（读取玩家当前 `containerMenu` 的 `slots`，空槽位省略；未打开容器时返回玩家背包菜单 41 格；`SCREEN_OPENED` 验证用 `player_state.screen` 的界面类名）。
+- Agent 的 `processCommands` 每 tick 排空命令队列（上限 256），保证 `set_look`/`set_input` 当 tick 生效；`BridgeClient.poll()` 非阻塞读已缓冲帧；`BridgeClient`（控制侧连接、握手、收发）；`BridgeProbe`（CI 探针：连接 → 握手 → ping/pong → 等 10 个 onGround 的 player_state → 发送前进输入 40 tick → release → 校验水平位移 ≥ 1 格）。
 
 ### Agent 侧（`mc-ai-bridge-agent`）
 - `BridgeServer`：`ServerSocket(0, 1, loopback)`，单连接；accept 线程 + 每连接读线程 + 写线程全部 daemon；出站队列 `ArrayBlockingQueue(1024)`（满则丢弃并计数），命令队列上限 256。
@@ -62,7 +67,7 @@ CI 作业 `bridge-ipc-experiment`（run `52024499004`，job `160856526072`）：
 - Agent 在客户端主线程逐块采样（`BlockSampler`）：
   - 区块加载状态：`ClientChunkCache.getChunk(cx, cz, ChunkStatus.FULL, false)`；未加载区块的方块状态为 `-1`，并发 `chunk_state{chunkX,chunkZ,loaded:false}`；未加载区块不当空气。
   - 方块状态：`Level.getBlockState(BlockPos)`；按 `BlockState` 实例身份去重为 `stateId`（表上限 4096）。
-  - 新状态首次出现时发 `shape_entry{stateId, air, boxes:[[minX,minY,minZ,maxX,maxY,maxZ],...], surface:{known, slipperiness, velocityMultiplier, jumpVelocityMultiplier, stepHeight}}`；`boxes` 为 `BlockState.getCollisionShape(level,pos,CollisionContext.empty()).toAabbs()` 的**方块局部坐标多盒**（不合并外接盒；空碰撞/空气为空数组），接收方加方块坐标得到世界坐标。
+  - 新状态首次出现时发 `shape_entry{stateId, air, blockId, boxes:[[minX,minY,minZ,maxX,maxY,maxZ],...], surface:{known, slipperiness, velocityMultiplier, jumpVelocityMultiplier, stepHeight}}`（`blockId` 形如 `minecraft:stone`，来自 `BuiltInRegistries.BLOCK` 的 key，供 `BLOCK_CHANGED` 验证）；`boxes` 为 `BlockState.getCollisionShape(level,pos,CollisionContext.empty()).toAabbs()` 的**方块局部坐标多盒**（不合并外接盒；空碰撞/空气为空数组），接收方加方块坐标得到世界坐标。
   - 表面属性对齐 GeoPath3D `SurfaceProperties`：`slipperiness`=Block.getFriction、`velocityMultiplier`=Block.getSpeedFactor、`jumpVelocityMultiplier`=Block.getJumpFactor、`stepHeight`=0.0（与旧 Fabric 适配器一致）；空气发 known=true 的原版中性值（0.6/1.0/1.0/0.0）；读取异常/非有限值发 `known=false`，不发伪造默认值。
   - 世界信息：世界/维度切换时发 `world_state{worldToken, dimension, minY, maxY, tick}`（worldToken 每世界会话随机生成、切换必变）；`blocks_snapshot` 与 `player_state` 带 worldToken/dimension，`blocks_snapshot` 另带 minY/maxY。
   - 快照：`blocks_snapshot{requestId, minX,minY,minZ, sizeX,sizeY,sizeZ, order:"x-fastest,z,y", unloadedBlocks, loadedBlocks, states:[stateId...]}`；`states` 长度 = 体积，顺序 x 最快、再 z、再 y。

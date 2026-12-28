@@ -1,9 +1,11 @@
 package io.mcai.bridge.agent;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -68,6 +70,13 @@ public final class BridgeHooks {
     private static Field forwardImpulseField;
     private static Field upField;
     private static Field jumpingField;
+    private static Field shiftKeyDownField;
+    private static Method isCrouching;
+    private static Method isSprinting;
+    private static Method setSprinting;
+    private static Method getEyeHeight;
+    private static boolean injectedSprint;
+    private static boolean originalSprinting;
     private static Field vecX;
     private static Field vecY;
     private static Field vecZ;
@@ -78,6 +87,60 @@ public final class BridgeHooks {
     private static Method getYRot;
     private static Method getXRot;
     private static Method onGround;
+    private static Method isInWater;
+    private static Method isInLava;
+    private static Method isFallFlying;
+    private static Method isSwimming;
+    private static Method isPassenger;
+    private static Method getBbWidth;
+    private static Method getBbHeight;
+    private static Method setYRot;
+    private static Method setXRot;
+    private static Method getGravity;
+    private static Method maxUpStep;
+    private static Method getBlockPosBelow;
+    private static Method getAttributeValue;
+    private static Method getEffect;
+    private static Method getAmplifier;
+    private static Method getChunkSource;
+    private static Method getChunk;
+    private static Method getBlockState;
+    private static Method blockStateGetBlock;
+    private static Method blockGetFriction;
+    private static Method vec3iGetX;
+    private static Method vec3iGetZ;
+    private static Object jumpStrengthAttribute;
+    private static Object movementSpeedAttribute;
+    private static Object sneakingSpeedAttribute;
+    private static Object jumpEffectHolder;
+    private static Object chunkStatusFull;
+    private static Method getInventory;
+    private static Field inventoryItemsField;
+    private static Field inventorySelectedField;
+    private static Method stackGetItem;
+    private static Method stackGetCount;
+    private static Method stackIsEmpty;
+    private static Object itemRegistry;
+    private static Method registryGetKey;
+    private static Field gameModeField;
+    private static Method gameModeUseItem;
+    private static Method gameModeUseItemOn;
+    private static Method gameModeAttack;
+    private static Object mainHand;
+    private static Object offHand;
+    private static Object directionDown, directionUp, directionNorth, directionSouth, directionWest, directionEast;
+    private static Constructor<?> blockHitResultCtor;
+    private static Constructor<?> vec3Ctor;
+    private static Constructor<?> blockPosCtor;
+    private static Method levelGetEntity;
+    private static Field containerMenuField;
+    private static Field containerMenuSlotsField;
+    private static Method slotGetItem;
+    private static Method closeContainer;
+    private static Method setScreen;
+    private static Class<?> containerScreenClass;
+    private static Class<?> inventoryScreenClass;
+    private static java.lang.reflect.Constructor<?> inventoryScreenCtor;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -110,6 +173,13 @@ public final class BridgeHooks {
     public static void markHooksFailed() {
         hooksFailed = true;
     }
+
+
+
+
+
+
+
 
     public static void onBlockUpdatePacket(Object packet) {
         try {
@@ -203,6 +273,12 @@ public final class BridgeHooks {
             resolve(client.getClass());
             Object currentLevel = levelField.get(client);
             updateWorld(currentLevel);
+            if (server != null && server.connections() != lastConnections) {
+                lastConnections = server.connections();
+                if (currentLevel != null) {
+                    sendWorldState();
+                }
+            }
             Object player = playerField.get(client);
             if (player == null) {
                 if (inputOn) {
@@ -228,11 +304,33 @@ public final class BridgeHooks {
             double yaw = ((Number) getYRot.invoke(player)).doubleValue();
             double pitch = ((Number) getXRot.invoke(player)).doubleValue();
             boolean ground = (Boolean) onGround.invoke(player);
+            double width = ((Number) getBbWidth.invoke(player)).doubleValue();
+            double height = ((Number) getBbHeight.invoke(player)).doubleValue();
+            boolean inWater = (Boolean) isInWater.invoke(player);
+            boolean inLava = (Boolean) isInLava.invoke(player);
+            boolean flying = (Boolean) isFallFlying.invoke(player);
+            boolean swimming = (Boolean) isSwimming.invoke(player);
+            boolean passenger = (Boolean) isPassenger.invoke(player);
+            boolean sneaking = (Boolean) isCrouching.invoke(player);
+            boolean sprinting = (Boolean) isSprinting.invoke(player);
+            double eyeHeight = ((Number) getEyeHeight.invoke(player)).doubleValue();
+            double[] motionParams = currentLevel == null ? null : sampleMotion(currentLevel, player);
 
-            // Commands stay queued while a screen (loading/title/pause) is open and are applied
-            // once the player is actually in game; nothing is dropped.
+            // While a screen is open the AI must not drive the player: only release_input is
+            // honoured (so an injected Input can never keep walking through a pause/loading
+            // screen); other commands are discarded instead of queued.
             if (!screenOpen) {
                 processCommands(client, player);
+            } else {
+                releaseWhileScreenOpen(client, player);
+            }
+            Object screen = screenField.get(client);
+            String screenName = screen == null ? "" : screenName(screen);
+            if (!screenName.equals(lastScreenName)) {
+                lastScreenName = screenName;
+                if (!screenName.isEmpty()) {
+                    log("MC_AI_AGENT_SCREEN " + lastScreenName + " tick=" + tickCount);
+                }
             }
 
             if (forwardTicks > 0 && !inputOn && screenOpen) {
@@ -254,7 +352,9 @@ public final class BridgeHooks {
                 tracker.flush(currentLevel, server, worldToken, dimension, tickCount, server.droppedOutbound(),
                         client.getClass().getClassLoader());
             }
-            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen);
+            sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen,
+                    width, height, inWater, inLava, flying, swimming, passenger,
+                    sneaking, sprinting, eyeHeight, motionParams);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -267,11 +367,101 @@ public final class BridgeHooks {
         }
     }
 
+    private static String lastScreenName = "";
+    private static long lastConnections;
+
+    private static Object directionFor(String name) {
+        return switch (name.toLowerCase(Locale.ROOT)) {
+            case "down" -> directionDown;
+            case "up" -> directionUp;
+            case "north" -> directionNorth;
+            case "south" -> directionSouth;
+            case "west" -> directionWest;
+            default -> directionEast;
+        };
+    }
+
+    /** Screen open: restore the original input and drop queued AI commands (ping still answered). */
+    private static void releaseWhileScreenOpen(Object client, Object player) throws Exception {
+        if (inputOn) {
+            restoreInput(player);
+        }
+        if (server == null) {
+            return;
+        }
+        for (int i = 0; i < 256; i++) {
+            JsonObject command = server.pollCommand();
+            if (command == null) {
+                break;
+            }
+            String type = command.has("type") ? command.get("type").getAsString() : "";
+            if ("ping".equals(type)) {
+                JsonObject pong = new JsonObject();
+                pong.addProperty("type", "pong");
+                if (command.has("id")) {
+                    pong.addProperty("id", command.get("id").getAsString());
+                }
+                server.send(pong);
+            } else if ("close_screen".equals(type)) {
+                closeScreen(client, player);
+            } else if ("request_container".equals(type)) {
+                handleRequestContainer(player, command);
+            }
+        }
+    }
+
+    private static void closeScreen(Object client, Object player) throws Exception {
+        closeContainer.invoke(player);
+        setScreen.invoke(client, (Object) null);
+    }
+
+    private static String screenName(Object screen) {
+        if (containerScreenClass != null && containerScreenClass.isInstance(screen)) {
+            return "ContainerScreen";
+        }
+        return screen.getClass().getName();
+    }
+
+    private static void handleRequestContainer(Object player, JsonObject command) throws Exception {
+        Object menu = containerMenuField.get(player);
+        JsonArray slots = new JsonArray();
+        int size = 0;
+        if (menu != null) {
+            Object slotList = containerMenuSlotsField.get(menu);
+            int index = 0;
+            for (Object slot : (Iterable<?>) slotList) {
+                if (slot != null) {
+                    Object stack = slotGetItem.invoke(slot);
+                    if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                        Object item = stackGetItem.invoke(stack);
+                        Object key = registryGetKey.invoke(itemRegistry, item);
+                        JsonObject entry = new JsonObject();
+                        entry.addProperty("slot", index);
+                        entry.addProperty("itemId", String.valueOf(key));
+                        entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                        slots.add(entry);
+                    }
+                }
+                index++;
+            }
+            size = index;
+        }
+        JsonObject snapshot = new JsonObject();
+        snapshot.addProperty("type", "container_snapshot");
+        snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+        if (command.has("x")) snapshot.addProperty("x", command.get("x").getAsInt());
+        if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
+        if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
+        snapshot.addProperty("size", size);
+        snapshot.add("slots", slots);
+        server.send(snapshot);
+    }
+
     private static void processCommands(Object client, Object player) throws Exception {
         if (server == null) {
             return;
         }
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < 256; i++) {
             JsonObject command = server.pollCommand();
             if (command == null) {
                 break;
@@ -281,8 +471,14 @@ public final class BridgeHooks {
                 case "set_input" -> installInput(player,
                         (float) command.get("forward").getAsDouble(),
                         (float) command.get("sideways").getAsDouble(),
-                        command.has("jump") && command.get("jump").getAsBoolean());
+                        command.has("jump") && command.get("jump").getAsBoolean(),
+                        command.has("sneak") && command.get("sneak").getAsBoolean(),
+                        command.has("sprint") && command.get("sprint").getAsBoolean());
                 case "release_input" -> restoreInput(player);
+                case "set_look" -> {
+                    setYRot.invoke(player, (float) command.get("yaw").getAsDouble());
+                    setXRot.invoke(player, (float) command.get("pitch").getAsDouble());
+                }
                 case "request_blocks" -> {
                     Object level = levelField.get(client);
                     if (level == null) {
@@ -317,6 +513,75 @@ public final class BridgeHooks {
                                 worldInfo, tickCount);
                     }
                 }
+                case "action_use" -> {
+                    String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
+                    Object hand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
+                    Object gameMode = gameModeField.get(client);
+                    if (command.has("x") && command.has("y") && command.has("z")) {
+                        int bx = command.get("x").getAsInt();
+                        int by = command.get("y").getAsInt();
+                        int bz = command.get("z").getAsInt();
+                        Object face = directionFor(command.has("face") ? command.get("face").getAsString() : "up");
+                        double u = command.has("u") ? command.get("u").getAsDouble() : 0.5;
+                        double v = command.has("v") ? command.get("v").getAsDouble() : 0.5;
+                        double hx, hy, hz;
+                        if (face == directionUp || face == directionDown) {
+                            hx = bx + u; hy = by + (face == directionUp ? 1.0 : 0.0); hz = bz + v;
+                        } else if (face == directionNorth || face == directionSouth) {
+                            hx = bx + u; hy = by + v; hz = bz + (face == directionSouth ? 1.0 : 0.0);
+                        } else {
+                            hx = bx + (face == directionEast ? 1.0 : 0.0); hy = by + u; hz = bz + v;
+                        }
+                        Object pos = blockPosCtor.newInstance(bx, by, bz);
+                        Object hitVec = vec3Ctor.newInstance(hx, hy, hz);
+                        Object hit = blockHitResultCtor.newInstance(hitVec, face, pos, false);
+                        gameModeUseItemOn.invoke(gameMode, player, hand, hit);
+                    } else {
+                        gameModeUseItem.invoke(gameMode, player, hand);
+                    }
+                }
+                case "action_attack" -> {
+                    Object gameMode = gameModeField.get(client);
+                    Object level = levelField.get(client);
+                    Object entity = null;
+                    if (level != null && command.has("entityId")) {
+                        entity = levelGetEntity.invoke(level, command.get("entityId").getAsInt());
+                    }
+                    if (entity != null) {
+                        gameModeAttack.invoke(gameMode, player, entity);
+                    }
+                }
+                case "close_screen" -> closeScreen(client, player);
+                case "open_inventory" -> {
+                    Object screen = inventoryScreenCtor.newInstance(player);
+                    setScreen.invoke(client, screen);
+                }
+                case "request_container" -> handleRequestContainer(player, command);
+                case "request_inventory" -> {
+                    Object inventory = getInventory.invoke(player);
+                    Object items = inventoryItemsField.get(inventory);
+                    int selected = inventorySelectedField.getInt(inventory);
+                    JsonArray slots = new JsonArray();
+                    int index = 0;
+                    for (Object stack : (Iterable<?>) items) {
+                        if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                            Object item = stackGetItem.invoke(stack);
+                            Object key = registryGetKey.invoke(itemRegistry, item);
+                            JsonObject entry = new JsonObject();
+                            entry.addProperty("slot", index);
+                            entry.addProperty("itemId", String.valueOf(key));
+                            entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                            slots.add(entry);
+                        }
+                        index++;
+                    }
+                    JsonObject snapshot = new JsonObject();
+                    snapshot.addProperty("type", "inventory_snapshot");
+                    snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+                    snapshot.addProperty("selectedSlot", selected);
+                    snapshot.add("slots", slots);
+                    server.send(snapshot);
+                }
                 case "resync" -> {
                     tracker.resync(server, command.has("requestId") ? command.get("requestId").getAsString() : "",
                             worldToken, tickCount, server.droppedOutbound());
@@ -337,9 +602,16 @@ public final class BridgeHooks {
         }
     }
 
-    private static void installInput(Object player, float forward, float sideways, boolean jump) throws Exception {
+    private static void installInput(Object player, float forward, float sideways, boolean jump)
+            throws Exception {
+        installInput(player, forward, sideways, jump, false, false);
+    }
+
+    private static void installInput(Object player, float forward, float sideways, boolean jump,
+                                     boolean sneak, boolean sprint) throws Exception {
         if (!inputOn) {
             originalInput = inputField.get(player);
+            originalSprinting = (Boolean) isSprinting.invoke(player);
             inputOn = true;
         }
         Object injected = inputField.get(player);
@@ -347,22 +619,76 @@ public final class BridgeHooks {
             injected = inputClass.getDeclaredConstructor().newInstance();
             inputField.set(player, injected);
         }
-        leftImpulseField.setFloat(injected, sideways);
-        forwardImpulseField.setFloat(injected, forward);
+        // Vanilla KeyboardInput.tick multiplies the movement impulses by the SNEAKING_SPEED
+        // attribute while crouching/swimming. The injected base Input has a no-op tick, so apply
+        // the same scale here or the real client would sneak at full walking speed.
+        float movementScale = 1.0f;
+        if (sneak) {
+            try {
+                double attribute = ((Number) getAttributeValue.invoke(player, sneakingSpeedAttribute)).doubleValue();
+                if (Double.isFinite(attribute) && attribute > 0.0 && attribute <= 1.0) {
+                    movementScale = (float) attribute;
+                }
+            } catch (Throwable ignored) {
+                // keep vanilla default scale if the attribute cannot be read
+            }
+        }
+        leftImpulseField.setFloat(injected, sideways * movementScale);
+        forwardImpulseField.setFloat(injected, forward * movementScale);
         upField.setBoolean(injected, forward > 0.0f);
         jumpingField.setBoolean(injected, jump);
+        shiftKeyDownField.setBoolean(injected, sneak);
+        injectedSprint = sprint;
+        setSprinting.invoke(player, sprint);
     }
 
     private static void restoreInput(Object player) throws Exception {
         if (inputOn && originalInput != null) {
             inputField.set(player, originalInput);
         }
+        if (inputOn) {
+            setSprinting.invoke(player, originalSprinting);
+        }
         inputOn = false;
+        injectedSprint = false;
         originalInput = null;
     }
 
+    /** Real per-tick motion inputs (gravity/step/jump/speed/slipperiness) or null when unavailable. */
+    private static double[] sampleMotion(Object level, Object player) {
+        try {
+            double gravity = ((Number) getGravity.invoke(player)).doubleValue();
+            double stepHeight = ((Number) maxUpStep.invoke(player)).doubleValue();
+            double jumpVelocity = ((Number) getAttributeValue.invoke(player, jumpStrengthAttribute)).doubleValue();
+            Object boost = getEffect.invoke(player, jumpEffectHolder);
+            if (boost != null) {
+                jumpVelocity += 0.1 * (((Number) getAmplifier.invoke(boost)).intValue() + 1);
+            }
+            double groundSpeed = ((Number) getAttributeValue.invoke(player, movementSpeedAttribute)).doubleValue();
+            Object pos = getBlockPosBelow.invoke(player);
+            int bx = ((Number) vec3iGetX.invoke(pos)).intValue();
+            int bz = ((Number) vec3iGetZ.invoke(pos)).intValue();
+            Object cache = getChunkSource.invoke(level);
+            Object chunk = getChunk.invoke(cache, bx >> 4, bz >> 4, chunkStatusFull, false);
+            if (chunk == null) {
+                return null;
+            }
+            Object blockState = getBlockState.invoke(level, pos);
+            Object block = blockStateGetBlock.invoke(blockState);
+            double slipperiness = ((Number) blockGetFriction.invoke(block)).doubleValue();
+            // Off-ground speeds are vanilla Player.getOffGroundSpeed() constants (sprint / walk).
+            return new double[]{gravity, stepHeight, jumpVelocity, groundSpeed, slipperiness, 0.02, 0.025999999};
+        } catch (Throwable failure) {
+            return null;
+        }
+    }
+
     private static void sendPlayerState(double x, double y, double z, double vx, double vy, double vz,
-                                        double yaw, double pitch, boolean ground, boolean controllable) {
+                                        double yaw, double pitch, boolean ground, boolean controllable,
+                                        double width, double height, boolean inWater, boolean inLava,
+                                        boolean flying, boolean swimming, boolean passenger,
+                                        boolean sneaking, boolean sprinting, double eyeHeight,
+                                        double[] motionParams) {
         if (server == null || !server.isConnected()) {
             return;
         }
@@ -379,6 +705,26 @@ public final class BridgeHooks {
         state.addProperty("pitch", pitch);
         state.addProperty("onGround", ground);
         state.addProperty("controllable", controllable);
+        state.addProperty("screen", controllable ? "" : lastScreenName);
+        state.addProperty("width", width);
+        state.addProperty("height", height);
+        state.addProperty("inWater", inWater);
+        state.addProperty("inLava", inLava);
+        state.addProperty("flying", flying);
+        state.addProperty("swimming", swimming);
+        state.addProperty("passenger", passenger);
+        state.addProperty("sneaking", sneaking);
+        state.addProperty("sprinting", sprinting);
+        state.addProperty("eyeHeight", eyeHeight);
+        if (motionParams != null) {
+            state.addProperty("gravity", motionParams[0]);
+            state.addProperty("stepHeight", motionParams[1]);
+            state.addProperty("jumpVelocity", motionParams[2]);
+            state.addProperty("groundSpeed", motionParams[3]);
+            state.addProperty("groundSlipperiness", motionParams[4]);
+            state.addProperty("airSpeed", motionParams[5]);
+            state.addProperty("sprintAirSpeed", motionParams[6]);
+        }
         state.addProperty("worldToken", worldToken);
         state.addProperty("dimension", dimension);
         server.send(state);
@@ -456,6 +802,7 @@ public final class BridgeHooks {
         forwardImpulseField = publicField(inputClass, required("input.forwardImpulse"));
         upField = publicField(inputClass, required("input.up"));
         jumpingField = publicField(inputClass, required("input.jumping"));
+        shiftKeyDownField = publicField(inputClass, required("input.shiftKeyDown"));
         Class<?> entityClass = Class.forName(required("entity.class"), false, loader);
         getX = entityClass.getMethod(required("entity.getX"));
         getY = entityClass.getMethod(required("entity.getY"));
@@ -464,10 +811,106 @@ public final class BridgeHooks {
         getYRot = entityClass.getMethod(required("entity.getYRot"));
         getXRot = entityClass.getMethod(required("entity.getXRot"));
         onGround = entityClass.getMethod(required("entity.onGround"));
+        isInWater = entityClass.getMethod(required("entity.isInWater"));
+        isInLava = entityClass.getMethod(required("entity.isInLava"));
+        Class<?> livingClass = Class.forName(required("livingentity.class"), false, loader);
+        isFallFlying = livingClass.getMethod(required("livingentity.isFallFlying"));
+        isSwimming = entityClass.getMethod(required("entity.isSwimming"));
+        isPassenger = entityClass.getMethod(required("entity.isPassenger"));
+        isCrouching = entityClass.getMethod(required("entity.isCrouching"));
+        isSprinting = entityClass.getMethod(required("entity.isSprinting"));
+        getBbWidth = entityClass.getMethod(required("entity.getBbWidth"));
+        getBbHeight = entityClass.getMethod(required("entity.getBbHeight"));
+        setYRot = entityClass.getMethod(required("entity.setYRot"), float.class);
+        setXRot = entityClass.getMethod(required("entity.setXRot"), float.class);
+        setSprinting = entityClass.getMethod(required("entity.setSprinting"), boolean.class);
+        getEyeHeight = entityClass.getMethod(required("entity.getEyeHeight"));
+        getGravity = entityClass.getMethod(required("entity.getGravity"));
+        maxUpStep = entityClass.getMethod(required("entity.maxUpStep"));
+        getBlockPosBelow = entityClass.getMethod(required("entity.getBlockPosBelowThatAffectsMyMovement"));
+        Class<?> holderClass = Class.forName(required("holder.class"), false, loader);
+        getAttributeValue = livingClass.getMethod(required("livingentity.getAttributeValue"), holderClass);
+        getEffect = livingClass.getMethod(required("livingentity.getEffect"), holderClass);
+        Class<?> attributesClass = Class.forName(required("attributes.class"), false, loader);
+        jumpStrengthAttribute = attributesClass.getField(required("attributes.JUMP_STRENGTH")).get(null);
+        movementSpeedAttribute = attributesClass.getField(required("attributes.MOVEMENT_SPEED")).get(null);
+        sneakingSpeedAttribute = attributesClass.getField(required("attributes.SNEAKING_SPEED")).get(null);
+        gameModeField = publicField(clientClass, required("minecraft.gameMode"));
+        Class<?> gameModeClass = Class.forName(required("gamemode.class"), false, loader);
+        Class<?> handClass = Class.forName(required("interactionhand.class"), false, loader);
+        Class<?> directionClass = Class.forName(required("direction.class"), false, loader);
+        Class<?> blockHitResultClass = Class.forName(required("blockhitresult.class"), false, loader);
+        Class<?> vec3Class2 = Class.forName(required("vec3.class"), false, loader);
+        Class<?> blockPosClass2 = Class.forName(required("blockpos.class"), false, loader);
+        Class<?> clientLevelClass2 = Class.forName(required("level.class"), false, loader);
+        mainHand = handClass.getField(required("interactionhand.MAIN_HAND")).get(null);
+        offHand = handClass.getField(required("interactionhand.OFF_HAND")).get(null);
+        directionDown = directionClass.getField(required("direction.DOWN")).get(null);
+        directionUp = directionClass.getField(required("direction.UP")).get(null);
+        directionNorth = directionClass.getField(required("direction.NORTH")).get(null);
+        directionSouth = directionClass.getField(required("direction.SOUTH")).get(null);
+        directionWest = directionClass.getField(required("direction.WEST")).get(null);
+        directionEast = directionClass.getField(required("direction.EAST")).get(null);
+        blockHitResultCtor = blockHitResultClass.getConstructor(vec3Class2, directionClass, blockPosClass2, boolean.class);
+        vec3Ctor = vec3Class2.getConstructor(double.class, double.class, double.class);
+        blockPosCtor = blockPosClass2.getConstructor(int.class, int.class, int.class);
+        levelGetEntity = clientLevelClass2.getMethod(required("level.getEntity"), int.class);
+        Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
+        inventoryScreenClass = Class.forName(required("inventoryscreen.class"), false, loader);
+        inventoryScreenCtor = inventoryScreenClass.getConstructor(playerClass2);
+        containerMenuField = publicField(playerClass2, required("player.containerMenu"));
+        Class<?> containerMenuClass = Class.forName(required("containermenu.class"), false, loader);
+        containerMenuSlotsField = publicField(containerMenuClass, required("containermenu.slots"));
+        Class<?> slotClass = Class.forName(required("slot.class"), false, loader);
+        slotGetItem = slotClass.getMethod(required("slot.getItem"));
+        closeContainer = playerClass2.getDeclaredMethod(required("player.closeContainer"));
+        closeContainer.setAccessible(true);
+        setScreen = clientClass.getMethod(required("minecraft.setScreen"), screenField.getType());
+        containerScreenClass = Class.forName(required("containerscreen.class"), false, loader);
+        gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
+        gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),
+                playerField.getType(), handClass, blockHitResultClass);
+        Class<?> entityClass2 = Class.forName(required("entity.class"), false, loader);
+        gameModeAttack = gameModeClass.getMethod(required("gamemode.attack"), playerClass2, entityClass2);
+        getInventory = playerClass2.getMethod(required("player.getInventory"));
+        Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);
+        inventoryItemsField = inventoryClass.getField(required("inventory.items"));
+        inventorySelectedField = inventoryClass.getField(required("inventory.selected"));
+        Class<?> itemStackClass = Class.forName(required("itemstack.class"), false, loader);
+        stackGetItem = itemStackClass.getMethod(required("itemstack.getItem"));
+        stackGetCount = itemStackClass.getMethod(required("itemstack.getCount"));
+        stackIsEmpty = itemStackClass.getMethod(required("itemstack.isEmpty"));
+        Class<?> builtinClass2 = Class.forName(required("builtinregistries.class"), false, loader);
+        itemRegistry = builtinClass2.getField(required("builtinregistries.ITEM")).get(null);
+        Class<?> registryClass2 = Class.forName(required("registry.class"), false, loader);
+        registryGetKey = registryClass2.getMethod(required("registry.getKey"), Object.class);
+        Class<?> mobEffectsClass = Class.forName(required("mobeffects.class"), false, loader);
+        jumpEffectHolder = mobEffectsClass.getField(required("mobeffects.JUMP")).get(null);
+        Class<?> effectInstanceClass = Class.forName(required("mobeffectinstance.class"), false, loader);
+        getAmplifier = effectInstanceClass.getMethod(required("mobeffectinstance.getAmplifier"));
+        Class<?> clientLevelClass = Class.forName(required("level.class"), false, loader);
+        getChunkSource = clientLevelClass.getMethod(required("level.getChunkSource"));
+        Class<?> chunkStatusClass = Class.forName(required("chunkstatus.class"), false, loader);
+        chunkStatusFull = chunkStatusClass.getField(required("chunkstatus.FULL")).get(null);
+        Class<?> chunkCacheClass = Class.forName(required("clientchunkcache.class"), false, loader);
+        getChunk = chunkCacheClass.getMethod(required("clientchunkcache.getChunk"),
+                int.class, int.class, chunkStatusClass, boolean.class);
+        Class<?> blockPosClass = Class.forName(required("blockpos.class"), false, loader);
+        Class<?> levelClass2 = Class.forName(required("level.class"), false, loader);
+        getBlockState = levelClass2.getMethod(required("level.getBlockState"), blockPosClass);
+        Class<?> blockStateClass = Class.forName(required("blockstate.class"), false, loader);
+        blockStateGetBlock = blockStateClass.getMethod(required("blockstate.getBlock"));
+        Class<?> blockClass = Class.forName(required("block.class"), false, loader);
+        blockGetFriction = blockClass.getMethod(required("block.getFriction"));
+        Class<?> vec3iClass = Class.forName(required("vec3i.class"), false, loader);
+        vec3iGetX = vec3iClass.getMethod(required("vec3i.getX"));
+        vec3iGetZ = vec3iClass.getMethod(required("vec3i.getZ"));
         Class<?> vecClass = Class.forName(required("vec3.class"), false, loader);
         vecX = publicField(vecClass, required("vec3.x"));
         vecY = publicField(vecClass, required("vec3.y"));
         vecZ = publicField(vecClass, required("vec3.z"));
+        // Snapshot block position accessors before any packet hook can record a mutable BlockPos.
+        tracker.resolveCoordinates(loader);
         resolved = true;
         log("MC_AI_AGENT_RESOLVED client=" + clientClass.getName() + " player=" + playerClass.getName()
                 + " input=" + inputClass.getName());

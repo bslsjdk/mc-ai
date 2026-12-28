@@ -4,6 +4,8 @@ import io.mcai.api.PluginApiVersion;
 import io.mcai.api.PluginCapability;
 import io.mcai.api.PluginDescriptor;
 import io.mcai.core.PluginManager;
+import io.mcai.core.plugin.PluginHost;
+import io.mcai.core.plugin.PluginStore;
 import io.mcai.runtime.RuntimeAdapter;
 import io.mcai.runtime.RuntimeSnapshot;
 import io.mcai.runtime.RuntimeState;
@@ -19,6 +21,7 @@ import net.minecraft.client.gui.screen.TitleScreen;
 
 import java.io.FileWriter;
 import java.io.PrintWriter;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
@@ -41,8 +44,13 @@ public final class McAiFabricClient implements ClientModInitializer {
     public static final String DIMENSION_CHANGED = "MC_AI_DIMENSION_CHANGED";
     public static final String CLIENT_STOPPING = "MC_AI_CLIENT_STOPPING";
     public static final String CLIENT_STOPPED = "MC_AI_CLIENT_STOPPED";
+    public static final String PLUGIN_LOAD_FAILED = "MC_AI_PLUGIN_LOAD_FAILED";
+    public static final String PLUGIN_START_FAILED = "MC_AI_PLUGIN_START_FAILED";
+    public static final String EXTERNAL_PLUGIN_STARTED = "MC_AI_PLUGIN_STARTED";
+    public static final String EXTERNAL_PLUGIN_HOST_READY = "MC_AI_PLUGIN_HOST_READY";
 
     private static PluginManager pluginManager;
+    private static PluginHost externalPluginHost;
     private static FabricRuntimeAdapter adapter;
     private static boolean testMode;
     private static String testOut = "mcai-client-test.json";
@@ -103,6 +111,7 @@ public final class McAiFabricClient implements ClientModInitializer {
             pluginManager = manager;
             bootstrapDoneNanos = System.nanoTime();
             marker(PLUGIN_STARTED + " id=" + McAiRuntimePlugin.PLUGIN_ID);
+            loadExternalPlugins(manager);
         } catch (Throwable failure) {
             failureDetail = failure.getClass().getSimpleName() + ": " + failure.getMessage();
             marker(BOOTSTRAP_FAILED + " " + failureDetail);
@@ -264,6 +273,16 @@ public final class McAiFabricClient implements ClientModInitializer {
             failureDetail = failure.getClass().getSimpleName() + ": " + failure.getMessage();
             adapter.failed(failureDetail);
         }
+        if (externalPluginHost != null) {
+            try {
+                externalPluginHost.close();
+                marker("MC_AI_EXTERNAL_PLUGINS_STOPPED");
+            } catch (Throwable failure) {
+                failureDetail = failure.getClass().getSimpleName() + ": " + failure.getMessage();
+                marker(PLUGIN_LOAD_FAILED + " stop " + failureDetail);
+            }
+            externalPluginHost = null;
+        }
         if (pluginManager != null) {
             try {
                 pluginManager.stopAll();
@@ -282,6 +301,44 @@ public final class McAiFabricClient implements ClientModInitializer {
         marker(CLIENT_STOPPED + " state=" + end.state() + " tick=" + end.tick()
                 + " events=" + end.eventSequence());
         writeTestResult(end);
+    }
+
+    private static void loadExternalPlugins(PluginManager manager) {
+        String dir = System.getProperty("mcai.plugins.dir");
+        if (dir == null || dir.isBlank()) {
+            return;
+        }
+        PluginStore store = new PluginStore(Path.of(dir));
+        PluginHost host = new PluginHost(store, manager);
+        int loaded = 0;
+        int failed = 0;
+        for (String id : store.enabled()) {
+            try {
+                if (!host.isLoaded(id)) {
+                    host.load(id);
+                }
+                loaded++;
+            } catch (Throwable failure) {
+                failed++;
+                marker(PLUGIN_LOAD_FAILED + " id=" + id + " error=" + failure.getClass().getSimpleName()
+                        + ": " + failure.getMessage());
+            }
+        }
+        for (String id : store.enabled()) {
+            if (!host.isLoaded(id)) {
+                continue;
+            }
+            try {
+                host.start(id);
+                marker(EXTERNAL_PLUGIN_STARTED + " id=" + id);
+            } catch (Throwable failure) {
+                failed++;
+                marker(PLUGIN_START_FAILED + " id=" + id + " error=" + failure.getClass().getSimpleName()
+                        + ": " + failure.getMessage());
+            }
+        }
+        externalPluginHost = host;
+        marker(EXTERNAL_PLUGIN_HOST_READY + " loaded=" + loaded + " failed=" + failed);
     }
 
     private void writeTestResult(RuntimeSnapshot end) {

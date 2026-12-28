@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.3.3`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.3.3，阶段 5 接入版本）；`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.4.1`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.1，含扩展接口与 SNEAK/SPRINT 引擎侧支持）；`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.3.3`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.1`
 
 ## 固定制品与校验
 
@@ -95,4 +95,104 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
   - 每递增一次 `chunkVersion` 必须配一条能解释该版本的 `BlockChange`（3×3×3 受影响区域记录满足）；
   - `resync`/epoch 后历史清空时 `changesBetween` 必须返回 `complete=false` 或给出解释性记录；
   - 新增 `ChangeGateIntegrationTest` 覆盖 3×3×3 区域、chunk_refresh 整列、版本变但空记录、历史截断、reliable=false、world/dimension 切换、UNLOADED、控制器无关变化继续 RUNNING / 走廊变化 STALE 并 releaseInput、ChangeRange 不完整 STALE。
-- 阶段 5 固定 `0.3.3`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
+- 阶段 5 固定 `0.3.9`；`mc-ai-geopath` 实现时更新实际版本号与 SHA-256。
+
+## v0.3.4（阶段 5 当前固定版本，2026-12-27）
+
+- 发布基线：GeoPath3D `bootstrap` @ `4e8cb5a`；协议版本仍 `1.0`，无 API 变更（仅失败诊断字符串与文档）。
+- `geopath3d-0.3.4.jar`：751,109 字节，383 classes，SHA-256 `9da995e889b753f69f205d73d92ffea170324d0e8b3fc09e805e815b9c725f28`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.4`。
+- `geopath3d-0.3.4-sources.jar`：SHA-256 `355261aa9d0d7087e4aa68c816810b40ca91a72b5a6871948863fc602581ad30`。
+- mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；Actions run `52058011347` success，GeoPath3D 全量 682/682 测试通过。
+- 变化：`CompactTemporalActionPlanner` 失败信息拆出 `edgeRejected/horizonRejected/supportRejected/firstEdgeReject/firstReason`；`predictionWindowEnd` 是整条计划允许到达的 tick 上限（不是观测有效期），`ADAPTER_GUIDE` §9 第 10 条已注明。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.4.jar` 并校验该 SHA-256。
+
+## v0.3.5（阶段 5 当前固定版本，2026-12-27）
+
+- 发布基线：GeoPath3D `bootstrap` @ `f5168f1`；协议版本仍 `1.0`，仅新增 `NavigationExecutionController.setJumpLaunchWindowTicks(int)`（默认 3，范围 1..40），向后兼容。
+- `geopath3d-0.3.5.jar`：751,220 字节，383 classes，SHA-256 `d5c28e42bc559c6da0888445a8d72d244fa538ae32c3f0caed115d4540ef200b`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.5`。
+- `geopath3d-0.3.5-sources.jar`：SHA-256 `83e3fa18f3eae1c326ee1059824c112c203cb554c426aa51b014fc494b703a69`。
+- mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；Actions run `52060813154` success，GeoPath3D 全量 685/685 测试通过（含 `JumpLaunchWindowTest`）。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.5.jar` 并校验该 SHA-256；探针控制器设置 `setJumpLaunchWindowTicks(6)`。
+
+## v0.3.6（阶段 5 当前固定版本，2026-12-27）
+
+- 发布基线：GeoPath3D `bootstrap` @ `108a127`；协议版本仍 `1.0`，向后兼容。
+- `geopath3d-0.3.6.jar`：751,361 字节，383 classes，SHA-256 `af77915be8a71990674b22516da00d34ef70f2e06fddd3df2958f3063b3421b8`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.6`。
+- `geopath3d-0.3.6-sources.jar`：SHA-256 `efe7e09d8f0da771c1334190780c17c07005f506d870d8553d9f95336ff855ce`。
+- mc-ai 侧已下载并核对两个 SHA-256 与 Release 一致；Actions run `52073639313` success，GeoPath3D 全量 688/688 测试通过。
+- 变化：快照采集完成/PLANNING/READY_TO_RESUME 前玩家仍在滑动或离地时，不再直接 `PLAYER_STATE_UNSTABLE` 终态失败，而是取消当前采集/规划并有界重试回 INVALIDATED；重试耗尽才报该失败。`ReplanStateMachine` 新增 `SNAPSHOT_REFRESH→INVALIDATED`、`PLANNING→INVALIDATED`。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.6.jar` 并校验该 SHA-256。
+
+## v0.3.7（阶段 5 当前固定版本，2026-12-27）
+
+- 协议版本仍 `1.0`，纯内部算法/诊断改动，API 不变。
+- `geopath3d-0.3.7.jar`：753,580 字节，384 classes，SHA-256 `14f843268df333ea7ea627d0dd8bae1a3d00dde084e00497d1bab67a0917c4c4`（与 Release `SHA256SUMS` 一致）；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.7`。
+- `geopath3d-0.3.7-sources.jar`：SHA-256 `529c5be8b13ad7f3739f02c1d33934378d357ecb1ba5131c849e91153e72eeeb`。
+- 变化：四个时间扩展规划器状态位置改为起点锚定的整数格点（消除动作终点误差累积）；距当前状态 ≤1.5 格时直接尝试到精确目标；动态障碍列表为空时不生成 WAIT 转移。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.7.jar` 并校验该 SHA-256。
+
+## v0.3.8（阶段 5 当前固定版本，2026-12-27）
+
+- 协议版本仍 `1.0`，API 兼容；发布提交 `2476835`，tag `v0.3.8`，Actions run `52095908796` success，全量 693/693 测试通过。
+- `geopath3d-0.3.8.jar`：755,337 字节，384 classes，SHA-256 `f22c81a318f99b6300b7dfa16c2725ae76be8cc6d2998ae49c07d9a2b7d0ecce`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.8`。
+- `geopath3d-0.3.8-sources.jar`：SHA-256 `7136f708597039df50ea7de2b5c4bf9d5a74faadbaa912af3c1a5a83c5a303a0`。
+- 变化：`InteractionPlanner.planPlace` 改为环形采样（r=0.6..reach、24 方向、3 高度），先过滤掉“玩家碰撞箱与目标格 AABB 相交”的站位再按 eyeDistance 排序取前 8；新增 `placeStandsNeverOverlapTheTargetCell` 测试。超平坦放地面方块时最近合法站位在相邻格中心。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.8.jar` 并校验该 SHA-256；`GeoPathPlaceProbe` 去掉自加的碰撞箱过滤，直接用 `eyeDistance` 最小站位。
+
+## 引擎侧性能基线（阶段 8，0.3.8，2026-12-27）
+
+- 来源：GeoPath3D 提交 `eb4cd61`，workflow `benchmark-stage8` run `52121435483` success；报告 artifact `geopath3d-benchmark-stage8/stage8-baseline.txt`，文档 `docs/STAGE8-PERFORMANCE-BASELINE.md`（提交 `7de04a8`）。
+- 环境：Linux x86_64 4 核 AMD EPYC 9V45，OpenJDK 21.0.13.1，`-Xmx1g -XX:+UseG1GC`，`reps=5 rounds=12 slice=512`，采集区域 33×3×33 块（9 区块列），合成平地世界。
+- 数字（P50 / P95 / 每次分配）：
+  - 快照采集+构建（512 块/片，7 片）：6.19 ms / 7.12 ms / 1.79 MB
+  - 静态规划 `planOutput`（A*，8 格）：1.33 ms / 1.95 ms / 0.17 MB
+  - 动态规划（CompactTemporal，空障碍）：112.4 ms / 334.4 ms / 185.6 MB
+  - 动态规划（1 个静止障碍）：484.5 ms / 720.8 ms / 1324.2 MB
+  - 执行控制 tick（带 RegionVersion/ChangeRange 门禁）：0.007 ms / 0.057 ms / 6.5 KB
+  - 长稳 12 轮（每轮采集+静态+动态+一次世界变更）：P50 77.3 ms / P95 100.3 ms / 213 MB/轮
+  - 长稳 retained heap 强制 GC 后稳定 10.8–11.2 MB（无泄漏），线程数稳定 6，GC 41 次共 127 ms（G1 ~3 ms/次）
+- 口径：这是**引擎纯 Java 基准**，不含客户端/渲染/Bridge 内存；合计内存目标 1 GB 需要和真实客户端长跑数据一起算。
+- 发现：动态规划分配是绝对大头（空障碍 186 MB/次、1 障碍 1.32 GB/次），GC 压力主要来自这里；静态链路很快（采集 6 ms、静态规划 1.3 ms、tick 7 µs）。GeoPath3D 侧下一步做动态规划临时对象分配优化（目标单次 ~10 MB 量级）后重跑同一基准对比。
+
+### 阶段 8 优化 step 1+2 对比（0.3.8，未发新版本，2026-12-27）
+
+- 来源：GeoPath3D 提交 `28e9d64`，run `52123790019`（`benchmark-stage8` success），文档 `docs/STAGE8-PERFORMANCE-BASELINE.md` 提交 `0778015`；API/语义/门禁不变，693/693 测试通过。
+- 改动：`JumpDynamics.step` 内联 `movementInputToVelocity`；`stepColliders`/`stepHeights` 每线程复用；`SnapshotMotionQuery.atFeet`/`velocityMultiplierAt` 单条目位置缓存；`ActionTrajectoryVerifier` 复用 replay/sweep 列表（合并两次 `stretch` 数值不等价，已回退）。
+- 分配对比（与 CPU 无关，可直接比）：动态规划空障碍 928.2 → 903.6 MB（-2.6%）；1 障碍 6621.2 → 6498.3 MB（-1.9%）；长稳 12 轮 2561.4 → 2474.6 MB（-3.4%）；retained heap 10.8–11.2 → 10.9–11.3 MB（无泄漏）。
+- 耗时不可比：两次 runner CPU 型号不同（EPYC 9V45 vs 9V74），P50 差异是机器差异。下一步做彻底零分配改造（可变盒/状态缓冲/Sample 缓冲）后再同型号对比。
+
+### 阶段 8 零分配改造 step 3b（0.3.8，未发新版本，2026-12-27）
+
+- 来源：GeoPath3D 提交 `46211be`，run `52131629641`（`benchmark-stage8` success，同 commit 的 build/benchmark/benchmark-phase2 也 success），文档 `881c020`；测试 697/697 通过（新增 `StepFastEquivalenceTest` 2400 组随机 step 逐位对拍、`ActionGeneratorEquivalenceTest` 63 个接受动作/500+ tick 用旧 step 重放逐位对拍）。
+- 新旧构建对拍：`dec2bf8` 旧构建 vs `46211be` 新构建，同场景集导出 1317 行数值 diff 完全一致。
+- 云端基准（CPU XEON 8573C，`-Xmx1g`，reps=5 rounds=12）：动态规划空障碍 97.88 MB/5 次 = 19.58 MB/次（基线 185.6 MB/次，-89.5%，P50 131 ms）；1 障碍 557.61 MB/5 次 = 111.5 MB/次（基线 1324.2 MB/次，-91.6%，P50 435 ms）；长稳 12 轮 246.18 MB（基线 2561.4 MB，-90.4%）；retained heap 10.6 MB 稳定，线程 6；静态规划 0.79 MB/5 次；controller tick 0.13 MB/20 次。
+- 耗时跨 run 不可比（基线 EPYC 9V45、step1+2 EPYC 9V74、这次 XEON 8573C）；本地同机对比空障碍 P50 565→473 ms、1 障碍 3191→1780 ms。
+- API 只新增向后兼容的 default/重载方法（`SpatialIndex.forEachBox(double×6,…)`、`EnvironmentMotionQuery.atFeet/velocityMultiplierAt(double×3)`、`SupportModel.isSupported(profile,x,y,z)`、`SupportSurfaceIndex.anyMatch(double×6,…)`、`DynamicObstacle.boundsOverBox`、`CollisionDetector.tolerance()`、`WaitAction.validTicks/buildPrefix`）；旧 public `step`/`resolve`/`resolveAxes`/`collectColliders`/`buildPrefixes` 保留语义不变。边界行为无语义变化（`WaitAction.validTicks` 保留最长等待过 verifier 规则；`ConstantVelocityObstacle.boundsOverBox` 保留 UNKNOWN 抛错→保守处理）。
+- 待办：mc-ai 侧探针回归需要该 commit 的 jar（当前只有 0.3.8 release），等 GeoPath3D 发布新 jar 或提供 artifact 后把 pin 切过去跑一遍 `geopath-*`。
+
+## v0.3.9（阶段 5 当前固定版本，2026-12-27）
+
+- 协议版本仍 `1.0`，门禁/语义不变；发布 tag `v0.3.9`，提交 `e7f1864`（代码与零分配 step 3b 的 `46211be` 一致，只改版本号与文档），release run `52132540974` success，测试 697/697 通过。
+- `geopath3d-0.3.9.jar`：781,632 字节，391 classes，SHA-256 `6a878cd279b4af03e8abbceeb933422c955b21b123d84c16c723e2f17bbed8bd`；`geopath3d-0.3.9-sources.jar` SHA-256 `c951e43facf818f27f8c17e5764a6aa029bb115cd11678e969476d036968cc59`；MANIFEST `GeoPath3D-Protocol-Version: 1.0` / `Implementation-Version: 0.3.9`。
+- mc-ai 的 CI/build 已切到 `geopath3d-0.3.9.jar` 并校验该 SHA-256；探针回归（commit `deaf6c0`，run `52134700785`）15 个 job 全成功：build、fabric×2、launcher、headless、bridge-ipc、geopath state/nav/blockchange/delta/place/program/container/entity/task-probe，行为与 0.3.8 一致。
+
+### 阶段 8 长稳 200 轮（0.3.9，2026-12-27）
+
+- 来源：GeoPath3D 提交 `c9a6c1d`，run `52135790316`（`benchmark-stage8` success，artifact `17986408850`，CPU EPYC 9V74，`-Xmx1g`，rounds=200），文档 `docs/STAGE8-PERFORMANCE-BASELINE.md` §9 提交 `dad5e68`。
+- 长稳 200 轮：P50 49.6 ms、P95 59.5 ms、max 67.8 ms；合计分配 4078 MB（20.4 MB/轮）。
+- retained heap 每 33 轮采样：11.0 → 10.7 → 10.7 → 10.7 → 10.7 → 10.7 MB，200 轮无增长；线程数始终 6；GC 66 次共 245 ms（G1 ~3.7 ms/次，线性无堆积）。
+- 同 run：快照 6.76 ms / 8.41 MB、静态 1.24 ms / 0.79 MB、动态空障碍 82.7 ms / 97.85 MB、1 障碍 384.3 ms / 554.68 MB、controller tick 0.007 ms / 0.13 MB。
+- 引擎侧长稳证据已齐；待 mc-ai 真实客户端长跑内存数据一起对 mc-ai + MC + 引擎合计 ~1 GB 预算。
+
+## v0.4.0（阶段 7 扩展接口版本，2026-12-28）
+
+- 制品：`geopath3d-0.4.0.jar` 786,380 字节，SHA-256 `74a53849d9f800d2d47699862fe499d6bae8b474c77fedcf903f8facb7390e3e`，392 classes；协议 1.0，`Implementation-Version: 0.4.0`。
+- 公开新增：`io.geopath3d.api.extension.PlanningExtension`（id/version/goalTypes/movementModes/actionKinds/planKinds/resolveGoal），`GeoPath3D.withExtensions(ext...)` / `new GeoPath3D(policy, List<PlanningExtension>)` / `extensions()`，扩展能力合并进 `capabilities()`，声明 GoalType 的扩展优先于内置 GoalResolver。
+- mc-ai 侧评估：`mc-ai-geopath` 现有 28 个测试在 0.4.0 下直接编译通过并全绿（javac `-Xlint:all -Werror`，本地）；0.3.9 → 0.4.0 无破坏性 API 变化，不需要新增适配层；0.4.1 同样本地编译+28/28 通过（含 SNEAK/SPRINT 引擎支持）。
+- 本轮将 mc-ai pin 从 0.3.9 升到 0.4.0；扩展点注册（`mc-ai-geopath` 代表插件注册 `PlanningExtension`）与 0.4.1 模式适配待后续接入。
+
+## v0.4.1（SNEAK/SPRINT 引擎侧支持，2026-12-28）
+
+- 制品：`geopath3d-0.4.1.jar` 789,495 字节，SHA-256 `c2bb02ece0bcfeaeec9f991bad0064345571f559dd12b8f0397e87720777d7e7`，392 classes；协议 1.0，`Implementation-Version: 0.4.1`。
+- 新增（向后兼容）：`MotionParameters` 的 18 参构造与 `sprintGroundSpeedFactor`(1.3)/`sneakGroundSpeedFactor`(0.3)/`sneakEdgeBackOff`(0.05)；`ActionGenerator.generate(...,MovementMode)`、`ActionMotionChecker(...,MovementMode)`、`MinecraftPlayerProfiles.fromStateForMode(...)`、`ProgramNode.Move(mode,goal)`、`NavigationExecutionController.Output.sprint()/sneak()`；`Capabilities` 不变（SPRINT/SNEAK 仍标 UNSUPPORTED，待真客户端探针后由 0.5.0 双方确认加入）。
+- mc-ai 侧评估与验证：现有 `mc-ai-geopath` 测试在 0.4.1 下本地 `-Xlint:all -Werror` 编译通过；pin 从 0.4.0 升到 0.4.1（`866a97a`）。适配器已接入：`276ba60` 把 `Output.sprint()/sneak()` 写回 bridge 5 参 `set_input` 并改用 18 参 `MotionParameters`（sprint 1.3 / sneak 0.3 / edgeBackOff 0.05）；`3bf958b` 为 `GeoPathNavigationSession` 增加 SPRINT/SNEAK 模式规划（基于 0.4.1 `TemporalActionPlanner` + `fromStateForMode` + `ActionMotionChecker(mode)`）并把 `ProgramNode.Move.mode` 经 `TaskSession`/`ProgramRunner` 传到 `GeoPathTaskBridgeHost`。本地 geopath 测试 30/30 全绿（含 SPRINT/SNEAK 模式规划与输出 flag 测试）；真实客户端 SNEAK/SPRINT 探针（WALK vs SPRINT tick、SNEAK 边缘/1.5 高缝隙）尚未补，`Capabilities` 仍不宣称支持 SPRINT/SNEAK。

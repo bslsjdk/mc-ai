@@ -1,8 +1,8 @@
 # 阶段 5 起步 · mc-ai-geopath：WorldStateSource 适配器
 
 - 状态：**真实客户端探针通过**（2026-12-27，提交 `a63599b`，CI run `52045822416` 全绿）
-- 模块：`mc-ai-geopath`（唯一允许 `import io.geopath3d.*` 的模块；依赖固定 GeoPath3D `0.3.3` jar + Gson + `mc-ai-bridge-protocol`）
-- 依赖校验：CI 下载 `geopath3d-0.3.3.jar` 并核对 SHA-256（`9ff67307…b0efd`）；jar 不入库（`libs/` 已 gitignore）
+- 模块：`mc-ai-geopath`（唯一允许 `import io.geopath3d.*` 的模块；依赖固定 GeoPath3D `0.3.8` jar + Gson + `mc-ai-bridge-protocol`）
+- 依赖校验：CI 下载 `geopath3d-0.3.8.jar` 并核对 SHA-256（`f22c81a3…ecce`）；jar 不入库（`libs/` 已 gitignore）
 
 ## 1. 实现
 
@@ -42,10 +42,126 @@
 3. 快照历史基线：可靠且 epoch 一致的快照现在作为新历史基线（修单元测试暴露的 `complete=false`）。
 4. 适配器边界检查允许固定 jar 的 file dependency。
 
-## 4. 尚未做（阶段 5 剩余）
+## 4. 链路接入：collector → GoalResolver → PlanOutput → NavigationExecutionController（`570f68e`）
 
-- 未接入 `IncrementalSnapshotCollector` → `GoalResolver` → `PlanOutput` → `NavigationExecutionController`（下一块）。
-- `PlayerState`（脚底/宽高/onGround/水/熔岩/飞行/游泳/骑乘）与 `EntityObservation`（`EntityMotionTracker` 分类、UNKNOWN、validToTick、DynamicRevision）的映射与每 tick 驱动未做；Bridge 的 `player_state` 目前只有位置/速度/朝向/onGround/controllable，缺宽高与水/飞行/骑乘等字段，需要扩展协议。
-- `RecoverySession.Ports`、`WorldChangeLog`、`RegionVersion.captureForChunks` 未接；`reliableChunkVersions` 目前只来自 Agent 的钩子安装+无丢弃判断，覆盖完整性待联调。
+- `GeoPathNavigationSession`：每 tick 从 Bridge `player_state` 构造 GeoPath `PlayerState`；`IncrementalSnapshotCollector` 分片采集（区域由调用方给出）；采集完成且一致后 `GoalResolver.resolve` + `GeoPath3D.planOutput(...)`，仅 `executable()` 时 `controller.start`；执行期每 tick 计算 `RegionVersion.captureForChunks(pathChunkKeys)`、`changesBetween`、`LocalSupportQuery.isSupported`、`coverage.covers`、前方阻挡，交给 `controller.tick`，输出 forward/sideways/yaw/jump。
+- 关键点：`ExecutionHandle` 的 RegionVersion 必须 `subset(pathChunkKeys)`，否则 `PathVersionGate` 报 `path chunk missing`（直接传采集器的全区域版本会 STALE）；handle、每 tick live、恢复 resume 三处统一用 `PATH_CHUNK_MARGIN=0.5`（之前 resume 用 0.9、live 用 0.5 会在贴区块边界的路径上触发 `path chunk missing`）；恢复 resume 时若 `subset` 后 `chunkCount != keys.size()` 则 `recovery.invalidate` 重新采集，不用缺 chunk 的 handle 执行；采集期间世界版本移动（`versionStillMatches()` false）时丢弃并重启采集（最多 8 次），不把混合时点数据交给规划；`retry(goal)` 在已采集一致快照上换目标重规划。
+- 协议补 `set_look{yaw,pitch}`（`entity.setYRot/setXRot`）；`isFallFlying` 的映射在 `LivingEntity` 而非 `Entity`，mapping 生成器已修正。
+- `GeoPathNavProbe`（`--nav` 模式）+ `tools/run_geopath_nav_probe.sh` + CI `geopath-nav-probe`：真实客户端上 13×11×13 区域，从快照里扫描脚下有支撑、脚/头两格为空、距玩家 2–6 格的候选目标（高度 -2..+2，由近到远），失败时 `retry(goal)` 复用已采集快照换目标重规划（不重新采集），控制器输出经 `set_look`/`set_input` 回写客户端，探针先等 20 tick 世界版本稳定，再重新 `request_blocks` 取一份新快照才开始；采集遇到 0 个已加载区块、collector inconsistency、版本持续移动时要求刷新快照（`GEO_NAV_PROBE_REFRESH`），探针每轮排空已缓冲消息只保留最新 `player_state`，检测到 tick 跳号（gap>1）释放输入并 `reset(goal)` 重规划；执行期 FAILED（位移 <0.5）换下一个候选目标，STALE 或已移动后 FAILED 用 `reset(goal)` 重新采集并重规划（最多 4 次）；JUMP 动作窗口 3 tick，0.3.5 提供 `setJumpLaunchWindowTicks` 后可放宽到 6–8；到达判定剩余距离 ≤ 0.6 且位移 ≥ 2 格。
+- 规划改为后台线程：`GeoPathNavigationSession` 用 `NavigationCoordinator`（单线程 daemon executor）提交静态规划，每 tick 查 `pending.isDone()`，结果经 `acceptResult(..., 当前区域 RegionVersion, 当前 DynamicRevision)` 与 `PlanScheduleGate.validate` 后才 `controller.start`；`retry/reset/release` 会 `cancelActive()`。新增 `Phase.PLANNING`。动态分支已启用：Agent 从真实玩家读 gravity/stepHeight/jumpVelocity/groundSpeed/groundSlipperiness（其余用原版常量），Bridge `player_state` 新增 motion 字段；`player_state` 缺 motion 或脚下区块未加载 → `motion=null` 走静态规划。`motion!=null` 且快照有 surface properties 时 `coord.submit(..., motion, DynamicAdapter.obstacles(entities, token, dim, tick), tick, tick+20)`（无实体传空 list）；`predictionWindowEnd = sessionTick + Capabilities.limits().maxScheduleLeadTicks()`（600，不是观测有效期；之前用 +20 导致所有边被判超窗）；实体 `validToTick = observedTick + 600`；仅当障碍列表为空且动态 REJECTED 时回退静态规划，障碍非空失败直接报错不忽略实体；执行期 `RunningDynamicMonitor` 与 `RecoverySession.Ports` 未接。
+- 本地：桥接/geopath 模块 `javac` 编译通过；`GeoPathNavigationSessionTest` 在合成平地上完成 采集→规划→controller RUNNING（`forward>0`、yaw 有限）；`PlayerStateTest` 旧/新字段用例通过。
+- 云端验证（commit `570f68e`，CI run `52049089944` 全绿，`geopath-nav-probe` job `160935955750`）：
+  - `GEO_NAV_PROBE_START x=102.500 y=146.000 z=-40.500`，三个方向目标 `UNREACHABLE` 后候选 3（-Z 方向 5 格）成功；
+  - `GEO_NAV_PROBE_TICK tick=70 phase=RUNNING ... running 1/8` → `tick=100 ... running 7/8` → `GEO_NAV_PROBE_RESULT ticks=109 moved=4.531 remaining=0.557 phase=RUNNING detail=running 8/8` → `GEO_NAV_PROBE_OK`；
+  - 同一 run 的 `geopath-state-probe` 输出新字段：`width=0.6000000238418579 height=1.7999999523162842 onGround=true inWater=false inLava=false flying=false swimming=false passenger=false`。
+
+## 5. 实体观测映射（`BridgeEntityObservations`）
+
+- `entities_snapshot{entityId,type,x,y,z,vx,vy,vz,width,height,alive,finite}` → `EntityObservation`：局部盒 `BoxShape(AABB.of(-w/2,0,-w/2,w/2,h,w/2))`，`position`=脚底，`velocity`=vx,vy,vz，`observedTick`=snapshot.tick，`validToTick=tick+20`；非 finite、dead、宽高非法跳过。
+- 运动分类用 `EntityMotionTracker.Config(3,0.08,0.02,0.02,0.12,4.0,3.0)`，`record(entityId,tick,pos,vel)` → `fromClassification`（UNKNOWN 保持 `unknownMotion`，绝不当静止）；缺席实体 `retainOnly(present)` 遗忘；`validToTick=tick+600`（覆盖规划窗口，20 是刷新间隔不是有效期）；UNKNOWN 也保持 600 有效期（否则 unknownMotion 的固定 +20 会在 40 tick 快照间把未知实体从障碍表里丢掉）。
+- 实体集合/位置/速度/类型变化时 `DynamicRevision.bump()`；`GeoPathNavigationSession.setEntities(map)` 传入 `GoalContext.withEntities`，并记录 `planDynamicRevision()`。实体映射由 `BridgeEntityObservationsTest` 覆盖；`GeoPathNavProbe` 暂不请求 `request_entities`（避免附近未分类实体让动态规划按 UNKNOWN 拒绝，探针只验证空障碍动态链路）。
+- 本地：`BridgeEntityObservationsTest`（映射、修订 bump/不变、缺席遗忘、非 finite/dead 跳过）与既有测试全过。
+- 云端（commit `8b065a7`，超平坦探针世界 + RecoverySession 接入，run `52063695982` / `52063700323`）：全部 job 成功；`GEO_NAV_PROBE_START x=-6.500 y=-60.000 z=5.500 goal=-8.500,-60.000,3.500`、`GEO_NAV_PROBE_RESULT ticks=46 moved=2.331 remaining=0.498 phase=RUNNING detail=running 2/2`、`GEO_NAV_PROBE_OK`，日志无 `dynamic planning rejected`（动态时间扩展规划直接成功）。更早（commit `8a82a56`，0.3.5，`setJumpLaunchWindowTicks(6)`，run `52061850966` / `52061857226`）：全部 job 成功（build、geopath-nav-probe、geopath-state-probe、bridge-ipc-experiment、headless、launcher、fabric）。更早（commit `762c365`，GeoPath3D 0.3.4，run `52060355682` / `52060360319`）：`geopath-nav-probe`、`geopath-state-probe` 均成功（JUMP 时序修复后）；`bridge-ipc-experiment` 在一个 run 仍出现既有的 `no blocks_snapshot received` 抖动。更早（commit `3a905a0`，0.3.4，run `52059541306` / `52059546302`）：`geopath-nav-probe`、`geopath-state-probe` 均成功；动态规划产出的 JUMP 动作在真实客户端偶尔来不及触发（`jump did not launch within the jump window`），探针改为短位移失败后换下一个候选目标。更早（commit `f2fe434`，0.3.3，run `52058521607` / `52058528377`）：动态时间扩展规划（空障碍列表，窗口 `sessionTick+600`）真实客户端成功，无静态回退：`GEO_NAV_PROBE_RESULT ticks=181 moved=3.064 remaining=0.573 phase=RUNNING detail=running 4/4`、`GEO_NAV_PROBE_OK`；`geopath-nav-probe` 日志无 `dynamic planning rejected`。更早（commit `213d333`）证据：`geopath-nav-probe`、`geopath-state-probe`、`bridge-ipc-experiment` 等全部成功；真实客户端探针需处理世界加载期的版本抖动：等区域版本稳定 20 tick、重取快照、`reset(goal)` 重规划、版本不可靠时发 `resync` 再取快照。
+
+## 6. RecoverySession.Ports（`BridgeRecoveryPorts`）
+
+- `startSnapshot(minX..maxZ)` 按传入区域新建 `IncrementalSnapshotCollector` 并包成 `SnapshotSession`（collectSlice/isComplete/inconsistency/snapshot/coverage/completedVersion/contentRevision/cancel/范围全部转发）；`chunkStatus()`：`!source.reliableChunkVersions()` → `CHUNK_VERSION_UNRELIABLE`，未完成 → `CHUNK_RELOADING`，coverage 有 UNLOADED → `CHUNK_UNLOADED`，否则 `CHUNK_READY`。
+- `liveVersion(minX,minZ,maxX,maxZ)` = `RegionVersion.capture(source, token, dim, ...)`（与 collector 矩形区域 chunk 集合一致）；`changesBetween`/`supportsChangeTracking` 转发 source；`currentDynamicRevision()` = `DynamicRevision.current()`；`dynamicRiskInEnvelope` 按 Phase33 语义（过期→true；UNKNOWN/非有限 errorRate → `conservativeBoundsOver(now, now+40)` 与剩余体积相交；否则取 `[max(now, validFrom), min(now+40, validTo)]`，窗口不覆盖→true）。
+- `submitPlan(generation, snapshot, start, goal)`：后台单线程 executor 用不可变 `EnvironmentSnapshot` 建 `SnapshotMotionQuery` + `MinecraftPlayerProfiles.fromState(start, motion, query, hasSurfaceProperties)`，`CompactTemporalActionPlanner.Config(ASTAR, 12000, 60, 5, 0.2, true)`，`plan(start.feet(), goal, startTick, obstacles, startTick+600, cancelSupplier)`；无实体传空 list；`PlanHandle` 返回 `timedPath()`/`dynamicRevision()`，`usable()` = success + `PathValidator` VALID，`cancel()` 置标志并取消 future。worker 不碰 `WorldStateSource`。
+- 本地：`BridgeRecoveryPortsTest` 在合成平地走 `beginExecution → invalidate → tick` 到 `readyPath != null`，验证 `timedPath != null`、`dynamicRevision >= 0`、`version/coverage` 非空、`PlanScheduleGate.validate(..., 600)` 通过。
+- 探针世界改为超平坦（`level-type=minecraft:flat`、`generate-structures=false`、`spawn-protection=0`），去掉随机地形抖动；此前曾出现 33 个候选目标全部 `NO_PATH`/动态拒绝（run `52063033954`）。
+- 已接进 `GeoPathNavigationSession`：controller 进入 STALE/FAILED/PAUSED 时停 controller（PAUSED 先 stop）、`coordinator.cancelActive()`、释放输入并 `recovery.invalidate(...)`；恢复每 tick `recovery.tick(RealState, ports)`，BRAKING/AIRBORNE_RECOVERY 注入输出，`readyPath != null` 时先过 `PlanScheduleGate` 再用 `o.version().subset(pathChunkKeys(...,0.9))` 重建 controller；`isTerminalFailure()` 上报并 FAILED；同一目标只 `beginExecution` 一次，`retry/reset` 重建恢复会话。
+
+## 7. 真实 block_delta 探针（`GeoPathDeltaProbe` + `run_geopath_delta_probe.sh`）
+
+- 专用服务器常驻（`online-mode=false`、`level-seed=12345`、`level-type=minecraft\:flat`、`generate-structures=false`、`spawn-protection=0`、`server-port=25565`、`enforce-secure-profile=false`），客户端 launcher `--server 127.0.0.1:25565` 直连。
+- 探针取基线快照后打印 `GEO_DELTA_TARGET x y z`；脚本往服务器 stdin 写 `setblock x y z minecraft:stone`，3 秒后写 `minecraft:air`。
+- 探针校验：收到目标 `block_delta` 的 `stateId` 与随后 `request_blocks` 快照同位置一致、`environmentVersion` 递增、被改区块 + 8 邻接 `chunkVersion` 全部递增（3×3=9 个），输出 `GEO_NAV_PROBE_DELTA pos=... env=...`、`GEO_NAV_PROBE_DELTA_VERIFY ...`、`GEO_NAV_PROBE_DELTA_OK`、`GEO_NAV_PROBE_OK`；CI job `geopath-delta-probe` 同时断言 `block_delta` 条数 >0 与 OK。
+- 云端（commit `81e6282`，run `52065429283` / `52065434930`）：`geopath-delta-probe` 两个 run 均成功：`GEO_DELTA_TARGET -7 -60 -8`、`GEO_NAV_PROBE_DELTA pos=-7,-60,-8 stateId=4 env=113`、`GEO_NAV_PROBE_DELTA_VERIFY stateMatches=true snapshotState=4 deltaState=4 env=112->113 bumpedChunks=9 ...`、`GEO_NAV_PROBE_DELTA_OK`、`GEO_NAV_PROBE_OK`；同 run 的 nav/state probe 也绿。修复过程：先等客户端连服务器（容忍 socket 超时），再在 options.txt 加 `skipMultiplayerWarning:true` 跳过多人警告界面。
+- 云端（commit `87766b8`，PR run `52071453577` 全绿；push run `52071448782` 的 blockchange 场景 B 偶发失败）：`geopath-blockchange-probe` 场景 A `GEO_NAV_PROBE_DELTA_SEEN` → `GATE ok adopted env=2->3` → `ARRIVED ticks=224` → `OK`；场景 B `GATE stale block changed in path corridor at 12,-60,4 affected=[11..13,-61..-59,3..5]` → `RECOVERY INVALIDATED/SNAPSHOT_REFRESH/PLANNING` → `RECOVERED state=RUNNING` → `ARRIVED ticks=348` → `OK`（`1461d1d` 的干净证据）；场景 C（石墙后 0.3s 撤回）`RECOVERY INVALIDATED` → 规划重试 → `ARRIVED ticks=532` → `OK`；`geopath-delta-probe` 新增 `fill` 路径：`GEO_DELTA_FILL_TARGET -1 -61 8 2 -61 11`、`GEO_NAV_PROBE_FILL_VERIFY deltas=2 env=37->52`、`GEO_NAV_PROBE_FILL_OK`。
+- 已知偶发：push run 场景 B 出现 `recovery failed: PLAYER_STATE_UNSTABLE player moved during planning`（恢复规划期间玩家仍在滑行，`acceptResult` 判移动 >0.5）随后探针报 `manual takeover / screen open`。处理：Agent 在屏幕打开时恢复原始输入并丢弃排队命令（`ping` 仍应答）、打 `MC_AI_AGENT_SCREEN`；`player_state` 带 `screen` 类名；探针在 `controllable=false` 时先发 `release_input` 并打 `GEO_NAV_PROBE_SCREEN`，进入恢复时也主动释放输入。已观测到的屏幕：`fob`=ReceivingLevelScreen（加载，曾因丢弃 ping 导致 bridge-ipc 失败，已修），`fnh`=DeathScreen（玩家死亡）；根因是超平坦默认预设会刷怪（史莱姆/夜怪），所有探针脚本已加 `difficulty=peaceful`、`spawn-monsters=false`、`spawn-animals=false`、`spawn-npcs=false`；`run_bridge_ipc_experiment.sh` 也改为常驻超平坦服务器 + `--server` 直连，去掉随机地形抖动。GeoPath3D 0.3.6 会把移动中的玩家改为有界重试回 INVALIDATED（待 pin）。
+- 导航中破坏场景（`run_geopath_blockchange_probe.sh`，CI job `geopath-blockchange-probe`）：探针进入 RUNNING 后写 ready 文件并暂停 controller tick，脚本据此往服务器 stdin 写 `setblock`，探针收到 `block_delta` 后恢复 tick 开始行走。场景 A 在走廊外（同区块地面）改方块 → `GEO_NAV_PROBE_GATE ok adopted` + ARRIVED；场景 B 在路径前方放墙 → `GATE stale` → `RECOVERY ...` → `RECOVERED` → ARRIVED。
+
+- 云端（commit `4a35b86`，GeoPath3D 0.3.6，run `52074535701` / `52074539877`）：build、`geopath-blockchange-probe`（场景 A/B/C）、`geopath-delta-probe`（含 fill）、`geopath-nav-probe`、`geopath-state-probe` 全部成功；push run 的 `bridge-ipc-experiment` 因随机地形下落 37.8 格后 `no blocks_snapshot received` 偶发失败（PR run 成功，既有地形抖动）。
+
+- 云端（commit `5dd3cb0`，run `52075356859` / `52075364251`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment、headless-experiment、launcher-vanilla-test、fabric 两个）；探针世界已关刷怪，bridge-ipc 改用常驻超平坦服务器。
+
+- 执行期动态校验：`GeoPathNavigationSession.execute` 在 controller 有当前动作且存在实体观测时，用 `RunningDynamicMonitor.check(action, actionTick, nowTick, nowTick+600, activeProfile, DynamicAdapter.obstacles(...))`，`verdict.risk()` 直接走 `enterRecovery("dynamic risk: ...")`；恢复的 `submitPlan` 本来就传 `DynamicAdapter.obstacles(entities,...)`（无实体为空 list）。
+- 仍缺：容器观测与操作命令（`request_container`/`action_use`/`action_attack`）、阶段 6 程序/交互运行时。
+- 已知偶发（commit `a3efd33` 的 PR run `52077713564` 场景 B）：恢复期间玩家移动触发 `player moved while collecting the new snapshot` 二次 INVALIDATED，随后 controller `failed: front blocked`，恢复规划 `no time-expanded path within budget (unsupported=194751 edgeRejected=194751 ...)` 重试耗尽；同提交 push run 通过。
+
+- 背包观测：Bridge 新增 `request_inventory` → `inventory_snapshot{requestId, selectedSlot, slots:[{slot,itemId,count}]}`（Agent 反射 `player.getInventory()`、`inventory.items/selected`、`ItemStack.getItem/getCount/isEmpty`、`BuiltInRegistries.ITEM`）；探针启动时请求并打印 `GEO_NAV_PROBE_INVENTORY`。
+- 操作命令已实现：`action_use`（`gameMode.useItemOn` 带 BlockHitResult / `useItem`）、`action_attack`（`level.getEntity` + `gameMode.attack`）；delta probe 末尾用 `give Tester minecraft:stone 1` + `action_use` 对脚下地面右键，等待新位置 `block_delta` 并校验 `GEO_NAV_PROBE_USE_OK`。容器快照也已实现：`request_container{requestId,x?,y?,z?}` → `container_snapshot{requestId,x?,y?,z?,size,slots:[{slot,itemId,count}]}`（反射 `player.containerMenu`、`AbstractContainerMenu.slots`、`Slot.getItem`），探针启动时请求并打印 `GEO_NAV_PROBE_CONTAINER`。
+
+- 云端（commit `ddab40d`，run `52081279721` / `52081285659`）：全部 job 成功；`geopath-delta-probe` 验证真实放置：`GEO_DELTA_USE_TARGET 12 -60 -10`、`GEO_NAV_PROBE_USE_VERIFY placed=true env=5->38`、`GEO_NAV_PROBE_USE_OK`（先 `give Tester minecraft:stone 1`，再 `action_use` 对脚下地面右键，等新位置 `block_delta`）。
+
+- 云端（commit `5e46c85`，GeoPath3D 0.3.7，run `52082121901` / `52082128572`）：build、`bridge-ipc-experiment`、`geopath-nav/state/delta-probe` 成功；`geopath-blockchange-probe` 的 push run 成功，PR run 场景 A 出现 `RECOVERY INVALIDATED recovery: failed: action trajectory deviation=2.988` → ARRIVED ticks=128 → OK（断言要求无 RECOVERY 判失败）。根因是探针 ready-hold 期间没有释放输入：hold 的 22 个客户端 tick 玩家走了 4.06 格，恢复 tick 时 controller 看到的偏差 2.988 > hardDeviation 2.0。已修：进入 hold 时发 `release_input` 并跳过该拍输入（之后收到 `block_delta` 再恢复 `session.tick`）。
+
+- 云端（commit `4c6de7d`，run `52083118644` / `52083124244`）：build、`bridge-ipc-experiment`、`geopath-nav/state/delta-probe` 成功；`geopath-blockchange-probe` 的 PR run 成功（hold 释放输入修复生效，无 deviation 失败），push run 出现 `GATE stale path chunk missing: ChunkKey[x=0, z=0]`（恢复后新 handle 的 path chunk 不在恢复快照的 version 集合里）→ 恢复重试后 FAILED，随后探针按接近判定 `ARRIVED ticks=122 moved=1.92`，但 `moved < 2.0` 导致判失败。
+
+- 云端（commit `710ffa9`，run `52084022649` / `52084027614`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment）；三处 `pathChunkKeys` 统一 margin=0.5，恢复 resume 校验 `subset` 后 chunk 数，探针位移判定改为 `remaining <= 0.6 || moved >= 0.8 * 初始距离`。
+
+- 云端（commit `cef43df`，run `52087350983` / `52087358611`）：全部 job 成功；`geopath-nav-probe` 真实客户端日志出现 `GEO_NAV_PROBE_INVENTORY selected=0 items=0`、`GEO_NAV_PROBE_CONTAINER size=46 items=0`（玩家未打开容器时为背包菜单 46 槽）。修复过程：delta 脚本改为等探针 `GEO_NAV_PROBE_DELTA_OK` 后再写 `air`（之前固定 sleep 3 导致验证快照读到已撤回的 air）；探针把 `request_inventory`/`request_container` 放到新快照之后发送，并在 poll 排空路径也记录这两个快照。
+
+- `shape_entry` 新增 `blockId`（Agent 用 `BuiltInRegistries.BLOCK` 的 key 填，`minecraft:stone` 等），适配器缓存 `stateId→blockId` 并提供 `blockId(stateId)`/`blockIdAt(x,y,z)`；delta 探针 `GEO_NAV_PROBE_DELTA_VERIFY` 多打 `blockId=...`；单测 `BridgeWorldStateSourceTest.blockIdsFollowShapeEntries` 通过。
+- 交互验证助手（`InteractionVerifier`）：`chooseStand(stands, maxEyeDistance)` 选 `eyeDistance` 最小且 ≤4.5 的站位；`blockChanged`/`itemDelta`（期望格式 `itemId:delta`，如 `minecraft:stone:-1`）/`screenOpened`（全类名或简单类名后缀匹配）/`entityInteracted` 按 `Verification` 校验真实反馈；单测 `InteractionVerifierTest` 通过。runner 失败时返回节点路径（如 `Sequence[2]/Retry[1]`）+ 原因。
+- 程序运行时（`GeoPathProgramRunner`）：按 `CompiledProgram.root` 递归执行 Sequence/Move/Wait/LookAt/Stop/Conditional/Loop/NestedLoop/Retry/Fallback/Task/Subtask；Move 调 `Host.moveTo(GoalSpec)`（由导航会话实现，等 ARRIVED）、Wait 调 `Host.waitTicks(n)`、LookAt 调 `Host.lookAt(yaw,pitch)`、条件用 `ConditionEvaluator.evaluate(cond, host.state())`；步数上限按 `CompiledProgram.stepBound()` 只计叶子原语；未知子程序/超界/深度超限返回失败。`ProgramState` 由 Host 提供（脚底位置、速度、onGround、tick、blocks、entityPositions、variables）；循环 `iterationCount` 目前由 Host 维护，runner 不写回。单测 `GeoPathProgramRunnerTest`（Sequence/Conditional/Retry/Fallback/子程序/重试耗尽）通过。
+
+- 云端（commit `30d35f2`，run `52088613729` / `52088620601`）：全部 job 成功（build、geopath-blockchange/nav/state/delta-probe、bridge-ipc-experiment）；本地 `PROGRAM_RUNNER_TEST_OK` 与 `ALL_TESTS_OK`。
+
+- 云端（commit `714cb40`，run `52089567692` / `52089574509`）：全部 job 成功；本地 `PROGRAM_RUNNER_TEST_OK`、`INTERACTION_VERIFIER_TEST_OK`。
+
+- 云端（commit `96b7076`，run `52090602333` / `52090609656`）：全部 job 成功；`geopath-delta-probe` 真实客户端输出 `GEO_NAV_PROBE_DELTA_VERIFY stateMatches=true snapshotState=4 deltaState=4 blockId=minecraft:stone env=2->3 bumpedChunks=9 ...`（`shape_entry.blockId` 生效）。
+
+- 端到端放置探针（`GeoPathPlaceProbe`，`--place`，脚本 `run_geopath_place_probe.sh`，CI job `geopath-place-probe`）：GeoPath3D 0.3.9 起 `planPlace` 站位不再与目标格相交，探针直接用 `eyeDistance` 最小站位。真实客户端证据（commit `e109cd6`，run `52096411438`）：`GEO_PLACE_PROBE_PLAN status=OK stands=8 target=-4,-60,-10` → `STAND feet=-3.025,-60.0,-8.677 yaw=150 pitch=59.61 eye=1.878` → `ARRIVED` → `LOOK_OK` → `INV_BEFORE {minecraft:stone=16}` → `action_use` → `DELTA pos=-4,-60,-10 stateId=5` → `VERIFY blockId=minecraft:stone expected=minecraft:stone blockOk=true` → `INV_DIFF {minecraft:stone=-1}` → `GEO_PLACE_PROBE_OK`。
+
+- 程序运行时 Host 接线（`GeoPathBridgeHost`）：`moveTo` 新建 `GeoPathNavigationSession`（`reset` 语义）并泵桥接消息直到 ARRIVED/FAILED；`waitTicks`/`lookAt` 先 `release_input` 且不推进导航会话，`lookAt` 等 yaw/pitch 到 2° 容差；`state()` 从最新 `player_state` + `blockIdAt` 采样重建 `ProgramState`。`GeoPathProgramProbe --program` + `tools/run_geopath_program_probe.sh` + CI job `geopath-program-probe`：真实客户端 `Move(东 4 格) → Wait(5) → LookAt(90,0) → Move(回起点)`，`GEO_PROGRAM_PROBE_RESULT ok=true note=program complete`、`GEO_PROGRAM_PROBE_OK`。
+- 云端（commit `7ade0c0`，run `52098870663` / `52098876990`）：全部 job 成功（含 geopath-place-probe、geopath-program-probe）；place probe 修复：忽略 target 格 stateId 与操作前相同的陈旧 `block_delta`，`GEO_PLACE_PROBE_DELTA pos=6,-60,-3 stateId=5 before=4`、`VERIFY blockOk=true`、`INV_DIFF {minecraft:stone=-1}`、`GEO_PLACE_PROBE_OK`。
+
+- 端到端容器探针（`GeoPathContainerProbe`，`--container`，脚本 `run_geopath_container_probe.sh`，CI job `geopath-container-probe`）：`InteractionPlanner.planContainer(ContainerRequest(chest, x,y,z, "ContainerScreen", 120))` → 选最近站位 → 导航 → `set_look` → `action_use` 对箱子朝玩家一侧的方块面 → 等 `player_state.screen=ContainerScreen` → `request_container`（1.21.1 箱子菜单 63 槽 = 27 箱 + 36 背包）→ `close_screen` → 等 `screen` 清空 → `GEO_CONTAINER_PROBE_OK`。
+- 云端（commit `5d74fd9`，run `52103199549`）：全部 job 成功；`geopath-container-probe` 输出 `GEO_CONTAINER_PROBE_TARGET 1 -60 7`、`PLAN status=OK stands=8`、`STAND feet=1.975,-60.0,8.3227 eye=1.134`、`ARRIVED`、`LOOK_OK`、`USE face=south`、`SCREEN class=ContainerScreen`、`VERIFY screenOk=true expected=ContainerScreen`、`SNAPSHOT size=63`、`CLOSED true`、`GEO_CONTAINER_PROBE_OK`。
+- 修复过程（commit `9bf28ac`、`5d74fd9`）：`Player.closeContainer()` 是 protected，必须 `getDeclaredMethod` + `setAccessible`（否则 `resolve()` 抛 `NoSuchMethodException` 整个 agent 失效，所有探针 hello 后超时）；`close_screen` 还需调 `Minecraft.setScreen(null)` 才会真正关掉客户端界面；`AbstractContainerScreen` 子类映射统一为 `ContainerScreen` 并让 `close_screen`/`request_container` 在屏幕打开时也放行。
+- 端到端实体探针（`GeoPathEntityProbe`，`--entity`，脚本 `run_geopath_entity_probe.sh`，CI job `geopath-entity-probe`）：探针打印玩家坐标 `GEO_ENTITY_PROBE_POS` 与 `GEO_ENTITY_PROBE_READY`，脚本 `summon minecraft:sheep <x+3> <y> <z> {Health:1.0f,NoAI:1b,Silent:1b,PersistenceRequired:1b}`；探针 `request_entities` → `BridgeEntityObservations` → `planEntityInteract(EntityRequest(id, "dead", 120))` → 导航站位 → `set_look` → `action_attack` → 再次 `request_entities` 确认实体消失/`alive=false` → `entityInteracted` 校验 → `GEO_ENTITY_PROBE_OK`。
+- 目标实体踩坑（根因）：`ServerLevel.tickNonPassenger` 会丢弃 `spawn-animals=false` 时的 Animal（羊）和 `spawn-npcs=false` 时的 NPC（村民）——所以之前村民/羊召唤后 1 秒内消失（`execute if entity` 变 `Test failed`），本地无玩家在线时区块不 tick 所以看不出来；盔甲架不是 Animal 所以保留，但 `ArmorStand.hurt` 对非创造模式玩家的攻击直接返回 false（打不掉）。实体探针服务端改为 `difficulty=easy` + `spawn-monsters=false` + `spawn-animals=true` + `spawn-npcs=true`，脚本召唤后 `execute if entity` 轮询确认（最多 8 次），探针观测到羊后再隔 400ms 复核一次仍存在才规划。早先 `9e6fb7a`/`70d0d7c` 的“成功”其实是羊被服务端丢弃后被当成 `dead=true` 的误报，`deaf6c0` 起才是真通过。调试期间加的 `handleAddEntity`/`EntityLookup`/`setRemoved`/`addEntity` 等钩子已全部移除，只保留探针本身。
+- 召唤时机坑：玩家进世界后几秒内召唤的生物仍会被服务端丢弃（服务端日志 `Summoned new Sheep` 后 1 秒 `Test failed`，客户端同 tick 收到 `ClientboundRemoveEntitiesPacket`）；脚本改为 READY 后等 3 秒再召唤，并在 3 秒后补召唤一次（两次都在同一坐标，探针取任一存在的羊）。第一次 `9e6fb7a` 的"成功"其实是误报：羊被服务端丢弃后被当成 `dead=true`；补召唤后 `entityId=3` 是第二次召唤的羊，攻击后才真正消失。
+- 云端（commit `deaf6c0`，run `52134700785` 全 15 个 job 成功，job `161209864267`，GeoPath3D 0.3.9 pin）：`geopath-entity-probe` 真通过：`entity sheep persisted on attempt 1` → `GEO_ENTITY_PROBE_POS 5 -60 -9` → `OBSERVED entityId=2 entities=2` → `PLAN status=OK stands=8` → `STAND feet=7.45,-60,-8.5 yaw=-90 pitch=34.44 eye=1.273 verify=ENTITY_INTERACTED expected=dead` → `ARRIVED` → `LOOK_OK` → `VERIFY entityId=2 dead=true expected=dead verified=true` → `GEO_ENTITY_PROBE_OK`。
+
+- 任务生命周期运行时（`GeoPathTaskSession`，tick 驱动解释器）：状态 `CREATED → RUNNING ⇄ PAUSED → COMPLETED|FAILED|CANCELLED`；`pause()` 立即停止推进并 `host.releaseInput()`，`resume()` 从当前步骤继续，`cancel()` 终止并释放输入，`modify(program, expectedVersion)` 乐观并发（版本不符或已终止返回 false，成功 `version++` 并换新程序从头解释）；Move 为异步（每 tick 调 `host.move(goal, tick)` 返回 RUNNING/ARRIVED/FAILED），Wait 按 tick 计数，LookAt 等朝向收敛（60 tick 超时）；Retry/Fallback/Loop/Conditional/Subroutine 语义与 `GeoPathProgramRunner` 一致，失败带帧路径。单测 `GeoPathTaskSessionTest` 5 项通过（完成、暂停释放输入/恢复、取消、版本冲突与 MODIFY 重跑、Retry+Fallback）。
+
+- 任务生命周期探针（`GeoPathTaskProbe`，`--task`，`GeoPathTaskBridgeHost`，脚本 `run_geopath_task_probe.sh`，CI job `geopath-task-probe`）：真实客户端三场景——A `Move → Wait → LookAt` 中途 PAUSE 10 tick（`movedWhilePaused=0.0`）后 RESUME 到 COMPLETED（`ticks=98`）；B `Move` 8 tick 后 MODIFY：旧版本被拒、`expectedVersion=0` 成功 `version=1` 并改跑 `Wait → LookAt` 到 COMPLETED（`ticks=3`）；C `Move` 10 tick 后 CANCEL，`movedAfterCancel=0.21` 玩家停下。云端（commit `67491b3`，run `52104947833`）：`geopath-task-probe` 成功，`GEO_TASK_PROBE_OK`。
+
+## 8. 尚未做（阶段 5 剩余）
+
+- `EntityObservation` 映射已做（第 5 节）；`DynamicAdapter` 障碍注入 `TemporalActionPlanner`/`RunningDynamicMonitor` 未接。
+- Bridge `player_state` 新字段已映射到 GeoPath `PlayerState` 并每 tick 驱动（见第 4 节）；旧消息兼容默认值。
+- `RecoverySession.Ports`、`WorldChangeLog` 未接；`reliableChunkVersions` 目前只来自 Agent 的钩子安装+无丢弃判断，覆盖完整性待联调。
 - 真实方块变化（破坏/放置）触发 `block_delta` 未验证（等 Action 命令）；物品栏/容器观测、Action 命令与结果验证、无画面进一步（不建 Window/GL/音频）、最小资源、内存基准仍未做。
 - `chunkVersion`/`lifecycle` 为 0 的情况（加入后未发生该区块事件）属正常初始值；阶段 5 联调时按 `RegionVersion` 语义确认是否需要非零基线。
+
+## 9. 阶段 8 客户端侧内存长跑（真实原版客户端 + Bridge + GeoPath3D 探针）
+
+- 工具：`tools/run_client_memory_longrun.sh` + CI job `client-memory-longrun`（workflow_dispatch input `longrun=true` 才跑）：专用超平面服务器 + 真实客户端（Xvfb 软渲染、`--memory 512`、GeoPath3D 0.3.9 agent），循环跑 nav/task/program 探针（task 每 3 轮、program 每 4 轮），每轮采样客户端进程 `VmRSS`、线程数、`jstat -gc` used 堆与 GC 计数，开头/结尾各强制 GC 一次看 retained heap。
+- 云端数据（run `52142808890`，commit `834b90b`，job `161235937282` success，20 分钟）：**106 轮全部成功**（nav 62、task 22、program 22，0 失败），客户端 tick 24280。
+- 内存：RSS 首轮 1137.6 MB → 峰值 1222.9 MB（第 23 轮，软件渲染 MESA 缓冲）→ 稳定在 1195 MB 左右；首 10 轮均值 1141.2 MB、末 10 轮均值 1195.7 MB（+54 MB 后走平）。used 堆 219.6–481.6 MB 波动（512MB 堆上限正常回收）。线程 43–46 稳定。
+- retained heap（强制 GC 后）：baseline 244.8 MB → 结束 233.0 MB（-11.6 MB，无泄漏）。
+- 结论：Bridge（agent 在客户端 JVM 内）+ GeoPath3D 全链路在真实客户端 20 分钟高强度探针下无泄漏、无线程/GC 堆积；软件渲染 LLVMpipe 的 GL 缓冲是 RSS 主要来源（硬件渲染下应更低）。合计 ~1GB 预算结论：`--memory 512` 下客户端 JVM used 堆 ≤480 MB + metaspace ~96 MB，服务器 JVM 1GB 上限（实际 used ~230-400 MB），引擎 retained ~11 MB——真实硬件渲染客户端整体可控，详细对账待硬件渲染数据。
+- 首次长跑（run `52138012529`，commit `3281262`）暴露 Bridge IPC 重连 bug：探针退出后 agent 的旧 writer 线程会把重连的新 socket 误判为已连接，后续探针全部卡死；已修（`closeClient` 按 socket 归属过滤 + 断开时中断 writer + 重连时重发 `world_state`，commit `8d4c3a7`），修复后 106 轮全过。
+
+## ARRIVED 状态一致性修复与真实客户端验收（2026-12-28）
+
+- 问题：旧 `GeoPathNavProbe` 在玩家距目标 ≤0.6 且高度差 ≤0.5 时自行打印 `ARRIVED` 并退出，即使 `NavigationExecutionController` 仍 `RUNNING`（旧日志：`moved=8.444 remaining=0.556 phase=RUNNING`）；最终成功判定还接受 `moved ≥ 0.8×初始距离` 而未要求终态。
+- 修复（commit `2b48113`）：
+  - 删除探针基于距离自行宣称到达的分支，只有 `GeoPathNavigationSession.phase() == ARRIVED`（即控制器状态 `ARRIVED`）才进入到达流程；`GEO_NAV_PROBE_OK` 必须通过终态校验。
+  - 新增 `NavigationArrivalVerifier`：分别校验 session phase=ARRIVED、controller state=ARRIVED、水平距离 ≤0.6、目标高度差 ≤0.5、`onGround=true`、`LocalSupportQuery.isSupported=true`、移动输入已释放；失败/STALE/手动接管即使位置在容差内也不接受。
+  - 到达时显式发 `release_input` 并输出 `GEO_NAV_PROBE_INPUT_RELEASED`；结果行打印 `phase`、`controller`、`onGround`、`inputReleased`、水平/垂直误差。
+  - `NavigationArrivalVerifierTest` 先复现旧风险（RUNNING + 0.55 格内被拒），覆盖 FAILED/STALE、输入未释放、水平/高度超差、未着地、无支撑；`GeoPathNavigationSessionTest` 新增手动接管终态断言。
+- 真实 Fabric 客户端证据（run `52279256319` job `161675716192`，commit `2b48113`；同 commit 另一 run `52279249629` 也成功）：
+  - `GEO_NAV_PROBE_START x=4.500 y=-60.000 z=-2.500 goal=13.500,-60.000,-2.500`
+  - 途中路径失效重规划：`GEO_NAV_PROBE_RECOVERY state=INVALIDATED detail=recovery: failed: action WALK exceeded its trajectory by 20 ticks` → `SNAPSHOT_REFRESH` → `PLANNING` → `GEO_NAV_PROBE_RECOVERED state=RUNNING`（后续 `running 1/1`）
+  - 最终：`x=13.489 y=-60.000 z=-2.500`、`moved=8.989 remaining=0.011 vertical=0.000 phase=ARRIVED controller=ARRIVED onGround=true inputReleased=true`、`GEO_NAV_PROBE_ARRIVAL_CHECK accepted=true`、`GEO_NAV_PROBE_OK`
+- 手动接管真实客户端探针（commit `488bba4`，run `52282513279` job `161686470785`，CI job `geopath-takeover-probe`）：
+  - 起点 `x=6.500 y=-60.000 z=1.500`，目标 `15.500,-60.000,1.500`；tick 30 发送 `open_inventory` 打开真实容器界面触发接管
+  - `GEO_NAV_PROBE_TAKEOVER_DETECTED ticks=32 phase=FAILED controller=STOPPED inputHeld=false detail=manual takeover / screen open`、`GEO_NAV_PROBE_RESULT ... phase=FAILED controller=STOPPED inputReleased=true`、`GEO_NAV_PROBE_TAKEOVER_NOT_ARRIVED phase=FAILED arrived=false`、`GEO_NAV_TAKEOVER_PROBE_OK`
+  - 说明：手动接管调用 `session.release()` → `controller.stop()`，控制器终态为 `STOPPED`（会话 `FAILED`），不是 `ARRIVED`。
+- 任务取消真实客户端证据（run `52279919167` job `161677918654`，job `geopath-task-probe` success）：`GEO_TASK_PROBE_PAUSE_OK ticks=98`、`GEO_TASK_PROBE_CANCEL cancelled=true state=CANCELLED movedAfterCancel=0.2766`、`GEO_TASK_PROBE_CANCEL_OK`、`GEO_TASK_PROBE_OK`。
+- 仍存在：超时（deadline）场景的独立真实客户端探针未单独建立（由 verifier 拒绝非 ARRIVED 终态保证不会误报成功）；路径失效重规划在 nav 探针中触发并恢复成功属实测，不是合成数据。

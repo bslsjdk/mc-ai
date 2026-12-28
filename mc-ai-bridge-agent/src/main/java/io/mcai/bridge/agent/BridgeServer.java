@@ -17,6 +17,7 @@ import java.util.HexFormat;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Loopback IPC server inside the client JVM. One authenticated connection; bounded outbound queue
@@ -32,8 +33,10 @@ public final class BridgeServer {
     private final ConcurrentLinkedQueue<JsonObject> commands = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final AtomicBoolean connected = new AtomicBoolean(false);
+    private final AtomicLong connections = new AtomicLong();
     private volatile Socket client;
     private volatile OutputStream clientOut;
+    private volatile Thread writerThread;
     private long droppedOutbound;
 
     private BridgeServer(ServerSocket serverSocket, String token) {
@@ -90,6 +93,7 @@ public final class BridgeServer {
         }
         this.client = socket;
         this.clientOut = out;
+        connections.incrementAndGet();
         JsonObject hello = new JsonObject();
         hello.addProperty("type", "hello");
         hello.addProperty("protocol", ProtocolVersion.VERSION);
@@ -100,8 +104,11 @@ public final class BridgeServer {
         System.out.flush();
         Thread writer = new Thread(() -> {
             try {
-                while (connected.get() && running.get()) {
+                while (connected.get() && running.get() && this.client == socket) {
                     JsonObject message = outbound.take();
+                    if (this.client != socket) {
+                        break;
+                    }
                     JsonLines.write(out, message);
                 }
             } catch (IOException | InterruptedException e) {
@@ -111,6 +118,7 @@ public final class BridgeServer {
             }
         }, "mcai-bridge-writer");
         writer.setDaemon(true);
+        writerThread = writer;
         writer.start();
         try {
             JsonObject message;
@@ -128,14 +136,22 @@ public final class BridgeServer {
     }
 
     private void closeClient(Socket socket) {
+        if (this.client != socket) {
+            return;
+        }
         connected.set(false);
+        client = null;
+        clientOut = null;
+        Thread writer = writerThread;
+        writerThread = null;
+        if (writer != null) {
+            writer.interrupt();
+        }
         try {
             socket.close();
         } catch (IOException ignored) {
             // ignore
         }
-        client = null;
-        clientOut = null;
         outbound.clear();
         commands.clear();
     }
@@ -156,6 +172,11 @@ public final class BridgeServer {
 
     public boolean isConnected() {
         return connected.get();
+    }
+
+    /** Monotonic counter of accepted control connections (used to resend world_state on reconnect). */
+    public long connections() {
+        return connections.get();
     }
 
     public int port() {

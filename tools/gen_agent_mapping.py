@@ -56,6 +56,13 @@ def pick_args(cls, name):
     raise SystemExit(f"missing method {name}(...) in {cls['orig']}")
 
 
+def pick_ctor(cls, args):
+    for left, right in cls["members_raw"]:
+        if left.startswith("void <init>(" + args + ")"):
+            return right
+    raise SystemExit(f"missing constructor ({args}) in {cls['orig']}")
+
+
 def need(classes, name):
     if name not in classes:
         raise SystemExit("missing class in mappings: " + name)
@@ -78,6 +85,10 @@ def main():
     put("minecraft.playerField", mc["fields"]["player"])
     put("minecraft.levelField", mc["fields"]["level"])
     put("minecraft.screenField", mc["fields"]["screen"])
+    put("minecraft.setScreen", pick_args(mc, "setScreen"))
+    put("minecraft.gameMode", mc["fields"]["gameMode"])
+    inv = need(classes, "net.minecraft.client.gui.screens.inventory.InventoryScreen")
+    put("inventoryscreen.class", inv["obf"])
 
     lp = need(classes, "net.minecraft.client.player.LocalPlayer")
     put("localplayer.class", lp["obf"])
@@ -85,18 +96,84 @@ def main():
 
     inp = need(classes, "net.minecraft.client.player.Input")
     put("input.class", inp["obf"])
-    for field in ("leftImpulse", "forwardImpulse", "up", "jumping"):
+    for field in ("leftImpulse", "forwardImpulse", "up", "jumping", "shiftKeyDown"):
         put("input." + field, inp["fields"][field])
 
     ent = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.class", ent["obf"])
-    for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround"):
+    for method in ("getX", "getY", "getZ", "getDeltaMovement", "getYRot", "getXRot", "onGround",
+                   "isInWater", "isInLava", "isSwimming", "isPassenger",
+                   "getGravity", "maxUpStep", "getBlockPosBelowThatAffectsMyMovement",
+                   "isCrouching", "isSprinting", "getEyeHeight"):
         put("entity." + method, ent["methods"][method + "()"])
+    for method in ("setYRot", "setXRot", "setSprinting"):
+        put("entity." + method, pick_args(ent, method))
+    living = need(classes, "net.minecraft.world.entity.LivingEntity")
+    put("livingentity.class", living["obf"])
+    put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
+    gm = need(classes, "net.minecraft.client.multiplayer.MultiPlayerGameMode")
+    put("gamemode.class", gm["obf"])
+    put("gamemode.useItem", pick_args(gm, "useItem"))
+    put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
+    put("gamemode.attack", pick_args(gm, "attack"))
+    hand = need(classes, "net.minecraft.world.InteractionHand")
+    put("interactionhand.class", hand["obf"])
+    put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])
+    put("interactionhand.OFF_HAND", hand["fields"]["OFF_HAND"])
+    direction = need(classes, "net.minecraft.core.Direction")
+    put("direction.class", direction["obf"])
+    for name in ("DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST"):
+        put("direction." + name, direction["fields"][name])
+    bhr = need(classes, "net.minecraft.world.phys.BlockHitResult")
+    put("blockhitresult.class", bhr["obf"])
+    put("blockhitresult.ctor", pick_ctor(bhr, "net.minecraft.world.phys.Vec3,net.minecraft.core.Direction,net.minecraft.core.BlockPos,boolean"))
+    vec = need(classes, "net.minecraft.world.phys.Vec3")
+    put("vec3.ctor", pick_ctor(vec, "double,double,double"))
+    bp2 = need(classes, "net.minecraft.core.BlockPos")
+    put("blockpos.ctor", pick_ctor(bp2, "int,int,int"))
+    put("livingentity.getAttributeValue", pick_args(living, "getAttributeValue"))
+    put("livingentity.getEffect", pick_args(living, "getEffect"))
+    put("holder.class", need(classes, "net.minecraft.core.Holder")["obf"])
+    attrs = need(classes, "net.minecraft.world.entity.ai.attributes.Attributes")
+    put("attributes.class", attrs["obf"])
+    put("attributes.JUMP_STRENGTH", attrs["fields"]["JUMP_STRENGTH"])
+    put("attributes.MOVEMENT_SPEED", attrs["fields"]["MOVEMENT_SPEED"])
+    put("attributes.SNEAKING_SPEED", attrs["fields"]["SNEAKING_SPEED"])
+    player = need(classes, "net.minecraft.world.entity.player.Player")
+    put("player.class", player["obf"])
+    put("player.getInventory", pick_method(player, "getInventory"))
+    put("player.containerMenu", player["fields"]["containerMenu"])
+    put("player.closeContainer", pick_method(player, "closeContainer"))
+    put("containerscreen.class", need(classes, "net.minecraft.client.gui.screens.inventory.ContainerScreen")["obf"])
+    menu = need(classes, "net.minecraft.world.inventory.AbstractContainerMenu")
+    put("containermenu.class", menu["obf"])
+    put("containermenu.slots", menu["fields"]["slots"])
+    slot = need(classes, "net.minecraft.world.inventory.Slot")
+    put("slot.class", slot["obf"])
+    put("slot.getItem", pick_method(slot, "getItem"))
+    inv = need(classes, "net.minecraft.world.entity.player.Inventory")
+    put("inventory.class", inv["obf"])
+    put("inventory.items", inv["fields"]["items"])
+    put("inventory.selected", inv["fields"]["selected"])
+    stack = need(classes, "net.minecraft.world.item.ItemStack")
+    put("itemstack.class", stack["obf"])
+    put("itemstack.getItem", pick_method(stack, "getItem"))
+    put("itemstack.getCount", pick_method(stack, "getCount"))
+    put("itemstack.isEmpty", pick_method(stack, "isEmpty"))
+    bir2 = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
+    put("builtinregistries.ITEM", bir2["fields"]["ITEM"])
+    effects = need(classes, "net.minecraft.world.effect.MobEffects")
+    put("mobeffects.class", effects["obf"])
+    put("mobeffects.JUMP", effects["fields"]["JUMP"])
+    effectInstance = need(classes, "net.minecraft.world.effect.MobEffectInstance")
+    put("mobeffectinstance.class", effectInstance["obf"])
+    put("mobeffectinstance.getAmplifier", pick_method(effectInstance, "getAmplifier"))
 
     level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")
     put("level.class", level["obf"])
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
+    put("level.getEntity", pick_args(level, "getEntity"))
 
     bp = need(classes, "net.minecraft.core.BlockPos")
     put("blockpos.class", bp["obf"])
@@ -154,13 +231,15 @@ def main():
     bir = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
     put("builtinregistries.class", bir["obf"])
     put("builtinregistries.ENTITY_TYPE", bir["fields"]["ENTITY_TYPE"])
+    put("builtinregistries.BLOCK", bir["fields"]["BLOCK"])
 
     pl = need(classes, "net.minecraft.client.multiplayer.ClientPacketListener")
     put("packetlistener.class", pl["obf"])
     for handler, packet in (("handleBlockUpdate", "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket"),
                             ("handleChunkBlocksUpdate", "net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket"),
                             ("handleLevelChunkWithLight", "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket"),
-                            ("handleForgetLevelChunk", "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket")):
+                            ("handleForgetLevelChunk", "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket"),
+                            ):
         put("packetlistener." + handler, pick_args(pl, handler))
         put("packetlistener." + handler + ".desc", "(" + "L" + need(classes, packet)["obf"] + ";)V")
     put("blockupdate.class", need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")["obf"])
