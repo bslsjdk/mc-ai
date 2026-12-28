@@ -165,6 +165,23 @@ def main():
     put("gamemode.useItem", pick_args(gm, "useItem"))
     put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
     put("gamemode.attack", pick_args(gm, "attack"))
+    # container slot click: 1.21.1 handleInventoryMouseClick(...,ClickType,...), 26.3 handleContainerInput(...,ContainerInput,...)
+    click_name = try_pick_args(gm, "handleInventoryMouseClick")
+    click_type_name = None
+    if click_name is not None:
+        click_type_name = "net.minecraft.world.inventory.ClickType"
+    else:
+        click_name = try_pick_args(gm, "handleContainerInput")
+        click_type_name = "net.minecraft.world.inventory.ContainerInput"
+    if click_name is not None and has_class(classes, click_type_name):
+        click_type = need(classes, click_type_name)
+        put("gamemode.click", click_name)
+        put("containerinput.class", click_type["obf"])
+        put("containerinput.PICKUP", click_type["fields"]["PICKUP"])
+    interact_name = try_pick(gm,
+            "net.minecraft.world.InteractionResult interact(net.minecraft.world.entity.player.Player,net.minecraft.world.entity.Entity,net.minecraft.world.InteractionHand)")
+    if interact_name is not None:
+        put("gamemode.interact", interact_name)
     put("gamemode.startDestroyBlock", pick_args(gm, "startDestroyBlock"))
     put("gamemode.continueDestroyBlock", pick_args(gm, "continueDestroyBlock"))
     put("gamemode.stopDestroyBlock", pick_method(gm, "stopDestroyBlock"))
@@ -200,6 +217,8 @@ def main():
     menu = need(classes, "net.minecraft.world.inventory.AbstractContainerMenu")
     put("containermenu.class", menu["obf"])
     put("containermenu.slots", menu["fields"]["slots"])
+    if "containerId" in menu["fields"]:
+        put("containermenu.containerId", menu["fields"]["containerId"])
     slot = need(classes, "net.minecraft.world.inventory.Slot")
     put("slot.class", slot["obf"])
     put("slot.getItem", pick_method(slot, "getItem"))

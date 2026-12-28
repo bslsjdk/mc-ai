@@ -62,6 +62,13 @@ public final class BridgeHooks {
     private static java.lang.reflect.Constructor<?> inputStateCtor;
     private static java.lang.reflect.Constructor<?> vec2Ctor;
     private static Method gameModeDropItem;
+    private static Method gameModeClick;
+    private static Object containerInputPickup;
+    private static Method gameModeInteract;
+    private static Field containerMenuIdField;
+    private static int holdUseTicks;
+    private static Object holdUseHand;
+    private static int holdUseCount;
     private static Field levelField;
     private static Method levelDimension;
     private static Method resourceKeyLocation;
@@ -351,7 +358,26 @@ public final class BridgeHooks {
             if (!screenOpen) {
                 processCommands(client, player);
                 tickBlockBreak(client, currentLevel, player);
+                if (holdUseTicks > 0) {
+                    try {
+                        Object gameMode = gameModeField.get(client);
+                        if (gameMode != null && holdUseHand != null) {
+                            gameModeUseItem.invoke(gameMode, player, holdUseHand);
+                            holdUseCount++;
+                        }
+                    } catch (Throwable failure) {
+                        log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);
+                    }
+                    holdUseTicks--;
+                    if (holdUseTicks == 0) {
+                        log("MC_AI_AGENT_USE_HOLD_DONE tick=" + tickCount + " calls=" + holdUseCount);
+                    }
+                }
             } else {
+                if (holdUseTicks > 0) {
+                    holdUseTicks = 0;
+                    log("MC_AI_AGENT_USE_HOLD_ABORTED tick=" + tickCount + " reason=screen-open");
+                }
                 if (breaking) {
                     try {
                         Object gameMode = gameModeField.get(client);
@@ -657,6 +683,74 @@ public final class BridgeHooks {
                         }
                     } catch (Throwable failure) {
                         log("MC_AI_AGENT_DROP_ERROR " + failure);
+                    }
+                }
+                case "action_interact" -> {
+                    try {
+                        if (gameModeInteract == null) {
+                            log("MC_AI_AGENT_INTERACT_ERROR no mapped interact method");
+                            break;
+                        }
+                        if (!command.has("entityId")) {
+                            log("MC_AI_AGENT_INTERACT_ERROR missing entityId");
+                            break;
+                        }
+                        Object level = levelField.get(client);
+                        Object entity = level == null ? null : levelGetEntity.invoke(level, command.get("entityId").getAsInt());
+                        if (entity == null) {
+                            log("MC_AI_AGENT_INTERACT_SKIP reason=entity-missing id=" + command.get("entityId").getAsInt());
+                            break;
+                        }
+                        String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
+                        Object hand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
+                        Object result = gameModeInteract.invoke(gameModeField.get(client), player, entity, hand);
+                        log("MC_AI_AGENT_INTERACT tick=" + tickCount + " entityId="
+                                + command.get("entityId").getAsInt() + " hand=" + handName + " result=" + result);
+                    } catch (Throwable failure) {
+                        log("MC_AI_AGENT_INTERACT_ERROR " + failure);
+                    }
+                }
+                case "action_use_hold" -> {
+                    try {
+                        int ticks = command.has("ticks") ? command.get("ticks").getAsInt() : 40;
+                        if (ticks < 1) ticks = 1;
+                        if (ticks > 200) ticks = 200;
+                        String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
+                        holdUseHand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
+                        holdUseTicks = ticks;
+                        holdUseCount = 0;
+                        log("MC_AI_AGENT_USE_HOLD_STARTED tick=" + tickCount + " ticks=" + ticks + " hand=" + handName);
+                    } catch (Throwable failure) {
+                        log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);
+                    }
+                }
+                case "move_item" -> {
+                    try {
+                        if (gameModeClick == null || containerInputPickup == null) {
+                            log("MC_AI_AGENT_MOVE_ITEM_ERROR no mapped container click method");
+                            break;
+                        }
+                        if (!command.has("fromSlot") || !command.has("toSlot")) {
+                            log("MC_AI_AGENT_MOVE_ITEM_ERROR missing fromSlot/toSlot");
+                            break;
+                        }
+                        int from = command.get("fromSlot").getAsInt();
+                        int to = command.get("toSlot").getAsInt();
+                        int button = command.has("button") ? command.get("button").getAsInt() : 0;
+                        if (from < 0 || to < 0 || from > 255 || to > 255) {
+                            log("MC_AI_AGENT_MOVE_ITEM_ERROR bad slot from=" + from + " to=" + to);
+                            break;
+                        }
+                        Object menu = containerMenuField.get(player);
+                        int containerId = menu != null && containerMenuIdField != null
+                                ? containerMenuIdField.getInt(menu) : 0;
+                        Object gameMode = gameModeField.get(client);
+                        gameModeClick.invoke(gameMode, containerId, from, button, containerInputPickup, player);
+                        gameModeClick.invoke(gameMode, containerId, to, button, containerInputPickup, player);
+                        log("MC_AI_AGENT_MOVE_ITEM tick=" + tickCount + " containerId=" + containerId
+                                + " from=" + from + " to=" + to + " button=" + button);
+                    } catch (Throwable failure) {
+                        log("MC_AI_AGENT_MOVE_ITEM_ERROR " + failure);
                     }
                 }
                 case "close_screen" -> closeScreen(client, player);
@@ -1060,6 +1154,9 @@ public final class BridgeHooks {
         containerMenuField = publicField(playerClass2, required("player.containerMenu"));
         Class<?> containerMenuClass = Class.forName(required("containermenu.class"), false, loader);
         containerMenuSlotsField = publicField(containerMenuClass, required("containermenu.slots"));
+        if (MAPPING.getProperty("containermenu.containerId") != null) {
+            containerMenuIdField = fieldAny(containerMenuClass, required("containermenu.containerId"));
+        }
         Class<?> slotClass = Class.forName(required("slot.class"), false, loader);
         slotGetItem = slotClass.getMethod(required("slot.getItem"));
         closeContainer = playerClass2.getDeclaredMethod(required("player.closeContainer"));
@@ -1082,6 +1179,16 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("gamemode.dropItem") != null) {
             gameModeDropItem = gameModeClass.getMethod(required("gamemode.dropItem"), playerField.getType(), boolean.class);
+        }
+        if (MAPPING.getProperty("gamemode.click") != null) {
+            Class<?> clickTypeClass = Class.forName(required("containerinput.class"), false, loader);
+            containerInputPickup = clickTypeClass.getField(required("containerinput.PICKUP")).get(null);
+            gameModeClick = gameModeClass.getMethod(required("gamemode.click"),
+                    int.class, int.class, int.class, clickTypeClass, playerClass2);
+        }
+        if (MAPPING.getProperty("gamemode.interact") != null) {
+            gameModeInteract = gameModeClass.getMethod(required("gamemode.interact"),
+                    playerClass2, Class.forName(required("entity.class"), false, loader), handClass);
         }
         getInventory = playerClass2.getMethod(required("player.getInventory"));
         Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);

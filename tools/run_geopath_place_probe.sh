@@ -91,15 +91,45 @@ if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_PLACE_PROBE_OK' "$WORK/probe.out"; t
   pkill -f 'net.minecraft.client.main.Main' || true
   exit 1
 fi
-echo "== run the real-client operations probe (break/select/drop/recovery)"
+echo "== run the real-client operations probe (break/select/drop/use/pickup/equip/interact)"
 set +e
-"$GEO_PROBE_BIN" --ops "$ENDPOINT" 90 > "$WORK/ops.out" 2>&1 &
+"$GEO_PROBE_BIN" --ops "$ENDPOINT" 180 > "$WORK/ops.out" 2>&1 &
 OPS_PID=$!
 GIVEN_OPS=0
-for _ in $(seq 1 200); do
-  if [ "$GIVEN_OPS" = 0 ] && [ -f "$WORK/ops.out" ] && grep -q 'GEO_OPS_PROBE_READY' "$WORK/ops.out"; then
-    echo "give Tester minecraft:stone 16" >&3
-    GIVEN_OPS=1
+GIVEN_USE=0
+GIVEN_PICKUP=0
+GIVEN_EQUIP=0
+read_marker_xyz() {
+  grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
+}
+for _ in $(seq 1 420); do
+  if [ -f "$WORK/ops.out" ]; then
+    if [ "$GIVEN_OPS" = 0 ] && grep -q '^GEO_OPS_PROBE_READY ' "$WORK/ops.out"; then
+      echo "give Tester minecraft:stone 16" >&3
+      GIVEN_OPS=1
+    fi
+    if [ "$GIVEN_USE" = 0 ] && grep -q '^GEO_OPS_PROBE_USE_READY ' "$WORK/ops.out"; then
+      echo "give Tester minecraft:bread 2" >&3
+      GIVEN_USE=1
+    fi
+    if [ "$GIVEN_PICKUP" = 0 ] && grep -q '^GEO_OPS_PROBE_PICKUP_READY ' "$WORK/ops.out"; then
+      PXY=$(read_marker_xyz GEO_OPS_PROBE_PICKUP_READY)
+      PX=$(echo "$PXY" | awk '{print $1}'); PY=$(echo "$PXY" | awk '{print $2}'); PZ=$(echo "$PXY" | awk '{print $3}')
+      if [ -n "$PX" ] && [ -n "$PZ" ]; then
+        echo "summon minecraft:item $PX $PY $PZ {Item:{id:\"minecraft:dirt\",count:2}}" >&3
+        GIVEN_PICKUP=1
+      fi
+    fi
+    if [ "$GIVEN_EQUIP" = 0 ] && grep -q '^GEO_OPS_PROBE_EQUIP_READY ' "$WORK/ops.out"; then
+      EXYZ=$(read_marker_xyz GEO_OPS_PROBE_EQUIP_READY)
+      EX=$(echo "$EXYZ" | awk '{print $1}'); EY=$(echo "$EXYZ" | awk '{print $2}'); EZ=$(echo "$EXYZ" | awk '{print $3}')
+      if [ -n "$EX" ] && [ -n "$EZ" ]; then
+        echo "give Tester minecraft:diamond_chestplate 1" >&3
+        echo "give Tester minecraft:bucket 1" >&3
+        echo "summon minecraft:cow $(awk -v x="$EX" 'BEGIN{printf "%.3f", x+1.5}') $EY $EZ {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
+        GIVEN_EQUIP=1
+      fi
+    fi
   fi
   if ! kill -0 "$OPS_PID" 2>/dev/null; then break; fi
   sleep 0.5
