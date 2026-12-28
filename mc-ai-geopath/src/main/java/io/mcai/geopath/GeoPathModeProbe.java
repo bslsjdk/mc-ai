@@ -414,7 +414,7 @@ public final class GeoPathModeProbe {
             if (t == null) break;
             if (t.state.onGround() && Math.abs(t.state.x() - cx) < 0.12 && Math.abs(t.state.z() - cz) < 0.12
                     && Math.abs(t.state.y() - by) < 0.12 && Math.hypot(t.state.vx(), t.state.vz()) < 1e-9
-                    && t.inForward < 0.01f && !t.inJump) {
+                    && t.state.vy() < -0.05 && t.inForward < 0.01f && !t.inJump) {
                 start = t;
                 break;
             }
@@ -480,7 +480,7 @@ public final class GeoPathModeProbe {
             ActionTrajectory.Sample prev = samples.get(i - 1);
             Tick prevTick = capture.get(i - 1);
             JumpDynamics.State state = new JumpDynamics.State(prev.position(), prev.velocity(),
-                    prev.onGround(), yaw, prevTick.state.sprinting(), prevTick.state.sneaking());
+                    prev.onGround(), yaw, mode == MovementMode.SPRINT, mode == MovementMode.SNEAK);
             ActionTrajectory.Control c = samples.get(i).control();
             JumpDynamics.StepResult step = JumpDynamics.step(motion, world, profile.collisionShape(), state,
                     new JumpDynamics.TickInput(c.forward(), c.sideways(), c.jumping()), 100, envQuery);
@@ -821,12 +821,12 @@ public final class GeoPathModeProbe {
         // closest representable gap below 1.50 is used (engine unit test covers exact 1.49).
         arena.run(client,
                 String.format(Locale.ROOT, "fill %d %d %d %d %d %d air", bx + 1, by + 1, bz - 1, bx + 4, by + 1, bz + 1),
-                String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:white_carpet",
+                String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:snow[layers=1]",
                         bx, by, bz - 1, bx + 4, by, bz + 1),
                 String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:oak_slab[type=top]",
                         bx + 1, by + 1, bz - 1, bx + 4, by + 1, bz + 1),
                 String.format(Locale.ROOT, "tp Tester %.3f %.3f %.3f -90 0", cx, by + 0.2, cz));
-        double carpetY = by + 0.0625;
+        double carpetY = by + 0.125;
         if (tpHome(arena, client, source, cx, carpetY, cz, -90f) == null) {
             failures.add("gapSub150 start state unavailable");
             return;
@@ -843,7 +843,7 @@ public final class GeoPathModeProbe {
         boolean subBlockedOk = subEnd != null && subEnd.state.x() < bx + 1.05
                 && subEnd.state.onGround() && Math.abs(subEnd.state.y() - carpetY) <= 0.05;
         System.out.println(String.format(Locale.ROOT,
-                "GEO_MODE_PROBE_GAP_SUB150 clearance=1.4375 exact149Note=vanilla-block-grid-1/16 closestBelow150=true "
+                "GEO_MODE_PROBE_GAP_SUB150 clearance=1.375 exact149Note=vanilla-block-grid-cannot-express-1.49 closestBelow150=true "
                         + "sneakBlocked=%s end=%.3f,%.3f,%.3f onGround=%s",
                 subBlockedOk,
                 subEnd == null ? Double.NaN : subEnd.state.x(),
@@ -909,12 +909,25 @@ public final class GeoPathModeProbe {
             client.send(BridgeClient.setLook(yaw, 0f));
             client.send(BridgeClient.setInput(1, 0, false, true, false));
             List<Tick> ticks = new ArrayList<>();
-            Tick last = null;
-            for (int i = 0; i < EDGE_TICKS; i++) {
+            // Skip the crouch pose-change transient: start at the first settled sneak tick.
+            Tick first = null;
+            for (int i = 0; i < 10; i++) {
                 Tick t = nextTick(client, source);
                 if (t == null) break;
-                ticks.add(t);
-                last = t;
+                if (t.inSneak && t.inForward > 0.99f && t.state.onGround() && t.state.sneaking()) {
+                    first = t;
+                    break;
+                }
+            }
+            Tick last = first;
+            if (first != null) {
+                ticks.add(first);
+                for (int i = 1; i < EDGE_TICKS; i++) {
+                    Tick t = nextTick(client, source);
+                    if (t == null) break;
+                    ticks.add(t);
+                    last = t;
+                }
             }
             client.send(BridgeClient.releaseInput());
             if (last == null) {
@@ -942,10 +955,15 @@ public final class GeoPathModeProbe {
             double overhangX = Math.abs(ux) < 1e-9 ? 0 : (ux > 0 ? last.state.x() - edgeMaxX : edgeMinX - last.state.x());
             double overhangZ = Math.abs(uz) < 1e-9 ? 0 : (uz > 0 ? last.state.z() - edgeMaxZ : edgeMinZ - last.state.z());
             double finalSpeed = Math.hypot(last.state.vx(), last.state.vz());
+            double lastStep = 0;
+            if (ticks.size() >= 2) {
+                Tick prevTail = ticks.get(ticks.size() - 2);
+                lastStep = Math.hypot(last.state.x() - prevTail.state.x(), last.state.z() - prevTail.state.z());
+            }
             double moved = ux * (last.state.x() - cx) + uz * (last.state.z() - cz);
             boolean ok = allGround && sneakSeen && minY >= platformY - 0.05
                     && last.state.onGround() && Math.abs(last.state.y() - platformY) <= 0.05
-                    && moved > 0.8 && finalSpeed < 0.02
+                    && moved > 0.8 && lastStep <= 1e-4
                     && overhangX <= 0.31 && overhangZ <= 0.31
                     && overhangX >= -0.35 && overhangZ >= -0.35;
             if (!ok) {
@@ -955,9 +973,10 @@ public final class GeoPathModeProbe {
             }
             System.out.println(String.format(Locale.ROOT,
                     "GEO_MODE_PROBE_EDGE dir=%s final=%.4f,%.4f,%.4f overhang=%.4f,%.4f moved=%.4f "
-                            + "finalSpeed=%.4f allOnGround=%s sneakSeen=%s minY=%.4f ok=%s",
+                            + "lastStep=%.6f reportedDeltaMovement=%.4f allOnGround=%s nonGround=%d "
+                            + "sneakSeen=%s minY=%.4f ok=%s",
                     names[d], last.state.x(), last.state.y(), last.state.z(), overhangX, overhangZ,
-                    moved, finalSpeed, allGround, sneakSeen, minY, ok));
+                    moved, lastStep, finalSpeed, allGround, nonGround, sneakSeen, minY, ok));
             if ("E".equals(names[d])) {
                 eastEdgeTicks = ticks;
                 eastEdgeYaw = yaw;
@@ -1017,7 +1036,7 @@ public final class GeoPathModeProbe {
             double maxVelErr = defaultReplay[1];
             double minYDefault = defaultReplay[2];
             MotionParameters noBackOff = motion.withSneakEdgeBackOff(0.0);
-            double minYNoBackOff = replayEdgeMinY(world, profile, noBackOff, envQuery, eastEdgeTicks, eastEdgeYaw);
+            double minYNoBackOff = simulateEdgeMinY(world, profile, noBackOff, envQuery, eastEdgeTicks, eastEdgeYaw);
             boolean defaultSafe = minYDefault >= platformY - 0.05;
             boolean noBackOffFalls = minYNoBackOff < platformY - 0.5;
             System.out.println(String.format(Locale.ROOT,
@@ -1031,10 +1050,29 @@ public final class GeoPathModeProbe {
         }
     }
 
-    private static double replayEdgeMinY(CollisionWorld world, MovementProfile profile, MotionParameters motion,
-                                         io.geopath3d.action.EnvironmentMotionQuery envQuery, List<Tick> ticks,
-                                         float yaw) {
-        return replayEdgeResult(world, profile, motion, envQuery, ticks, yaw)[2];
+    /** Counterfactual accumulating simulation (e.g. sneakEdgeBackOff=0) from the real capture. */
+    private static double simulateEdgeMinY(CollisionWorld world, MovementProfile profile, MotionParameters motion,
+                                           io.geopath3d.action.EnvironmentMotionQuery envQuery, List<Tick> ticks,
+                                           float yaw) {
+        Tick first = ticks.get(0);
+        JumpDynamics.State state = new JumpDynamics.State(
+                new Vector3(first.state.x(), first.state.y(), first.state.z()),
+                new Vector3(first.state.vx(), first.state.vy(), first.state.vz()),
+                first.state.onGround(), yaw, false, true);
+        double minY = state.position().y();
+        for (int i = 1; i < ticks.size(); i++) {
+            Tick controlTick = ticks.get(i - 1);
+            JumpDynamics.StepResult step = JumpDynamics.step(motion, world, profile.collisionShape(), state,
+                    new JumpDynamics.TickInput(controlTick.inForward, controlTick.inSideways, controlTick.inJump),
+                    100, envQuery);
+            if (!step.ok()) {
+                System.out.println("GEO_MODE_PROBE_EDGE_SIM_UNSUPPORTED tick=" + i + " reason=" + step.reason());
+                break;
+            }
+            state = step.state();
+            minY = Math.min(minY, state.position().y());
+        }
+        return minY;
     }
 
     /** Returns {maxPositionError, maxVelocityError, minY} for a JumpDynamics replay of edge ticks. */
@@ -1049,7 +1087,7 @@ public final class GeoPathModeProbe {
             JumpDynamics.State state = new JumpDynamics.State(
                     new Vector3(prev.state.x(), prev.state.y(), prev.state.z()),
                     new Vector3(prev.state.vx(), prev.state.vy(), prev.state.vz()),
-                    prev.state.onGround(), yaw, prev.state.sprinting(), prev.state.sneaking());
+                    prev.state.onGround(), yaw, false, true);
             JumpDynamics.StepResult step = JumpDynamics.step(motion, world, profile.collisionShape(), state,
                     new JumpDynamics.TickInput(prev.inForward, prev.inSideways, prev.inJump), 100, envQuery);
             if (!step.ok()) break;
