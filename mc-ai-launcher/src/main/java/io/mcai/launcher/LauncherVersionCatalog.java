@@ -28,15 +28,18 @@ import java.util.Optional;
 public final class LauncherVersionCatalog {
     /** Real-client evidence is attached only after the matching CI run has passed. */
     private static final VersionEvidence TARGET_263_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
-            "run 52367346480 / job 161974787848",
+            "run 52367346480 / job 161974787848 (launcher world entry)",
             "26.3 vanilla launcher installs and enters singleplayer world under Xvfb + SDL offscreen (Mesa EGL software)");
+    private static final VersionEvidence TARGET_263_STATE_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
+            "run 52385359944 / job 162036891705 (agent state probe)",
+            "26.3 real client Minecraft.tick hook + bridge agent + GeoPath3D WorldStateSource state probe passed");
 
     private final VersionAdapterRegistry registry = new VersionAdapterRegistry();
     private final List<String> warnings = new ArrayList<>();
 
     public LauncherVersionCatalog() {
         register(BuiltinVersionMatrix.baseline1211());
-        register(BuiltinVersionMatrix.target263(TARGET_263_EVIDENCE));
+        register(BuiltinVersionMatrix.target263(TARGET_263_EVIDENCE, TARGET_263_STATE_EVIDENCE));
     }
 
     private void register(VersionDescriptor descriptor) {
