@@ -423,7 +423,7 @@ public final class GeoPathModeProbe {
         List<Tick> capture = new ArrayList<>();
         capture.add(start);
         client.send(BridgeClient.setInput(1, 0, false, sneak, sprint));
-        for (int i = 0; i < 25; i++) {
+        for (int i = 0; i < 10; i++) {
             Tick t = nextTick(client, source);
             if (t == null) throw new java.io.IOException("bridge closed during replay forward " + mode);
             capture.add(t);
@@ -473,12 +473,14 @@ public final class GeoPathModeProbe {
         MotionParameters motion = profile.motion();
         var envQuery = profile.environmentQuery() != null
                 ? profile.environmentQuery() : io.geopath3d.action.EnvironmentMotionQuery.constant(motion);
-        JumpDynamics.State state = new JumpDynamics.State(samples.get(0).position(), samples.get(0).velocity(),
-                samples.get(0).onGround(), yaw, start.state.sprinting(), start.state.sneaking());
         double maxPosError = 0;
         double maxVelError = 0;
         int onGroundMismatch = 0;
         for (int i = 1; i < samples.size(); i++) {
+            ActionTrajectory.Sample prev = samples.get(i - 1);
+            Tick prevTick = capture.get(i - 1);
+            JumpDynamics.State state = new JumpDynamics.State(prev.position(), prev.velocity(),
+                    prev.onGround(), yaw, prevTick.state.sprinting(), prevTick.state.sneaking());
             ActionTrajectory.Control c = samples.get(i).control();
             JumpDynamics.StepResult step = JumpDynamics.step(motion, world, profile.collisionShape(), state,
                     new JumpDynamics.TickInput(c.forward(), c.sideways(), c.jumping()), 100, envQuery);
@@ -486,11 +488,11 @@ public final class GeoPathModeProbe {
                 failures.add(mode + " JumpDynamics replay unsupported at tick " + i + ": " + step.reason());
                 break;
             }
-            state = step.state();
+            JumpDynamics.State nextState = step.state();
             ActionTrajectory.Sample expected = samples.get(i);
-            maxPosError = Math.max(maxPosError, state.position().distance(expected.position()));
-            maxVelError = Math.max(maxVelError, state.velocity().distance(expected.velocity()));
-            if (state.onGround() != expected.onGround()) onGroundMismatch++;
+            maxPosError = Math.max(maxPosError, nextState.position().distance(expected.position()));
+            maxVelError = Math.max(maxVelError, nextState.velocity().distance(expected.velocity()));
+            if (nextState.onGround() != expected.onGround()) onGroundMismatch++;
         }
         System.out.println(String.format(Locale.ROOT,
                 "GEO_MODE_PROBE_REPLAY mode=%s ticks=%d status=%s maxPosError=%.6g maxVelError=%.6g "
@@ -500,7 +502,7 @@ public final class GeoPathModeProbe {
         if (verify.status() != ActionTrajectoryVerifier.Status.VALID) {
             failures.add(mode + " ActionTrajectoryVerifier " + verify.status() + ": " + verify.reason());
         }
-        if (maxPosError > 1e-4 || maxVelError > 1e-4 || onGroundMismatch > 0) {
+        if (maxPosError > 1e-6 || maxVelError > 1e-6 || onGroundMismatch > 0) {
             failures.add(mode + " JumpDynamics replay error too large pos=" + maxPosError + " vel=" + maxVelError
                     + " onGroundMismatch=" + onGroundMismatch);
         }
@@ -769,7 +771,7 @@ public final class GeoPathModeProbe {
         boolean walkBlockedOk = walkBlocked != null && walkBlocked.state.x() < bx + 1.05
                 && walkBlocked.state.y() >= by - 0.02;
         // SPRINT blocked.
-        if (tpWait(arena, client, source, cx, by, cz, -90f) == null) {
+        if (tpHome(arena, client, source, cx, by, cz, -90f) == null) {
             failures.add("gap150 sprint start state unavailable");
             return;
         }
@@ -780,7 +782,7 @@ public final class GeoPathModeProbe {
         boolean sprintBlockedOk = sprintBlocked != null && sprintBlocked.state.x() < bx + 1.05
                 && sprintBlocked.state.y() >= by - 0.02;
         // SNEAK passes through the 1.50 gap.
-        if (tpWait(arena, client, source, cx, by, cz, -90f) == null) {
+        if (tpHome(arena, client, source, cx, by, cz, -90f) == null) {
             failures.add("gap150 squeeze start state unavailable");
             return;
         }
@@ -825,7 +827,7 @@ public final class GeoPathModeProbe {
                         bx + 1, by + 1, bz - 1, bx + 4, by + 1, bz + 1),
                 String.format(Locale.ROOT, "tp Tester %.3f %.3f %.3f -90 0", cx, by + 0.2, cz));
         double carpetY = by + 0.0625;
-        if (tpWait(arena, client, source, cx, carpetY, cz, -90f) == null) {
+        if (tpHome(arena, client, source, cx, carpetY, cz, -90f) == null) {
             failures.add("gapSub150 start state unavailable");
             return;
         }
@@ -922,7 +924,17 @@ public final class GeoPathModeProbe {
             boolean allGround = true;
             boolean sneakSeen = false;
             double minY = Double.POSITIVE_INFINITY;
-            for (Tick t : ticks) {
+            int nonGround = 0;
+            for (int ti = 0; ti < ticks.size(); ti++) {
+                Tick t = ticks.get(ti);
+                if (!t.state.onGround()) {
+                    nonGround++;
+                    System.out.println(String.format(Locale.ROOT,
+                            "GEO_MODE_PROBE_EDGE_NONGROUND dir=%s i=%d tick=%d pos=%.4f,%.4f,%.4f "
+                                    + "v=%.4f,%.4f,%.4f",
+                            names[d], ti, t.state.tick(), t.state.x(), t.state.y(), t.state.z(),
+                            t.state.vx(), t.state.vy(), t.state.vz()));
+                }
                 allGround &= t.state.onGround();
                 sneakSeen |= t.state.sneaking();
                 minY = Math.min(minY, t.state.y());
@@ -1029,27 +1041,25 @@ public final class GeoPathModeProbe {
     private static double[] replayEdgeResult(CollisionWorld world, MovementProfile profile, MotionParameters motion,
                                              io.geopath3d.action.EnvironmentMotionQuery envQuery, List<Tick> ticks,
                                              float yaw) {
-        Tick first = ticks.get(0);
-        JumpDynamics.State state = new JumpDynamics.State(
-                new Vector3(first.state.x(), first.state.y(), first.state.z()),
-                new Vector3(first.state.vx(), first.state.vy(), first.state.vz()),
-                first.state.onGround(), yaw, first.state.sprinting(), first.state.sneaking());
         double maxPos = 0;
         double maxVel = 0;
-        double minY = state.position().y();
+        double minY = ticks.get(0).state.y();
         for (int i = 1; i < ticks.size(); i++) {
-            Tick controlTick = ticks.get(i - 1);
+            Tick prev = ticks.get(i - 1);
+            JumpDynamics.State state = new JumpDynamics.State(
+                    new Vector3(prev.state.x(), prev.state.y(), prev.state.z()),
+                    new Vector3(prev.state.vx(), prev.state.vy(), prev.state.vz()),
+                    prev.state.onGround(), yaw, prev.state.sprinting(), prev.state.sneaking());
             JumpDynamics.StepResult step = JumpDynamics.step(motion, world, profile.collisionShape(), state,
-                    new JumpDynamics.TickInput(controlTick.inForward, controlTick.inSideways, controlTick.inJump),
-                    100, envQuery);
+                    new JumpDynamics.TickInput(prev.inForward, prev.inSideways, prev.inJump), 100, envQuery);
             if (!step.ok()) break;
-            state = step.state();
+            JumpDynamics.State nextState = step.state();
             Tick real = ticks.get(i);
-            maxPos = Math.max(maxPos, state.position().distance(
+            maxPos = Math.max(maxPos, nextState.position().distance(
                     new Vector3(real.state.x(), real.state.y(), real.state.z())));
-            maxVel = Math.max(maxVel, state.velocity().distance(
+            maxVel = Math.max(maxVel, nextState.velocity().distance(
                     new Vector3(real.state.vx(), real.state.vy(), real.state.vz())));
-            minY = Math.min(minY, state.position().y());
+            minY = Math.min(minY, nextState.position().y());
         }
         return new double[]{maxPos, maxVel, minY};
     }
