@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation project(':mc-ai-version-api')
     implementation 'com.google.code.gson:gson:2.11.0'
 }
 

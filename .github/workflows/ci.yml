@@ -260,6 +260,47 @@ jobs:
             ${{ runner.temp }}/mcai-vanilla/game/logs/latest.log
           if-no-files-found: ignore
 
+  launcher-vanilla-26.3-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher distribution
+        run: ./gradlew :mc-ai-launcher:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL, SDL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0
+
+      - name: Install vanilla 26.3, generate world and launch real vanilla client
+        run: tools/run_launcher_vanilla_test.sh "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" "$RUNNER_TEMP/mcai-vanilla-26.3" 26.3 25 minimal
+
+      - name: Upload launcher 26.3 test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-vanilla-26.3-test
+          path: |
+            ${{ runner.temp }}/mcai-vanilla-26.3/client-stdout.log
+            ${{ runner.temp }}/mcai-vanilla-26.3/launcher.out
+            ${{ runner.temp }}/mcai-vanilla-26.3/install.log
+            ${{ runner.temp }}/mcai-vanilla-26.3/server/server.log
+            ${{ runner.temp }}/mcai-vanilla-26.3/game/mcai-session.json
+            ${{ runner.temp }}/mcai-vanilla-26.3/game/logs/latest.log
+          if-no-files-found: ignore
+
   headless-experiment:
     needs: build
     runs-on: ubuntu-latest

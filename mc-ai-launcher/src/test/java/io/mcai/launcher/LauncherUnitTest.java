@@ -1,5 +1,6 @@
 package io.mcai.launcher;
 
+import io.mcai.version.VersionDescriptor;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
@@ -176,4 +177,67 @@ class LauncherUnitTest {
         assertNotNull(manifest.find("1.21.1"));
         assertNull(manifest.find("9.9.9"));
     }
+    @Test
+    void assetPolicySkipsOptionalAssetsByDefault(@TempDir Path temp) throws Exception {
+        assertTrue(AssetPolicy.MINIMAL.keep("minecraft/textures/block/stone.png"));
+        assertTrue(AssetPolicy.MINIMAL.keep("minecraft/font/default.json"));
+        assertTrue(AssetPolicy.MINIMAL.keep("minecraft/sounds.json"));
+        assertTrue(AssetPolicy.MINIMAL.keep("icons/icon_128x128.png"));
+        assertTrue(AssetPolicy.MINIMAL.keep("minecraft/lang/en_gb.json"));
+        assertFalse(AssetPolicy.MINIMAL.keep("minecraft/sounds/music/menu/menu1.ogg"));
+        assertFalse(AssetPolicy.MINIMAL.keep("minecraft/lang/de_de.json"));
+        assertFalse(AssetPolicy.NO_AUDIO.keep("minecraft/sounds/music/menu/menu1.ogg"));
+        assertTrue(AssetPolicy.NO_AUDIO.keep("minecraft/lang/de_de.json"));
+        assertTrue(AssetPolicy.FULL.keep("minecraft/sounds/music/menu/menu1.ogg"));
+        assertEquals(AssetPolicy.MINIMAL, AssetPolicy.parse(null));
+        assertEquals(AssetPolicy.FULL, AssetPolicy.parse("full"));
+    }
+
+    @Test
+    void assetPolicyFiltersIndexAndAccountsBytes(@TempDir Path temp) throws Exception {
+        String hash = "a".repeat(40);
+        String hash2 = "b".repeat(40);
+        String hash3 = "c".repeat(40);
+        String indexJson = "{\"objects\":{"
+                + "\"minecraft/sounds/a.ogg\":{\"hash\":\"" + hash + "\",\"size\":100},"
+                + "\"minecraft/lang/de_de.json\":{\"hash\":\"" + hash2 + "\",\"size\":50},"
+                + "\"minecraft/textures/a.png\":{\"hash\":\"" + hash3 + "\",\"size\":25}}}";
+        Path index = temp.resolve("index.json");
+        Files.writeString(index, indexJson);
+        VersionInstaller.AssetStats stats = VersionInstaller.applyAssetPolicy(AssetIndex.parse(indexJson), index,
+                AssetPolicy.MINIMAL);
+        assertEquals(3, stats.totalObjects());
+        assertEquals(1, stats.keptObjects());
+        assertEquals(2, stats.skippedObjects());
+        assertEquals(175, stats.totalBytes());
+        assertEquals(25, stats.keptBytes());
+        assertEquals(150, stats.skippedBytes());
+        String filtered = Files.readString(index);
+        assertTrue(filtered.contains("minecraft/textures/a.png"));
+        assertFalse(filtered.contains("minecraft/sounds/a.ogg"));
+        assertFalse(filtered.contains("minecraft/lang/de_de.json"));
+    }
+
+    @Test
+    void launcherCatalogDeclares263AndRequiresRealEvidenceForSupported() throws Exception {
+        LauncherVersionCatalog catalog = new LauncherVersionCatalog();
+        VersionDescriptor baseline = catalog.descriptor("1.21.1").orElseThrow();
+        VersionDescriptor target = catalog.descriptor("26.3").orElseThrow();
+        assertEquals("1.21.1", baseline.id());
+        assertTrue(baseline.supported());
+        assertEquals(io.mcai.version.SupportLevel.EXPERIMENTAL, target.supportLevel());
+        assertEquals(io.mcai.version.VersionRole.PRIMARY_TARGET, target.role());
+        assertEquals(25, target.javaMajor());
+        assertEquals("34", target.assetsIndex());
+        assertTrue(catalog.warnings().stream().anyMatch(w -> w.contains("26.3")));
+        var report = catalog.detectCapabilities(target, true, true);
+        assertTrue(report.callable(io.mcai.version.CapabilityId.PLAYER_STATE));
+        assertFalse(report.degradations().isEmpty());
+        var missing = catalog.detectCapabilities(baseline, false, false);
+        assertEquals(io.mcai.version.CapabilityAvailability.UNAVAILABLE,
+                missing.declaration(io.mcai.version.CapabilityId.PLAYER_STATE).orElseThrow().availability());
+        assertEquals(io.mcai.version.MissingReason.ENVIRONMENT_MISSING,
+                missing.missingReason(io.mcai.version.CapabilityId.PLAYER_STATE).orElseThrow().reason());
+    }
+
 }

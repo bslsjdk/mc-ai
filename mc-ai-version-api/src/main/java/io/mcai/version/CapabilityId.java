@@ -1,0 +1,42 @@
+package io.mcai.version;
+
+import java.util.regex.Pattern;
+
+/** Stable capability identifier shared by version adapters and the external contract. */
+public record CapabilityId(String id) implements Comparable<CapabilityId> {
+    private static final Pattern PATTERN = Pattern.compile("[a-z][a-z0-9_.-]*");
+
+    public static final CapabilityId PLAYER_STATE = of("player.state");
+    public static final CapabilityId INVENTORY = of("inventory");
+    public static final CapabilityId HOTBAR_EQUIP = of("inventory.hotbar_equip");
+    public static final CapabilityId WORLD_BLOCKS = of("world.blocks");
+    public static final CapabilityId ENTITIES = of("world.entities");
+    public static final CapabilityId MOVEMENT = of("player.movement");
+    public static final CapabilityId LOOK = of("player.look");
+    public static final CapabilityId BLOCK_BREAK = of("block.break");
+    public static final CapabilityId BLOCK_PLACE = of("block.place");
+    public static final CapabilityId ITEM_USE = of("item.use");
+    public static final CapabilityId ITEM_DROP = of("item.drop");
+    public static final CapabilityId ITEM_PICKUP = of("item.pickup");
+    public static final CapabilityId CONTAINER = of("container");
+    public static final CapabilityId CRAFTING = of("crafting");
+    public static final CapabilityId ENTITY_ATTACK = of("entity.attack");
+    public static final CapabilityId ENTITY_INTERACT = of("entity.interact");
+    public static final CapabilityId EXECUTION_RESULTS = of("execution.results");
+    public static final CapabilityId CAPABILITY_DISCOVERY = of("capability.discovery");
+
+    public CapabilityId {
+        if (id == null || !PATTERN.matcher(id).matches()) {
+            throw new IllegalArgumentException("invalid capability id: " + id);
+        }
+    }
+
+    public static CapabilityId of(String id) {
+        return new CapabilityId(id);
+    }
+
+    @Override
+    public int compareTo(CapabilityId other) {
+        return id.compareTo(other.id);
+    }
+}
