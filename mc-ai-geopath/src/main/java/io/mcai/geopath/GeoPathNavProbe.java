@@ -3,6 +3,7 @@ package io.mcai.geopath;
 import com.google.gson.JsonObject;
 import io.geopath3d.api.goal.GoalSpec;
 import io.geopath3d.math.Vector3;
+import io.geopath3d.runtime.NavigationExecutionController;
 import io.geopath3d.runtime.RegionVersion;
 import io.geopath3d.runtime.WorldStateSource;
 import io.mcai.bridge.protocol.BridgeClient;
@@ -42,7 +43,8 @@ public final class GeoPathNavProbe {
         }
         Path endpointFile = Path.of(args[0]);
         long deadline = System.currentTimeMillis() + (args.length > 1 ? Long.parseLong(args[1]) : 180) * 1000L;
-        Path readyFile = args.length > 2 ? Path.of(args[2]) : null;
+        Path readyFile = args.length > 2 && !args[2].isBlank() ? Path.of(args[2]) : null;
+        boolean takeoverMode = args.length > 3 && "--takeover".equals(args[3]);
         while (!Files.isRegularFile(endpointFile)) {
             if (System.currentTimeMillis() > deadline) {
                 throw new java.io.IOException("endpoint file not found: " + endpointFile);
@@ -209,6 +211,8 @@ public final class GeoPathNavProbe {
             boolean holdingForDelta = false;
             boolean holdDone = readyFile == null;
             boolean success = false;
+            boolean takeoverVerified = false;
+            boolean takeoverSent = false;
             while (System.currentTimeMillis() < deadline) {
                 JsonObject message = client.read();
                 if (message == null) {
@@ -391,12 +395,41 @@ public final class GeoPathNavProbe {
                         client.send(BridgeClient.releaseInput());
                         inputHeld = false;
                     }
+                    if (takeoverMode) {
+                        System.out.println("GEO_NAV_TAKEOVER_PROBE_FAILED arrived before manual takeover");
+                        System.out.flush();
+                        return 1;
+                    }
                     System.out.println("GEO_NAV_PROBE_ARRIVED ticks=" + ticks + " moved="
                             + Math.hypot(state.x() - start.x(), state.z() - start.z())
                             + " controller=" + session.controllerState() + " inputHeld=" + inputHeld);
                     System.out.println("GEO_NAV_PROBE_INPUT_RELEASED held=" + inputHeld);
                     System.out.flush();
                     success = true;
+                    break;
+                }
+                if (takeoverMode && !takeoverSent && step.phase() == GeoPathNavigationSession.Phase.RUNNING
+                        && ticks >= 15) {
+                    JsonObject open = BridgeClient.message("open_inventory");
+                    client.send(open);
+                    takeoverSent = true;
+                    System.out.println("GEO_NAV_PROBE_TAKEOVER_TRIGGER tick=" + ticks
+                            + " x=" + state.x() + " y=" + state.y() + " z=" + state.z());
+                    System.out.flush();
+                }
+                if (takeoverMode && step.phase() == GeoPathNavigationSession.Phase.FAILED
+                        && step.detail() != null && step.detail().contains("manual takeover")) {
+                    if (inputHeld) {
+                        client.send(BridgeClient.releaseInput());
+                        inputHeld = false;
+                    }
+                    takeoverVerified = true;
+                    System.out.println("GEO_NAV_PROBE_TAKEOVER_DETECTED ticks=" + ticks
+                            + " phase=" + step.phase() + " controller=" + session.controllerState()
+                            + " inputHeld=" + inputHeld + " detail=" + step.detail());
+                    System.out.println("GEO_NAV_PROBE_TAKEOVER_NOT_ARRIVED phase=" + step.phase()
+                            + " arrived=" + (step.phase() == GeoPathNavigationSession.Phase.ARRIVED));
+                    System.out.flush();
                     break;
                 }
                 if (step.phase() == GeoPathNavigationSession.Phase.FAILED
@@ -456,6 +489,19 @@ public final class GeoPathNavProbe {
                 Thread.sleep(300L);
             }
             boolean inputReleased = !inputHeld;
+            if (takeoverMode) {
+                if (takeoverVerified && session.phase() == GeoPathNavigationSession.Phase.FAILED
+                        && session.controllerState() == NavigationExecutionController.State.FAILED
+                        && inputReleased) {
+                    System.out.println("GEO_NAV_PROBE_RESULT ticks=" + ticks + " phase=FAILED controller=FAILED inputReleased=true detail=" + session.detail());
+                    System.out.println("GEO_NAV_TAKEOVER_PROBE_OK");
+                    return 0;
+                }
+                System.err.println("GEO_NAV_TAKEOVER_PROBE_FAILED verified=" + takeoverVerified
+                        + " phase=" + session.phase() + " controller=" + session.controllerState()
+                        + " inputReleased=" + inputReleased + " detail=" + session.detail());
+                return 1;
+            }
             double moved = Math.hypot(last.x() - start.x(), last.z() - start.z());
             double remaining = Math.hypot(last.x() - goalX, last.z() - goalZ);
             double vertical = Math.abs(last.y() - goalY);

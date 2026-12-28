@@ -138,6 +138,8 @@ public final class BridgeHooks {
     private static Method closeContainer;
     private static Method setScreen;
     private static Class<?> containerScreenClass;
+    private static Class<?> inventoryScreenClass;
+    private static java.lang.reflect.Constructor<?> inventoryScreenCtor;
     private static Class<?> inputClass;
 
     private BridgeHooks() {
@@ -549,6 +551,10 @@ public final class BridgeHooks {
                     }
                 }
                 case "close_screen" -> closeScreen(client, player);
+                case "open_inventory" -> {
+                    Object screen = inventoryScreenCtor.newInstance(player);
+                    setScreen.invoke(client, screen);
+                }
                 case "request_container" -> handleRequestContainer(player, command);
                 case "request_inventory" -> {
                     Object inventory = getInventory.invoke(player);
@@ -834,6 +840,8 @@ public final class BridgeHooks {
         blockPosCtor = blockPosClass2.getConstructor(int.class, int.class, int.class);
         levelGetEntity = clientLevelClass2.getMethod(required("level.getEntity"), int.class);
         Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
+        inventoryScreenClass = Class.forName(required("inventoryscreen.class"), false, loader);
+        inventoryScreenCtor = inventoryScreenClass.getConstructor(playerClass2);
         containerMenuField = publicField(playerClass2, required("player.containerMenu"));
         Class<?> containerMenuClass = Class.forName(required("containermenu.class"), false, loader);
         containerMenuSlotsField = publicField(containerMenuClass, required("containermenu.slots"));

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Stage 5 navigation chain probe: real vanilla client + bridge agent + GeoPath3D
 # collector -> GoalResolver -> PlanOutput -> NavigationExecutionController -> bridge input.
-# Usage: run_geopath_nav_probe.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir>
+# Usage: run_geopath_nav_probe.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir> [takeover]
 set -euo pipefail
 LAUNCHER="$1"
 AGENT_JAR="$2"
 GEO_PROBE_BIN="$3"
 MAPPING="$4"
 WORK="$5"
+MODE="${6:-}"
 ROOT="$WORK/root"
 GAME="$WORK/game"
 rm -rf "$WORK"
@@ -69,11 +70,16 @@ fi
 
 echo "== run GeoPath3D navigation chain probe"
 set +e
-"$GEO_PROBE_BIN" --nav "$ENDPOINT" 180 > "$WORK/probe.out" 2>&1
+if [ "$MODE" = "takeover" ]; then
+  "$GEO_PROBE_BIN" --nav "$ENDPOINT" 180 "" --takeover > "$WORK/probe.out" 2>&1
+else
+  "$GEO_PROBE_BIN" --nav "$ENDPOINT" 180 > "$WORK/probe.out" 2>&1
+fi
 PROBE_CODE=$?
 set -e
 cat "$WORK/probe.out"
-if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_NAV_PROBE_OK' "$WORK/probe.out"; then
+if [ "$MODE" = "takeover" ]; then REQUIRED_OK='GEO_NAV_TAKEOVER_PROBE_OK'; else REQUIRED_OK='GEO_NAV_PROBE_OK'; fi
+if [ "$PROBE_CODE" != 0 ] || ! grep -q "$REQUIRED_OK" "$WORK/probe.out"; then
   echo "geopath nav probe failed (exit $PROBE_CODE)"
   echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
   echo "--- client log tail"; tail -120 "$CLIENT_LOG" | cut -c1-300 || true
@@ -88,4 +94,4 @@ wait "$LAUNCHER_PID" || true
 if grep -q '---- Minecraft Crash Report ----' "$CLIENT_LOG" 2>/dev/null; then
   echo "crash report found in client log"; exit 1
 fi
-echo "== geopath nav probe passed"
+echo "== geopath nav probe passed ($MODE)"

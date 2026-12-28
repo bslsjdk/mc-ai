@@ -87,6 +87,8 @@ def main():
     put("minecraft.screenField", mc["fields"]["screen"])
     put("minecraft.setScreen", pick_args(mc, "setScreen"))
     put("minecraft.gameMode", mc["fields"]["gameMode"])
+    inv = need(classes, "net.minecraft.client.gui.screens.inventory.InventoryScreen")
+    put("inventoryscreen.class", inv["obf"])
 
     lp = need(classes, "net.minecraft.client.player.LocalPlayer")
     put("localplayer.class", lp["obf"])
