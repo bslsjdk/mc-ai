@@ -52,11 +52,12 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
 
 ```
 mc-ai-api/            pure-Java plugin API (no dependencies)
+mc-ai-version-api/    pure-Java version adapter SPI, support matrix and capability model (no dependencies)
 mc-ai-core/           plugin registry, dependency graph and lifecycle kernel (depends only on mc-ai-api)
 mc-ai-runtime-api/    pure-Java Runtime SPI: state machine, events, snapshot, adapter contract (no dependencies)
 mc-ai-client-fabric/  Fabric 1.21.1 client adapter, entrypoint and built-in runtime plugin (Loom)
-mc-ai-launcher/       minimal vanilla launcher: install, Java, profiles, launch/stop/status/logs (pure Java + Gson)
-mc-ai-bridge-protocol/ pure-Java loopback IPC protocol 1.0, endpoint/auth, PlayerState, BridgeClient, BridgeProbe
+mc-ai-launcher/       vanilla launcher: versions/matrix, asset policy, Java, profiles, launch/stop/status/logs (pure Java + Gson)
+mc-ai-bridge-protocol/ pure-Java loopback IPC protocol 1.0 + unified operation DTOs, endpoint/auth, PlayerState, BridgeClient, BridgeProbe
 mc-ai-geopath/        GeoPath3D 0.5.0 adapter: BridgeWorldStateSource (WorldStateSource) + real-client state probe
 mc-ai-bridge-agent/   Java Agent (Premain + ASM): tick hook, player state read, loopback BridgeServer, input commands
 docs/                 architecture, plugin API and runtime SPI documentation

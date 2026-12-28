@@ -6,6 +6,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import io.mcai.version.CapabilityDeclaration;
+import io.mcai.version.CapabilityReport;
+import io.mcai.version.VersionDescriptor;
 
 /** Command-line entry point for the mc-ai launcher (stage 2 minimal launcher). */
 public final class Main {
@@ -38,10 +41,59 @@ public final class Main {
             case "install" -> {
                 Path root = root(options);
                 String version = required(options, "version");
+                AssetPolicy policy = AssetPolicy.parse(value(options, "assets-policy", "minimal"));
                 VersionInstaller installer = new VersionInstaller(root, Platform.current(), new HttpDownloader(),
                         line -> System.out.println("[install] " + line));
-                VersionInstaller.InstalledVersion installed = installer.install(version, flag(options, "server"));
+                VersionInstaller.InstallReport report = installer.installWithReport(version, flag(options, "server"),
+                        policy, flag(options, "allow-unverified-version"));
+                VersionInstaller.InstalledVersion installed = report.version();
                 System.out.println("installed " + installed.id() + " at " + installed.versionDir());
+                System.out.println("INSTALL_REPORT id=" + installed.id()
+                        + " policy=" + report.assetPolicy().name().toLowerCase(java.util.Locale.ROOT)
+                        + " " + report.assets().summary().replace("assets policy=", "policy=")
+                        + " installMillis=" + report.installMillis()
+                        + " support=" + (report.descriptor() == null ? "UNVERIFIED" : report.descriptor().supportLevel()));
+                return 0;
+            }
+            case "matrix" -> {
+                LauncherVersionCatalog catalog = new LauncherVersionCatalog();
+                for (VersionDescriptor descriptor : catalog.descriptors()) {
+                    System.out.println("MATRIX id=" + descriptor.id()
+                            + " role=" + descriptor.role()
+                            + " support=" + descriptor.supportLevel()
+                            + " adapter=" + descriptor.adapterId()
+                            + " family=" + descriptor.family()
+                            + " java=" + descriptor.javaMajor()
+                            + " assetsIndex=" + descriptor.assetsIndex()
+                            + " evidence=" + descriptor.evidence().size()
+                            + " capabilities=" + descriptor.capabilities().size()
+                            + (descriptor.unsupportedReason().isEmpty() ? "" : " reason=" + descriptor.unsupportedReason()));
+                }
+                for (String warning : catalog.warnings()) System.out.println(warning);
+                return 0;
+            }
+            case "capabilities" -> {
+                String version = required(options, "version");
+                LauncherVersionCatalog catalog = new LauncherVersionCatalog();
+                VersionDescriptor descriptor = catalog.descriptor(version)
+                        .orElseThrow(() -> new LauncherException("VERSION_UNSUPPORTED",
+                                "version not in support matrix: " + version));
+                CapabilityReport report = catalog.detectCapabilities(descriptor,
+                        flag(options, "headless"), !options.containsKey("client-unavailable"));
+                System.out.println("CAPABILITY_REPORT version=" + report.versionId()
+                        + " adapter=" + report.adapterId()
+                        + " callable=" + report.declarations().values().stream()
+                        .filter(d -> report.callable(d.capability())).count()
+                        + " missing=" + report.missing().size()
+                        + " degradations=" + report.degradations().size());
+                for (CapabilityDeclaration declaration : report.declarations().values()) {
+                    System.out.println("CAPABILITY id=" + declaration.capability().id()
+                            + " availability=" + declaration.availability()
+                            + (declaration.error() == null ? "" : " error=" + declaration.error().code()
+                            + " reason=" + declaration.error().reason() + " retryable=" + declaration.error().retryable())
+                            + (declaration.degradations().isEmpty() ? ""
+                            : " degradations=" + declaration.degradations().size()));
+                }
                 return 0;
             }
             case "versions" -> {
@@ -144,16 +196,21 @@ public final class Main {
             gameArgs.add("--quickPlayMultiplayer");
             gameArgs.add(first(options, "server"));
         }
+        boolean headless = !flag(options, "rendered")
+                && !("false".equalsIgnoreCase(value(options, "headless", "true")));
         LaunchOptions launchOptions = new LaunchOptions(root, version, gameDir, Account.offline(name),
                 options.containsKey("java") ? Path.of(first(options, "java")) : null,
                 Integer.parseInt(value(options, "memory", "512")),
                 options.getOrDefault("jvm-arg", List.of()),
                 gameArgs,
                 options.containsKey("log") ? Path.of(first(options, "log")) : null,
-                options.containsKey("session") ? Path.of(first(options, "session")) : null);
+                options.containsKey("session") ? Path.of(first(options, "session")) : null,
+                headless);
         LauncherService service = new LauncherService(root);
         LauncherService.Launched launched = service.launch(launchOptions);
-        System.out.println("started pid=" + launched.process().pid() + " log=" + launched.session().logFile());
+        System.out.println("started pid=" + launched.process().pid() + " log=" + launched.session().logFile()
+                + " headless=" + (headless && launchOptions.jvmArgs().stream()
+                .noneMatch(a -> a.startsWith("-Dmcai.agent.headless="))));
         System.out.flush();
         int exit = launched.waitFor();
         String crash = CrashDetector.detect(launched.session().logFile(), exit);
@@ -207,7 +264,10 @@ public final class Main {
         System.out.println("""
                 mc-ai launcher (stage 2)
                 commands:
-                  install --root DIR --version ID [--server]
+                  install --root DIR --version ID [--server] [--assets-policy minimal|no-audio|full]
+                          [--allow-unverified-version]
+                  matrix
+                  capabilities --version ID [--headless] [--client-unavailable]
                   versions --root DIR
                   java-list --root DIR
                   java-install --root DIR --major N
@@ -218,6 +278,7 @@ public final class Main {
                   launch --root DIR --version ID --game-dir DIR --name PLAYER --offline [--memory MB]
                          [--java PATH] [--quick-play-singleplayer WORLD] [--server HOST:PORT]
                          [--log FILE] [--session FILE] [--jvm-arg ARG]... [--game-arg ARG]...
+                         [--rendered | --headless false]  (default: headless -Dmcai.agent.headless=true)
                   stop --session FILE
                   status --session FILE
                   logs --log FILE [--lines N]
