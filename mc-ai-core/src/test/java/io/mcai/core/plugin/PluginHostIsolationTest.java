@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,6 +21,10 @@ class PluginHostIsolationTest {
     @TempDir
     Path temp;
 
+    private static final List<String> API_CLASSES = List.of("McAiPlugin.class", "PluginApiVersion.class",
+            "PluginCapability.class", "PluginContext.class", "PluginDependency.class", "PluginDescriptor.class",
+            "PluginException.class", "PluginHostRpc.class", "PluginState.class", "PluginValidation.class");
+
     private static void writeJarEntry(java.util.zip.ZipOutputStream out, String name) throws IOException {
         try (InputStream in = PluginHostIsolationTest.class.getClassLoader().getResourceAsStream(name)) {
             if (in == null) throw new IllegalStateException("missing class: " + name);
@@ -29,33 +34,46 @@ class PluginHostIsolationTest {
         }
     }
 
-    @Test
-    void isolatedPluginRunsInChildJvmThroughDefaultHost() throws Exception {
+    private Path buildApiJar() throws IOException {
         Path apiJar = temp.resolve("mc-ai-api.jar");
-        Path coreJar = temp.resolve("mc-ai-core.jar");
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(apiJar))) {
-            for (String name : List.of("McAiPlugin.class", "PluginApiVersion.class", "PluginCapability.class",
-                    "PluginContext.class", "PluginDependency.class", "PluginDescriptor.class",
-                    "PluginException.class", "PluginState.class", "PluginValidation.class")) {
+            for (String name : API_CLASSES) {
                 writeJarEntry(out, "io/mcai/api/" + name);
             }
         }
+        return apiJar;
+    }
+
+    private Path buildCoreJar() throws IOException {
+        Path coreJar = temp.resolve("mc-ai-core.jar");
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(coreJar))) {
             writeJarEntry(out, "io/mcai/core/plugin/PluginHostMain.class");
             writeJarEntry(out, "io/mcai/core/plugin/PluginHostMain$IsolatedContext.class");
         }
-        Path fixtureJar = temp.resolve("fixture.jar");
+        return coreJar;
+    }
+
+    private Path buildPluginSource(String id, String fixtureClass, String permissions, String filePrefix) throws IOException {
+        Path fixtureJar = temp.resolve(filePrefix + ".jar");
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(fixtureJar))) {
-            writeJarEntry(out, "io/mcai/core/plugin/fixture/FixturePlugin.class");
+            writeJarEntry(out, "io/mcai/core/plugin/fixture/" + fixtureClass + ".class");
         }
-        Path src = temp.resolve("src");
+        Path src = temp.resolve("src-" + id);
         Files.createDirectories(src);
-        Files.copy(fixtureJar, src.resolve("fixture.jar"));
-        Files.writeString(src.resolve("plugin.json"), "{\"id\":\"example.isolated\",\"version\":\"1.0.0\","
-                + "\"apiVersion\":\"1.0\",\"entrypoint\":\"io.mcai.core.plugin.fixture.FixturePlugin\","
-                + "\"permissions\":[\"READ_GAME_STATE\"],"
-                + "\"files\":[{\"path\":\"fixture.jar\",\"sha256\":\""
+        Files.copy(fixtureJar, src.resolve("plugin.jar"));
+        Files.writeString(src.resolve("plugin.json"), "{\"id\":\"" + id + "\",\"version\":\"1.0.0\","
+                + "\"apiVersion\":\"1.0\",\"entrypoint\":\"io.mcai.core.plugin.fixture." + fixtureClass + "\","
+                + "\"permissions\":" + permissions + ","
+                + "\"files\":[{\"path\":\"plugin.jar\",\"sha256\":\""
                 + PluginStore.sha256Public(Files.readAllBytes(fixtureJar)) + "\"}]}");
+        return src;
+    }
+
+    @Test
+    void isolatedPluginRunsInChildJvmThroughDefaultHost() throws Exception {
+        Path apiJar = buildApiJar();
+        Path coreJar = buildCoreJar();
+        Path src = buildPluginSource("example.isolated", "FixturePlugin", "[\"READ_GAME_STATE\"]", "fixture");
 
         Path marker = temp.resolve("child-marker.txt");
         System.setProperty("mcai.test.marker", marker.toString());
@@ -83,6 +101,56 @@ class PluginHostIsolationTest {
             host.unload("example.isolated");
             assertFalse(host.isLoaded("example.isolated"));
             assertTrue(Files.readString(marker).contains("stop:example.isolated"));
+            host.close();
+        } finally {
+            System.clearProperty("mcai.test.marker");
+        }
+    }
+
+    @Test
+    void hostRpcIsPermissionGatedForIsolatedPlugins() throws Exception {
+        Path apiJar = buildApiJar();
+        Path coreJar = buildCoreJar();
+        Path allowedSrc = buildPluginSource("example.rpc-allowed", "RpcFixturePlugin",
+                "[\"READ_GAME_STATE\"]", "rpc-allowed");
+        Path deniedSrc = buildPluginSource("example.rpc-denied", "RpcFixturePlugin",
+                "[\"ACCESS_FILES\"]", "rpc-denied");
+
+        Path marker = temp.resolve("rpc-marker.txt");
+        System.setProperty("mcai.test.marker", marker.toString());
+        try {
+            PluginStore store = new PluginStore(temp.resolve("plugins"));
+            PluginManager manager = new PluginManager();
+            PluginRpcBroker.Backend backend = (pluginId, method, args) ->
+                    Map.of("method", method, "key", String.valueOf(args.get("key")), "plugin", pluginId);
+            PluginIsolationConfig isolation = PluginIsolationConfig.of(apiJar, coreJar, 64,
+                    id -> id.startsWith("example.rpc"), backend);
+            PluginHost host = new PluginHost(store, manager, new PluginLog(), isolation);
+
+            PluginStore.InstalledPlugin allowed = store.install(allowedSrc);
+            PluginStore.InstalledPlugin denied = store.install(deniedSrc);
+            store.grants().grant(allowed.manifest(), allowed.contentHash());
+            store.grants().grant(denied.manifest(), denied.contentHash());
+            store.enable(allowed.id());
+            store.enable(denied.id());
+            host.loadEnabled();
+            host.startAll();
+
+            long deadline = System.currentTimeMillis() + 8000;
+            while (System.currentTimeMillis() < deadline) {
+                if (Files.exists(marker)) {
+                    String content = Files.readString(marker);
+                    if (content.contains("example.rpc-allowed") && content.contains("example.rpc-denied")) {
+                        break;
+                    }
+                }
+                Thread.sleep(50);
+            }
+            String content = Files.readString(marker);
+            assertTrue(content.contains("\"ok\":true"), "allowed plugin should get ok result: " + content);
+            assertTrue(content.contains("alpha"), "allowed plugin should receive backend value: " + content);
+            assertTrue(content.contains("\"error\":\"DENIED\""), "denied plugin should get DENIED: " + content);
+            assertFalse(host.log().query("example.rpc-denied", 20).isEmpty());
             host.close();
         } finally {
             System.clearProperty("mcai.test.marker");

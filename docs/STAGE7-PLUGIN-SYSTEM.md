@@ -55,8 +55,14 @@
 - `PluginDeveloperToolsTest` 端到端覆盖 create_project → build → test → check → install → request_grant/confirm_grant → enable → disable → uninstall；core 测试 33 → 34 全过。
 - 注意：`plugin.test` 只运行插件自测，不执行真实客户端集成测试；该边界保持只有授权后在受控流程里才能进真实客户端。
 
+## 隔离插件权限 RPC 边界（本轮）
+
+- `mc-ai-api` 新增零依赖接口 `PluginHostRpc`（`call(method, argsJson) -> json`），隔离子进程通过 `PluginContext.findService(PluginHostRpc.class)` 获取；`PluginHostMain` 以 `RPC`/`RPC_RESULT` 行协议转发给宿主。
+- `PluginRpcBroker` 在宿主侧做默认拒绝的权限门禁：`game.read_state→READ_GAME_STATE`、`game.control_player→CONTROL_PLAYER`、`files.read→ACCESS_FILES`、`config.modify→MODIFY_CONFIG`、`system.execute→EXECUTE_SYSTEM`；未授权/未知能力返回 `DENIED` 并写有界日志，后端数据由 `PluginRpcBroker.Backend` 注入，传输层不携带游戏数据。
+- `PluginIsolationConfig` 增加可选 backend；`PluginHost` 为每个隔离插件构造 broker 并传给子进程。
+- 新增 `PluginRpcBrokerTest`（2 项）与 `PluginHostIsolationTest.hostRpcIsPermissionGatedForIsolatedPlugins`（真实子 JVM：授权插件拿到后端结果、未授权插件拿到 DENIED 且不触达后端）；core 测试 34 → 37 全过。
+
 ## 尚未做（阶段 7 剩余）
 
-- 隔离插件与宿主之间的权限 RPC 边界（游戏状态/操作等 API 代理）。
 - 权限授权的 UI 确认流（当前 core 已拆 request/confirm，由 UI 层调用 confirm）。
 - 真实客户端内的插件端到端验收（示例视觉/音频能力包）。

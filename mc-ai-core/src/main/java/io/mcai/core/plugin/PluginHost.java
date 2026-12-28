@@ -66,10 +66,12 @@ public final class PluginHost implements AutoCloseable {
         PluginDescriptor descriptor = descriptorOf(installed.manifest());
         if (isolation != null && isolation.isolated().test(id)) {
             try {
+                PluginRpcBroker broker = new PluginRpcBroker(id, installed.manifest().permissions(),
+                        log, isolation.backend());
                 PluginHostProcess child = PluginHostProcess.start(installed,
                         isolation.apiJar().toString(),
                         isolation.bootstrapJar() == null ? null : isolation.bootstrapJar().toString(),
-                        isolation.heapMb(), isolation.readyMs());
+                        isolation.heapMb(), isolation.readyMs(), broker);
                 isolated.put(id, child);
                 log.record(id, "INFO", "Loaded isolated host " + installed.version());
                 return descriptor;

@@ -14,7 +14,8 @@ public record PluginIsolationConfig(
         Path bootstrapJar,
         int heapMb,
         long readyMs,
-        Predicate<String> isolated) {
+        Predicate<String> isolated,
+        PluginRpcBroker.Backend backend) {
 
     public PluginIsolationConfig {
         Objects.requireNonNull(apiJar, "apiJar is required");
@@ -28,6 +29,11 @@ public record PluginIsolationConfig(
     }
 
     public static PluginIsolationConfig of(Path apiJar, Path bootstrapJar, int heapMb, Predicate<String> isolated) {
-        return new PluginIsolationConfig(apiJar, bootstrapJar, heapMb, 10000, isolated);
+        return new PluginIsolationConfig(apiJar, bootstrapJar, heapMb, 10000, isolated, null);
+    }
+
+    public static PluginIsolationConfig of(Path apiJar, Path bootstrapJar, int heapMb, Predicate<String> isolated,
+                                           PluginRpcBroker.Backend backend) {
+        return new PluginIsolationConfig(apiJar, bootstrapJar, heapMb, 10000, isolated, backend);
     }
 }

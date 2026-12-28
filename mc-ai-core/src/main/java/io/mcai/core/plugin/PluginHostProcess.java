@@ -24,12 +24,15 @@ public final class PluginHostProcess implements AutoCloseable {
     private final Thread stdoutReader;
     private final Thread stderrReader;
     private final List<String> childLines = new ArrayList<>();
+    private final Object writeLock = new Object();
+    private final PluginRpcBroker broker;
     private volatile boolean stopped;
     private volatile boolean stopRequested;
 
-    private PluginHostProcess(String pluginId, Process process) {
+    private PluginHostProcess(String pluginId, Process process, PluginRpcBroker broker) {
         this.pluginId = pluginId;
         this.process = process;
+        this.broker = broker;
         this.stdoutReader = new Thread(() -> drain(process.getInputStream(), true), "plugin-" + pluginId + "-out");
         this.stderrReader = new Thread(() -> drain(process.getErrorStream(), false), "plugin-" + pluginId + "-err");
         this.stdoutReader.setDaemon(true);
@@ -41,12 +44,19 @@ public final class PluginHostProcess implements AutoCloseable {
     /** Launches a plugin entrypoint in a child JVM; throws when it exits before ready. */
     public static PluginHostProcess start(PluginStore.InstalledPlugin installed, String apiJar, int heapMb, long readyMs)
             throws IOException, InterruptedException {
-        return start(installed, apiJar, null, heapMb, readyMs);
+        return start(installed, apiJar, null, heapMb, readyMs, null);
     }
 
     /** Launches with an optional extra jar on the child classpath (for host bootstrap classes). */
     public static PluginHostProcess start(PluginStore.InstalledPlugin installed, String apiJar, String bootstrapJar,
                                           int heapMb, long readyMs)
+            throws IOException, InterruptedException {
+        return start(installed, apiJar, bootstrapJar, heapMb, readyMs, null);
+    }
+
+    /** Launches with a permission-gating broker for plugin RPC calls back into the host. */
+    public static PluginHostProcess start(PluginStore.InstalledPlugin installed, String apiJar, String bootstrapJar,
+                                          int heapMb, long readyMs, PluginRpcBroker broker)
             throws IOException, InterruptedException {
         if (heapMb < 32 || heapMb > 512) {
             throw new IllegalArgumentException("Plugin heap must be between 32 and 512 MB");
@@ -75,7 +85,7 @@ public final class PluginHostProcess implements AutoCloseable {
             builder.environment().put("MCAI_TEST_MARKER", marker);
         }
         Process process = builder.start();
-        PluginHostProcess host = new PluginHostProcess(installed.id(), process);
+        PluginHostProcess host = new PluginHostProcess(installed.id(), process, broker);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readyMs);
         while (System.nanoTime() < deadline) {
             String failure = host.consumeFailure();
@@ -110,9 +120,15 @@ public final class PluginHostProcess implements AutoCloseable {
         if (stopRequested || !alive()) {
             throw new IllegalStateException("Plugin '" + pluginId + "' host is not running");
         }
-        OutputStream out = process.getOutputStream();
-        out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
-        out.flush();
+        writeLine(line);
+    }
+
+    private void writeLine(String line) throws IOException {
+        synchronized (writeLock) {
+            OutputStream out = process.getOutputStream();
+            out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        }
     }
 
     public String lastMessage() {
@@ -142,19 +158,38 @@ public final class PluginHostProcess implements AutoCloseable {
         }
     }
 
+    private void serveRpc(String line) {
+        String[] parts = line.split("\t", 4);
+        if (parts.length < 4) {
+            return;
+        }
+        String reply;
+        if (broker == null) {
+            reply = "{\"ok\":false,\"error\":\"DENIED\",\"message\":\"no host RPC broker configured\"}";
+        } else {
+            reply = broker.handle(parts[2], parts[3]);
+        }
+        try {
+            writeLine("RPC_RESULT\t" + parts[1] + "\t" + reply.replace('\n', ' '));
+        } catch (IOException ignored) {
+            // child already gone
+        }
+    }
+
     private void drain(InputStream in, boolean isStdout) {
         try (java.io.BufferedReader reader = new java.io.BufferedReader(
                 new java.io.InputStreamReader(in, StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
+                if (isStdout && line.startsWith("RPC\t")) {
+                    serveRpc(line);
+                    continue;
+                }
                 synchronized (childLines) {
                     childLines.add(line);
                     while (childLines.size() > 64) {
                         childLines.remove(0);
                     }
-                }
-                if (isStdout && "READY".equals(line)) {
-                    // readiness is polled by start()
                 }
             }
         } catch (IOException ignored) {
@@ -171,9 +206,11 @@ public final class PluginHostProcess implements AutoCloseable {
         stopRequested = true;
         if (process.isAlive()) {
             try {
-                OutputStream out = process.getOutputStream();
-                out.write("STOP\n".getBytes(StandardCharsets.UTF_8));
-                out.flush();
+                synchronized (writeLock) {
+                    OutputStream out = process.getOutputStream();
+                    out.write("STOP\n".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
             } catch (IOException ignored) {
                 // child already gone
             }

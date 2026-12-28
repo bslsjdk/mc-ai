@@ -26,7 +26,7 @@ class PluginHostProcessTest {
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(apiJar))) {
             for (String name : List.of("McAiPlugin.class", "PluginApiVersion.class", "PluginCapability.class",
                     "PluginContext.class", "PluginDependency.class", "PluginDescriptor.class",
-                    "PluginException.class", "PluginState.class", "PluginValidation.class")) {
+                    "PluginException.class", "PluginHostRpc.class", "PluginState.class", "PluginValidation.class")) {
                 String entry = "io/mcai/api/" + name;
                 try (InputStream in = PluginHostProcessTest.class.getClassLoader().getResourceAsStream(entry)) {
                     if (in == null) continue;
