@@ -6,11 +6,14 @@ import io.geopath3d.geometry.AABB;
 import io.geopath3d.geometry.BoxShape;
 import io.geopath3d.geometry.Shape3D;
 import io.geopath3d.math.Vector3;
+import io.geopath3d.geometry.BoxShape;
+import io.geopath3d.runtime.EntityObservation;
 import io.geopath3d.runtime.NavigationExecutionController;
 import io.geopath3d.runtime.WorldStateSource;
 import io.mcai.bridge.protocol.PlayerState;
 
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -59,6 +62,20 @@ class GeoPathNavigationSessionTest {
                 env++;
             }
             return super.collisionShapeAt(blockX, blockY, blockZ);
+        }
+    }
+
+    private static final class ThreadTrackingWorld extends FlatWorld {
+        final java.util.Set<String> readerThreads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+        @Override public Shape3D collisionShapeAt(int blockX, int blockY, int blockZ) {
+            readerThreads.add(Thread.currentThread().getName());
+            return super.collisionShapeAt(blockX, blockY, blockZ);
+        }
+
+        @Override public SurfaceProperties surfacePropertiesAt(int blockX, int blockY, int blockZ) {
+            readerThreads.add(Thread.currentThread().getName());
+            return super.surfacePropertiesAt(blockX, blockY, blockZ);
         }
     }
 
@@ -194,5 +211,100 @@ class GeoPathNavigationSessionTest {
         assertEquals(1.3, motion.sprintGroundSpeedFactor());
         assertEquals(0.3, motion.sneakGroundSpeedFactor());
         assertEquals(0.05, motion.sneakEdgeBackOff());
+    }
+
+    private static EntityObservation unknownEntity(long id, double x, double z, long observedTick) {
+        return new EntityObservation(id, "minecraft:zombie",
+                new BoxShape(AABB.of(-0.3, 0, -0.3, 0.3, 1.95, 0.3)),
+                new Vector3(x, 64.0, z), new Vector3(0, 0, 0),
+                observedTick, "world-1", "overworld", observedTick + 600, Double.NaN);
+    }
+
+    @Test
+    void modePlanningFeedsEntityObstaclesToTemporalPlanner() throws Exception {
+        FlatWorld source = new FlatWorld();
+        GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
+        GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT);
+        // A wall of UNKNOWN-motion entities blocks the corridor; the mode planner must see the
+        // dynamic obstacles and refuse to plan through them (before this wiring it used List.of()).
+        Map<Long, EntityObservation> wall = new java.util.HashMap<>();
+        long id = 1;
+        for (double z = -4.5; z <= 4.5; z += 0.75) {
+            wall.put(id, unknownEntity(id, 2.0, z, 100L));
+            id++;
+        }
+        session.setEntities(wall);
+        GeoPathNavigationSession.Step step = null;
+        for (int i = 0; i < 3000; i++) {
+            step = session.tick(playerWithMotion(0.5, 64.0, 0.5), 100L + i, false);
+            Thread.sleep(1);
+            if (step.phase() == GeoPathNavigationSession.Phase.FAILED) break;
+            if (step.phase() == GeoPathNavigationSession.Phase.RUNNING) break;
+        }
+        assertNotNull(step);
+        assertEquals(GeoPathNavigationSession.Phase.FAILED, step.phase(),
+                "UNKNOWN dynamic wall must be passed to the mode planner; detail=" + session.detail());
+        assertTrue(session.detail().contains("mode planning SPRINT failed"), session.detail());
+    }
+
+    @Test
+    void runningModeActionChecksDynamicMonitor() throws Exception {
+        FlatWorld source = new FlatWorld();
+        GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
+        GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT);
+        GeoPathNavigationSession.Step step = null;
+        int ticks = 0;
+        while (ticks++ < 3000) {
+            step = session.tick(playerWithMotion(0.5, 64.0, 0.5), 100L + ticks, false);
+            Thread.sleep(1);
+            if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && step.output() != null) break;
+            if (step.phase() == GeoPathNavigationSession.Phase.FAILED) {
+                throw new AssertionError("mode planning failed: " + session.detail());
+            }
+        }
+        assertNotNull(step);
+        assertEquals(GeoPathNavigationSession.Phase.RUNNING, step.phase(), session.detail());
+        // Insert an entity on the running action; the next tick must flag dynamic risk and enter
+        // recovery instead of continuing the stale action.
+        session.setEntities(Map.of(1L, unknownEntity(1L, 1.5, 0.5, 100L)));
+        GeoPathNavigationSession.Step risk = null;
+        for (int i = 0; i < 50; i++) {
+            risk = session.tick(playerWithMotion(0.5, 64.0, 0.5), 200L + i, false);
+            Thread.sleep(1);
+            if (risk.phase() == GeoPathNavigationSession.Phase.RECOVERING) break;
+        }
+        assertNotNull(risk);
+        assertEquals(GeoPathNavigationSession.Phase.RECOVERING, risk.phase(), "detail=" + session.detail());
+        assertTrue(session.detail().contains("dynamic risk"), session.detail());
+        session.release();
+    }
+
+    @Test
+    void backgroundModePlanningReadsOnlyTheImmutableSnapshot() throws Exception {
+        ThreadTrackingWorld source = new ThreadTrackingWorld();
+        GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
+        GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT);
+        EntityObservation farEntity = new EntityObservation(1L, "minecraft:zombie",
+                new BoxShape(AABB.of(-0.3, 0, -0.3, 0.3, 1.95, 0.3)),
+                new Vector3(3.0, 64.0, 3.0), new Vector3(0, 0, 0),
+                100L, "world-1", "overworld", 700L, 0.0);
+        session.setEntities(Map.of(1L, farEntity));
+        GeoPathNavigationSession.Step step = null;
+        for (int i = 0; i < 3000; i++) {
+            step = session.tick(playerWithMotion(0.5, 64.0, 0.5), 100L + i, false);
+            Thread.sleep(1);
+            if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && step.output() != null) break;
+            if (step.phase() == GeoPathNavigationSession.Phase.FAILED) {
+                throw new AssertionError("mode planning failed: " + session.detail());
+            }
+        }
+        assertNotNull(step);
+        assertEquals(GeoPathNavigationSession.Phase.RUNNING, step.phase(), session.detail());
+        session.release();
+        assertEquals(java.util.Set.of(Thread.currentThread().getName()), source.readerThreads,
+                "the background planner must only read the immutable EnvironmentSnapshot");
     }
 }

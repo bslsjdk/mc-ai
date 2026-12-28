@@ -172,6 +172,9 @@ public final class BridgeHooks {
 
     public static void markHooksFailed() {
         hooksFailed = true;
+        if (tracker != null) {
+            tracker.markHooksUnavailable();
+        }
     }
 
 
@@ -225,6 +228,9 @@ public final class BridgeHooks {
     }
 
     private static void hookError(String where, Throwable failure) {
+        if (tracker != null) {
+            tracker.markUnreliable();
+        }
         if (errors++ < 5) {
             log("MC_AI_AGENT_HOOK_ERROR " + where + " " + failure);
         }

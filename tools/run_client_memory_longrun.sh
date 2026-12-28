@@ -3,7 +3,7 @@
 # superflat server, repeatedly running geopath probes (nav/task/program) while sampling the
 # client JVM's RSS, thread count, heap usage and GC counters; forced GC at start/end for
 # retained heap.
-# Usage: run_client_memory_longrun.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir> [minutes]
+# Usage: run_client_memory_longrun.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir> [minutes] [rendered|headless]
 set -euo pipefail
 LAUNCHER="$1"
 AGENT_JAR="$2"
@@ -11,10 +11,14 @@ GEO_PROBE_BIN="$3"
 MAPPING="$4"
 WORK="$5"
 MINUTES="${6:-20}"
+MODE="${7:-${MCAI_MEMORY_MODE:-rendered}}"
 ROOT="$WORK/root"
 GAME="$WORK/game"
 rm -rf "$WORK"
 mkdir -p "$ROOT" "$GAME"
+if [ "$MODE" != "rendered" ] && [ "$MODE" != "headless" ]; then
+  echo "unknown memory long-run mode: $MODE (expected rendered|headless)"; exit 1
+fi
 
 echo "== install vanilla 1.21.1"
 "$LAUNCHER" install --root "$ROOT" --version 1.21.1 --server
@@ -47,11 +51,18 @@ SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
+EXTRA_AGENT_ARGS=()
+if [ "$MODE" = "headless" ]; then
+  # Agent-side render skip: after world join the client tick hook skips the render calls,
+  # measuring the no-frame RSS of the same real client + bridge + GeoPath3D chain.
+  EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.headless=true")
+fi
 xvfb-run -a -s "-screen 0 1280x720x24" \
   "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
   --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
   --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
   --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
+  "${EXTRA_AGENT_ARGS[@]}" \
   > "$WORK/launcher.out" 2>&1 &
 LAUNCHER_PID=$!
 for _ in $(seq 1 180); do
@@ -67,6 +78,20 @@ for _ in $(seq 1 180); do
   sleep 1
 done
 sleep 5
+if [ "$MODE" = "headless" ]; then
+  HEADLESS_OK=0
+  for _ in $(seq 1 60); do
+    if grep -q 'MC_AI_AGENT_RENDER_SKIPPED' "$CLIENT_LOG" 2>/dev/null; then HEADLESS_OK=1; break; fi
+    sleep 0.5
+  done
+  if [ "$HEADLESS_OK" != 1 ]; then
+    echo "headless mode requested but render-skip marker is missing"
+    tail -40 "$CLIENT_LOG" || true
+    tail -20 "$WORK/launcher.out" || true
+    exit 1
+  fi
+  echo "headless render-skip active: $(grep -c 'MC_AI_AGENT_RENDER_SKIPPED' "$CLIENT_LOG") markers"
+fi
 
 CLIENT_PID=$(pgrep -f 'net.minecraft.client.main.Main' | head -1 || true)
 if [ -z "$CLIENT_PID" ]; then
@@ -95,7 +120,8 @@ START=$(date +%s)
 echo "== forced GC baseline (retained heap)"
 jcmd "$CLIENT_PID" GC.run >/dev/null 2>&1 || true
 sleep 1
-echo "BASELINE $(heap_info)" | tee "$WORK/memory-report.txt"
+echo "MODE $MODE MINUTES $MINUTES" | tee "$WORK/memory-report.txt"
+echo "BASELINE $(heap_info)" | tee -a "$WORK/memory-report.txt"
 sample 0 baseline 0
 
 ROUND=0

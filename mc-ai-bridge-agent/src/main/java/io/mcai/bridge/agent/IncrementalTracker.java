@@ -32,6 +32,7 @@ final class IncrementalTracker {
     private long epoch = 1;
     private long seq = 0;
     private boolean reliable = true;
+    private boolean hooksHealthy = true;
     private long lastDropped;
     private Object lastLevel;
 
@@ -60,7 +61,18 @@ final class IncrementalTracker {
     }
 
     boolean reliable() {
-        return reliable;
+        return reliable && hooksHealthy;
+    }
+
+    /** Marks the version/history stream unreliable after a hook or queue failure. */
+    synchronized void markUnreliable() {
+        reliable = false;
+    }
+
+    /** Packet hooks could not be installed or threw: no future event coverage is guaranteed. */
+    synchronized void markHooksUnavailable() {
+        hooksHealthy = false;
+        reliable = false;
     }
 
     synchronized void onWorldChange(Object level) {
@@ -76,7 +88,7 @@ final class IncrementalTracker {
         pendingBlocks.clear();
         pendingLoads.clear();
         pendingUnloads.clear();
-        reliable = true;
+        reliable = hooksHealthy;
         lastDropped = 0;
     }
 
@@ -217,7 +229,7 @@ final class IncrementalTracker {
         begin.addProperty("tick", tick);
         begin.addProperty("reliable", false);
         server.send(begin);
-        reliable = true;
+        reliable = hooksHealthy;
         lastDropped = droppedOutbound;
         JsonObject end = new JsonObject();
         end.addProperty("type", "resync_end");
@@ -226,7 +238,7 @@ final class IncrementalTracker {
         end.addProperty("worldToken", worldToken);
         end.addProperty("environmentVersion", environmentVersion);
         end.addProperty("tick", tick);
-        end.addProperty("reliable", true);
+        end.addProperty("reliable", reliable);
         end.addProperty("droppedOutbound", droppedOutbound);
         server.send(end);
     }

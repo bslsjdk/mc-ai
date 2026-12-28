@@ -379,8 +379,13 @@ public final class GeoPathNavigationSession {
             activeProfile = modeProfile;
             final Vector3 modeStart = player.feet();
             final Vector3 modeGoal = goal.feetPosition();
+            // Snapshot the obstacles on the client thread before submitting the plan: the worker
+            // only reads the immutable environment snapshot and the copied obstacle list.
+            final List<DynamicObstacle> modeObstacles = obstacles == null
+                    ? List.of() : List.copyOf(obstacles);
             pendingMode = CompletableFuture.supplyAsync(() ->
-                    planWithMode(modeEnv, modeProfile, modeStart, modeGoal, sessionTick), plannerExecutor);
+                    planWithMode(modeEnv, modeProfile, modeStart, modeGoal, sessionTick, modeObstacles),
+                    plannerExecutor);
             return true;
         }
         if (obstacles != null) {
@@ -398,7 +403,7 @@ public final class GeoPathNavigationSession {
     }
 
     private ModePlan planWithMode(EnvironmentSnapshot env, MovementProfile profile, Vector3 start, Vector3 goal,
-                                  long sessionTick) {
+                                  long sessionTick, List<DynamicObstacle> obstacles) {
         try {
             CollisionWorld world = new CollisionWorld(env);
             ActionMotionChecker checker = new ActionMotionChecker(world, profile, true, mode);
@@ -406,7 +411,7 @@ public final class GeoPathNavigationSession {
                     TemporalActionPlanner.Mode.ASTAR, 20000, 60, 5, 0.2, true);
             TemporalActionPlanner planner = new TemporalActionPlanner(checker, profile, env, cfg);
             long windowEnd = sessionTick + api.capabilities().limits().maxScheduleLeadTicks();
-            TemporalActionPlanner.Result result = planner.plan(start, goal, sessionTick, List.of(), windowEnd);
+            TemporalActionPlanner.Result result = planner.plan(start, goal, sessionTick, obstacles, windowEnd);
             if (!result.success() || result.path() == null || result.timedPath() == null) {
                 return new ModePlan(null, null, false, "mode planning " + mode + " failed: " + result.reason());
             }
@@ -496,8 +501,10 @@ public final class GeoPathNavigationSession {
         if (currentAction != null && activeProfile != null && !entities.isEmpty()) {
             List<DynamicObstacle> obstacles = DynamicAdapter.obstacles(
                     new ArrayList<>(entities.values()), worldToken, dimension, sessionTick);
+            long predictionWindowEnd = sessionTick
+                    + api.capabilities().limits().maxScheduleLeadTicks();
             var verdict = dynamicMonitor.check(currentAction, controller.actionTick(), sessionTick,
-                    sessionTick + 600, activeProfile, obstacles);
+                    predictionWindowEnd, activeProfile, obstacles);
             if (verdict.risk()) {
                 return enterRecovery(sessionTick, "dynamic risk: " + verdict.reason());
             }
