@@ -111,6 +111,7 @@ public final class BridgeHooks {
     private static Method vec3iGetZ;
     private static Object jumpStrengthAttribute;
     private static Object movementSpeedAttribute;
+    private static Object sneakingSpeedAttribute;
     private static Object jumpEffectHolder;
     private static Object chunkStatusFull;
     private static Method getInventory;
@@ -618,8 +619,22 @@ public final class BridgeHooks {
             injected = inputClass.getDeclaredConstructor().newInstance();
             inputField.set(player, injected);
         }
-        leftImpulseField.setFloat(injected, sideways);
-        forwardImpulseField.setFloat(injected, forward);
+        // Vanilla KeyboardInput.tick multiplies the movement impulses by the SNEAKING_SPEED
+        // attribute while crouching/swimming. The injected base Input has a no-op tick, so apply
+        // the same scale here or the real client would sneak at full walking speed.
+        float movementScale = 1.0f;
+        if (sneak) {
+            try {
+                double attribute = ((Number) getAttributeValue.invoke(player, sneakingSpeedAttribute)).doubleValue();
+                if (Double.isFinite(attribute) && attribute > 0.0 && attribute <= 1.0) {
+                    movementScale = (float) attribute;
+                }
+            } catch (Throwable ignored) {
+                // keep vanilla default scale if the attribute cannot be read
+            }
+        }
+        leftImpulseField.setFloat(injected, sideways * movementScale);
+        forwardImpulseField.setFloat(injected, forward * movementScale);
         upField.setBoolean(injected, forward > 0.0f);
         jumpingField.setBoolean(injected, jump);
         shiftKeyDownField.setBoolean(injected, sneak);
@@ -819,6 +834,7 @@ public final class BridgeHooks {
         Class<?> attributesClass = Class.forName(required("attributes.class"), false, loader);
         jumpStrengthAttribute = attributesClass.getField(required("attributes.JUMP_STRENGTH")).get(null);
         movementSpeedAttribute = attributesClass.getField(required("attributes.MOVEMENT_SPEED")).get(null);
+        sneakingSpeedAttribute = attributesClass.getField(required("attributes.SNEAKING_SPEED")).get(null);
         gameModeField = publicField(clientClass, required("minecraft.gameMode"));
         Class<?> gameModeClass = Class.forName(required("gamemode.class"), false, loader);
         Class<?> handClass = Class.forName(required("interactionhand.class"), false, loader);

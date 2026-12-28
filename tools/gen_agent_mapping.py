@@ -138,6 +138,7 @@ def main():
     put("attributes.class", attrs["obf"])
     put("attributes.JUMP_STRENGTH", attrs["fields"]["JUMP_STRENGTH"])
     put("attributes.MOVEMENT_SPEED", attrs["fields"]["MOVEMENT_SPEED"])
+    put("attributes.SNEAKING_SPEED", attrs["fields"]["SNEAKING_SPEED"])
     player = need(classes, "net.minecraft.world.entity.player.Player")
     put("player.class", player["obf"])
     put("player.getInventory", pick_method(player, "getInventory"))
