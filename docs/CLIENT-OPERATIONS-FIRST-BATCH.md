@@ -58,8 +58,18 @@
 
 ## 4. 真实客户端证据
 
-- 本轮 CI：分支 `phase2/agent-b-p1` 的 `geopath-place-probe` job（连同原有 place 探针）；
-  日志应含 `GEO_PLACE_PROBE_OK`、`GEO_OPS_PROBE_PLACE/SELECT/BREAK/DROP/RECOVERY`、
-  `GEO_OPS_PROBE_OK`；最终 commit/run/job 与探针输出记录在交接文件与管理员汇报中。
+- **真实客户端已通过**：分支 `phase2/agent-b-p1`，commit `2fa87cb0f9a9ef5c99443933f94f0202e26167e0`，
+  CI run `52365000154`，job `geopath-place-probe` `161967410109` success；探针输出（artifact `probe.out`）：
+  - `GEO_PLACE_PROBE_OK`（原有放置探针回归）
+  - `GEO_OPS_PROBE_PLACE block=minecraft:stone state=5 stoneBefore=15 stoneAfter=14 ok=true`
+  - `GEO_OPS_PROBE_SELECT slot1=1 slot0=0 ok=true`
+  - `GEO_OPS_PROBE_BREAK block=minecraft:air state=4 beforeState=5 ok=true`
+  - `GEO_OPS_PROBE_DROP stoneBefore=30 stoneAfter=29 ok=true`
+  - `GEO_OPS_PROBE_RECOVERY selectedSlot=0 invReadable=true ok=true`
+  - `GEO_OPS_PROBE_OK`
+  同 run 其余 18 个 job 全部 success（`client-memory-longrun` skipped），含 headless/state/nav/mode/
+  container/entity/delta/task/program 等真实客户端回归。
+- `GEO_OPS_PROBE` 从真实客户端状态验证（block_delta + blocks_snapshot + inventory_snapshot），
+  未用模拟环境；原始 client/server 日志在 artifact `geopath-place-probe`。
 - 本地静态/编译：`mc-ai-bridge-agent` + `mc-ai-geopath` 主源码 `javac -Xlint:all` 通过；
   真实客户端是否通过以上述 CI 为准（不以本地静态检查冒充真实客户端验收）。

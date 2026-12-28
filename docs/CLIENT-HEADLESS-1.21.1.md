@@ -57,8 +57,17 @@ launcher 进程与客户端 JVM 进程分开的启动前/峰值/结束 RSS 与�
 - 说明：上述是 20 分钟多轮探针长跑（含多次规划/交互）；headless 相对软渲染末 10 轮均值低约
   87.6 MB、峰值低约 121.6 MB；客户端整体 RSS 仍约 1.1–1.28 GB，低于硬件 GPU 的预算缺口
   仍是后续优化方向，不阻塞能力开发（管理员口径）。
-- 本轮 `headless-experiment` 的新 `RESOURCE_METRICS` 行将记录单次真实客户端启动/探针的
-  launcher/client/agent 分项与启动时间，CI run 证据见交接与最终汇报。
+- 本轮单次真实客户端实测（run `52365000154`，commit `2fa87cb`，headless job `161967409831` success）：
+  - `RESOURCE_METRICS headless=1 startupMs=2018 clientRssBeforeMiB=124.3 clientRssPeakMiB=1066.2
+    clientRssAfterMiB=1066.3 clientCpuDeltaMs=40080 launcherRssBeforeMiB=2.1 launcherRssPeakMiB=2.1
+    launcherRssAfterMiB=2.1 launcherCpuDeltaMs=0`、`headless render-skip markers present: 25 lines`、
+    `BRIDGE_PROBE_OK`。
+  - 说明：启动 2018 ms 为从 `xvfb-run` 启动到 endpoint 就绪（含 agent premain/world join）；
+    客户端 RSS 在探针周期内 124→1066 MB（world join 后加载/资源峰值），探针期间 CPU 40.08 s
+    （20 s 墙钟周期的多线程语义，含软件渲染/资源线程）；该次 `launcherPid` 实际是 `xvfb-run`
+    supervisor（2.1 MB），不是 launcher JVM；后续脚本改为按 `io.mcai.launcher.Main` 识别
+    launcher JVM 并单独计量（新 run 证据待补），不要把上行的 2.1 MB 当 launcher JVM RSS。
+  - 外部 probe 进程 RSS 已另行在长跑中不混入客户端；agent 在客户端 JVM 内计入客户端 RSS。
 
 ## 4. 后续方向（按版本实测，不套用单一版本）
 

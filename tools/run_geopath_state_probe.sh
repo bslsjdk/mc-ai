@@ -2,6 +2,9 @@
 # Stage 5 adapter probe: real vanilla client + bridge agent + GeoPath3D WorldStateSource adapter.
 # Usage: run_geopath_state_probe.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir>
 set -euo pipefail
+VERSION="${MCAI_MC_VERSION:-1.21.1}"
+JAVA_BIN="${MCAI_JAVA:-java}"
+LAUNCHER_ARGS=(${MCAI_LAUNCHER_ARGS:-})
 LAUNCHER="$1"
 AGENT_JAR="$2"
 GEO_PROBE_BIN="$3"
@@ -12,8 +15,8 @@ GAME="$WORK/game"
 rm -rf "$WORK"
 mkdir -p "$ROOT" "$GAME/saves"
 
-echo "== install vanilla 1.21.1"
-"$LAUNCHER" install --root "$ROOT" --version 1.21.1 --server
+echo "== install vanilla $VERSION"
+"$LAUNCHER" install --root "$ROOT" --version "$VERSION" --server
 
 echo "== generate a singleplayer world with the official server jar"
 SERVER_DIR="$WORK/server"
@@ -21,7 +24,7 @@ mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
 printf 'online-mode=false\nlevel-seed=12345\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
-( cd "$SERVER_DIR" && java -Xmx1G -jar "$ROOT/versions/1.21.1/server.jar" nogui \
+( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
 SERVER_PID=$!
 exec 3>"$SERVER_DIR/stdin.fifo"
@@ -50,9 +53,9 @@ ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
 xvfb-run -a -s "-screen 0 1280x720x24" \
-  "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
+  "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
   --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
-  --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
+  "${LAUNCHER_ARGS[@]}" --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
   --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
   > "$WORK/launcher.out" 2>&1 &
 LAUNCHER_PID=$!

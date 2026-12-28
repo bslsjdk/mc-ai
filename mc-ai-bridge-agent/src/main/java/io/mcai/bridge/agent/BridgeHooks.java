@@ -55,6 +55,13 @@ public final class BridgeHooks {
     private static boolean resolved;
     private static Field playerField;
     private static Field screenField;
+    private static Field guiField;
+    private static Method guiScreen;
+    private static Field inputKeyPresses;
+    private static Field inputMoveVector;
+    private static java.lang.reflect.Constructor<?> inputStateCtor;
+    private static java.lang.reflect.Constructor<?> vec2Ctor;
+    private static Method gameModeDropItem;
     private static Field levelField;
     private static Method levelDimension;
     private static Method resourceKeyLocation;
@@ -153,6 +160,7 @@ public final class BridgeHooks {
     private static Method slotGetItem;
     private static Method closeContainer;
     private static Method setScreen;
+    private static boolean maxYInclusive;
     private static Class<?> containerScreenClass;
     private static Class<?> inventoryScreenClass;
     private static java.lang.reflect.Constructor<?> inventoryScreenCtor;
@@ -311,7 +319,7 @@ public final class BridgeHooks {
                 }
                 return;
             }
-            boolean screenOpen = screenField.get(client) != null;
+            boolean screenOpen = screenOf(client) != null;
             if (headless && !screenOpen) {
                 renderSkipActive = true;
             }
@@ -358,7 +366,7 @@ public final class BridgeHooks {
                 }
                 releaseWhileScreenOpen(client, player);
             }
-            Object screen = screenField.get(client);
+            Object screen = screenOf(client);
             String screenName = screen == null ? "" : screenName(screen);
             if (!screenName.equals(lastScreenName)) {
                 lastScreenName = screenName;
@@ -638,8 +646,15 @@ public final class BridgeHooks {
                 case "action_drop" -> {
                     try {
                         boolean fullStack = command.has("fullStack") && command.get("fullStack").getAsBoolean();
-                        boolean dropped = (Boolean) playerDrop.invoke(player, fullStack);
-                        log("MC_AI_AGENT_DROP tick=" + tickCount + " fullStack=" + fullStack + " dropped=" + dropped);
+                        if (playerDrop != null) {
+                            boolean dropped = (Boolean) playerDrop.invoke(player, fullStack);
+                            log("MC_AI_AGENT_DROP tick=" + tickCount + " fullStack=" + fullStack + " dropped=" + dropped);
+                        } else if (gameModeDropItem != null) {
+                            gameModeDropItem.invoke(gameModeField.get(client), player, fullStack);
+                            log("MC_AI_AGENT_DROP tick=" + tickCount + " fullStack=" + fullStack + " dropped=true(via-gamemode)");
+                        } else {
+                            log("MC_AI_AGENT_DROP_ERROR no mapped drop method");
+                        }
                     } catch (Throwable failure) {
                         log("MC_AI_AGENT_DROP_ERROR " + failure);
                     }
@@ -762,15 +777,25 @@ public final class BridgeHooks {
                 // keep vanilla default scale if the attribute cannot be read
             }
         }
-        leftImpulseField.setFloat(injected, sideways * movementScale);
-        forwardImpulseField.setFloat(injected, forward * movementScale);
-        upField.setBoolean(injected, forward > 0.0f);
-        jumpingField.setBoolean(injected, jump);
-        shiftKeyDownField.setBoolean(injected, sneak);
         // Crouching cancels sprinting (vanilla sneak/sprint are mutually exclusive); keep the
         // injected sprint state consistent so sneak+sprint uses the 0.3 sneak speed and no
         // sprint-jump boost.
         boolean effectiveSprint = sprint && !sneak;
+        if (inputKeyPresses != null) {
+            // 26.3: Input record (forward, backward, left, right, jump, shift, sprint) +
+            // ClientInput.moveVector (Vec2 x=strafe y=forward), the values applyInput() reads.
+            Object keys = inputStateCtor.newInstance(forward > 0.0f, forward < 0.0f,
+                    sideways < 0.0f, sideways > 0.0f, jump, sneak, effectiveSprint);
+            inputKeyPresses.set(injected, keys);
+            Object vec = vec2Ctor.newInstance(sideways * movementScale, forward * movementScale);
+            inputMoveVector.set(injected, vec);
+        } else {
+            leftImpulseField.setFloat(injected, sideways * movementScale);
+            forwardImpulseField.setFloat(injected, forward * movementScale);
+            upField.setBoolean(injected, forward > 0.0f);
+            jumpingField.setBoolean(injected, jump);
+            shiftKeyDownField.setBoolean(injected, sneak);
+        }
         injectedSprint = effectiveSprint;
         setSprinting.invoke(player, effectiveSprint);
         appliedForward = forward;
@@ -894,7 +919,8 @@ public final class BridgeHooks {
         Object key = levelDimension.invoke(level);
         dimension = String.valueOf(resourceKeyLocation.invoke(key));
         minY = (Integer) getMinBuildHeight.invoke(level);
-        maxY = (Integer) getMaxBuildHeight.invoke(level) - 1;
+        maxY = maxYInclusive ? (Integer) getMaxBuildHeight.invoke(level)
+                : (Integer) getMaxBuildHeight.invoke(level) - 1;
         tracker.onWorldChange(level);
         sendWorldState();
     }
@@ -923,7 +949,13 @@ public final class BridgeHooks {
         }
         ClassLoader loader = clientClass.getClassLoader();
         playerField = publicField(clientClass, required("minecraft.playerField"));
-        screenField = publicField(clientClass, required("minecraft.screenField"));
+        if (MAPPING.getProperty("minecraft.screenField") != null) {
+            screenField = publicField(clientClass, required("minecraft.screenField"));
+        } else {
+            // 26.3: screen lives in Minecraft.gui; screen() returns the current Screen.
+            guiField = publicField(clientClass, required("minecraft.guiField"));
+            guiScreen = guiField.getType().getMethod(required("gui.screen"));
+        }
         levelField = publicField(clientClass, required("minecraft.levelField"));
         Class<?> blockUpdateClass = Class.forName(required("blockupdate.class"), false, loader);
         blockUpdateGetPos = blockUpdateClass.getMethod(required("blockupdate.getPos"));
@@ -943,16 +975,33 @@ public final class BridgeHooks {
         Class<?> resourceKeyClass = Class.forName(required("resourcekey.class"), false, loader);
         resourceKeyLocation = resourceKeyClass.getMethod(required("resourcekey.location"));
         Class<?> heightClass = Class.forName(required("levelheight.class"), false, loader);
-        getMinBuildHeight = heightClass.getMethod(required("levelheight.getMinBuildHeight"));
-        getMaxBuildHeight = heightClass.getMethod(required("levelheight.getMaxBuildHeight"));
+        if (MAPPING.getProperty("levelheight.getMaxY") != null) {
+            getMinBuildHeight = heightClass.getMethod(required("levelheight.getMinY"));
+            getMaxBuildHeight = heightClass.getMethod(required("levelheight.getMaxY"));
+            maxYInclusive = true;
+        } else {
+            getMinBuildHeight = heightClass.getMethod(required("levelheight.getMinBuildHeight"));
+            getMaxBuildHeight = heightClass.getMethod(required("levelheight.getMaxBuildHeight"));
+        }
         Class<?> playerClass = playerField.getType();
         inputField = publicField(playerClass, required("localplayer.inputField"));
         inputClass = Class.forName(required("input.class"), true, loader);
-        leftImpulseField = publicField(inputClass, required("input.leftImpulse"));
-        forwardImpulseField = publicField(inputClass, required("input.forwardImpulse"));
-        upField = publicField(inputClass, required("input.up"));
-        jumpingField = publicField(inputClass, required("input.jumping"));
-        shiftKeyDownField = publicField(inputClass, required("input.shiftKeyDown"));
+        if (MAPPING.getProperty("input.keyPresses") == null) {
+            leftImpulseField = publicField(inputClass, required("input.leftImpulse"));
+            forwardImpulseField = publicField(inputClass, required("input.forwardImpulse"));
+            upField = publicField(inputClass, required("input.up"));
+            jumpingField = publicField(inputClass, required("input.jumping"));
+            shiftKeyDownField = publicField(inputClass, required("input.shiftKeyDown"));
+        } else {
+            // 26.3: ClientInput.keyPresses (Input record) + ClientInput.moveVector (Vec2).
+            inputKeyPresses = fieldAny(inputClass, required("input.keyPresses"));
+            inputMoveVector = fieldAny(inputClass, required("input.moveVector"));
+            Class<?> inputStateClass = Class.forName(required("inputstate.class"), true, loader);
+            inputStateCtor = inputStateClass.getConstructor(boolean.class, boolean.class, boolean.class,
+                    boolean.class, boolean.class, boolean.class, boolean.class);
+            Class<?> vec2Class = Class.forName(required("inputstate.moveClass"), true, loader);
+            vec2Ctor = vec2Class.getConstructor(float.class, float.class);
+        }
         Class<?> entityClass = Class.forName(required("entity.class"), false, loader);
         getX = entityClass.getMethod(required("entity.getX"));
         getY = entityClass.getMethod(required("entity.getY"));
@@ -1015,7 +1064,8 @@ public final class BridgeHooks {
         slotGetItem = slotClass.getMethod(required("slot.getItem"));
         closeContainer = playerClass2.getDeclaredMethod(required("player.closeContainer"));
         closeContainer.setAccessible(true);
-        setScreen = clientClass.getMethod(required("minecraft.setScreen"), screenField.getType());
+        Class<?> screenClass = screenField != null ? screenField.getType() : guiScreen.getReturnType();
+        setScreen = clientClass.getMethod(required("minecraft.setScreen"), screenClass);
         containerScreenClass = Class.forName(required("containerscreen.class"), false, loader);
         gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
         gameModeUseItemOn = gameModeClass.getMethod(required("gamemode.useItemOn"),
@@ -1027,11 +1077,16 @@ public final class BridgeHooks {
         gameModeContinueDestroy = gameModeClass.getMethod(required("gamemode.continueDestroyBlock"),
                 blockPosClass2, directionClass);
         gameModeStopDestroy = gameModeClass.getMethod(required("gamemode.stopDestroyBlock"));
-        playerDrop = playerField.getType().getMethod(required("localplayer.drop"), boolean.class);
+        if (MAPPING.getProperty("localplayer.drop") != null) {
+            playerDrop = playerField.getType().getMethod(required("localplayer.drop"), boolean.class);
+        }
+        if (MAPPING.getProperty("gamemode.dropItem") != null) {
+            gameModeDropItem = gameModeClass.getMethod(required("gamemode.dropItem"), playerField.getType(), boolean.class);
+        }
         getInventory = playerClass2.getMethod(required("player.getInventory"));
         Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);
-        inventoryItemsField = inventoryClass.getField(required("inventory.items"));
-        inventorySelectedField = inventoryClass.getField(required("inventory.selected"));
+        inventoryItemsField = fieldAny(inventoryClass, required("inventory.items"));
+        inventorySelectedField = fieldAny(inventoryClass, required("inventory.selected"));
         Class<?> itemStackClass = Class.forName(required("itemstack.class"), false, loader);
         stackGetItem = itemStackClass.getMethod(required("itemstack.getItem"));
         stackGetCount = itemStackClass.getMethod(required("itemstack.getCount"));
@@ -1073,10 +1128,29 @@ public final class BridgeHooks {
                 + " input=" + inputClass.getName());
     }
 
+    private static Object screenOf(Object client) throws Exception {
+        if (screenField != null) {
+            return screenField.get(client);
+        }
+        Object gui = guiField.get(client);
+        return gui == null ? null : guiScreen.invoke(gui);
+    }
+
     private static Field publicField(Class<?> type, String name) throws NoSuchFieldException {
         Field field = type.getField(name);
         field.setAccessible(true);
         return field;
+    }
+
+    /** Public field first; fall back to a declared (possibly private) field for newer versions. */
+    private static Field fieldAny(Class<?> type, String name) throws NoSuchFieldException {
+        try {
+            return publicField(type, name);
+        } catch (NoSuchFieldException missing) {
+            Field field = type.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        }
     }
 
     private static String required(String key) {

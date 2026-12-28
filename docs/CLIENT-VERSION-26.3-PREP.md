@@ -6,8 +6,8 @@
 
 ## 1. 实时数据（本机核实）
 
-- Mojang manifest（`version_manifest_v2.json`）：`latest.release = 26.3`（任务书初稿时点
-  `26.4.1`；用户指定优先 26.3）。
+- Mojang manifest（`version_manifest_v2.json`）：`latest.release = 26.4.1`；
+  **本次第一目标按用户指定为 26.3**（26.3 是 release，但不是当前 latest.release；26.4.1 随后跟进）。
 - 26.3 version JSON：
   - `releaseTime = 2026-09-15T11:23:02+00:00`，`type = release`，`mainClass =
     net.minecraft.client.main.Main`，`assets = 34`，`libraries = 114`；
@@ -63,14 +63,18 @@
 5. **Inventory 私有化**：26.3 `Inventory.items` / `selected` 为 private；读取需用
    `getItem(int)`/`getSelectedSlot()`（或反射 setAccessible），写入 slot 需 `setItem(int, ItemStack)`；
    1.21.1 的 publicField 映射方式在 26.3 不可直接复用。
-6. **容器/交互 API**：
+6. **掉落/效果属性键**：`MobEffects.JUMP` → `JUMP_BOOST`；26.3 `LocalPlayer.drop(boolean)`
+   不存在（`MultiPlayerGameMode.dropItem(LocalPlayer,boolean)` 取代），1.21.1 的 `localplayer.drop`
+   映射/`action_drop` 需要版本分支；`Attributes.JUMP_STRENGTH/MOVEMENT_SPEED/SNEAKING_SPEED`
+   名称保留。`LivingEntity.getEffect/getAttributeValue` 仍存在。
+7. **容器/交互 API**：
    - `AbstractContainerMenu.slots` 仍 public；`Slot.getItem` 存在；`clicked(int,int,ClickType,Player)`
      改为 `clicked(int,int,ContainerInput,Player)`（后续槽位操作需新枚举映射）；
    - `MultiPlayerGameMode` 仍有 `useItem/useItemOn/attack`，新增 `interact(Player,Entity,EntityHitResult,InteractionHand)`、
      `startDestroyBlock/continueDestroyBlock/stopDestroyBlock`、`dropItem(LocalPlayer,boolean)`；
      B 侧第一批操作的 26.3 映射可用于后续实体交互/丢弃，但需要真实客户端验证；
    - `InventoryScreen(Player)` 仍在；`ContainerScreen` 构造参数变化（`ChestMenu, Inventory, Component`）。
-7. **包/网络 handler**：`ClientPacketListener` 的 `handleBlockUpdate/handleChunkBlocksUpdate/
+8. **包/网络 handler**：`ClientPacketListener` 的 `handleBlockUpdate/handleChunkBlocksUpdate/
    handleLevelChunkWithLight/handleForgetLevelChunk` 仍存在；4 个 packet 类名仍存在
    （`ClientboundBlockUpdatePacket` 等）；`Vec3` 仍有 public `x/y/z` 字段与 `(double,double,double)`；
    `BlockState`/`BlockBehaviour$BlockStateBase`、`ChunkStatus.FULL`、`ClientChunkCache`、`Entity`/
@@ -78,13 +82,29 @@
 
 ## 4. 适配方案与阻塞
 
-**B 侧准备步骤（后续提交）**
-1. 新增未混淆 jar → agent mapping 生成器（identity + 26.3 键适配：`setScreenAndShow`、
-   `resourcekey.identifier`、`input.keyPresses`/`moveVector`、`Inventory` getter/setter）；
-2. `BridgeHooks` 增加版本分支/新映射键：26.3 输入用 `ClientInput`+`Input` record、`screen`
-   通过新屏幕访问/`setScreenAndShow` 检测、Inventory 用公共 getter/setter；
-3. render-skip 针对 26.3 `runTick/renderFrame` 重新验证，单独写 26.3 无画面文档；
-4. 新增 26.3 真实客户端 CI job（需 A 提供 launcher 26.3 + Java 25）。
+**B 侧已提交的准备（分支 `phase2/agent-b-p1`，未在真实 26.3 客户端验证）**
+1. **未混淆 jar → ProGuard 风格 identity mappings → agent mapping**：
+   - `tools/synth_mappings_from_jar.py <client.jar> <out-mappings.txt>`：轻量 classfile 解析器，
+     从 26.3 `client.jar` 生成 157,241 行 ProGuard 风格映射（14 MB）；
+   - `tools/gen_agent_mapping.py` 增加 26.3 兼容回退且不改变 1.21.1 输出（本地 diff 0）：
+     `Minecraft.gui`/`Gui.screen`/`setScreenAndShow`、`ClientInput.keyPresses` +
+     `input.moveVector`/`Input` record/Vec2、`ResourceKey.identifier`、`Registry.getKey` 返回
+     `Identifier`、`LevelHeightAccessor.getMinY/getMaxY`（inclusive）、`MobEffects.JUMP_BOOST`、
+     chunk packet `x()/z()`、`MultiPlayerGameMode.dropItem`；
+   - 实测：`python3 tools/synth_mappings_from_jar.py /tmp/mc2641/client-26.3.jar /tmp/.../mappings-synth.txt`
+     → `python3 tools/gen_agent_mapping.py ...` 成功产出 **172 mapping 条目**（所有键解析成功）；
+2. **BridgeHooks 双路径适配**（保持 1.21.1 路径不变）：mapping 含 `minecraft.guiField`/`gui.screen`
+   时通过 `gui.screen()` 检测界面、`setScreenAndShow` 开关界面；含 `input.keyPresses` 时用
+   `Input` record + `ClientInput.moveVector` 注入并回显；`Inventory.items/selected` 通过
+   declared-field 回退访问；`levelheight.getMaxY` inclusive 语义；`localplayer.drop` 缺失时用
+   `gamemode.dropItem(LocalPlayer,boolean)`；26.3 映射 172 项全部生成，本地 `javac -Xlint:all` 通过；
+3. 探针脚本版本参数化：`tools/run_geopath_state_probe.sh` / `tools/run_geopath_place_probe.sh`
+   支持 `MCAI_MC_VERSION`（默认 1.21.1）、`MCAI_JAVA`（26.3 server 需 Java25）、
+   `MCAI_LAUNCHER_ARGS`（例如 `--rendered` 或等待 A 的默认 headless 开关）；
+   1.21.1 默认调用保持原样；
+4. 26.3 真实客户端 CI job 仍需 A 落地（launcher install/launch 26.3 + Java25；render-skip 26.3
+   验证；见上方阻塞）；在真实客户端日志出现 `MC_AI_AGENT_RESOLVED`/状态/探针 OK 之前，26.3 只记
+   `unverified`。
 
 **需要 Agent A / 管理员**
 - launcher 支持安装并启动 26.3（下载 client/server/libraries/natives、Java 25 runtime、
@@ -102,3 +122,7 @@
   等官方命名类；`javap` 核对上述方法/字段差异（JDK21 javap 可读 major 69 字节码）；
 - 以上均为静态/字节码证据，**不是 26.3 真实客户端运行验收**；真实客户端验证待 A 的 Java 25 +
   launcher/CI 支持后补。
+- 本地静态检查（commit `2fa87cb` + 本文件更新的 follow-up）：`synth_mappings_from_jar.py` 对
+  26.3 jar 成功输出 157,241 行；`gen_agent_mapping.py` 对 26.3 synth 输出 172 条目；对 1.21.1
+  官方 mappings 输出与改动前 **diff 0**；`javac -Xlint:all` 通过；40/40 bridge-agent+geopath
+  单测通过。真实 26.3 客户端未跑（阻塞见 §4）。

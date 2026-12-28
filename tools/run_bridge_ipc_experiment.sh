@@ -45,6 +45,9 @@ cpu_ms() { awk '{print int(($14+$15)*10)}' "/proc/$1/stat" 2>/dev/null || true; 
 find_client_pid() {
   ps -eo pid=,args= | awk '$0 ~ /net\.minecraft\.client\.main\.Main/ && $0 !~ /awk/ {print $1; exit}'
 }
+find_launcher_pid() {
+  ps -eo pid=,args= | awk '$0 ~ /io\.mcai\.launcher\.Main/ && $0 !~ /awk/ {print $1; exit}'
+}
 SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
@@ -75,11 +78,12 @@ if [ ! -f "$ENDPOINT" ]; then
 fi
 STARTUP_MS=$(( $(date +%s%3N) - LAUNCH_START_MS ))
 CLIENT_PID=$(find_client_pid || true)
-echo "== client processes: launcherPid=$LAUNCHER_PID clientPid=${CLIENT_PID:-none} startupMs=$STARTUP_MS"
+LAUNCHER_JVM_PID=$(find_launcher_pid || true)
+echo "== client processes: supervisorPid=$LAUNCHER_PID launcherJvmPid=${LAUNCHER_JVM_PID:-none} clientPid=${CLIENT_PID:-none} startupMs=$STARTUP_MS"
 CLIENT_RSS_BEFORE=$( [ -n "${CLIENT_PID:-}" ] && rss_mb "$CLIENT_PID" || true )
 CLIENT_CPU_BEFORE=$( [ -n "${CLIENT_PID:-}" ] && cpu_ms "$CLIENT_PID" || true )
-LAUNCHER_RSS_BEFORE=$(rss_mb "$LAUNCHER_PID" || true)
-LAUNCHER_CPU_BEFORE=$(cpu_ms "$LAUNCHER_PID" || true)
+LAUNCHER_RSS_BEFORE=$( [ -n "${LAUNCHER_JVM_PID:-}" ] && rss_mb "$LAUNCHER_JVM_PID" || true )
+LAUNCHER_CPU_BEFORE=$( [ -n "${LAUNCHER_JVM_PID:-}" ] && cpu_ms "$LAUNCHER_JVM_PID" || true )
 
 echo "== run bridge probe (loopback IPC)"
 set +e
@@ -92,8 +96,10 @@ while kill -0 "$PROBE_PID" 2>/dev/null; do
     R=$(rss_mb "$CLIENT_PID" || true)
     if [ -n "$R" ] && { [ -z "${MAX_CLIENT_RSS:-}" ] || awk -v a="$R" -v b="$MAX_CLIENT_RSS" 'BEGIN{exit !(a>b)}'; }; then MAX_CLIENT_RSS="$R"; fi
   fi
-  R=$(rss_mb "$LAUNCHER_PID" || true)
-  if [ -n "$R" ] && { [ -z "${MAX_LAUNCHER_RSS:-}" ] || awk -v a="$R" -v b="$MAX_LAUNCHER_RSS" 'BEGIN{exit !(a>b)}'; }; then MAX_LAUNCHER_RSS="$R"; fi
+  if [ -n "${LAUNCHER_JVM_PID:-}" ]; then
+    R=$(rss_mb "$LAUNCHER_JVM_PID" || true)
+    if [ -n "$R" ] && { [ -z "${MAX_LAUNCHER_RSS:-}" ] || awk -v a="$R" -v b="$MAX_LAUNCHER_RSS" 'BEGIN{exit !(a>b)}'; }; then MAX_LAUNCHER_RSS="$R"; fi
+  fi
   sleep 1
 done
 wait "$PROBE_PID"
@@ -105,8 +111,8 @@ if [ -n "${CLIENT_PID:-}" ]; then
 else
   CLIENT_RSS_AFTER=""; CLIENT_CPU_AFTER=""
 fi
-LAUNCHER_RSS_AFTER=$(rss_mb "$LAUNCHER_PID" || true)
-LAUNCHER_CPU_AFTER=$(cpu_ms "$LAUNCHER_PID" || true)
+LAUNCHER_RSS_AFTER=$( [ -n "${LAUNCHER_JVM_PID:-}" ] && rss_mb "$LAUNCHER_JVM_PID" || true )
+LAUNCHER_CPU_AFTER=$( [ -n "${LAUNCHER_JVM_PID:-}" ] && cpu_ms "$LAUNCHER_JVM_PID" || true )
 CLIENT_CPU_DELTA=$(( ${CLIENT_CPU_AFTER:-0} - ${CLIENT_CPU_BEFORE:-0} ))
 LAUNCHER_CPU_DELTA=$(( ${LAUNCHER_CPU_AFTER:-0} - ${LAUNCHER_CPU_BEFORE:-0} ))
 echo "RESOURCE_METRICS headless=${MCAI_AGENT_HEADLESS:-0} startupMs=$STARTUP_MS clientRssBeforeMiB=${CLIENT_RSS_BEFORE:-?} clientRssPeakMiB=${MAX_CLIENT_RSS:-?} clientRssAfterMiB=${CLIENT_RSS_AFTER:-?} clientCpuDeltaMs=$CLIENT_CPU_DELTA launcherRssBeforeMiB=${LAUNCHER_RSS_BEFORE:-?} launcherRssPeakMiB=${MAX_LAUNCHER_RSS:-?} launcherRssAfterMiB=${LAUNCHER_RSS_AFTER:-?} launcherCpuDeltaMs=$LAUNCHER_CPU_DELTA"
