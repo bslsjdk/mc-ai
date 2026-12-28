@@ -1,5 +1,6 @@
 package io.mcai.version;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,48 +32,59 @@ public final class BuiltinVersionMatrix {
                 List.copyOf(capabilities.values()), List.of(), "");
     }
 
-    /** 26.3 primary target: supported only after real-client CI evidence is attached. */
-    public static VersionDescriptor target263(VersionEvidence evidence) {
+    /** 26.3 primary target: SUPPORTED only when launcher + agent state probe evidence are attached. */
+    public static VersionDescriptor target263(VersionEvidence launcherEvidence,
+                                              VersionEvidence stateEvidence) {
         Map<CapabilityId, CapabilityDeclaration> capabilities = new LinkedHashMap<>();
-        List<VersionEvidence> evidenceList = evidence == null ? List.of() : List.of(evidence);
+        List<VersionEvidence> evidenceList = new ArrayList<>();
+        if (launcherEvidence != null) evidenceList.add(launcherEvidence);
+        if (stateEvidence != null) evidenceList.add(stateEvidence);
+        boolean stateVerified = stateEvidence != null;
+        boolean supported = launcherEvidence != null && stateEvidence != null;
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
-                CapabilityId.ENTITIES, CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
-                CapabilityId.CONTAINER, CapabilityId.ITEM_USE, CapabilityId.ENTITY_ATTACK,
-                CapabilityId.EXECUTION_RESULTS, CapabilityId.CAPABILITY_DISCOVERY)) {
-            // Real-client 26.3 launcher/world entry evidence does not yet verify these gameplay
-            // operations; keep them NOT_VERIFIED until matching 26.3 probes pass.
-            capabilities.put(capability, new CapabilityDeclaration(capability,
-                    CapabilityAvailability.UNAVAILABLE, "mcai.vanilla.26.3",
-                    evidence == null ? "26.3 launcher/client support awaiting real-client CI evidence"
-                            : "26.3 gameplay capability not yet verified by a real-client probe",
-                    List.of(), evidenceList, new CapabilityError("NOT_VERIFIED",
-                    "26.3 capability not yet verified by a real-client probe", false,
-                    MissingReason.NOT_VERIFIED)));
+                CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
+                CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY, CapabilityId.CONTAINER,
+                CapabilityId.ITEM_USE, CapabilityId.ENTITY_ATTACK)) {
+            boolean verified = stateVerified && (capability.equals(CapabilityId.PLAYER_STATE)
+                    || capability.equals(CapabilityId.WORLD_BLOCKS));
+            if (verified) {
+                capabilities.put(capability, new CapabilityDeclaration(capability,
+                        CapabilityAvailability.AVAILABLE, "mcai.vanilla.26.3",
+                        "26.3 real-client agent state probe verified " + capability.id(),
+                        List.of(), evidenceList, null));
+            } else {
+                capabilities.put(capability, new CapabilityDeclaration(capability,
+                        CapabilityAvailability.UNAVAILABLE, "mcai.vanilla.26.3",
+                        "26.3 capability not yet verified by a real-client probe",
+                        List.of(), evidenceList, new CapabilityError("NOT_VERIFIED",
+                        "26.3 capability not yet verified by a real-client probe", false,
+                        MissingReason.NOT_VERIFIED)));
+            }
         }
         capabilities.put(CapabilityId.CLIENT_WORLD_JOIN, new CapabilityDeclaration(
                 CapabilityId.CLIENT_WORLD_JOIN,
-                evidence == null ? CapabilityAvailability.EXPERIMENTAL : CapabilityAvailability.AVAILABLE,
+                launcherEvidence == null ? CapabilityAvailability.EXPERIMENTAL : CapabilityAvailability.AVAILABLE,
                 "mcai.vanilla.26.3",
-                evidence == null ? "26.3 launcher/client support awaiting real-client CI evidence"
+                launcherEvidence == null ? "26.3 launcher/client support awaiting real-client CI evidence"
                         : "26.3 vanilla launcher installs and enters a singleplayer world under real client CI",
                 List.of(new Degradation(CapabilityId.CLIENT_WORLD_JOIN, "sdl-offscreen-software-egl",
                         "Xvfb+GLX lacks the sRGB visual requested by 26.3 renderpearl; SDL offscreen + Mesa EGL software context is used in CI",
                         "window is offscreen/software rendered; client logic and world join stay vanilla")),
                 evidenceList,
-                evidence == null ? new CapabilityError("NOT_VERIFIED",
+                launcherEvidence == null ? new CapabilityError("NOT_VERIFIED",
                         "26.3 has no real-client CI evidence yet", false, MissingReason.NOT_VERIFIED) : null));
         return new VersionDescriptor("26.3", "mcai.vanilla.26.3", "vanilla-modern-arguments",
-                VersionRole.PRIMARY_TARGET, SupportLevel.EXPERIMENTAL,
+                VersionRole.PRIMARY_TARGET, supported ? SupportLevel.SUPPORTED : SupportLevel.EXPERIMENTAL,
                 "vanilla", 25, "34",
                 Map.of("argumentsFormat", "arguments", "quickPlaySingleplayer", "true"),
                 evidenceList, List.copyOf(capabilities.values()),
-                List.of(new Degradation(CapabilityId.PLAYER_STATE, "xvfb-mesa-software-gl",
-                        "CI has no hardware GPU; real client runs under Xvfb + Mesa llvmpipe",
-                        "rendering is software and slow; gameplay/logic remains vanilla")), "");
+                List.of(new Degradation(CapabilityId.CLIENT_WORLD_JOIN, "sdl-offscreen-software-egl",
+                        "CI has no hardware GPU and 26.3 renderpearl GLX sRGB visual fails under Xvfb/Mesa; SDL offscreen EGL is used",
+                        "software rendering; gameplay/logic remains vanilla")), "");
     }
 
     public static List<VersionDescriptor> defaults() {
-        return List.of(baseline1211(), target263(null));
+        return List.of(baseline1211(), target263(null, null));
     }
 
     private static CapabilityDeclaration available(CapabilityId id, String adapter, String detail) {
