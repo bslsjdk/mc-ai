@@ -28,7 +28,7 @@ public final class PacketHookTransformer implements ClassFileTransformer {
             return null;
         }
         try {
-            ClassReader reader = new ClassReader(classfileBuffer);
+            ClassReader reader = new ClassReader(ClassVersionCompat.normalize(classfileBuffer));
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             int[] installed = {0};
             ClassVisitor visitor = new ClassVisitor(Opcodes.ASM9, writer) {

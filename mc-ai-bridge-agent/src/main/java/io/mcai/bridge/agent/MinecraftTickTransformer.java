@@ -27,7 +27,7 @@ public final class MinecraftTickTransformer implements ClassFileTransformer {
             return null;
         }
         try {
-            ClassReader reader = new ClassReader(classfileBuffer);
+            ClassReader reader = new ClassReader(ClassVersionCompat.normalize(classfileBuffer));
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             ClassVisitor visitor = new ClassVisitor(Opcodes.ASM9, writer) {
                 @Override

@@ -32,7 +32,7 @@ public final class RenderSkipTransformer implements ClassFileTransformer {
             return null;
         }
         try {
-            ClassReader reader = new ClassReader(classfileBuffer);
+            ClassReader reader = new ClassReader(ClassVersionCompat.normalize(classfileBuffer));
             ClassWriter writer = new LoaderClassWriter(reader, ClassWriter.COMPUTE_FRAMES, loader);
             boolean[] injected = {false};
             ClassVisitor visitor = new ClassVisitor(Opcodes.ASM9, writer) {
