@@ -25,7 +25,8 @@
   已应用的 BlockState。chunk load/unload 同样在处理器完成后记录。
 - 本地用 ASM 9.7.1 对 1.21.1/26.3 字节码转换验证（26.3 经 ClassVersionCompat 归一化）；
   1.21.1 `geopath-delta-probe` 在 commit `920a49e` run `52398560041` job `162081390605` success
-  （p3 分支）、且 place/ops 同 run success。后续 CI 继续观察，不把单次通过当保证。
+  （p3 分支）、且 place/ops 同 run success；最终 run `52400801843`（commit `f357ad9`）delta job
+  `162089212713` 也 success；后续 CI 继续观察，不把单次通过当保证。
 
 ## 残余
 

@@ -66,6 +66,25 @@
   （本轮由探针通过服务器 summon item + inventory_snapshot 验证）；`action_use_hold` 是 B 的扩展
   命令（不在 A schema 中）。
 
+## 2.2 operation_request / operation_result 与能力声明（本轮对齐）
+
+- `request_capabilities{requestId?}` → `capabilities_snapshot{version, adapterId, loader, capabilities[]}`
+  （`player.state` 等 AVAILABLE；`crafting`/`item.pickup` 标 UNAVAILABLE+NOT_IMPLEMENTED，表示
+  不是 Agent 一等 operation；`item.pickup` 由控制侧用 inventory 轮询验证）。
+- `operation_request{requestId, operation, arguments}`：动作 op `action_break`/`select_slot`/
+  `action_drop`/`click_container_slot`/`action_interact`/`inventory_move`/`inventory_equip`/
+  `action_use`/`action_attack`/`action_use_hold` 转成等价直接命令并执行；终态后补外层
+  `operation_result{requestId, operation, state, verified, detail, error?, observation, tick}`
+  （action_result COMPLETED→VERIFIED，FAILED/REJECTED 映射 error/reason，STARTED 只发 action_result）；
+  观察 op `player.state`/`inventory`/`container`/`capability.discovery` 直接回 VERIFIED+observation；
+  `world.blocks`/`world.entities` 暂回 UNSUPPORTED（需后续把 sampler 包进 operation_result），
+  `item.pickup` 回 UNSUPPORTED；未知 op 回 UNSUPPORTED/NOT_IMPLEMENTED。
+- 真实客户端探针验证（run `52400801843` place job `162089212729`）：`GEO_OPS_PROBE_CAPABILITIES ok=true`、
+  `GEO_OPS_PROBE_OPERATION state=VERIFIED verified=true ok=true`（`select_slot` operation 外层经
+  action_result+operation_result 返回 observation.selectedSlot=1）。
+- `action_use`/`action_attack` 带 requestId 时已回 `action_result`；`action_use_hold` 带 requestId 仍未
+  回 action_result（下一轮补），`action_use_hold` 是否作为 A schema 正式命令待 A 确认。
+
 ## 3. 协议缺口（需 Agent A 落地）
 
 1. 稳定 `action_result` 响应消息（建议字段：`type=action_result, requestId, action, status

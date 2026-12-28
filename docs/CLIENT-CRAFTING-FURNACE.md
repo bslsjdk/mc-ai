@@ -47,8 +47,15 @@
   - `GEO_OPS_PROBE_FURNACE_LOAD input=minecraft:raw_iron fuel=minecraft:coal ok=true`
   - `GEO_OPS_PROBE_FURNACE output=minecraft:iron_ingot count=1 rawLeft=1 coalLeft=1 ok=true`
   - `GEO_OPS_PROBE_CRAFT_OK`、`GEO_OPS_PROBE_FURNACE_OK`、`GEO_OPS_PROBE_OK`
-- SWAP 数字键在该次 run 因背包主区未找到非 hotbar 栈而 skipped；后续 commit `1d92d80` 改为允许
-  hotbar 源槽并重跑（见最终汇报/交接的通过记录）；不把 skipped 当通过。
+- 最终 run `52400801843`（commit `f357ad9`，job `geopath-place-probe` `162089212729` success，
+  含 A main merge）全部通过：
+  - `GEO_OPS_PROBE_SWAP sourceSlot=38 hotbarStoneSlot=37 button=0 ok=true`（数字键交换并换回）
+  - `GEO_OPS_PROBE_THROW slot=37 countBefore=29 countAfter=28 ok=true`
+  - `GEO_OPS_PROBE_RIGHT_CLICK slot=45 countBefore=4 countAfter=2 ok=true`
+  - `GEO_OPS_PROBE_FURNACE output=minecraft:iron_ingot count=1 rawLeft=1 coalLeft=1 ok=true`
+  - `GEO_OPS_PROBE_CAPABILITIES ok=true`、`GEO_OPS_PROBE_OPERATION state=VERIFIED verified=true ok=true`
+  - `GEO_OPS_PROBE_CRAFT_OK`/`FURNACE_OK`/`OPS_OK`；同 run 18 success + 1 skipped，仅 A 的
+    `launcher-vanilla-263-test` 收尾中。SWAP 的 earlier skipped 不再作为通过依据。
 - 限制/缺口：经验（XP）未通过协议暴露（`player_state`/`inventory_snapshot` 无 XP 字段），
   熔炉只验证输入/燃料消耗与输出物品，不验证 XP；需 A 决定是否加 XP 字段。
 - 26.3 的 crafting/furnace/clickType 尚未真实客户端验证（26.3 state probe 已通过，见
