@@ -409,7 +409,9 @@ public final class BridgeHooks {
                     }
                     holdUseTicks--;
                     if (holdUseTicks == 0) {
-                        log("MC_AI_AGENT_USE_HOLD_DONE tick=" + tickCount + " calls=" + holdUseCount);
+                        log("MC_AI_AGENT_USE_HOLD_DONE tick=" + tickCount + " calls=" + holdUseCount
+                                + " using=" + safeBool(localPlayerIsUsingItem, player)
+                                + " remaining=" + safeInt(localPlayerUseRemaining, player));
                     }
                 }
             } else {

@@ -174,6 +174,12 @@ def main():
         put("entity." + method, pick_args(ent, method))
     living = need(classes, "net.minecraft.world.entity.LivingEntity")
     put("livingentity.class", living["obf"])
+    living_remaining = try_pick_method(living, "getUseItemRemainingTicks")
+    if living_remaining is not None:
+        put("localplayer.getUseItemRemainingTicks", living_remaining)
+    living_using = try_pick_method(living, "isUsingItem")
+    if living_using is not None and "localplayer.isUsingItem" not in [line.split("=", 1)[0] for line in out]:
+        put("localplayer.isUsingItem", living_using)
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
     gm = need(classes, "net.minecraft.client.multiplayer.MultiPlayerGameMode")
     put("gamemode.class", gm["obf"])
