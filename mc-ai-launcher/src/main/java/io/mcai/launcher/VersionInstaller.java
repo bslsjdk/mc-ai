@@ -1,6 +1,8 @@
 package io.mcai.launcher;
 
 import com.google.gson.JsonObject;
+import io.mcai.version.SupportLevel;
+import io.mcai.version.VersionDescriptor;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +25,21 @@ public final class VersionInstaller {
 
     public record InstalledVersion(String id, Path versionDir, Path clientJar, String assetIndexId,
                                    Path logConfig, Path serverJar) {
+    }
+
+    /** Asset selection/byte accounting for one install (resource minimization v1). */
+    public record AssetStats(AssetPolicy policy, int totalObjects, int keptObjects, int skippedObjects,
+                             long totalBytes, long keptBytes, long skippedBytes) {
+        public String summary() {
+            return "assets policy=" + policy.name().toLowerCase(java.util.Locale.ROOT)
+                    + " totalObjects=" + totalObjects + " keptObjects=" + keptObjects
+                    + " skippedObjects=" + skippedObjects + " totalBytes=" + totalBytes
+                    + " keptBytes=" + keptBytes + " skippedBytes=" + skippedBytes;
+        }
+    }
+
+    public record InstallReport(InstalledVersion version, AssetPolicy assetPolicy, AssetStats assets,
+                                VersionDescriptor descriptor, long installMillis) {
     }
 
     private final Path root;
@@ -50,6 +67,43 @@ public final class VersionInstaller {
     }
 
     public InstalledVersion install(String versionId, boolean withServer) throws IOException {
+        return install(versionId, withServer, AssetPolicy.MINIMAL, false);
+    }
+
+    public InstalledVersion install(String versionId, boolean withServer, AssetPolicy assetPolicy)
+            throws IOException {
+        return install(versionId, withServer, assetPolicy, false);
+    }
+
+    public InstalledVersion install(String versionId, boolean withServer, AssetPolicy assetPolicy,
+                                    boolean allowUnverified) throws IOException {
+        return installWithReport(versionId, withServer, assetPolicy, allowUnverified).version();
+    }
+
+    public InstallReport installWithReport(String versionId, boolean withServer, AssetPolicy assetPolicy,
+                                           boolean allowUnverified) throws IOException {
+        long started = System.nanoTime();
+        AssetPolicy policy = assetPolicy == null ? AssetPolicy.MINIMAL : assetPolicy;
+        LauncherVersionCatalog catalog = new LauncherVersionCatalog();
+        for (String warning : catalog.warnings()) log.accept(warning);
+        VersionDescriptor descriptor = catalog.descriptor(versionId).orElse(null);
+        if (descriptor == null) {
+            if (!allowUnverified) {
+                throw new LauncherException("VERSION_UNSUPPORTED",
+                        "version " + versionId + " is not in the support matrix; pass --allow-unverified-version to try it");
+            }
+            log.accept("SUPPORT_WARNING unregistered version " + versionId + " treated as UNVERIFIED");
+        } else if (descriptor.supportLevel() == SupportLevel.UNSUPPORTED && !allowUnverified) {
+            throw new LauncherException("VERSION_UNSUPPORTED", "version " + versionId + " is UNSUPPORTED: "
+                    + descriptor.unsupportedReason());
+        } else if (!descriptor.supported()) {
+            log.accept("SUPPORT_WARNING " + versionId + " is " + descriptor.supportLevel()
+                    + "; not claiming supported until real-client evidence exists");
+        } else {
+            log.accept("support " + versionId + " " + descriptor.role() + " " + descriptor.supportLevel()
+                    + " adapter=" + descriptor.adapterId());
+        }
+
         log.accept("fetching version manifest");
         VersionManifest manifest = fetchManifest();
         VersionManifest.Entry entry = manifest.find(versionId);
@@ -92,7 +146,9 @@ public final class VersionInstaller {
         Path assetIndexPath = root.resolve("assets").resolve("indexes").resolve(version.assets() + ".json");
         http.download(assetIndexDownload.url(), assetIndexPath, assetIndexDownload.sha1(), assetIndexDownload.size());
         AssetIndex assetIndex = AssetIndex.parse(Files.readString(assetIndexPath, StandardCharsets.UTF_8));
-        downloadAssets(assetIndex);
+        AssetStats assetStats = applyAssetPolicy(assetIndex, assetIndexPath, policy);
+        log.accept(assetStats.summary());
+        downloadAssets(assetIndex, policy);
 
         Path logConfig = null;
         VersionJson.LogConfig logging = version.logging();
@@ -116,10 +172,28 @@ public final class VersionInstaller {
         marker.addProperty("id", versionId);
         marker.addProperty("clientSha1", client.sha1());
         marker.addProperty("assetIndexId", version.assets());
+        marker.addProperty("assetPolicy", policy.name().toLowerCase(java.util.Locale.ROOT));
+        marker.addProperty("assetsTotalObjects", assetStats.totalObjects());
+        marker.addProperty("assetsKeptObjects", assetStats.keptObjects());
+        marker.addProperty("assetsSkippedObjects", assetStats.skippedObjects());
+        marker.addProperty("assetsTotalBytes", assetStats.totalBytes());
+        marker.addProperty("assetsKeptBytes", assetStats.keptBytes());
+        marker.addProperty("assetsSkippedBytes", assetStats.skippedBytes());
+        if (descriptor != null) {
+            marker.addProperty("supportLevel", descriptor.supportLevel().name());
+            marker.addProperty("versionRole", descriptor.role().name());
+            marker.addProperty("adapterId", descriptor.adapterId());
+            marker.addProperty("family", descriptor.family());
+            marker.addProperty("javaMajor", descriptor.javaMajor());
+        } else {
+            marker.addProperty("supportLevel", "UNVERIFIED");
+        }
         marker.addProperty("installedAt", java.time.Instant.now().toString());
         Files.writeString(versionDir.resolve("mcai-install.json"), Json.pretty(marker), StandardCharsets.UTF_8);
         log.accept("installed version " + versionId);
-        return new InstalledVersion(versionId, versionDir, clientJar, version.assets(), logConfig, serverJar);
+        long installMillis = (System.nanoTime() - started) / 1_000_000L;
+        return new InstallReport(new InstalledVersion(versionId, versionDir, clientJar, version.assets(),
+                logConfig, serverJar), policy, assetStats, descriptor, installMillis);
     }
 
     public InstalledVersion installed(String versionId) throws IOException {
@@ -167,9 +241,38 @@ public final class VersionInstaller {
         return root.resolve("versions").resolve(versionId);
     }
 
-    private void downloadAssets(AssetIndex index) throws IOException {
+    static AssetStats applyAssetPolicy(AssetIndex index, Path indexPath, AssetPolicy policy) throws IOException {
+        int total = 0, kept = 0, skipped = 0;
+        long totalBytes = 0, keptBytes = 0, skippedBytes = 0;
+        JsonObject root = Json.parseObject(Files.readString(indexPath, StandardCharsets.UTF_8));
+        JsonObject filtered = new JsonObject();
+        JsonObject originalObjects = root.getAsJsonObject("objects");
+        for (String key : originalObjects.keySet()) {
+            total++;
+            long size = index.objects().containsKey(key) ? index.objects().get(key).size() : -1;
+            if (size > 0) totalBytes += size;
+            if (policy.keep(key)) {
+                kept++;
+                if (size > 0) keptBytes += size;
+                filtered.add(key, originalObjects.get(key));
+            } else {
+                skipped++;
+                if (size > 0) skippedBytes += size;
+            }
+        }
+        if (policy != AssetPolicy.FULL) {
+            root.add("objects", filtered);
+            Files.writeString(indexPath, Json.compact(root), StandardCharsets.UTF_8);
+        }
+        return new AssetStats(policy, total, kept, skipped, totalBytes, keptBytes, skippedBytes);
+    }
+
+    private void downloadAssets(AssetIndex index, AssetPolicy policy) throws IOException {
         Path objects = root.resolve("assets").resolve("objects");
-        List<Map.Entry<String, AssetIndex.AssetObject>> entries = new ArrayList<>(index.objects().entrySet());
+        List<Map.Entry<String, AssetIndex.AssetObject>> entries = new ArrayList<>();
+        for (Map.Entry<String, AssetIndex.AssetObject> entry : index.objects().entrySet()) {
+            if (policy.keep(entry.getKey())) entries.add(entry);
+        }
         log.accept("assets to check: " + entries.size());
         ExecutorService pool = Executors.newFixedThreadPool(8, runnable -> {
             Thread thread = new Thread(runnable, "mcai-asset-downloader");

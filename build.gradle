@@ -39,6 +39,7 @@ subprojects {
 }
 
 def apiProject = project(':mc-ai-api')
+def versionApiProject = project(':mc-ai-version-api')
 def coreProject = project(':mc-ai-core')
 def runtimeApiProject = project(':mc-ai-runtime-api')
 def fabricProject = project(':mc-ai-client-fabric')
@@ -50,7 +51,7 @@ def geopathProject = project(':mc-ai-geopath')
 tasks.register('verifyBoundaries') {
     group = 'verification'
     description = 'Checks module dependency graph, imports and bytecode boundaries.'
-    dependsOn ':mc-ai-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava', ':mc-ai-bridge-agent:compileJava', ':mc-ai-bridge-protocol:compileJava', ':mc-ai-geopath:compileJava'
+    dependsOn ':mc-ai-api:compileJava', ':mc-ai-version-api:compileJava', ':mc-ai-core:compileJava', ':mc-ai-runtime-api:compileJava', ':mc-ai-launcher:compileJava', ':mc-ai-bridge-agent:compileJava', ':mc-ai-bridge-protocol:compileJava', ':mc-ai-geopath:compileJava'
 
     doLast {
         def rootDir = layout.projectDirectory.asFile
@@ -60,6 +61,7 @@ tasks.register('verifyBoundaries') {
         def pureModules = [
                 'mc-ai-bridge-protocol': [protocolProject, file('mc-ai-bridge-protocol')],
                 'mc-ai-api': [apiProject, file('mc-ai-api')],
+                'mc-ai-version-api': [versionApiProject, file('mc-ai-version-api')],
                 'mc-ai-core': [coreProject, file('mc-ai-core')],
                 'mc-ai-runtime-api': [runtimeApiProject, file('mc-ai-runtime-api')]
         ]
@@ -67,6 +69,10 @@ tasks.register('verifyBoundaries') {
         // 1) Gradle dependency graph checks.
         if (!apiProject.configurations.implementation.dependencies.isEmpty()) {
             throw new GradleException("mc-ai-api must have no implementation dependencies")
+        }
+        if (!versionApiProject.configurations.implementation.dependencies.isEmpty()
+                || !versionApiProject.configurations.api.dependencies.isEmpty()) {
+            throw new GradleException("mc-ai-version-api must have no dependencies")
         }
         def coreImpl = coreProject.configurations.implementation.dependencies
         if (coreImpl.size() != 1 || !(coreImpl.first() instanceof org.gradle.api.artifacts.ProjectDependency)
@@ -167,10 +173,11 @@ tasks.register('verifyBoundaries') {
 
         // 4b) Launcher: only Gson as an implementation dependency, no game/loader/GeoPath3D references.
         def launcherDeps = launcherProject.configurations.implementation.dependencies
-        if (launcherDeps.any { it instanceof org.gradle.api.artifacts.ProjectDependency }) {
-            throw new GradleException("mc-ai-launcher must not depend on other project modules")
+        def launcherProjectDeps = launcherDeps.findAll { it instanceof org.gradle.api.artifacts.ProjectDependency }
+        if (launcherProjectDeps.size() != 1 || launcherProjectDeps.first().name != 'mc-ai-version-api') {
+            throw new GradleException("mc-ai-launcher must depend only on project(':mc-ai-version-api'), found: ${launcherProjectDeps}")
         }
-        launcherDeps.each { dep ->
+        launcherDeps.findAll { !(it instanceof org.gradle.api.artifacts.ProjectDependency) }.each { dep ->
             if (!(dep.group == 'com.google.code.gson' && dep.name == 'gson')) {
                 throw new GradleException("mc-ai-launcher has unexpected dependency: ${dep.group}:${dep.name}")
             }
