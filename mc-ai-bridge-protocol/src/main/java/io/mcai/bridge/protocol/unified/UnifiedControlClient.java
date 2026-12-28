@@ -52,6 +52,21 @@ public final class UnifiedControlClient implements Closeable {
 
     public PlayerState latestPlayer() { return latestPlayer; }
     public JsonObject lastPlayerMessage() { return lastPlayerMessage; }
+
+    /** Optional additive experience/food fields from the latest player_state, or null if absent. */
+    public PlayerExperience playerExperience() {
+        return PlayerExperience.from(lastPlayerMessage);
+    }
+
+    /** Optional additive components of one slot in an inventory/container snapshot; null if absent. */
+    public SlotComponents slotComponents(JsonObject snapshot, int slotId) {
+        if (snapshot == null || !snapshot.has("slots")) return null;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (slot.has("slot") && slot.get("slot").getAsInt() == slotId) return SlotComponents.fromSlot(slot);
+        }
+        return null;
+    }
     public long latestTick() { return latestTick; }
     public JsonObject lastBlockDelta() { return lastBlockDelta; }
     public CapabilitySnapshot capabilities() { return capabilities; }

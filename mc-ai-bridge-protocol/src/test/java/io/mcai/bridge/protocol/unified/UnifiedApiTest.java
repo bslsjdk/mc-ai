@@ -7,6 +7,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -85,4 +86,34 @@ class UnifiedApiTest {
         assertThrows(IllegalArgumentException.class, () -> new CapabilityInfo(UnifiedOperations.CRAFTING,
                 "UNAVAILABLE", "no reason", List.of(), null));
     }
+    @Test
+    void optionalExperienceAndSlotComponentsAreAdditive() {
+        JsonObject state = new JsonObject();
+        state.addProperty("experienceLevel", 5);
+        state.addProperty("experienceProgress", 0.5f);
+        state.addProperty("totalExperience", 123);
+        state.addProperty("foodLevel", 18);
+        PlayerExperience experience = PlayerExperience.from(state);
+        assertEquals(5, experience.experienceLevel());
+        assertEquals(0.5f, experience.experienceProgress());
+        assertEquals(123, experience.totalExperience());
+        assertEquals(18, experience.foodLevel());
+        assertNull(PlayerExperience.from(new JsonObject()));
+        JsonObject components = new JsonObject();
+        JsonObject enchants = new JsonObject();
+        enchants.addProperty("sharpness", 3);
+        components.add("enchantments", enchants);
+        components.addProperty("damage", 12);
+        components.addProperty("maxDamage", 1561);
+        components.addProperty("customName", "Blade");
+        SlotComponents parsed = SlotComponents.from(components);
+        assertEquals(3, parsed.enchantments().get("sharpness"));
+        assertEquals(12, parsed.damage());
+        assertEquals("Blade", parsed.customName());
+        JsonObject slot = new JsonObject();
+        slot.add("components", components);
+        assertEquals("Blade", SlotComponents.fromSlot(slot).customName());
+        assertNull(SlotComponents.fromSlot(new JsonObject()));
+    }
+
 }
