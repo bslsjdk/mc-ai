@@ -601,7 +601,7 @@ public final class GeoPathModeProbe {
         }
         if (!sprintGated) failures.add("capability gate did not reject undeclared SPRINT in adapter");
         if (!sneakGated) failures.add("capability gate did not reject undeclared SNEAK in adapter");
-        System.out.println("GEO_MODE_PROBE_CAPABILITY_GATE sponsor=same-as-before "
+        System.out.println("GEO_MODE_PROBE_CAPABILITY_GATE_ADAPTER "
                 + "adapterRejectsUndeclaredSprint=" + sprintGated
                 + " adapterRejectsUndeclaredSneak=" + sneakGated
                 + " facadeModeUsed=false note=adapter-checks-capabilities-before-low-level-mode");
@@ -706,21 +706,7 @@ public final class GeoPathModeProbe {
                 failTriggered = true;
             }
             PlayerState s = t.state;
-            if (ticks == 0) {
-                System.out.println(String.format(Locale.ROOT,
-                        "GEO_MODE_PROBE_OUTPUT_STATE mode=%s kind=%s pos=%.4f,%.4f,%.4f onGround=%s "
-                                + "vy=%.4f inWater=%s inLava=%s flying=%s swimming=%s passenger=%s tick=%d",
-                        mode, kind, s.x(), s.y(), s.z(), s.onGround(), s.vy(), s.inWater(), s.inLava(),
-                        s.flying(), s.swimming(), s.passenger(), s.tick()));
-            }
             io.geopath3d.runtime.PlayerState engine = enginePlayer(s);
-            if (!engine.groundNavigationEligible()) {
-                System.out.println(String.format(Locale.ROOT,
-                        "GEO_MODE_PROBE_OUTPUT_INELIGIBLE mode=%s kind=%s tick=%d pos=%.4f,%.4f,%.4f "
-                                + "onGround=%s vy=%.4f inWater=%s inLava=%s flying=%s swimming=%s passenger=%s",
-                        mode, kind, s.tick(), s.x(), s.y(), s.z(), s.onGround(), s.vy(), s.inWater(), s.inLava(),
-                        s.flying(), s.swimming(), s.passenger()));
-            }
             RegionVersion live = RegionVersion.captureForChunks(source, source.worldIdentity(),
                     source.worldDimension(), keys);
             WorldStateSource.ChangeRange range = source.changesBetween(scoped.environmentVersion());
