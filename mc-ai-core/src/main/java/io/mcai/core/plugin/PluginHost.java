@@ -83,6 +83,11 @@ public final class PluginHost implements AutoCloseable {
         return loaded.containsKey(id);
     }
 
+    /** Kernel state of a loaded plugin; NOT_LOADED when it is not loaded. */
+    public String stateOf(String id) {
+        return loaded.containsKey(id) ? manager.stateOf(id).name() : "NOT_LOADED";
+    }
+
     @Override
     public void close() {
         for (String id : new LinkedHashSet<>(loaded.keySet())) {
