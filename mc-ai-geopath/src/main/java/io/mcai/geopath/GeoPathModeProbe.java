@@ -769,13 +769,13 @@ public final class GeoPathModeProbe {
         if (!ok) {
             failures.add("output " + mode + "/" + kind + " failed: state=" + finalState + " cleared=" + cleared
                     + " sprintOut=" + sprintOutSeen + " sneakOut=" + sneakOutSeen
-                    + " sprintIn=" + sprintInputSeen + " sneakIn=" + sneakInputSeen
+                    + " sprintInputSeen=" + sprintInputSeen + " sneakInputSeen=" + sneakInputSeen
                     + " paused=" + pausedTriggered + " failTriggered=" + failTriggered
                     + " modeParamsOk=" + modeParamsOk + " note=" + lastNote + " trace=" + trace);
         }
         System.out.println(String.format(Locale.ROOT,
                 "GEO_MODE_PROBE_OUTPUT mode=%s kind=%s final=%s cleared=%s sprintOut=%s sneakOut=%s "
-                        + "sprintInput=%s sneakInput=%s paused=%s failTriggered=%s actions=%d "
+                        + "sprintInputSeen=%s sneakInputSeen=%s paused=%s failTriggered=%s actions=%d "
                         + "actionParamsMode=%s note=%s ok=%s",
                 mode.name(), kind, finalState, cleared, sprintOutSeen, sneakOutSeen,
                 sprintInputSeen, sneakInputSeen, pausedTriggered, failTriggered, actionCount,
