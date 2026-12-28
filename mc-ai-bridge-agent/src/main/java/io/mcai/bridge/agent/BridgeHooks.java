@@ -933,9 +933,13 @@ public final class BridgeHooks {
                         Object pos = blockPosCtor.newInstance(bx, by, bz);
                         Object hitVec = vec3Ctor.newInstance(hx, hy, hz);
                         Object hit = blockHitResultCtor.newInstance(hitVec, face, pos, false);
-                        gameModeUseItemOn.invoke(gameMode, player, hand, hit);
+                        Object result = gameModeUseItemOn.invoke(gameMode, player, hand, hit);
+                        sendActionResult(command, "action_use", "COMPLETED", 0,
+                                "useItemOn result=" + result, "", new JsonObject());
                     } else {
-                        gameModeUseItem.invoke(gameMode, player, hand);
+                        Object result = gameModeUseItem.invoke(gameMode, player, hand);
+                        sendActionResult(command, "action_use", "COMPLETED", 0,
+                                "useItem result=" + result, "", new JsonObject());
                     }
                 }
                 case "action_attack" -> {
@@ -947,6 +951,12 @@ public final class BridgeHooks {
                     }
                     if (entity != null) {
                         gameModeAttack.invoke(gameMode, player, entity);
+                        JsonObject delta = new JsonObject();
+                        delta.addProperty("entityId", command.get("entityId").getAsInt());
+                        sendActionResult(command, "action_attack", "COMPLETED", 0, "attack invoked", "", delta);
+                    } else {
+                        sendActionResult(command, "action_attack", "REJECTED", 0,
+                                "entity not found", "NOT_FOUND", new JsonObject());
                     }
                 }
                 case "action_break" -> {

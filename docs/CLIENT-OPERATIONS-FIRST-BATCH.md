@@ -19,8 +19,9 @@
 | 物品拾取 | **本轮新增（真实客户端）** | 服务器 `summon minecraft:item`（dirt）到玩家脚边；`GeoPathOpsProbe` | `request_inventory` 出现 dirt 数量增加（`GEO_OPS_PROBE_PICKUP`） |
 | 装备/背包移动 | **本轮新增** | `move_item {fromSlot,toSlot,button}`（经 `MultiPlayerGameMode.handleInventoryMouseClick`/`handleContainerInput` 原版槽位点击）；`GeoPathOpsProbe` | `request_container` 验证胸甲从背包槽移到护甲槽 6、源槽清空（`GEO_OPS_PROBE_EQUIP`） |
 | 实体非攻击交互 | **本轮新增** | `action_interact {entityId,hand}`（原版 `MultiPlayerGameMode.interact`）；`GeoPathOpsProbe` | 牛 + 空桶 → `milk_bucket` + 桶 -1（`GEO_OPS_PROBE_INTERACT`） |
-| 容器槽位点击/工作台合成/熔炉 | 部分：底层 `move_item` 槽位点击已具备；合成/熔炉配方流程未做 | 需 A 的 `action_result` + 槽位命令 schema | 待实现 |
-| 工作台合成 | **未做** | 需 container 交互 + 合成输出槽验证 | 待实现 |
+| 容器槽位点击（clickType 完整） | **本轮新增** | `click_container_slot {slot,button,clickType}`：PICKUP/QUICK_MOVE/SWAP/THROW/CLONE/QUICK_CRAFT/PICKUP_ALL；`GeoPathOpsProbe` | 左键/右键/Shift/数字键/丢弃均按真实槽位变化验证（见 `docs/CLIENT-CRAFTING-FURNACE.md`） |
+| 工作台合成 | **本轮新增（真实客户端）** | 打开 crafting_table 界面 + `inventory_move` 放 oak_log + `click_container_slot QUICK_MOVE` 取 output；`GeoPathOpsProbe` | 结果槽 oak_planks×4、Shift 后结果槽空且背包 planks+4、右键取半/丢弃/数字键交换真实验证 |
+| 熔炉熔炼 | **本轮新增（真实客户端）** | 打开 furnace 界面 + raw_iron/coal 入槽 + 等 215 tick；`GeoPathOpsProbe` | 输出槽 iron_ingot×1、raw_iron 2→1、coal 2→1（XP 未暴露，见缺口） |
 
 ## 2. 本轮新增实现细节
 
