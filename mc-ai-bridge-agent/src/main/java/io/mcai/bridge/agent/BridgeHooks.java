@@ -716,6 +716,8 @@ public final class BridgeHooks {
                 closeScreen(client, player);
             } else if ("request_container".equals(type)) {
                 handleRequestContainer(player, command);
+            } else if ("request_inventory".equals(type)) {
+                handleRequestInventory(player, command);
             } else if ("click_container_slot".equals(type)) {
                 handleClickContainerSlotCommand(client, player, command);
             } else if ("move_item".equals(type) || "inventory_move".equals(type)
@@ -723,6 +725,32 @@ public final class BridgeHooks {
                 handleInventoryMoveCommand(client, player, command, type);
             }
         }
+    }
+
+    private static void handleRequestInventory(Object player, JsonObject command) throws Exception {
+        Object inventory = getInventory.invoke(player);
+        Object items = inventoryItemsField.get(inventory);
+        int selected = inventorySelectedField.getInt(inventory);
+        JsonArray slots = new JsonArray();
+        int index = 0;
+        for (Object stack : (Iterable<?>) items) {
+            if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                Object item = stackGetItem.invoke(stack);
+                Object key = registryGetKey.invoke(itemRegistry, item);
+                JsonObject entry = new JsonObject();
+                entry.addProperty("slot", index);
+                entry.addProperty("itemId", String.valueOf(key));
+                entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                slots.add(entry);
+            }
+            index++;
+        }
+        JsonObject snapshot = new JsonObject();
+        snapshot.addProperty("type", "inventory_snapshot");
+        snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+        snapshot.addProperty("selectedSlot", selected);
+        snapshot.add("slots", slots);
+        server.send(snapshot);
     }
 
     private static void handleClickContainerSlotCommand(Object client, Object player, JsonObject command) {
@@ -1088,31 +1116,7 @@ public final class BridgeHooks {
                     setScreen.invoke(client, screen);
                 }
                 case "request_container" -> handleRequestContainer(player, command);
-                case "request_inventory" -> {
-                    Object inventory = getInventory.invoke(player);
-                    Object items = inventoryItemsField.get(inventory);
-                    int selected = inventorySelectedField.getInt(inventory);
-                    JsonArray slots = new JsonArray();
-                    int index = 0;
-                    for (Object stack : (Iterable<?>) items) {
-                        if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
-                            Object item = stackGetItem.invoke(stack);
-                            Object key = registryGetKey.invoke(itemRegistry, item);
-                            JsonObject entry = new JsonObject();
-                            entry.addProperty("slot", index);
-                            entry.addProperty("itemId", String.valueOf(key));
-                            entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
-                            slots.add(entry);
-                        }
-                        index++;
-                    }
-                    JsonObject snapshot = new JsonObject();
-                    snapshot.addProperty("type", "inventory_snapshot");
-                    snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
-                    snapshot.addProperty("selectedSlot", selected);
-                    snapshot.add("slots", slots);
-                    server.send(snapshot);
-                }
+                case "request_inventory" -> handleRequestInventory(player, command);
                 case "resync" -> {
                     tracker.resync(server, command.has("requestId") ? command.get("requestId").getAsString() : "",
                             worldToken, tickCount, server.droppedOutbound());
