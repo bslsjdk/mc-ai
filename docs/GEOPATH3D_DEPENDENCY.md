@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.4.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.0，阶段 7 扩展接口版本）；`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.4.1`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.1，含扩展接口与 SNEAK/SPRINT 引擎侧支持）；`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.0`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.1`
 
 ## 固定制品与校验
 
@@ -190,3 +190,9 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - 公开新增：`io.geopath3d.api.extension.PlanningExtension`（id/version/goalTypes/movementModes/actionKinds/planKinds/resolveGoal），`GeoPath3D.withExtensions(ext...)` / `new GeoPath3D(policy, List<PlanningExtension>)` / `extensions()`，扩展能力合并进 `capabilities()`，声明 GoalType 的扩展优先于内置 GoalResolver。
 - mc-ai 侧评估：`mc-ai-geopath` 现有 28 个测试在 0.4.0 下直接编译通过并全绿（javac `-Xlint:all -Werror`，本地）；0.3.9 → 0.4.0 无破坏性 API 变化，不需要新增适配层；0.4.1 同样本地编译+28/28 通过（含 SNEAK/SPRINT 引擎支持）。
 - 本轮将 mc-ai pin 从 0.3.9 升到 0.4.0；扩展点注册（`mc-ai-geopath` 代表插件注册 `PlanningExtension`）与 0.4.1 模式适配待后续接入。
+
+## v0.4.1（SNEAK/SPRINT 引擎侧支持，2026-12-28）
+
+- 制品：`geopath3d-0.4.1.jar` 789,495 字节，SHA-256 `c2bb02ece0bcfeaeec9f991bad0064345571f559dd12b8f0397e87720777d7e7`，392 classes；协议 1.0，`Implementation-Version: 0.4.1`。
+- 新增（向后兼容）：`MotionParameters` 的 18 参构造与 `sprintGroundSpeedFactor`(1.3)/`sneakGroundSpeedFactor`(0.3)/`sneakEdgeBackOff`(0.05)；`ActionGenerator.generate(...,MovementMode)`、`ActionMotionChecker(...,MovementMode)`、`MinecraftPlayerProfiles.fromStateForMode(...)`、`ProgramNode.Move(mode,goal)`、`NavigationExecutionController.Output.sprint()/sneak()`；`Capabilities` 不变（SPRINT/SNEAK 仍标 UNSUPPORTED，待真客户端探针后由 0.5.0 双方确认加入）。
+- mc-ai 侧评估与验证：现有 `mc-ai-geopath` 28 个测试在 0.4.1 下本地 `-Xlint:all -Werror` 编译通过并 28/28 全绿；本轮把 pin 从 0.4.0 升到 0.4.1。适配器按模式构造 profile/checker、执行时写回 `Output.sprint()/sneak()` 及真实客户端 SNEAK/SPRINT 探针为下一步；Bridge 侧 `set_input sneak/sprint` 与 `player_state sneaking/sprinting/eyeHeight` 已在 `76a7eaf` 落地。

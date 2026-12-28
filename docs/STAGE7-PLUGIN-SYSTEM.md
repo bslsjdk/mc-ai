@@ -84,4 +84,4 @@
 ## 尚未做（阶段 7 剩余）
 
 - 示例视觉/音频能力包的真实客户端按需安装验收。
-- `mc-ai-geopath` 对接 GeoPath3D 0.4.0 扩展接口（`PlanningExtension`）；0.4.0 pin 已切换并完成真实客户端 CI（run `52279919167` / `52279913761` 全成功），扩展注册待接入，协议 1.0。
+- `mc-ai-geopath` 对接 GeoPath3D 0.4.1（`PlanningExtension` + SNEAK/SPRINT 模式接口）；pin 已升到 0.4.1，扩展注册与模式适配待接入，协议 1.0。
