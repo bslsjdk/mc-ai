@@ -13,6 +13,12 @@
   - `error{code, message, retryable, reason}`，reason 枚举：NOT_IMPLEMENTED/VERSION_UNSUPPORTED/LOADER_UNSUPPORTED/ENVIRONMENT_MISSING/NOT_VERIFIED/DISABLED_BY_CONFIGURATION/PROTOCOL_UNSUPPORTED/INTERNAL_ERROR。
 - `request_capabilities{}` → `capabilities_snapshot{version, adapterId, loader, capabilities:[{id, availability, detail, degradations, error?}]}`；availability 与 `CapabilityAvailability` 同义。
 - `api_error{requestId?, operation?, error}` 用于协议级错误；未知能力/版本不匹配必须给缺失原因。
+- `action_result{requestId, action, status, ticks, reason?, errorCode?, stateDelta?}`（稳定动作结果）：
+  - `action` 为动作命令名（如 `action_break`、`select_slot`、`action_drop`、`click_container_slot`、`action_interact`、`inventory_move`、`inventory_equip`、`action_use`、`action_attack`）；
+  - `status`：ACCEPTED / STARTED / COMPLETED / FAILED / REJECTED；`ticks` 为动作开始后经过的客户端 tick；
+  - `reason`/`errorCode`：FAILED/REJECTED 必须带 errorCode（可附人类可读 reason）；不支持能力用 REJECTED + `UNSUPPORTED`/`NOT_IMPLEMENTED`，超时用 FAILED + `TIMEOUT`；
+  - `stateDelta`：真实游戏观测变化（如 `{beforeBlockId, afterBlockId, pos:{x,y,z}}`、`{inventory:{slot,itemId,delta}}`、`{selectedSlot}`、`{container:{slot,itemId,count}}`、`{entity:{id,dead}}`、`{screen}`）；COMPLETED 必须至少带 `stateDelta` 真实证据或 reason；
+  - 兼容策略：协议仍为 1.0，`action_result` 与上述命令为**可选增量消息**，不改变旧消息语义；旧 Agent 收到新命令回 `REJECTED`/`UNSUPPORTED`；新 Agent 对旧 `action_use`/`action_attack` 可继续发既有 `block_delta`/`entities_snapshot`/`inventory_snapshot` 而不强制 `action_result`；未来不兼容变更才升 major。
 
 Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`OperationResult`、`ApiError`、`CapabilityInfo`、`CapabilitySnapshot`、`ExecutionState`、`ErrorReason`、`UnifiedOperations`，均带 `toJson()`/`from(JsonObject)` 与单测往返校验。
 
@@ -23,6 +29,7 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 | `client.world_join` | client.world_join | 无/启动 | 真实客户端进入单人世界/世界会话证据（launcher/agent 日志），当前 26.3 仅此项已验证 |
 | `player.state` | player.state | 无/订阅 | 现有 `player_state` 流：tick/位置/速度/朝向/onGround/尺寸/潜行疾跑/eyeHeight |
 | `inventory` | inventory | 无 | `inventory_snapshot` 槽位内容；操作后对比 slot/itemId/count |
+| `inventory.move` / `inventory.equip` | inventory.move / inventory.equip | fromSlot/toSlot/slot/armorSlot | inventory_snapshot 前后槽位差异 |
 | `inventory.hotbar_equip` | inventory.hotbar_equip | slot/hand/armorSlot | 选中槽/装备变化通过 `player_state`/inventory 快照确认 |
 | `world.blocks` | world.blocks | minX..maxZ 区域 | `blocks_snapshot` 状态、chunk loaded 标记、blockId/shape_entry |
 | `world.entities` | world.entities | radius | `entities_snapshot`（id/type/feet/velocity/alive） |
@@ -37,8 +44,17 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 | `crafting` | crafting | recipe/slots, tablePos? | 输出槽/背包物品变化；工作台界面/配方匹配；缺失实现返回 NOT_IMPLEMENTED |
 | `entity.attack` | entity.attack | entityId | `entities_snapshot` 目标 alive/health/消失 + 攻击反馈 |
 | `entity.interact` | entity.interact | entityId, hand? | 实体/容器/交易/骑乘状态变化或界面打开 |
-| `execution.results` | execution.results | requestId? | 统一 `operation_result` 状态/验证/错误查询；终态不可逆 |
+| `execution.results` | execution.results | requestId? | 统一 `operation_result`/`action_result` 状态/验证/错误查询；终态不可逆 |
 | `capability.discovery` | capability.discovery | 无 | `capabilities_snapshot` 与版本描述一致；缺失能力返回原因 |
+
+新增协议命令（schema 已落 `mc-ai-bridge-protocol`/本文档，客户端侧 Agent 按此实现）：
+- `action_break{requestId, x, y, z, face?}` → `action_result`；`stateDelta` 必须含方块前后 blockId（`block_delta`/快照交叉验证）。
+- `select_slot{requestId, slot}` → `stateDelta:{selectedSlot}`（快捷栏/选中槽真实变化）。
+- `action_drop{requestId, slot?, all?}` → `stateDelta:{inventory:{slot,itemId,delta}}`（物品掉落/减少）。
+- `click_container_slot{requestId, slot, button, clickType?}` → 按原版 `ContainerInput`/`AbstractContainerMenu.clicked` 槽位语义（button 0/1/2、clickType 如 PICKUP/QUICK_MOVE/SWAP/THROW/QUICK_CRAFT/PICKUP_ALL；客户端需映射枚举）；`stateDelta` 含容器/背包变化与 `screen`。
+- `action_interact{requestId, entityId?, hand?, x?, y?, z?, face?}` → 非攻击交互（实体用 `interact`/`useItemOn` 真实结果，`stateDelta` 实体/方块/界面变化）。
+- `inventory_move{requestId, fromSlot, toSlot}`、`inventory_equip{requestId, slot, armorSlot}` → `stateDelta` 槽位物品变化；能力缺失返回 REJECTED/UNSUPPORTED。
+- `action_use`/`action_attack` 旧消息保留；新增 `requestId` 版本可选返回 `action_result`。
 
 通用规则：
 - 每个 request 都有唯一 `requestId` 与 deadline；超时返回 `TIMEOUT` 并附带真实观测/未完成原因，客户端侧必须释放输入/关闭临时状态。

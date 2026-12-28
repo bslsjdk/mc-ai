@@ -49,6 +49,30 @@ class UnifiedApiTest {
     }
 
     @Test
+    void actionResultRoundTripsAndValidatesEvidence() {
+        JsonObject delta = new JsonObject();
+        delta.addProperty("beforeBlockId", "minecraft:stone");
+        delta.addProperty("afterBlockId", "minecraft:air");
+        ActionResult completed = new ActionResult("a-1", UnifiedOperations.ACTION_BREAK,
+                ActionStatus.COMPLETED, 7, "block changed", "", delta);
+        JsonObject json = completed.toJson();
+        assertEquals("action_result", json.get("type").getAsString());
+        ActionResult parsed = ActionResult.from(json);
+        assertEquals(ActionStatus.COMPLETED, parsed.status());
+        assertEquals(7, parsed.ticks());
+        assertEquals("minecraft:air", parsed.stateDelta().get("afterBlockId").getAsString());
+        assertThrows(IllegalArgumentException.class, () -> new ActionResult("a-1", "action_break",
+                ActionStatus.FAILED, 3, "timeout", "", new JsonObject()));
+        assertThrows(IllegalArgumentException.class, () -> new ActionResult("a-1", "action_break",
+                ActionStatus.REJECTED, 0, "unsupported", "", new JsonObject()));
+        assertThrows(IllegalArgumentException.class, () -> new ActionResult("a-1", "action_break",
+                ActionStatus.COMPLETED, 1, "", "", new JsonObject()));
+        ActionResult rejected = new ActionResult("a-2", UnifiedOperations.CLICK_CONTAINER_SLOT,
+                ActionStatus.REJECTED, 0, "missing capability", "UNSUPPORTED", new JsonObject());
+        assertEquals("UNSUPPORTED", ActionResult.from(rejected.toJson()).errorCode());
+    }
+
+    @Test
     void capabilitySnapshotRoundTripsMissingReasons() {
         ApiError missing = new ApiError("NOT_IMPLEMENTED", "crafting not implemented", false,
                 ErrorReason.NOT_IMPLEMENTED);

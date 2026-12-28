@@ -9,6 +9,8 @@ public record CapabilityId(String id) implements Comparable<CapabilityId> {
     public static final CapabilityId PLAYER_STATE = of("player.state");
     public static final CapabilityId INVENTORY = of("inventory");
     public static final CapabilityId HOTBAR_EQUIP = of("inventory.hotbar_equip");
+    public static final CapabilityId INVENTORY_MOVE = of("inventory.move");
+    public static final CapabilityId INVENTORY_EQUIP = of("inventory.equip");
     public static final CapabilityId WORLD_BLOCKS = of("world.blocks");
     public static final CapabilityId ENTITIES = of("world.entities");
     public static final CapabilityId MOVEMENT = of("player.movement");

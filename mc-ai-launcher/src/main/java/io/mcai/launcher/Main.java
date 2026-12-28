@@ -87,7 +87,7 @@ public final class Main {
                         + " missing=" + report.missing().size()
                         + " degradations=" + report.degradations().size());
                 for (CapabilityDeclaration declaration : report.declarations().values()) {
-                    System.out.println("CAPABILITY id=" + declaration.capability()
+                    System.out.println("CAPABILITY id=" + declaration.capability().id()
                             + " availability=" + declaration.availability()
                             + (declaration.error() == null ? "" : " error=" + declaration.error().code()
                             + " reason=" + declaration.error().reason() + " retryable=" + declaration.error().retryable())

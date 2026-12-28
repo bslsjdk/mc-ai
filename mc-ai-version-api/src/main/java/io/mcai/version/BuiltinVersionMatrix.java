@@ -62,7 +62,7 @@ public final class BuiltinVersionMatrix {
                 evidence == null ? new CapabilityError("NOT_VERIFIED",
                         "26.3 has no real-client CI evidence yet", false, MissingReason.NOT_VERIFIED) : null));
         return new VersionDescriptor("26.3", "mcai.vanilla.26.3", "vanilla-modern-arguments",
-                VersionRole.PRIMARY_TARGET, evidence == null ? SupportLevel.EXPERIMENTAL : SupportLevel.SUPPORTED,
+                VersionRole.PRIMARY_TARGET, SupportLevel.EXPERIMENTAL,
                 "vanilla", 25, "34",
                 Map.of("argumentsFormat", "arguments", "quickPlaySingleplayer", "true"),
                 evidenceList, List.copyOf(capabilities.values()),

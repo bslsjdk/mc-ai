@@ -226,12 +226,12 @@ class LauncherUnitTest {
         VersionDescriptor target = catalog.descriptor("26.3").orElseThrow();
         assertEquals("1.21.1", baseline.id());
         assertTrue(baseline.supported());
-        assertEquals(io.mcai.version.SupportLevel.SUPPORTED, target.supportLevel());
+        assertEquals(io.mcai.version.SupportLevel.EXPERIMENTAL, target.supportLevel());
         assertEquals(io.mcai.version.VersionRole.PRIMARY_TARGET, target.role());
         assertEquals(25, target.javaMajor());
         assertEquals("34", target.assetsIndex());
         assertTrue(target.realEvidence());
-        assertTrue(catalog.warnings().isEmpty());
+        assertTrue(catalog.warnings().stream().anyMatch(w -> w.contains("26.3")));
         var report = catalog.detectCapabilities(target, true, true);
         assertTrue(report.callable(io.mcai.version.CapabilityId.CLIENT_WORLD_JOIN));
         assertFalse(report.callable(io.mcai.version.CapabilityId.PLAYER_STATE));

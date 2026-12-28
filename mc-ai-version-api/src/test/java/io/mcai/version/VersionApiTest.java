@@ -44,7 +44,8 @@ class VersionApiTest {
         VersionEvidence evidence = new VersionEvidence(EvidenceKind.REAL_CLIENT,
                 "run 1 / job 2", "26.3 launcher real client world test");
         VersionDescriptor descriptor = BuiltinVersionMatrix.target263(evidence);
-        assertTrue(descriptor.supported());
+        assertEquals(SupportLevel.EXPERIMENTAL, descriptor.supportLevel());
+        assertTrue(descriptor.realEvidence());
         VersionAdapter adapter = new VersionAdapter() {
             @Override public String adapterId() { return descriptor.adapterId(); }
             @Override public VersionDescriptor descriptor() { return descriptor; }
