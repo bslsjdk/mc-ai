@@ -101,7 +101,7 @@
    declared-field 回退访问；`levelheight.getMaxY` inclusive 语义；`localplayer.drop` 缺失时用
    `gamemode.dropItem(LocalPlayer,boolean)`；26.3 映射 172 项全部生成，本地 `javac -Xlint:all` 通过；
 3. 映射覆盖检查：`tools/check_agent_mapping_coverage.py` 静态检查 bridge-agent 源码引用的全部
-   mapping 键；26.3 输出 `source_keys=183 mapping_keys=188 missing_unexpected=0`（10 个条件键为
+   mapping 键；26.3 输出 `source_keys=188 mapping_keys=194 missing_unexpected=0`（10 个条件键为
    1.21.1 专用分支）；1.21.1 输出同样 `missing_unexpected=0`。新键包含
    `soundengine.class/soundengine.loadLibrary`（headless 音频跳过实验）、
    `gamemode.click`/`containerinput.class`/`containerinput.PICKUP`、`containermenu.containerId`。
@@ -167,3 +167,11 @@
   26.3 jar 成功输出 157,241 行；`gen_agent_mapping.py` 对 26.3 synth 输出 172 条目；对 1.21.1
   官方 mappings 输出与改动前 **diff 0**；`javac -Xlint:all` 通过；40/40 bridge-agent+geopath
   单测通过。真实 26.3 客户端未跑（阻塞见 §4）。
+
+
+## 6. 26.3 后续待补
+
+- 最新 mapping 已扩展到 198 条目（含完整 `ContainerInput` 7 个 clickType、`options.keyUse`、
+  `ensureHasSentCarriedItem`、`startUseItem`、`startUsingItem` 等）；26.3 state probe 已通过，
+  但尚需用最新 mapping 重跑并补 26.3 的 place/ops/crafting/furnace/container 与 headless 证据。
+- 26.3 操作/容器/无画面未验证前仍按 A 的版本分层（EXPERIMENTAL）记录，不宣称全能力 supported。

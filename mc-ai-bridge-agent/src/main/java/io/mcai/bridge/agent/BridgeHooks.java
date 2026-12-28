@@ -64,6 +64,7 @@ public final class BridgeHooks {
     private static Method gameModeDropItem;
     private static Method gameModeClick;
     private static Object containerInputPickup;
+    private static final java.util.Map<String, Object> CONTAINER_INPUTS = new java.util.HashMap<>();
     private static Method gameModeInteract;
     private static Method localPlayerStartUsing;
     private static Method startUseItem;
@@ -84,6 +85,10 @@ public final class BridgeHooks {
     private static String breakBeforeBlockId = "";
     private static int breakBeforeStateId = -1;
     private static String holdUseRequestId = "";
+    private static final java.util.ArrayDeque<JsonObject> SYNTHETIC_COMMANDS = new java.util.ArrayDeque<>();
+    private static String outerOperationRequestId = "";
+    private static String outerOperationName = "";
+    private static JsonObject lastPlayerStateJson = new JsonObject();
     private static Field containerMenuIdField;
     private static int holdUseTicks;
     private static Object holdUseHand;
@@ -574,6 +579,268 @@ public final class BridgeHooks {
         } catch (Throwable failure) {
             log("MC_AI_AGENT_ACTION_RESULT_ERROR " + failure);
         }
+        if (outerOperationRequestId != null && outerOperationRequestId.equals(requestId)) {
+            if ("COMPLETED".equals(status)) {
+                sendOperationResult(requestId, outerOperationName, "VERIFIED", true,
+                        reason == null ? "" : reason, null, stateDelta);
+                clearOuterOperation();
+            } else if ("FAILED".equals(status)) {
+                String code = errorCode == null || errorCode.isEmpty() ? "ACTION_FAILED" : errorCode;
+                sendOperationResult(requestId, outerOperationName, "FAILED", false,
+                        reason == null ? "" : reason, operationError(code, reason), stateDelta);
+                clearOuterOperation();
+            } else if ("REJECTED".equals(status)) {
+                boolean unsupported = "UNSUPPORTED".equals(errorCode) || "NOT_IMPLEMENTED".equals(errorCode);
+                String code = errorCode == null || errorCode.isEmpty() ? "REJECTED" : errorCode;
+                sendOperationResult(requestId, outerOperationName, unsupported ? "UNSUPPORTED" : "FAILED",
+                        false, reason == null ? "" : reason, operationError(code, reason), stateDelta);
+                clearOuterOperation();
+            }
+        }
+    }
+
+    private static void clearOuterOperation() {
+        outerOperationRequestId = "";
+        outerOperationName = "";
+    }
+
+    private static JsonObject operationError(String code, String message) {
+        JsonObject error = new JsonObject();
+        error.addProperty("code", code == null || code.isEmpty() ? "ACTION_FAILED" : code);
+        error.addProperty("message", message == null ? "" : message);
+        error.addProperty("retryable", false);
+        error.addProperty("reason", operationErrorReason(code));
+        return error;
+    }
+
+    private static String operationErrorReason(String code) {
+        if (code == null) return "ACTION_FAILED";
+        return switch (code) {
+            case "UNSUPPORTED", "NOT_IMPLEMENTED" -> "NOT_IMPLEMENTED";
+            case "INVALID_ARGUMENT" -> "INVALID_ARGUMENT";
+            case "TIMEOUT" -> "TIMEOUT";
+            case "NOT_VERIFIED" -> "NOT_VERIFIED";
+            case "ENVIRONMENT_MISSING" -> "ENVIRONMENT_MISSING";
+            case "VERSION_UNSUPPORTED" -> "VERSION_UNSUPPORTED";
+            case "LOADER_UNSUPPORTED" -> "LOADER_UNSUPPORTED";
+            case "DISABLED_BY_CONFIGURATION" -> "DISABLED_BY_CONFIGURATION";
+            case "PROTOCOL_UNSUPPORTED" -> "PROTOCOL_UNSUPPORTED";
+            case "INTERNAL_ERROR" -> "INTERNAL_ERROR";
+            default -> "ACTION_FAILED";
+        };
+    }
+
+    private static void sendOperationResult(String requestId, String operation, String state, boolean verified,
+                                            String detail, JsonObject error, JsonObject observation) {
+        if (server == null || requestId == null || requestId.isEmpty()) return;
+        JsonObject result = new JsonObject();
+        result.addProperty("type", "operation_result");
+        result.addProperty("requestId", requestId);
+        result.addProperty("operation", operation);
+        result.addProperty("state", state);
+        result.addProperty("verified", verified);
+        result.addProperty("detail", detail == null ? "" : detail);
+        if (error != null) result.add("error", error);
+        result.add("observation", observation == null ? new JsonObject() : observation.deepCopy());
+        result.addProperty("tick", tickCount);
+        try {
+            server.send(result);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_OPERATION_RESULT_ERROR " + failure);
+        }
+    }
+
+    private static JsonObject capabilitySnapshot() {
+        String version = System.getProperty("mcai.agent.gameVersion", "unknown");
+        JsonObject snapshot = new JsonObject();
+        snapshot.addProperty("type", "capabilities_snapshot");
+        snapshot.addProperty("version", version);
+        snapshot.addProperty("adapterId", "mcai.vanilla." + version);
+        snapshot.addProperty("loader", "vanilla");
+        JsonArray caps = new JsonArray();
+        String[] available = {
+                "player.state", "inventory", "world.blocks", "world.entities", "player.movement", "player.look",
+                "block.break", "block.place", "item.use", "item.drop", "container", "entity.attack",
+                "entity.interact", "inventory.move", "inventory.equip", "inventory.hotbar_equip",
+                "action_break", "select_slot", "action_drop", "click_container_slot", "inventory_move",
+                "inventory_equip", "action_interact", "action_use", "action_attack", "action_use_hold",
+                "client.world_join", "capability.discovery", "execution.results"
+        };
+        for (String id : available) {
+            JsonObject cap = new JsonObject();
+            cap.addProperty("id", id);
+            cap.addProperty("availability", "AVAILABLE");
+            cap.addProperty("detail", "mc-ai bridge agent protocol 1.0");
+            cap.add("degradations", new JsonArray());
+            cap.add("error", com.google.gson.JsonNull.INSTANCE);
+            caps.add(cap);
+        }
+        for (String id : new String[]{"crafting", "item.pickup"}) {
+            JsonObject cap = new JsonObject();
+            cap.addProperty("id", id);
+            cap.addProperty("availability", "UNAVAILABLE");
+            cap.addProperty("detail", "not implemented as a first-class agent operation");
+            cap.add("degradations", new JsonArray());
+            cap.add("error", operationError("NOT_IMPLEMENTED", "not implemented as a first-class agent operation"));
+            caps.add(cap);
+        }
+        snapshot.add("capabilities", caps);
+        return snapshot;
+    }
+
+    private static void handleCapabilityRequest(JsonObject command) {
+        JsonObject snapshot = capabilitySnapshot();
+        if (command.has("requestId")) snapshot.addProperty("requestId", command.get("requestId").getAsString());
+        try {
+            server.send(snapshot);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_CAPABILITY_ERROR " + failure);
+        }
+    }
+
+    private static String wireOperationName(String operation) {
+        if (operation == null) return "";
+        return switch (operation) {
+            case "block.break" -> "action_break";
+            case "block.place" -> "action_use";
+            case "item.use" -> "action_use";
+            case "item.drop" -> "action_drop";
+            case "entity.attack" -> "action_attack";
+            case "entity.interact" -> "action_interact";
+            case "inventory.move" -> "inventory_move";
+            case "inventory.equip" -> "inventory_equip";
+            case "inventory.hotbar_equip" -> "select_slot";
+            default -> operation;
+        };
+    }
+
+    private static void handleOperationRequest(Object client, Object player, JsonObject command) {
+        String requestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
+        String operation = command.has("operation") ? command.get("operation").getAsString() : "";
+        JsonObject arguments = command.has("arguments") && command.get("arguments").isJsonObject()
+                ? command.getAsJsonObject("arguments") : new JsonObject();
+        if (requestId.isEmpty() || operation.isEmpty()) {
+            sendOperationResult(requestId, operation, "FAILED", false, "requestId/operation required",
+                    operationError("INVALID_ARGUMENT", "requestId/operation required"), new JsonObject());
+            return;
+        }
+        if ("capability.discovery".equals(operation)) {
+            JsonObject observation = capabilitySnapshot();
+            sendOperationResult(requestId, operation, "VERIFIED", true, "capabilities", null, observation);
+            return;
+        }
+        if ("player.state".equals(operation)) {
+            sendOperationResult(requestId, operation, "VERIFIED", true, "latest player_state", null,
+                    lastPlayerStateJson);
+            return;
+        }
+        if ("inventory".equals(operation)) {
+            sendOperationResult(requestId, operation, "VERIFIED", true, "inventory snapshot", null,
+                    inventorySnapshotObject(player, requestId));
+            return;
+        }
+        if ("container".equals(operation)) {
+            sendOperationResult(requestId, operation, "VERIFIED", true, "container snapshot", null,
+                    containerSnapshotObject(player, arguments, requestId));
+            return;
+        }
+        if ("item.pickup".equals(operation)) {
+            sendOperationResult(requestId, operation, "UNSUPPORTED", false,
+                    "control side verifies pickup through inventory", operationError("UNSUPPORTED", "pickup is verified by controller"),
+                    new JsonObject());
+            return;
+        }
+        if ("world.blocks".equals(operation) || "world.entities".equals(operation)) {
+            sendOperationResult(requestId, operation, "UNSUPPORTED", false,
+                    "use request_blocks/request_entities for now", operationError("UNSUPPORTED", "observation wrapper not implemented"),
+                    new JsonObject());
+            return;
+        }
+        String wire = wireOperationName(operation);
+        if (!wire.startsWith("action_") && !wire.equals("select_slot") && !wire.equals("click_container_slot")
+                && !wire.equals("inventory_move") && !wire.equals("inventory_equip")
+                && !wire.equals("move_item") && !wire.equals("request_inventory")
+                && !wire.equals("request_container")) {
+            sendOperationResult(requestId, operation, "UNSUPPORTED", false,
+                    "unknown operation: " + operation, operationError("NOT_IMPLEMENTED", "unknown operation"),
+                    new JsonObject());
+            return;
+        }
+        JsonObject direct = arguments.deepCopy();
+        direct.addProperty("type", wire);
+        direct.addProperty("requestId", requestId);
+        outerOperationRequestId = requestId;
+        outerOperationName = operation;
+        SYNTHETIC_COMMANDS.addLast(direct);
+    }
+
+    private static JsonObject inventorySnapshotObject(Object player, String requestId) {
+        try {
+            Object inventory = getInventory.invoke(player);
+            Object items = inventoryItemsField.get(inventory);
+            int selected = inventorySelectedField.getInt(inventory);
+            JsonArray slots = new JsonArray();
+            int index = 0;
+            for (Object stack : (Iterable<?>) items) {
+                if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                    Object item = stackGetItem.invoke(stack);
+                    Object key = registryGetKey.invoke(itemRegistry, item);
+                    JsonObject entry = new JsonObject();
+                    entry.addProperty("slot", index);
+                    entry.addProperty("itemId", String.valueOf(key));
+                    entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                    slots.add(entry);
+                }
+                index++;
+            }
+            JsonObject snapshot = new JsonObject();
+            snapshot.addProperty("type", "inventory_snapshot");
+            snapshot.addProperty("requestId", requestId);
+            snapshot.addProperty("selectedSlot", selected);
+            snapshot.add("slots", slots);
+            return snapshot;
+        } catch (Throwable failure) {
+            return new JsonObject();
+        }
+    }
+
+    private static JsonObject containerSnapshotObject(Object player, JsonObject command, String requestId) {
+        try {
+            Object menu = containerMenuField.get(player);
+            JsonArray slots = new JsonArray();
+            int size = 0;
+            if (menu != null) {
+                Object slotList = containerMenuSlotsField.get(menu);
+                int index = 0;
+                for (Object slot : (Iterable<?>) slotList) {
+                    if (slot != null) {
+                        Object stack = slotGetItem.invoke(slot);
+                        if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                            Object item = stackGetItem.invoke(stack);
+                            Object key = registryGetKey.invoke(itemRegistry, item);
+                            JsonObject entry = new JsonObject();
+                            entry.addProperty("slot", index);
+                            entry.addProperty("itemId", String.valueOf(key));
+                            entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                            slots.add(entry);
+                        }
+                    }
+                    index++;
+                }
+                size = index;
+            }
+            JsonObject snapshot = new JsonObject();
+            snapshot.addProperty("type", "container_snapshot");
+            snapshot.addProperty("requestId", requestId);
+            snapshot.addProperty("size", size);
+            if (menu != null && containerMenuIdField != null) {
+                snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
+            }
+            snapshot.add("slots", slots);
+            return snapshot;
+        } catch (Throwable failure) {
+            return new JsonObject();
+        }
     }
 
     private static JsonObject containerSlotEvidence(Object menu, int slotId) throws Exception {
@@ -610,8 +877,8 @@ public final class BridgeHooks {
     }
 
     private static void clickContainerSlot(Object client, Object player, JsonObject command, String actionName,
-                                           int slot, int button) throws Exception {
-        if (gameModeClick == null || containerInputPickup == null) {
+                                           int slot, int button, Object clickValue, String clickTypeName) throws Exception {
+        if (gameModeClick == null || clickValue == null) {
             sendActionResult(command, actionName, "REJECTED", 0,
                     "no mapped container click method", "UNSUPPORTED", new JsonObject());
             return;
@@ -624,7 +891,7 @@ public final class BridgeHooks {
         Object menu = containerMenuField.get(player);
         int containerId = menu != null && containerMenuIdField != null ? containerMenuIdField.getInt(menu) : 0;
         JsonObject beforeEvidence = containerSlotEvidence(menu, slot);
-        gameModeClick.invoke(gameModeField.get(client), containerId, slot, button, containerInputPickup, player);
+        gameModeClick.invoke(gameModeField.get(client), containerId, slot, button, clickValue, player);
         JsonObject afterEvidence = containerSlotEvidence(menu, slot);
         JsonObject delta = new JsonObject();
         JsonObject containerDelta = new JsonObject();
@@ -633,6 +900,8 @@ public final class BridgeHooks {
         containerDelta.addProperty("afterItemId", afterEvidence.get("itemId").getAsString());
         containerDelta.addProperty("beforeCount", beforeEvidence.get("count").getAsInt());
         containerDelta.addProperty("afterCount", afterEvidence.get("count").getAsInt());
+        containerDelta.addProperty("clickType", clickTypeName);
+        containerDelta.addProperty("button", button);
         delta.add("container", containerDelta);
         sendActionResult(command, actionName, "COMPLETED", 0, "", "", delta);
         log("MC_AI_AGENT_CLICK_SLOT tick=" + tickCount + " containerId=" + containerId
@@ -697,7 +966,10 @@ public final class BridgeHooks {
             return;
         }
         for (int i = 0; i < 256; i++) {
-            JsonObject command = server.pollCommand();
+            JsonObject command = SYNTHETIC_COMMANDS.poll();
+            if (command == null) {
+                command = server.pollCommand();
+            }
             if (command == null) {
                 break;
             }
@@ -713,7 +985,92 @@ public final class BridgeHooks {
                 closeScreen(client, player);
             } else if ("request_container".equals(type)) {
                 handleRequestContainer(player, command);
+            } else if ("request_inventory".equals(type)) {
+                handleRequestInventory(player, command);
+            } else if ("click_container_slot".equals(type)) {
+                handleClickContainerSlotCommand(client, player, command);
+            } else if ("move_item".equals(type) || "inventory_move".equals(type)
+                    || "inventory_equip".equals(type)) {
+                handleInventoryMoveCommand(client, player, command, type);
             }
+        }
+    }
+
+    private static void handleRequestInventory(Object player, JsonObject command) throws Exception {
+        Object inventory = getInventory.invoke(player);
+        Object items = inventoryItemsField.get(inventory);
+        int selected = inventorySelectedField.getInt(inventory);
+        JsonArray slots = new JsonArray();
+        int index = 0;
+        for (Object stack : (Iterable<?>) items) {
+            if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                Object item = stackGetItem.invoke(stack);
+                Object key = registryGetKey.invoke(itemRegistry, item);
+                JsonObject entry = new JsonObject();
+                entry.addProperty("slot", index);
+                entry.addProperty("itemId", String.valueOf(key));
+                entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                slots.add(entry);
+            }
+            index++;
+        }
+        JsonObject snapshot = new JsonObject();
+        snapshot.addProperty("type", "inventory_snapshot");
+        snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
+        snapshot.addProperty("selectedSlot", selected);
+        snapshot.add("slots", slots);
+        server.send(snapshot);
+    }
+
+    private static void handleClickContainerSlotCommand(Object client, Object player, JsonObject command) {
+        try {
+            int slot = command.has("slot") ? command.get("slot").getAsInt() : -1;
+            int button = command.has("button") ? command.get("button").getAsInt() : 0;
+            String clickType = (command.has("clickType") ? command.get("clickType").getAsString() : "PICKUP")
+                    .toUpperCase(Locale.ROOT);
+            Object clickValue = CONTAINER_INPUTS.get(clickType);
+            if (clickValue == null) {
+                sendActionResult(command, "click_container_slot", "REJECTED", 0,
+                        "unsupported clickType: " + clickType, "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            boolean buttonOk = switch (clickType) {
+                case "SWAP" -> button >= 0 && button <= 8;
+                case "THROW" -> button >= 0 && button <= 1;
+                case "PICKUP", "QUICK_MOVE", "CLONE", "QUICK_CRAFT", "PICKUP_ALL" -> button >= 0 && button <= 2;
+                default -> false;
+            };
+            if (!buttonOk) {
+                sendActionResult(command, "click_container_slot", "REJECTED", 0,
+                        "bad button " + button + " for " + clickType, "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            clickContainerSlot(client, player, command, "click_container_slot", slot, button, clickValue, clickType);
+        } catch (Throwable failure) {
+            sendActionResult(command, "click_container_slot", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_CLICK_SLOT_ERROR " + failure);
+        }
+    }
+
+    private static void handleInventoryMoveCommand(Object client, Object player, JsonObject command,
+                                                   String actionName) {
+        try {
+            int from;
+            int to;
+            if ("inventory_equip".equals(actionName)) {
+                from = command.has("slot") ? command.get("slot").getAsInt() : -1;
+                to = command.has("armorSlot") ? command.get("armorSlot").getAsInt() : -1;
+            } else {
+                from = command.has("fromSlot") ? command.get("fromSlot").getAsInt() : -1;
+                to = command.has("toSlot") ? command.get("toSlot").getAsInt() : -1;
+            }
+            int button = command.has("button") ? command.get("button").getAsInt() : 0;
+            moveInventorySlots(client, player, command, actionName, from, to, button, true);
+        } catch (Throwable failure) {
+            sendActionResult(command, actionName, "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_MOVE_ITEM_ERROR " + failure);
         }
     }
 
@@ -760,6 +1117,9 @@ public final class BridgeHooks {
         if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
         if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
         snapshot.addProperty("size", size);
+        if (menu != null && containerMenuIdField != null) {
+            snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
+        }
         snapshot.add("slots", slots);
         server.send(snapshot);
     }
@@ -769,7 +1129,10 @@ public final class BridgeHooks {
             return;
         }
         for (int i = 0; i < 256; i++) {
-            JsonObject command = server.pollCommand();
+            JsonObject command = SYNTHETIC_COMMANDS.poll();
+            if (command == null) {
+                command = server.pollCommand();
+            }
             if (command == null) {
                 break;
             }
@@ -842,9 +1205,13 @@ public final class BridgeHooks {
                         Object pos = blockPosCtor.newInstance(bx, by, bz);
                         Object hitVec = vec3Ctor.newInstance(hx, hy, hz);
                         Object hit = blockHitResultCtor.newInstance(hitVec, face, pos, false);
-                        gameModeUseItemOn.invoke(gameMode, player, hand, hit);
+                        Object result = gameModeUseItemOn.invoke(gameMode, player, hand, hit);
+                        sendActionResult(command, "action_use", "COMPLETED", 0,
+                                "useItemOn result=" + result, "", new JsonObject());
                     } else {
-                        gameModeUseItem.invoke(gameMode, player, hand);
+                        Object result = gameModeUseItem.invoke(gameMode, player, hand);
+                        sendActionResult(command, "action_use", "COMPLETED", 0,
+                                "useItem result=" + result, "", new JsonObject());
                     }
                 }
                 case "action_attack" -> {
@@ -856,6 +1223,12 @@ public final class BridgeHooks {
                     }
                     if (entity != null) {
                         gameModeAttack.invoke(gameMode, player, entity);
+                        JsonObject delta = new JsonObject();
+                        delta.addProperty("entityId", command.get("entityId").getAsInt());
+                        sendActionResult(command, "action_attack", "COMPLETED", 0, "attack invoked", "", delta);
+                    } else {
+                        sendActionResult(command, "action_attack", "REJECTED", 0,
+                                "entity not found", "NOT_FOUND", new JsonObject());
                     }
                 }
                 case "action_break" -> {
@@ -1015,79 +1388,24 @@ public final class BridgeHooks {
                         log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);
                     }
                 }
-                case "move_item", "inventory_move", "inventory_equip" -> {
-                    String actionName = type;
-                    try {
-                        int from;
-                        int to;
-                        if ("inventory_equip".equals(actionName)) {
-                            from = command.has("slot") ? command.get("slot").getAsInt() : -1;
-                            to = command.has("armorSlot") ? command.get("armorSlot").getAsInt() : -1;
-                        } else {
-                            from = command.has("fromSlot") ? command.get("fromSlot").getAsInt() : -1;
-                            to = command.has("toSlot") ? command.get("toSlot").getAsInt() : -1;
-                        }
-                        int button = command.has("button") ? command.get("button").getAsInt() : 0;
-                        moveInventorySlots(client, player, command, actionName, from, to, button, true);
-                    } catch (Throwable failure) {
-                        sendActionResult(command, actionName, "FAILED", 0,
-                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
-                        log("MC_AI_AGENT_MOVE_ITEM_ERROR " + failure);
-                    }
-                }
-                case "click_container_slot" -> {
-                    try {
-                        int slot = command.has("slot") ? command.get("slot").getAsInt() : -1;
-                        int button = command.has("button") ? command.get("button").getAsInt() : 0;
-                        String clickType = command.has("clickType") ? command.get("clickType").getAsString() : "PICKUP";
-                        if (!"PICKUP".equalsIgnoreCase(clickType)) {
-                            sendActionResult(command, "click_container_slot", "REJECTED", 0,
-                                    "only PICKUP clickType is implemented", "UNSUPPORTED", new JsonObject());
-                            break;
-                        }
-                        clickContainerSlot(client, player, command, "click_container_slot", slot, button);
-                    } catch (Throwable failure) {
-                        sendActionResult(command, "click_container_slot", "FAILED", 0,
-                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
-                        log("MC_AI_AGENT_CLICK_SLOT_ERROR " + failure);
-                    }
-                }
+                case "move_item", "inventory_move", "inventory_equip" ->
+                        handleInventoryMoveCommand(client, player, command, type);
+                case "click_container_slot" ->
+                        handleClickContainerSlotCommand(client, player, command);
                 case "close_screen" -> closeScreen(client, player);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
                 }
                 case "request_container" -> handleRequestContainer(player, command);
-                case "request_inventory" -> {
-                    Object inventory = getInventory.invoke(player);
-                    Object items = inventoryItemsField.get(inventory);
-                    int selected = inventorySelectedField.getInt(inventory);
-                    JsonArray slots = new JsonArray();
-                    int index = 0;
-                    for (Object stack : (Iterable<?>) items) {
-                        if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
-                            Object item = stackGetItem.invoke(stack);
-                            Object key = registryGetKey.invoke(itemRegistry, item);
-                            JsonObject entry = new JsonObject();
-                            entry.addProperty("slot", index);
-                            entry.addProperty("itemId", String.valueOf(key));
-                            entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
-                            slots.add(entry);
-                        }
-                        index++;
-                    }
-                    JsonObject snapshot = new JsonObject();
-                    snapshot.addProperty("type", "inventory_snapshot");
-                    snapshot.addProperty("requestId", command.has("requestId") ? command.get("requestId").getAsString() : "");
-                    snapshot.addProperty("selectedSlot", selected);
-                    snapshot.add("slots", slots);
-                    server.send(snapshot);
-                }
+                case "request_inventory" -> handleRequestInventory(player, command);
                 case "resync" -> {
                     tracker.resync(server, command.has("requestId") ? command.get("requestId").getAsString() : "",
                             worldToken, tickCount, server.droppedOutbound());
                     sendWorldState();
                 }
+                case "request_capabilities" -> handleCapabilityRequest(command);
+                case "operation_request" -> handleOperationRequest(client, player, command);
                 case "ping" -> {
                     JsonObject pong = new JsonObject();
                     pong.addProperty("type", "pong");
@@ -1316,6 +1634,7 @@ public final class BridgeHooks {
         }
         state.addProperty("worldToken", worldToken);
         state.addProperty("dimension", dimension);
+        lastPlayerStateJson = state.deepCopy();
         server.send(state);
     }
 
@@ -1542,7 +1861,14 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("gamemode.click") != null) {
             Class<?> clickTypeClass = Class.forName(required("containerinput.class"), false, loader);
-            containerInputPickup = clickTypeClass.getField(required("containerinput.PICKUP")).get(null);
+            for (String name : new String[]{"PICKUP", "QUICK_MOVE", "SWAP", "CLONE", "THROW",
+                    "QUICK_CRAFT", "PICKUP_ALL"}) {
+                String key = "containerinput." + name;
+                if (MAPPING.getProperty(key) != null) {
+                    CONTAINER_INPUTS.put(name, clickTypeClass.getField(required(key)).get(null));
+                }
+            }
+            containerInputPickup = CONTAINER_INPUTS.get("PICKUP");
             gameModeClick = gameModeClass.getMethod(required("gamemode.click"),
                     int.class, int.class, int.class, clickTypeClass, playerClass2);
         }

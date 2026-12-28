@@ -325,6 +325,248 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
 
+            // 9) crafting table: 3x3 grid via real container clicks (move, shift-click,
+            // number-key swap, drop and right-click) with real slot verification.
+            int craftBlockX = bx + 2;
+            int craftBlockY = by;
+            int craftBlockZ = bz;
+            System.out.println("GEO_OPS_PROBE_CRAFT_READY x=" + craftBlockX + " y=" + craftBlockY
+                    + " z=" + craftBlockZ);
+            drainTicks(client, source, 20, deadline);
+            if (!requestBlocks(client, source, "ops-craft-block", craftBlockX - 1, craftBlockY - 1,
+                    craftBlockZ - 1, craftBlockX + 1, craftBlockY + 1, craftBlockZ + 1, deadline)) {
+                System.err.println("GEO_OPS_PROBE_FAILED no craft block snapshot");
+                return 1;
+            }
+            if (!"minecraft:crafting_table".equals(source.blockIdAt(craftBlockX, craftBlockY, craftBlockZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED crafting_table was not placed: "
+                        + source.blockIdAt(craftBlockX, craftBlockY, craftBlockZ));
+                return 1;
+            }
+            JsonObject craftMenu = openBlockScreen(client, source, craftBlockX, craftBlockY, craftBlockZ, 46, deadline);
+            if (craftMenu == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED crafting table screen did not open");
+                return 1;
+            }
+            JsonObject craftMenuWithLog = awaitContainerItem(client, source, "ops-craft-log", "minecraft:oak_log", deadline);
+            if (craftMenuWithLog == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED oak_log was not supplied for crafting");
+                return 1;
+            }
+            int logSlot = findContainerSlot(craftMenuWithLog, "minecraft:oak_log");
+            moveSlot(client, logSlot, 1);
+            drainTicks(client, source, 10, deadline);
+            JsonObject craftPlaced = requestContainer(client, source, "ops-craft-placed", deadline);
+            int planksInResult = containerSlotCount(craftPlaced, 0);
+            boolean craftRecipeOk = "minecraft:oak_planks".equals(containerSlotItem(craftPlaced, 0))
+                    && planksInResult >= 4;
+            System.out.println("GEO_OPS_PROBE_CRAFT_RECIPE logSlot=" + logSlot
+                    + " result=" + containerSlotItem(craftPlaced, 0) + " count=" + planksInResult
+                    + " ok=" + craftRecipeOk);
+            if (!craftRecipeOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED crafting table result slot did not contain planks");
+                return 1;
+            }
+            // Shift-click (QUICK_MOVE) result into the player inventory.
+            int planksBeforeQuickMove = count(requestInventory(client, source, "ops-craft-inv-before", deadline),
+                    "minecraft:oak_planks");
+            clickSlot(client, 0, 0, "QUICK_MOVE");
+            drainTicks(client, source, 10, deadline);
+            JsonObject craftAfterMove = requestContainer(client, source, "ops-craft-quickmove", deadline);
+            Map<String, Integer> invAfterMove = requestInventory(client, source, "ops-craft-inv-after", deadline);
+            int planksAfterQuickMove = count(invAfterMove, "minecraft:oak_planks");
+            boolean quickMoveOk = containerSlotCount(craftAfterMove, 0) == 0
+                    && planksAfterQuickMove == planksBeforeQuickMove + planksInResult;
+            System.out.println("GEO_OPS_PROBE_QUICK_MOVE planksBefore=" + planksBeforeQuickMove
+                    + " planksAfter=" + planksAfterQuickMove + " resultEmpty="
+                    + (containerSlotCount(craftAfterMove, 0) == 0) + " ok=" + quickMoveOk);
+            if (!quickMoveOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED QUICK_MOVE did not move crafting output");
+                return 1;
+            }
+            // Number-key SWAP: swap a non-hotbar stack with a hotbar stone stack, then back.
+            int hotbarStoneSlot = findContainerSlotInRange(craftAfterMove, "minecraft:stone", 37, 45);
+            int sourceSwapSlot = -1;
+            for (var element : craftAfterMove.getAsJsonArray("slots")) {
+                JsonObject slot = element.getAsJsonObject();
+                int sid = slot.get("slot").getAsInt();
+                if (sid >= 10 && sid <= 45 && sid != hotbarStoneSlot
+                        && !"minecraft:stone".equals(slot.get("itemId").getAsString())) {
+                    sourceSwapSlot = sid;
+                    break;
+                }
+            }
+            if (hotbarStoneSlot >= 0 && sourceSwapSlot >= 0) {
+                String sourceBefore = containerSlotItem(craftAfterMove, sourceSwapSlot);
+                clickSlot(client, sourceSwapSlot, hotbarStoneSlot - 37, "SWAP");
+                drainTicks(client, source, 8, deadline);
+                JsonObject swapped = requestContainer(client, source, "ops-craft-swap", deadline);
+                boolean swapOk = "minecraft:stone".equals(containerSlotItem(swapped, sourceSwapSlot))
+                        && !"minecraft:stone".equals(containerSlotItem(swapped, hotbarStoneSlot));
+                clickSlot(client, sourceSwapSlot, hotbarStoneSlot - 37, "SWAP");
+                drainTicks(client, source, 8, deadline);
+                JsonObject swappedBack = requestContainer(client, source, "ops-craft-swapback", deadline);
+                swapOk &= sourceBefore == null ? containerSlotItem(swappedBack, sourceSwapSlot) == null
+                        : sourceBefore.equals(containerSlotItem(swappedBack, sourceSwapSlot));
+                System.out.println("GEO_OPS_PROBE_SWAP sourceSlot=" + sourceSwapSlot + " hotbarStoneSlot="
+                        + hotbarStoneSlot + " button=" + (hotbarStoneSlot - 37) + " ok=" + swapOk);
+                if (!swapOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED SWAP click did not exchange slots");
+                    return 1;
+                }
+            } else {
+                System.out.println("GEO_OPS_PROBE_SWAP skipped hotbarStoneSlot=" + hotbarStoneSlot
+                        + " sourceSlot=" + sourceSwapSlot);
+            }
+            // THROW (drop one) on a stone stack.
+            JsonObject beforeThrow = requestContainer(client, source, "ops-craft-throw-before", deadline);
+            int throwSlot = findContainerSlotWithMinCount(beforeThrow, "minecraft:stone", 2);
+            if (throwSlot < 0) throwSlot = findContainerSlot(beforeThrow, "minecraft:stone");
+            if (throwSlot >= 0) {
+                int countBefore = containerSlotCount(beforeThrow, throwSlot);
+                clickSlot(client, throwSlot, 0, "THROW");
+                drainTicks(client, source, 8, deadline);
+                JsonObject afterThrow = requestContainer(client, source, "ops-craft-throw-after", deadline);
+                int countAfter = containerSlotCount(afterThrow, throwSlot);
+                boolean throwOk = countAfter == countBefore - 1;
+                System.out.println("GEO_OPS_PROBE_THROW slot=" + throwSlot + " countBefore=" + countBefore
+                        + " countAfter=" + countAfter + " ok=" + throwOk);
+                if (!throwOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED THROW did not decrement the slot");
+                    return 1;
+                }
+            } else {
+                System.out.println("GEO_OPS_PROBE_THROW skipped");
+            }
+            // Right-click PICKUP picks up half of a stack (button 1).
+            JsonObject beforeRight = requestContainer(client, source, "ops-craft-right-before", deadline);
+            int planksSlot = findContainerSlotWithMinCount(beforeRight, "minecraft:oak_planks", 2);
+            if (planksSlot >= 0) {
+                int countBefore = containerSlotCount(beforeRight, planksSlot);
+                clickSlot(client, planksSlot, 1, "PICKUP");
+                drainTicks(client, source, 8, deadline);
+                JsonObject afterRight = requestContainer(client, source, "ops-craft-right-after", deadline);
+                int countAfter = containerSlotCount(afterRight, planksSlot);
+                boolean rightOk = countAfter == countBefore - (countBefore + 1) / 2;
+                System.out.println("GEO_OPS_PROBE_RIGHT_CLICK slot=" + planksSlot + " countBefore="
+                        + countBefore + " countAfter=" + countAfter + " ok=" + rightOk);
+                if (!rightOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED right-click PICKUP did not pick up half");
+                    return 1;
+                }
+            } else {
+                System.out.println("GEO_OPS_PROBE_RIGHT_CLICK skipped");
+            }
+            client.send(BridgeClient.message("close_screen"));
+            drainTicks(client, source, 8, deadline);
+            System.out.println("GEO_OPS_PROBE_CRAFT_OK");
+
+            // 10) furnace: raw iron + coal -> iron ingot through real container clicks.
+            System.out.println("GEO_OPS_PROBE_FURNACE_READY x=" + craftBlockX + " y=" + craftBlockY
+                    + " z=" + craftBlockZ);
+            drainTicks(client, source, 20, deadline);
+            if (!requestBlocks(client, source, "ops-furnace-block", craftBlockX - 1, craftBlockY - 1,
+                    craftBlockZ - 1, craftBlockX + 1, craftBlockY + 1, craftBlockZ + 1, deadline)) {
+                System.err.println("GEO_OPS_PROBE_FAILED no furnace block snapshot");
+                return 1;
+            }
+            if (!"minecraft:furnace".equals(source.blockIdAt(craftBlockX, craftBlockY, craftBlockZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED furnace was not placed: "
+                        + source.blockIdAt(craftBlockX, craftBlockY, craftBlockZ));
+                return 1;
+            }
+            JsonObject furnaceMenu = openBlockScreen(client, source, craftBlockX, craftBlockY, craftBlockZ, 39, deadline);
+            if (furnaceMenu == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED furnace screen did not open");
+                return 1;
+            }
+            JsonObject furnaceWithItems = awaitContainerItem(client, source, "ops-furnace-items", "minecraft:raw_iron", deadline);
+            if (furnaceWithItems == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED raw_iron was not supplied for furnace");
+                return 1;
+            }
+            int rawSlot = findContainerSlot(furnaceWithItems, "minecraft:raw_iron");
+            int coalSlot = findContainerSlot(furnaceWithItems, "minecraft:coal");
+            if (rawSlot < 0 || coalSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED furnace input/fuel items missing");
+                return 1;
+            }
+            moveSlot(client, rawSlot, 0);
+            drainTicks(client, source, 6, deadline);
+            JsonObject furnaceAfterRaw = requestContainer(client, source, "ops-furnace-raw", deadline);
+            int coalSlot2 = findContainerSlot(furnaceAfterRaw, "minecraft:coal");
+            moveSlot(client, coalSlot2, 1);
+            drainTicks(client, source, 6, deadline);
+            JsonObject furnaceLoaded = requestContainer(client, source, "ops-furnace-loaded", deadline);
+            boolean fuelLoaded = "minecraft:raw_iron".equals(containerSlotItem(furnaceLoaded, 0))
+                    && "minecraft:coal".equals(containerSlotItem(furnaceLoaded, 1));
+            System.out.println("GEO_OPS_PROBE_FURNACE_LOAD input=" + containerSlotItem(furnaceLoaded, 0)
+                    + " fuel=" + containerSlotItem(furnaceLoaded, 1) + " ok=" + fuelLoaded);
+            if (!fuelLoaded) {
+                System.err.println("GEO_OPS_PROBE_FAILED furnace slots were not loaded");
+                return 1;
+            }
+            // Smelting takes 200 client ticks; wait a little beyond one item.
+            drainTicks(client, source, 215, deadline);
+            JsonObject furnaceDone = requestContainer(client, source, "ops-furnace-done", deadline);
+            String smelted = containerSlotItem(furnaceDone, 2);
+            int ingotCount = containerSlotCount(furnaceDone, 2);
+            int rawLeft = containerSlotCount(furnaceDone, 0);
+            int coalLeft = containerSlotCount(furnaceDone, 1);
+            boolean furnaceOk = "minecraft:iron_ingot".equals(smelted) && ingotCount >= 1
+                    && rawLeft < 2 && coalLeft < 2;
+            System.out.println("GEO_OPS_PROBE_FURNACE output=" + smelted + " count=" + ingotCount
+                    + " rawLeft=" + rawLeft + " coalLeft=" + coalLeft + " ok=" + furnaceOk);
+            if (!furnaceOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED furnace did not smelt iron ingot");
+                return 1;
+            }
+            client.send(BridgeClient.message("close_screen"));
+            drainTicks(client, source, 8, deadline);
+            System.out.println("GEO_OPS_PROBE_FURNACE_OK");
+
+            // 11) protocol alignment: capability snapshot + operation_request/action_result/operation_result.
+            JsonObject capRequest = BridgeClient.message("request_capabilities");
+            capRequest.addProperty("requestId", "ops-cap");
+            client.send(capRequest);
+            JsonObject caps = awaitMessage(client, source, "capabilities_snapshot", null, deadline);
+            boolean capOk = caps != null && caps.has("capabilities");
+            if (caps != null) {
+                for (var element : caps.getAsJsonArray("capabilities")) {
+                    JsonObject cap = element.getAsJsonObject();
+                    if ("player.state".equals(cap.get("id").getAsString())) {
+                        capOk &= "AVAILABLE".equals(cap.get("availability").getAsString());
+                    }
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_CAPABILITIES ok=" + capOk);
+            if (!capOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED capabilities_snapshot missing player.state");
+                return 1;
+            }
+            JsonObject opRequest = BridgeClient.message("operation_request");
+            opRequest.addProperty("requestId", "ops-op-select");
+            opRequest.addProperty("operation", "select_slot");
+            JsonObject opArgs = new JsonObject();
+            opArgs.addProperty("slot", 1);
+            opRequest.add("arguments", opArgs);
+            client.send(opRequest);
+            JsonObject opResult = awaitMessage(client, source, "operation_result", "ops-op-select", deadline);
+            boolean opOk = opResult != null && "VERIFIED".equals(opResult.get("state").getAsString())
+                    && opResult.has("observation")
+                    && opResult.getAsJsonObject("observation").has("selectedSlot")
+                    && opResult.getAsJsonObject("observation").get("selectedSlot").getAsInt() == 1;
+            System.out.println("GEO_OPS_PROBE_OPERATION state="
+                    + (opResult == null ? "null" : opResult.get("state").getAsString())
+                    + " verified=" + (opResult != null && opResult.has("verified")
+                    && opResult.get("verified").getAsBoolean()) + " ok=" + opOk);
+            if (!opOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED operation_request select_slot not VERIFIED");
+                return 1;
+            }
+            send(client, "select_slot", "slot", 0);
+            drainTicks(client, source, 4, deadline);
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
@@ -404,6 +646,119 @@ public final class GeoPathOpsProbe {
             }
         }
         return -1;
+    }
+
+    private static void clickSlot(BridgeClient client, int slot, int button, String clickType) throws Exception {
+        JsonObject message = BridgeClient.message("click_container_slot");
+        message.addProperty("slot", slot);
+        message.addProperty("button", button);
+        message.addProperty("clickType", clickType);
+        client.send(message);
+    }
+
+    private static void moveSlot(BridgeClient client, int fromSlot, int toSlot) throws Exception {
+        JsonObject message = BridgeClient.message("inventory_move");
+        message.addProperty("fromSlot", fromSlot);
+        message.addProperty("toSlot", toSlot);
+        client.send(message);
+    }
+
+    private static int containerSlotCount(JsonObject snapshot, int slotId) {
+        if (snapshot == null) return 0;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (slot.get("slot").getAsInt() == slotId) return slot.get("count").getAsInt();
+        }
+        return 0;
+    }
+
+    private static int findContainerSlotInRange(JsonObject snapshot, String itemId, int minSlot, int maxSlot) {
+        if (snapshot == null) return -1;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            int sid = slot.get("slot").getAsInt();
+            if (sid >= minSlot && sid <= maxSlot && itemId.equals(slot.get("itemId").getAsString())) return sid;
+        }
+        return -1;
+    }
+
+    private static int findContainerSlotWithMinCount(JsonObject snapshot, String itemId, int minCount) {
+        if (snapshot == null) return -1;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (itemId.equals(slot.get("itemId").getAsString())
+                    && slot.get("count").getAsInt() >= minCount) return slot.get("slot").getAsInt();
+        }
+        return -1;
+    }
+
+    private static boolean waitForScreen(BridgeClient client, BridgeWorldStateSource source, boolean open,
+                                         long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 8000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for screen");
+            source.apply(message);
+            if ("player_state".equals(message.get("type").getAsString())) {
+                boolean screenOpen = message.has("screen") && !message.get("screen").getAsString().isEmpty();
+                if (screenOpen == open) return true;
+            }
+        }
+        return false;
+    }
+
+    private static JsonObject openBlockScreen(BridgeClient client, BridgeWorldStateSource source,
+                                              int x, int y, int z, int expectedSize, long deadline) throws Exception {
+        JsonObject use = BridgeClient.message("action_use");
+        use.addProperty("hand", "main");
+        use.addProperty("x", x);
+        use.addProperty("y", y);
+        use.addProperty("z", z);
+        use.addProperty("face", "up");
+        use.addProperty("u", 0.5);
+        use.addProperty("v", 0.5);
+        client.send(use);
+        if (!waitForScreen(client, source, true, deadline)) {
+            return null;
+        }
+        long limit = Math.min(deadline, System.currentTimeMillis() + 8000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject snapshot = requestContainer(client, source, "ops-open-menu", limit);
+            if (snapshot != null && snapshot.has("size") && snapshot.get("size").getAsInt() >= expectedSize
+                    && (!snapshot.has("containerId") || snapshot.get("containerId").getAsInt() != 0)) {
+                return snapshot;
+            }
+            drainTicks(client, source, 4, limit);
+        }
+        return null;
+    }
+
+    private static JsonObject awaitContainerItem(BridgeClient client, BridgeWorldStateSource source,
+                                                 String id, String itemId, long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 12000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject snapshot = requestContainer(client, source, id, limit);
+            if (snapshot != null && findContainerSlot(snapshot, itemId) >= 0) {
+                return snapshot;
+            }
+            drainTicks(client, source, 8, limit);
+        }
+        return null;
+    }
+
+    private static JsonObject awaitMessage(BridgeClient client, BridgeWorldStateSource source, String type,
+                                           String requestId, long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for " + type);
+            source.apply(message);
+            if (type.equals(message.get("type").getAsString())
+                    && (requestId == null || requestId.equals(message.get("requestId").getAsString()))) {
+                return message;
+            }
+        }
+        return null;
     }
 
     private static int[] chooseSpot(BridgeWorldStateSource source, int bx, int by, int bz) {

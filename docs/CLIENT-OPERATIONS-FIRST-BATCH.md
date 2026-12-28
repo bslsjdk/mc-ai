@@ -19,8 +19,9 @@
 | 物品拾取 | **本轮新增（真实客户端）** | 服务器 `summon minecraft:item`（dirt）到玩家脚边；`GeoPathOpsProbe` | `request_inventory` 出现 dirt 数量增加（`GEO_OPS_PROBE_PICKUP`） |
 | 装备/背包移动 | **本轮新增** | `move_item {fromSlot,toSlot,button}`（经 `MultiPlayerGameMode.handleInventoryMouseClick`/`handleContainerInput` 原版槽位点击）；`GeoPathOpsProbe` | `request_container` 验证胸甲从背包槽移到护甲槽 6、源槽清空（`GEO_OPS_PROBE_EQUIP`） |
 | 实体非攻击交互 | **本轮新增** | `action_interact {entityId,hand}`（原版 `MultiPlayerGameMode.interact`）；`GeoPathOpsProbe` | 牛 + 空桶 → `milk_bucket` + 桶 -1（`GEO_OPS_PROBE_INTERACT`） |
-| 容器槽位点击/工作台合成/熔炉 | 部分：底层 `move_item` 槽位点击已具备；合成/熔炉配方流程未做 | 需 A 的 `action_result` + 槽位命令 schema | 待实现 |
-| 工作台合成 | **未做** | 需 container 交互 + 合成输出槽验证 | 待实现 |
+| 容器槽位点击（clickType 完整） | **本轮新增** | `click_container_slot {slot,button,clickType}`：PICKUP/QUICK_MOVE/SWAP/THROW/CLONE/QUICK_CRAFT/PICKUP_ALL；`GeoPathOpsProbe` | 左键/右键/Shift/数字键/丢弃均按真实槽位变化验证（见 `docs/CLIENT-CRAFTING-FURNACE.md`） |
+| 工作台合成 | **本轮新增（真实客户端）** | 打开 crafting_table 界面 + `inventory_move` 放 oak_log + `click_container_slot QUICK_MOVE` 取 output；`GeoPathOpsProbe` | 结果槽 oak_planks×4、Shift 后结果槽空且背包 planks+4、右键取半/丢弃/数字键交换真实验证 |
+| 熔炉熔炼 | **本轮新增（真实客户端）** | 打开 furnace 界面 + raw_iron/coal 入槽 + 等 215 tick；`GeoPathOpsProbe` | 输出槽 iron_ingot×1、raw_iron 2→1、coal 2→1（XP 未暴露，见缺口） |
 
 ## 2. 本轮新增实现细节
 
@@ -64,6 +65,25 @@
   名）、action_use 的 requestId 回执（旧消息可选）、`item.pickup` 的 action_result 归属
   （本轮由探针通过服务器 summon item + inventory_snapshot 验证）；`action_use_hold` 是 B 的扩展
   命令（不在 A schema 中）。
+
+## 2.2 operation_request / operation_result 与能力声明（本轮对齐）
+
+- `request_capabilities{requestId?}` → `capabilities_snapshot{version, adapterId, loader, capabilities[]}`
+  （`player.state` 等 AVAILABLE；`crafting`/`item.pickup` 标 UNAVAILABLE+NOT_IMPLEMENTED，表示
+  不是 Agent 一等 operation；`item.pickup` 由控制侧用 inventory 轮询验证）。
+- `operation_request{requestId, operation, arguments}`：动作 op `action_break`/`select_slot`/
+  `action_drop`/`click_container_slot`/`action_interact`/`inventory_move`/`inventory_equip`/
+  `action_use`/`action_attack`/`action_use_hold` 转成等价直接命令并执行；终态后补外层
+  `operation_result{requestId, operation, state, verified, detail, error?, observation, tick}`
+  （action_result COMPLETED→VERIFIED，FAILED/REJECTED 映射 error/reason，STARTED 只发 action_result）；
+  观察 op `player.state`/`inventory`/`container`/`capability.discovery` 直接回 VERIFIED+observation；
+  `world.blocks`/`world.entities` 暂回 UNSUPPORTED（需后续把 sampler 包进 operation_result），
+  `item.pickup` 回 UNSUPPORTED；未知 op 回 UNSUPPORTED/NOT_IMPLEMENTED。
+- 真实客户端探针验证（run `52400801843` place job `162089212729`）：`GEO_OPS_PROBE_CAPABILITIES ok=true`、
+  `GEO_OPS_PROBE_OPERATION state=VERIFIED verified=true ok=true`（`select_slot` operation 外层经
+  action_result+operation_result 返回 observation.selectedSlot=1）。
+- `action_use`/`action_attack` 带 requestId 时已回 `action_result`；`action_use_hold` 带 requestId 仍未
+  回 action_result（下一轮补），`action_use_hold` 是否作为 A schema 正式命令待 A 确认。
 
 ## 3. 协议缺口（需 Agent A 落地）
 
