@@ -123,6 +123,20 @@ def main():
         put("gui.setScreen", pick_args(gui, "setScreen"))
         put("minecraft.setScreen", pick_args(mc, "setScreenAndShow"))
     put("minecraft.gameMode", mc["fields"]["gameMode"])
+    if "options" in mc["fields"]:
+        put("minecraft.optionsField", mc["fields"]["options"])
+    options = classes.get("net.minecraft.client.Options")
+    if options is not None and "keyUse" in options["fields"]:
+        put("options.keyUse", options["fields"]["keyUse"])
+    keymapping = classes.get("net.minecraft.client.KeyMapping")
+    if keymapping is not None:
+        set_down = try_pick_args(keymapping, "setDown")
+        if set_down is not None:
+            put("keymapping.class", keymapping["obf"])
+            put("keymapping.setDown", set_down)
+            is_down = try_pick_method(keymapping, "isDown")
+            if is_down is not None:
+                put("keymapping.isDown", is_down)
     inv = need(classes, "net.minecraft.client.gui.screens.inventory.InventoryScreen")
     put("inventoryscreen.class", inv["obf"])
 
@@ -174,6 +188,12 @@ def main():
         put("entity." + method, pick_args(ent, method))
     living = need(classes, "net.minecraft.world.entity.LivingEntity")
     put("livingentity.class", living["obf"])
+    living_remaining = try_pick_method(living, "getUseItemRemainingTicks")
+    if living_remaining is not None:
+        put("localplayer.getUseItemRemainingTicks", living_remaining)
+    living_using = try_pick_method(living, "isUsingItem")
+    if living_using is not None and "localplayer.isUsingItem" not in [line.split("=", 1)[0] for line in out]:
+        put("localplayer.isUsingItem", living_using)
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
     gm = need(classes, "net.minecraft.client.multiplayer.MultiPlayerGameMode")
     put("gamemode.class", gm["obf"])

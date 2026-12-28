@@ -74,6 +74,10 @@ public final class BridgeHooks {
     private static Field hitResultField;
     private static Method gameModeEnsureCarried;
     private static Field gameModeCarriedIndexField;
+    private static Field optionsField;
+    private static Field optionsKeyUseField;
+    private static Method keyMappingSetDown;
+    private static Object holdKeyUse;
     private static Object blockRegistry;
     private static String activeBreakRequestId;
     private static String activeBreakAction = "";
@@ -382,6 +386,7 @@ public final class BridgeHooks {
                         // (resending every tick restarted consumption in the real-client probe).
                         if (holdUseCount == 0 && gameMode != null && holdUseHand != null) {
                             syncCarriedSlot(client);
+                            setHoldKey(client, true);
                             if (startUseItem != null) {
                                 // Same entry point as the vanilla right-click key: selects the
                                 // looked-at target, sends the use packet, swings and starts item use.
@@ -409,12 +414,16 @@ public final class BridgeHooks {
                     }
                     holdUseTicks--;
                     if (holdUseTicks == 0) {
-                        log("MC_AI_AGENT_USE_HOLD_DONE tick=" + tickCount + " calls=" + holdUseCount);
+                        setHoldKey(client, false);
+                        log("MC_AI_AGENT_USE_HOLD_DONE tick=" + tickCount + " calls=" + holdUseCount
+                                + " using=" + safeBool(localPlayerIsUsingItem, player)
+                                + " remaining=" + safeInt(localPlayerUseRemaining, player));
                     }
                 }
             } else {
                 if (holdUseTicks > 0) {
                     holdUseTicks = 0;
+                    setHoldKey(client, false);
                     log("MC_AI_AGENT_USE_HOLD_ABORTED tick=" + tickCount + " reason=screen-open");
                 }
                 if (breaking) {
@@ -476,6 +485,23 @@ public final class BridgeHooks {
 
     private static String lastScreenName = "";
     private static long lastConnections;
+
+    /** Hold/release the vanilla use key so handleKeybinds does not cancel an item use action. */
+    private static void setHoldKey(Object client, boolean down) {
+        try {
+            if (optionsField == null || optionsKeyUseField == null || keyMappingSetDown == null) {
+                return;
+            }
+            Object options = optionsField.get(client);
+            if (options == null) return;
+            Object keyUse = optionsKeyUseField.get(options);
+            if (keyUse == null) return;
+            holdKeyUse = keyUse;
+            keyMappingSetDown.invoke(keyUse, down);
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_USE_KEY_ERROR " + failure);
+        }
+    }
 
     /** Push the client-selected hotbar slot to the server and make the vanilla tracker resend it. */
     private static void syncCarriedSlot(Object client) {
@@ -1471,6 +1497,14 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("gamemode.carriedIndexField") != null) {
             gameModeCarriedIndexField = fieldAny(gameModeClass, required("gamemode.carriedIndexField"));
+        }
+        if (MAPPING.getProperty("minecraft.optionsField") != null && MAPPING.getProperty("options.keyUse") != null
+                && MAPPING.getProperty("keymapping.setDown") != null) {
+            optionsField = fieldAny(clientClass, required("minecraft.optionsField"));
+            Class<?> optionsClass = optionsField.getType();
+            optionsKeyUseField = fieldAny(optionsClass, required("options.keyUse"));
+            Class<?> keyMappingClass = Class.forName(required("keymapping.class"), false, loader);
+            keyMappingSetDown = keyMappingClass.getMethod(required("keymapping.setDown"), boolean.class);
         }
         if (MAPPING.getProperty("gamemode.isDestroying") != null) {
             gameModeIsDestroying = gameModeClass.getMethod(required("gamemode.isDestroying"));
