@@ -67,6 +67,11 @@ public final class BridgeHooks {
     private static Method gameModeInteract;
     private static Method localPlayerStartUsing;
     private static Method startUseItem;
+    private static Method gameModeIsDestroying;
+    private static Method localPlayerIsHandsBusy;
+    private static Method localPlayerIsUsingItem;
+    private static Method localPlayerUseRemaining;
+    private static Field hitResultField;
     private static Object blockRegistry;
     private static String activeBreakRequestId;
     private static String activeBreakAction = "";
@@ -377,7 +382,17 @@ public final class BridgeHooks {
                             if (startUseItem != null) {
                                 // Same entry point as the vanilla right-click key: selects the
                                 // looked-at target, sends the use packet, swings and starts item use.
+                                log("MC_AI_AGENT_USE_STATE before tick=" + tickCount
+                                        + " destroying=" + safeBool(gameModeIsDestroying, gameMode)
+                                        + " handsBusy=" + safeBool(localPlayerIsHandsBusy, player)
+                                        + " using=" + safeBool(localPlayerIsUsingItem, player)
+                                        + " remaining=" + safeInt(localPlayerUseRemaining, player)
+                                        + " hit=" + (hitResultField == null ? "?" : String.valueOf(hitResultField.get(client))));
                                 startUseItem.invoke(client);
+                                log("MC_AI_AGENT_USE_STATE after tick=" + tickCount
+                                        + " destroying=" + safeBool(gameModeIsDestroying, gameMode)
+                                        + " using=" + safeBool(localPlayerIsUsingItem, player)
+                                        + " remaining=" + safeInt(localPlayerUseRemaining, player));
                             } else {
                                 gameModeUseItem.invoke(gameMode, player, holdUseHand);
                                 if (localPlayerStartUsing != null) {
@@ -471,6 +486,24 @@ public final class BridgeHooks {
 
     private static int blockPosY(Object pos) throws Exception {
         return (Integer) vec3iGetY.invoke(pos);
+    }
+
+    private static String safeBool(Method method, Object target) {
+        if (method == null) return "?";
+        try {
+            return String.valueOf(method.invoke(target));
+        } catch (Throwable failure) {
+            return "ERR";
+        }
+    }
+
+    private static String safeInt(Method method, Object target) {
+        if (method == null) return "?";
+        try {
+            return String.valueOf(method.invoke(target));
+        } catch (Throwable failure) {
+            return "ERR";
+        }
     }
 
     private static void sendActionResult(JsonObject command, String action, String status, int ticks,
@@ -1406,6 +1439,22 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("minecraft.startUseItem") != null) {
             startUseItem = clientClass.getDeclaredMethod(required("minecraft.startUseItem"));
             startUseItem.setAccessible(true);
+        }
+        if (MAPPING.getProperty("minecraft.hitResultField") != null) {
+            hitResultField = fieldAny(clientClass, required("minecraft.hitResultField"));
+        }
+        if (MAPPING.getProperty("gamemode.isDestroying") != null) {
+            gameModeIsDestroying = gameModeClass.getMethod(required("gamemode.isDestroying"));
+        }
+        if (MAPPING.getProperty("localplayer.isHandsBusy") != null) {
+            localPlayerIsHandsBusy = playerField.getType().getMethod(required("localplayer.isHandsBusy"));
+        }
+        if (MAPPING.getProperty("localplayer.isUsingItem") != null) {
+            localPlayerIsUsingItem = playerField.getType().getMethod(required("localplayer.isUsingItem"));
+        }
+        if (MAPPING.getProperty("localplayer.getUseItemRemainingTicks") != null) {
+            localPlayerUseRemaining = playerField.getType().getMethod(
+                    required("localplayer.getUseItemRemainingTicks"));
         }
         containerScreenClass = Class.forName(required("containerscreen.class"), false, loader);
         gameModeUseItem = gameModeClass.getMethod(required("gamemode.useItem"), playerClass2, handClass);
