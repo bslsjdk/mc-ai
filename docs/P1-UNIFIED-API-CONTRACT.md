@@ -72,6 +72,10 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 
 - 已存在消息（player_state/inventory/block/entity/container/action_use/action_attack/set_input/set_look）继续可用；`operation_request` 的 action 操作由 Agent 侧映射到原版 `MultiPlayerGameMode`/`Player` 调用，并在后续 tick 用真实观测校验后发 `operation_result`。
 - 版本能力模型（`mc-ai-version-api`）与协议能力 ID 对齐（字符串常量一致；协议侧不依赖版本 API 模块，保持纯协议 DTO）；客户端侧启动/连接后通过 `request_capabilities` 上报当前版本/loader/能力声明。
+- 外层 operation_request 的 agent 侧映射约定（与 B 对齐）：
+  - 收到 `operation_request{requestId, operation, arguments, deadlineTick?}` 时，把 `arguments` 平铺为等价直接命令 `{type: operation, requestId, ...arguments}` 走现有分发；动作 op 同名映射（`action_break/select_slot/action_drop/click_container_slot/action_interact/inventory_move/inventory_equip/action_use/action_attack/action_use_hold`）。
+  - 观察 op 映射：`player.state`→最新 player_state；`inventory`→request_inventory/inventory_snapshot；`world.blocks`（arguments minX/minY/minZ/maxX/maxY/maxZ）→blocks_snapshot；`world.entities`（radius）→entities_snapshot；`container`（x/y/z 可选）→container_snapshot；`capability.discovery`→`request_capabilities{requestId?}` 返回 `capabilities_snapshot`（version 可来自 `mcai.agent.gameVersion` 或 unknown，不可用能力必须带 error/reason）；`item.pickup` 由控制侧轮询 inventory 验证（agent 不处理）。
+  - 终态：动作 op 继续发 `action_result`（进度/细节），终态后补 `operation_result{requestId, operation, state, verified, detail, error?, observation, tick}`；COMPLETED→VERIFIED+observation=stateDelta；FAILED→FAILED+error{code,message,retryable,reason}；REJECTED 且 errorCode=UNSUPPORTED/NOT_IMPLEMENTED→UNSUPPORTED，否则 FAILED；超时→TIMEOUT。`error.reason` 支持 NOT_IMPLEMENTED/INVALID_ARGUMENT/TIMEOUT/ACTION_FAILED/NOT_VERIFIED/ENVIRONMENT_MISSING/VERSION_UNSUPPORTED/LOADER_UNSUPPORTED/DISABLED_BY_CONFIGURATION/PROTOCOL_UNSUPPORTED/INTERNAL_ERROR。
 - 控制侧可调用实现：`mc-ai-bridge-protocol` 的 `io.mcai.bridge.protocol.unified.UnifiedControlClient`（单线程控制侧 facade）：
   - `connect(endpoint)`、`hello()`、`drain()`、`awaitControllablePlayerState(timeoutMs)` 观察玩家状态；
   - `requestInventory/requestBlocks/requestEntities/requestContainer/requestCapabilities` 按 requestId 等对应 snapshot；
