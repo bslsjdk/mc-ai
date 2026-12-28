@@ -387,8 +387,14 @@ public final class GeoPathNavProbe {
                     System.out.flush();
                 }
                 if (step.phase() == GeoPathNavigationSession.Phase.ARRIVED) {
+                    if (inputHeld) {
+                        client.send(BridgeClient.releaseInput());
+                        inputHeld = false;
+                    }
                     System.out.println("GEO_NAV_PROBE_ARRIVED ticks=" + ticks + " moved="
-                            + Math.hypot(state.x() - start.x(), state.z() - start.z()));
+                            + Math.hypot(state.x() - start.x(), state.z() - start.z())
+                            + " controller=" + session.controllerState() + " inputHeld=" + inputHeld);
+                    System.out.println("GEO_NAV_PROBE_INPUT_RELEASED held=" + inputHeld);
                     System.out.flush();
                     success = true;
                     break;
@@ -443,31 +449,32 @@ public final class GeoPathNavProbe {
                     }
                     break;
                 }
-                if (Math.hypot(state.x() - goalX, state.z() - goalZ) <= 0.6
-                        && Math.abs(state.y() - goalY) <= 0.5) {
-                    System.out.println("GEO_NAV_PROBE_ARRIVED ticks=" + ticks + " moved="
-                            + Math.hypot(state.x() - start.x(), state.z() - start.z()));
-                    System.out.flush();
-                    success = true;
-                    break;
-                }
             }
             if (inputHeld) {
                 client.send(BridgeClient.releaseInput());
+                inputHeld = false;
                 Thread.sleep(300L);
             }
+            boolean inputReleased = !inputHeld;
             double moved = Math.hypot(last.x() - start.x(), last.z() - start.z());
             double remaining = Math.hypot(last.x() - goalX, last.z() - goalZ);
+            double vertical = Math.abs(last.y() - goalY);
+            NavigationArrivalVerifier.Verdict verdict = NavigationArrivalVerifier.verify(
+                    session.phase(), session.controllerState(), last, goalX, goalY, goalZ, inputReleased, source);
             System.out.println(String.format(Locale.ROOT,
-                    "GEO_NAV_PROBE_RESULT ticks=%d moved=%.3f remaining=%.3f phase=%s detail=%s",
-                    ticks, moved, remaining, session.phase(), session.detail()));
-            double initialDistance = Math.hypot(goalX - start.x(), goalZ - start.z());
-            if (success && (remaining <= 0.6 || moved >= 0.8 * initialDistance)) {
+                    "GEO_NAV_PROBE_RESULT ticks=%d moved=%.3f remaining=%.3f vertical=%.3f phase=%s controller=%s onGround=%s inputReleased=%s detail=%s",
+                    ticks, moved, remaining, vertical, session.phase(), session.controllerState(),
+                    last.onGround(), inputReleased, session.detail()));
+            System.out.println("GEO_NAV_PROBE_ARRIVAL_CHECK accepted=" + verdict.accepted()
+                    + " reason=" + verdict.reason());
+            System.out.flush();
+            if (verdict.accepted()) {
                 System.out.println("GEO_NAV_PROBE_OK");
                 return 0;
             }
-            System.err.println("GEO_NAV_PROBE_FAILED success=" + success + " moved=" + moved
-                    + " phase=" + session.phase() + " detail=" + session.detail());
+            System.err.println("GEO_NAV_PROBE_FAILED success=" + success + " phase=" + session.phase()
+                    + " controller=" + session.controllerState() + " reason=" + verdict.reason()
+                    + " detail=" + session.detail());
             return 1;
         }
     }

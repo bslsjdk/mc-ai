@@ -127,6 +127,16 @@ public final class GeoPathNavigationSession {
 
     public String detail() { return detail; }
 
+    /** Underlying controller state, exposed for acceptance checks and diagnostics. */
+    public NavigationExecutionController.State controllerState() {
+        return controller.state();
+    }
+
+    /** Goal feet position resolved for the current plan (NaN-free once resolved). */
+    public Vector3 resolvedGoalFeet() {
+        return pendingGoal;
+    }
+
     /** One-shot gate diagnostic for the last tick (ok adopted / stale ...). */
     public String gateNote() {
         String note = pendingGate;
