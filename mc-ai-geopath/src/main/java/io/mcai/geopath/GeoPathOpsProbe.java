@@ -57,7 +57,9 @@ public final class GeoPathOpsProbe {
                     + " block=" + bx + "," + by + "," + bz);
 
             long deadline = System.currentTimeMillis() + budgetMs;
-            Map<String, Integer> inv = awaitItem(client, source, "minecraft:stone", 2, deadline);
+            // The place probe leaves at most 15 stone; require the script's fresh 16-stone
+            // grant (>20 total) to have actually arrived before taking any count baseline.
+            Map<String, Integer> inv = awaitItem(client, source, "minecraft:stone", 20, deadline);
             if (inv == null) {
                 System.err.println("GEO_OPS_PROBE_FAILED stone was not supplied by the server");
                 return 1;
@@ -83,6 +85,7 @@ public final class GeoPathOpsProbe {
             float yaw = (float) Math.toDegrees(Math.atan2(-((tx + 0.5) - start.x()), (tz + 0.5) - start.z()));
             client.send(BridgeClient.setLook(yaw, 35f));
             drainTicks(client, source, 3, deadline);
+            Map<String, Integer> beforePlace = requestInventory(client, source, "ops-place-before", deadline);
             JsonObject use = BridgeClient.message("action_use");
             use.addProperty("hand", "main");
             use.addProperty("x", tx);
@@ -104,9 +107,9 @@ public final class GeoPathOpsProbe {
             String placedId = source.blockIdAt(px, py, pz);
             Map<String, Integer> afterPlace = requestInventory(client, source, "ops-place-inv", deadline);
             boolean placeOk = "minecraft:stone".equals(placedId)
-                    && count(afterPlace, "minecraft:stone") == count(inv, "minecraft:stone") - 1;
+                    && count(afterPlace, "minecraft:stone") == count(beforePlace, "minecraft:stone") - 1;
             System.out.println("GEO_OPS_PROBE_PLACE block=" + placedId + " state=" + placedState
-                    + " stoneBefore=" + count(inv, "minecraft:stone")
+                    + " stoneBefore=" + count(beforePlace, "minecraft:stone")
                     + " stoneAfter=" + count(afterPlace, "minecraft:stone") + " ok=" + placeOk);
             if (!placeOk) {
                 System.err.println("GEO_OPS_PROBE_FAILED place verification failed");
