@@ -182,7 +182,7 @@
 
 ## 0.5.0 能力表证据补全（2026-12-28，按 GeoPath3D `docs/0.5.0-CAPABILITY-OPEN-CHECKLIST.md` §2）
 
-- 状态：**Capabilities 保持 SPRINT/SNEAK UNSUPPORTED，不开 0.5.0**。本 PR 修复探针口径与能力门禁并补齐真实客户端证据；最终开表仍待 GeoPath3D 复核与双方确认。
+- 状态：本 PR（PR #125）当时 **Capabilities 保持 SPRINT/SNEAK UNSUPPORTED，未开 0.5.0**；它修复探针口径与能力门禁并补齐真实客户端证据。随后 GeoPath3D 第二轮复核通过（bootstrap `3a4ff9a`，2.1–2.9 全过、2.10 不阻塞，契约 §18 双方确认已写）并发布 `v0.5.0`；开表后的 0.5.0 pin 验证见下一节。
 - 真实客户端证据：commit `6ea173a`，run `52340232591`（push）全 job success，`geopath-mode-probe` job `161882076938`；逐 tick 日志在 job artifacts 的 `probe.out`（`GEO_MODE_PROBE_STEADY_TICK` / `OUTPUT` / `EDGE` / `EDGE_REPLAY`）。
 - 根因与修复（2.2/2.4 速度口径）：
   - 旧探针按导航执行统计（`distance/movingTicks` + 导航减速/启动制动），WALK 0.0594 b/t 不是真实稳态速度；改成 raw `set_input{forward=1}`、无规划器、无转向、平坦地面的逐 tick 测量：先 30 tick 稳定、再 40 tick 采样，`dx = (x_i - x_{i-1})/Δtick`，断言相邻 `player_state.tick` 差=1、输入回显恒定（`inputForward=1`、sneak/sprint 与请求一致）、位置单调。
@@ -195,3 +195,15 @@
 - 2.9 能力门禁：`GeoPath3D.capabilities()` 输出 `supportedModes` 不含 SPRINT/SNEAK/SWIM/CLIMB（`sprintAbsent=true sneakAbsent=true swimAbsent=true climbAbsent=true`）；默认 `GeoPathNavigationSession` 在模式规划前检查 `capabilities().supportedMovementModes()`，未声明时直接 FAILED（detail 含 `not supported by capabilities`），探针实测 `adapterRejectsUndeclaredSprint=true adapterRejectsUndeclaredSneak=true`；探针不再拷贝 Capabilities 手动加模式（旧 `compile()` 覆盖已删除），模式输出/重放均由低层引擎 harness 直接驱动，`facadeModeUsed=false`；SWIM/CLIMB 被 `ActionMotionChecker` 以 IllegalArgumentException 拒绝（`swimRejected=true climbRejected=true`）。
 - 2.10：RSS ~1.1–1.28GB、无硬件 GPU、OS 级沙箱与 `PlanningExtension` 注册按既有记录留待后续，不阻塞能力表。
 
+
+
+## 0.5.0 开表与 pin 升级（2026-12-28，GeoPath3D v0.5.0）
+
+- GeoPath3D 第二轮复核通过（bootstrap `3a4ff9a`；2.1–2.9 全过、2.10 不阻塞）并发布 `v0.5.0`：`geopath3d-0.5.0.jar` SHA-256 `0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44`（sources SHA-256 `0645fddcc3c85323f92c8087dde4e8b7a9e2256fa3b99a7e4e74d67ec2224bb9`），`Capabilities.supportedMovementModes()` 新增 `SPRINT`/`SNEAK`，`SWIM`/`CLIMB` 仍不支持。
+- mc-ai 侧升 pin 0.4.7 → 0.5.0（PR，见下）：CI/README/build.gradle/文档切到 v0.5.0 并校验上述 SHA；`GeoPathNavigationSession` 仍先读 `capabilities().supportedMovementModes()`，默认 session 现在允许已声明的 SPRINT/SNEAK，并对未声明的 SWIM/CLIMB 继续拒绝（`not supported by capabilities (pre-open gate)` 对未声明模式保持有效）。
+- 开表后真实验证项：
+  - `GeoPath3D.capabilities().supportedMovementModes()` 包含 SPRINT/SNEAK；不含 SWIM/CLIMB（探针 `GEO_MODE_PROBE_CAPABILITY_GATE supportedModes=... sprintDeclared=true sneakDeclared=true swimAbsent=true climbAbsent=true`）。
+  - facade `PlannerRequestBuilder.mode(SPRINT|SNEAK)` 构造请求并 `plan` 出有效路径；`mode(SWIM|CLIMB)` 被 builder 以 IllegalArgumentException 拒绝（探针 `GEO_MODE_PROBE_FACADE_MODE` / `FACADE_SUMMARY`）。
+  - 适配器默认 session 对 SPRINT/SNEAK 进入 RUNNING；SWIM/CLIMB 仍被能力门禁拒绝（探针 `GEO_MODE_PROBE_CAPABILITY_GATE_ADAPTER adapterSprintAllowed=true adapterSneakAllowed=true adapterRejectsUndeclaredSwim=true adapterRejectsUndeclaredClimb=true`）。
+  - 全部 `geopath-*` 探针（含 `geopath-mode-probe` 的稳态、jump、平台边缘、缝隙、逐 tick 重放、输出清零）全绿；单元测试 36/36（新增 facade mode 验证与 0.5.0 capabilities 断言）。
+  - 0.5.0 capabilities 变化后，mode probe 的四模式稳态/重放/输出证据仍与 0.4.7 时一致（探针只依赖引擎 API，不修改引擎）。
