@@ -39,6 +39,12 @@ printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:no
 
 echo "== launch vanilla client with bridge agent IPC endpoint"
 CLIENT_LOG="$WORK/client-stdout.log"
+LAUNCH_START_MS=$(date +%s%3N)
+rss_mb() { awk '/VmRSS/{printf "%.1f", $2/1024}' "/proc/$1/status" 2>/dev/null || true; }
+cpu_ms() { awk '{print int(($14+$15)*10)}' "/proc/$1/stat" 2>/dev/null || true; }
+find_client_pid() {
+  ps -eo pid=,args= | awk '$0 ~ /net\.minecraft\.client\.main\.Main/ && $0 !~ /awk/ {print $1; exit}'
+}
 SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
@@ -67,12 +73,43 @@ if [ ! -f "$ENDPOINT" ]; then
   echo "--- client log tail"; tail -80 "$CLIENT_LOG" || true
   exit 1
 fi
+STARTUP_MS=$(( $(date +%s%3N) - LAUNCH_START_MS ))
+CLIENT_PID=$(find_client_pid || true)
+echo "== client processes: launcherPid=$LAUNCHER_PID clientPid=${CLIENT_PID:-none} startupMs=$STARTUP_MS"
+CLIENT_RSS_BEFORE=$( [ -n "${CLIENT_PID:-}" ] && rss_mb "$CLIENT_PID" || true )
+CLIENT_CPU_BEFORE=$( [ -n "${CLIENT_PID:-}" ] && cpu_ms "$CLIENT_PID" || true )
+LAUNCHER_RSS_BEFORE=$(rss_mb "$LAUNCHER_PID" || true)
+LAUNCHER_CPU_BEFORE=$(cpu_ms "$LAUNCHER_PID" || true)
 
 echo "== run bridge probe (loopback IPC)"
 set +e
-"$PROBE_BIN" "$ENDPOINT" 150 > "$WORK/probe.out" 2>&1
+"$PROBE_BIN" "$ENDPOINT" 150 > "$WORK/probe.out" 2>&1 &
+PROBE_PID=$!
+MAX_CLIENT_RSS="$CLIENT_RSS_BEFORE"
+MAX_LAUNCHER_RSS="$LAUNCHER_RSS_BEFORE"
+while kill -0 "$PROBE_PID" 2>/dev/null; do
+  if [ -n "${CLIENT_PID:-}" ]; then
+    R=$(rss_mb "$CLIENT_PID" || true)
+    if [ -n "$R" ] && { [ -z "${MAX_CLIENT_RSS:-}" ] || awk -v a="$R" -v b="$MAX_CLIENT_RSS" 'BEGIN{exit !(a>b)}'; }; then MAX_CLIENT_RSS="$R"; fi
+  fi
+  R=$(rss_mb "$LAUNCHER_PID" || true)
+  if [ -n "$R" ] && { [ -z "${MAX_LAUNCHER_RSS:-}" ] || awk -v a="$R" -v b="$MAX_LAUNCHER_RSS" 'BEGIN{exit !(a>b)}'; }; then MAX_LAUNCHER_RSS="$R"; fi
+  sleep 1
+done
+wait "$PROBE_PID"
 PROBE_CODE=$?
 set -e
+if [ -n "${CLIENT_PID:-}" ]; then
+  CLIENT_RSS_AFTER=$(rss_mb "$CLIENT_PID" || true)
+  CLIENT_CPU_AFTER=$(cpu_ms "$CLIENT_PID" || true)
+else
+  CLIENT_RSS_AFTER=""; CLIENT_CPU_AFTER=""
+fi
+LAUNCHER_RSS_AFTER=$(rss_mb "$LAUNCHER_PID" || true)
+LAUNCHER_CPU_AFTER=$(cpu_ms "$LAUNCHER_PID" || true)
+CLIENT_CPU_DELTA=$(( ${CLIENT_CPU_AFTER:-0} - ${CLIENT_CPU_BEFORE:-0} ))
+LAUNCHER_CPU_DELTA=$(( ${LAUNCHER_CPU_AFTER:-0} - ${LAUNCHER_CPU_BEFORE:-0} ))
+echo "RESOURCE_METRICS headless=${MCAI_AGENT_HEADLESS:-0} startupMs=$STARTUP_MS clientRssBeforeMiB=${CLIENT_RSS_BEFORE:-?} clientRssPeakMiB=${MAX_CLIENT_RSS:-?} clientRssAfterMiB=${CLIENT_RSS_AFTER:-?} clientCpuDeltaMs=$CLIENT_CPU_DELTA launcherRssBeforeMiB=${LAUNCHER_RSS_BEFORE:-?} launcherRssPeakMiB=${MAX_LAUNCHER_RSS:-?} launcherRssAfterMiB=${LAUNCHER_RSS_AFTER:-?} launcherCpuDeltaMs=$LAUNCHER_CPU_DELTA"
 cat "$WORK/probe.out"
 if [ "$PROBE_CODE" != 0 ] || ! grep -q 'BRIDGE_PROBE_OK' "$WORK/probe.out"; then
   echo "bridge probe failed (exit $PROBE_CODE)"

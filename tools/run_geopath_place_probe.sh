@@ -88,6 +88,34 @@ if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_PLACE_PROBE_OK' "$WORK/probe.out"; t
   pkill -f 'net.minecraft.client.main.Main' || true
   exit 1
 fi
+echo "== run the real-client operations probe (break/select/drop/recovery)"
+set +e
+"$GEO_PROBE_BIN" --ops "$ENDPOINT" 90 > "$WORK/ops.out" 2>&1 &
+OPS_PID=$!
+GIVEN_OPS=0
+for _ in $(seq 1 200); do
+  if [ "$GIVEN_OPS" = 0 ] && [ -f "$WORK/ops.out" ] && grep -q 'GEO_OPS_PROBE_READY' "$WORK/ops.out"; then
+    echo "give Tester minecraft:stone 16" >&3
+    GIVEN_OPS=1
+  fi
+  if ! kill -0 "$OPS_PID" 2>/dev/null; then break; fi
+  sleep 0.5
+done
+wait "$OPS_PID"
+OPS_CODE=$?
+set -e
+cat "$WORK/ops.out" | tee -a "$WORK/probe.out"
+if [ "$OPS_CODE" != 0 ] || ! grep -q 'GEO_OPS_PROBE_OK' "$WORK/ops.out"; then
+  echo "geopath ops probe failed (exit $OPS_CODE)"
+  echo "--- ops.out"; cat "$WORK/ops.out" || true
+  echo "--- client log tail"; tail -150 "$CLIENT_LOG" | cut -c1-300 || true
+  echo "--- server log tail"; tail -60 "$SERVER_DIR/server.log" || true
+  "$LAUNCHER" stop --session "$SESSION" || true
+  echo "stop" >&3 || true
+  pkill -f 'mc-ai-launcher' || true
+  pkill -f 'net.minecraft.client.main.Main' || true
+  exit 1
+fi
 echo "== stop client and server"
 "$LAUNCHER" stop --session "$SESSION" || true
 wait "$LAUNCHER_PID" || true

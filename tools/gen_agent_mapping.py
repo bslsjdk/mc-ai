@@ -93,6 +93,7 @@ def main():
     lp = need(classes, "net.minecraft.client.player.LocalPlayer")
     put("localplayer.class", lp["obf"])
     put("localplayer.inputField", lp["fields"]["input"])
+    put("localplayer.drop", lp["methods"]["drop(boolean)"])
 
     inp = need(classes, "net.minecraft.client.player.Input")
     put("input.class", inp["obf"])
@@ -116,6 +117,9 @@ def main():
     put("gamemode.useItem", pick_args(gm, "useItem"))
     put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
     put("gamemode.attack", pick_args(gm, "attack"))
+    put("gamemode.startDestroyBlock", pick_args(gm, "startDestroyBlock"))
+    put("gamemode.continueDestroyBlock", pick_args(gm, "continueDestroyBlock"))
+    put("gamemode.stopDestroyBlock", pick_method(gm, "stopDestroyBlock"))
     hand = need(classes, "net.minecraft.world.InteractionHand")
     put("interactionhand.class", hand["obf"])
     put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])

@@ -49,6 +49,15 @@ public final class GeoPathStateProbe {
                 }
                 return;
             }
+            if (args.length > 0 && "--ops".equals(args[0])) {
+                String[] rest = new String[args.length - 1];
+                System.arraycopy(args, 1, rest, 0, rest.length);
+                int code = GeoPathOpsProbe.run(rest);
+                if (code != 0) {
+                    System.exit(code);
+                }
+                return;
+            }
             if (args.length > 0 && "--container".equals(args[0])) {
                 String[] rest = new String[args.length - 1];
                 System.arraycopy(args, 1, rest, 0, rest.length);

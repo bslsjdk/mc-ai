@@ -133,6 +133,16 @@ public final class BridgeHooks {
     private static Method gameModeAttack;
     private static Object mainHand;
     private static Object offHand;
+    private static Method gameModeStartDestroy;
+    private static Method gameModeContinueDestroy;
+    private static Method gameModeStopDestroy;
+    private static Method playerDrop;
+    private static Method blockStateIsAir;
+    private static boolean breaking;
+    private static Object breakPos;
+    private static Object breakFace;
+    private static int breakTicks;
+    private static int breakStartTick;
     private static Object directionDown, directionUp, directionNorth, directionSouth, directionWest, directionEast;
     private static Constructor<?> blockHitResultCtor;
     private static Constructor<?> vec3Ctor;
@@ -332,7 +342,20 @@ public final class BridgeHooks {
             // screen); other commands are discarded instead of queued.
             if (!screenOpen) {
                 processCommands(client, player);
+                tickBlockBreak(client, currentLevel, player);
             } else {
+                if (breaking) {
+                    try {
+                        Object gameMode = gameModeField.get(client);
+                        if (gameMode != null) gameModeStopDestroy.invoke(gameMode);
+                    } catch (Throwable ignored) {
+                        // best-effort abort
+                    }
+                    breaking = false;
+                    breakPos = null;
+                    breakFace = null;
+                    log("MC_AI_AGENT_BREAK_ABORTED tick=" + tickCount + " reason=screen-open");
+                }
                 releaseWhileScreenOpen(client, player);
             }
             Object screen = screenField.get(client);
@@ -562,6 +585,65 @@ public final class BridgeHooks {
                         gameModeAttack.invoke(gameMode, player, entity);
                     }
                 }
+                case "action_break" -> {
+                    try {
+                        if (!command.has("x") || !command.has("y") || !command.has("z")) {
+                            log("MC_AI_AGENT_BREAK_ERROR missing xyz");
+                            break;
+                        }
+                        Object pos = blockPosCtor.newInstance(command.get("x").getAsInt(),
+                                command.get("y").getAsInt(), command.get("z").getAsInt());
+                        Object face = directionFor(command.has("face") ? command.get("face").getAsString() : "up");
+                        Object level = levelField.get(client);
+                        boolean air = level != null && (Boolean) blockStateIsAir.invoke(getBlockState.invoke(level, pos));
+                        if (air) {
+                            log("MC_AI_AGENT_BREAK_SKIP tick=" + tickCount + " reason=air pos="
+                                    + command.get("x").getAsInt() + "," + command.get("y").getAsInt() + ","
+                                    + command.get("z").getAsInt());
+                            break;
+                        }
+                        Object gameMode = gameModeField.get(client);
+                        boolean started = (Boolean) gameModeStartDestroy.invoke(gameMode, pos, face);
+                        breaking = true;
+                        breakPos = pos;
+                        breakFace = face;
+                        breakTicks = 0;
+                        breakStartTick = (int) tickCount;
+                        log("MC_AI_AGENT_BREAK_STARTED tick=" + tickCount + " pos="
+                                + command.get("x").getAsInt() + "," + command.get("y").getAsInt() + ","
+                                + command.get("z").getAsInt() + " face="
+                                + (command.has("face") ? command.get("face").getAsString() : "up")
+                                + " started=" + started);
+                    } catch (Throwable failure) {
+                        breaking = false;
+                        breakPos = null;
+                        breakFace = null;
+                        log("MC_AI_AGENT_BREAK_ERROR " + failure);
+                    }
+                }
+                case "select_slot" -> {
+                    try {
+                        int slot = command.has("slot") ? command.get("slot").getAsInt() : -1;
+                        if (slot < 0 || slot > 8) {
+                            log("MC_AI_AGENT_SELECT_SLOT_ERROR slot=" + slot + " expected=0..8");
+                            break;
+                        }
+                        Object inventory = getInventory.invoke(player);
+                        inventorySelectedField.setInt(inventory, slot);
+                        log("MC_AI_AGENT_SELECT_SLOT tick=" + tickCount + " slot=" + slot);
+                    } catch (Throwable failure) {
+                        log("MC_AI_AGENT_SELECT_SLOT_ERROR " + failure);
+                    }
+                }
+                case "action_drop" -> {
+                    try {
+                        boolean fullStack = command.has("fullStack") && command.get("fullStack").getAsBoolean();
+                        boolean dropped = (Boolean) playerDrop.invoke(player, fullStack);
+                        log("MC_AI_AGENT_DROP tick=" + tickCount + " fullStack=" + fullStack + " dropped=" + dropped);
+                    } catch (Throwable failure) {
+                        log("MC_AI_AGENT_DROP_ERROR " + failure);
+                    }
+                }
                 case "close_screen" -> closeScreen(client, player);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
@@ -610,6 +692,42 @@ public final class BridgeHooks {
                     // unknown command types are ignored; protocol version is checked at handshake
                 }
             }
+        }
+    }
+
+    /** Advance the client-side block-breaking prediction started by {@code action_break}. */
+    private static void tickBlockBreak(Object client, Object currentLevel, Object player) {
+        if (!breaking || currentLevel == null || breakPos == null) {
+            return;
+        }
+        try {
+            Object gameMode = gameModeField.get(client);
+            if (gameMode == null) {
+                return;
+            }
+            gameModeContinueDestroy.invoke(gameMode, breakPos, breakFace);
+            breakTicks++;
+            Object state = getBlockState.invoke(currentLevel, breakPos);
+            boolean air = (Boolean) blockStateIsAir.invoke(state);
+            if (air || breakTicks >= 200) {
+                if (!air) {
+                    try {
+                        gameModeStopDestroy.invoke(gameMode);
+                    } catch (Throwable ignored) {
+                        // best-effort abort
+                    }
+                }
+                log("MC_AI_AGENT_BREAK_DONE tick=" + tickCount + " ticks=" + breakTicks
+                        + " broken=" + air + " startTick=" + breakStartTick + " pos=" + breakPos);
+                breaking = false;
+                breakPos = null;
+                breakFace = null;
+            }
+        } catch (Throwable failure) {
+            log("MC_AI_AGENT_BREAK_ERROR " + failure);
+            breaking = false;
+            breakPos = null;
+            breakFace = null;
         }
     }
 
@@ -904,6 +1022,12 @@ public final class BridgeHooks {
                 playerField.getType(), handClass, blockHitResultClass);
         Class<?> entityClass2 = Class.forName(required("entity.class"), false, loader);
         gameModeAttack = gameModeClass.getMethod(required("gamemode.attack"), playerClass2, entityClass2);
+        gameModeStartDestroy = gameModeClass.getMethod(required("gamemode.startDestroyBlock"),
+                blockPosClass2, directionClass);
+        gameModeContinueDestroy = gameModeClass.getMethod(required("gamemode.continueDestroyBlock"),
+                blockPosClass2, directionClass);
+        gameModeStopDestroy = gameModeClass.getMethod(required("gamemode.stopDestroyBlock"));
+        playerDrop = playerField.getType().getMethod(required("localplayer.drop"), boolean.class);
         getInventory = playerClass2.getMethod(required("player.getInventory"));
         Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);
         inventoryItemsField = inventoryClass.getField(required("inventory.items"));
@@ -932,6 +1056,7 @@ public final class BridgeHooks {
         getBlockState = levelClass2.getMethod(required("level.getBlockState"), blockPosClass);
         Class<?> blockStateClass = Class.forName(required("blockstate.class"), false, loader);
         blockStateGetBlock = blockStateClass.getMethod(required("blockstate.getBlock"));
+        blockStateIsAir = blockStateClass.getMethod(required("blockstate.isAir"));
         Class<?> blockClass = Class.forName(required("block.class"), false, loader);
         blockGetFriction = blockClass.getMethod(required("block.getFriction"));
         Class<?> vec3iClass = Class.forName(required("vec3i.class"), false, loader);
