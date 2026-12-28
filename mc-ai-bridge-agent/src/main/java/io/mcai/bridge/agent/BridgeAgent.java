@@ -33,10 +33,22 @@ public final class BridgeAgent {
                     packetHooks.put(name + desc, hook);
                 }
             }
-            if (packetHooks.size() == 4) {
-                instrumentation.addTransformer(new PacketHookTransformer(
-                        BridgeHooks.mappingProperty("packetlistener.class"), packetHooks));
+            String packetTarget = BridgeHooks.mappingProperty("packetlistener.class");
+            System.out.println("MC_AI_AGENT_PACKET_SETUP target=" + packetTarget + " hooks=" + packetHooks.keySet());
+            System.out.flush();
+            if (packetHooks.size() == 4 && packetTarget != null && !packetTarget.isBlank()) {
+                instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), packetHooks));
+                System.out.println("MC_AI_AGENT_PACKET_TRANSFORMER_ADDED " + packetTarget);
+                System.out.flush();
             } else {
+                System.out.println("MC_AI_AGENT_PACKET_TRANSFORMER_SKIPPED hooks=" + packetHooks.size()
+                        + " target=" + packetTarget + " missing=" + java.util.Arrays.stream(
+                        new String[]{"handleBlockUpdate", "handleChunkBlocksUpdate",
+                                "handleLevelChunkWithLight", "handleForgetLevelChunk"})
+                        .filter(h -> BridgeHooks.mappingProperty("packetlistener." + h) == null
+                                || BridgeHooks.mappingProperty("packetlistener." + h + ".desc") == null)
+                        .toList());
+                System.out.flush();
                 BridgeHooks.markHooksFailed();
             }
             if (BridgeHooks.headless()) {

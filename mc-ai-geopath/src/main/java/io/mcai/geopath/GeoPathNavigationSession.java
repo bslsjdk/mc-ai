@@ -222,7 +222,7 @@ public final class GeoPathNavigationSession {
                         terminal = true;
                         return new Step(Phase.FAILED, null, detail);
                     }
-                    if (!applyModePlan(modePlan, sessionTick)) {
+                    if (!applyModePlan(modePlan, player, sessionTick)) {
                         terminal = true;
                         return new Step(Phase.FAILED, null, detail);
                     }
@@ -452,7 +452,22 @@ public final class GeoPathNavigationSession {
         }
     }
 
-    private boolean applyModePlan(ModePlan plan, long sessionTick) {
+    /**
+     * Near the goal the planner can return a single waypoint (current cell == goal cell). The
+     * execution handle requires >=2 waypoints, so prepend the current feet position. The added
+     * zero/short segment is a real path from where the player currently is to the goal waypoint;
+     * arrival still has to be confirmed by the controller and NavigationArrivalVerifier.
+     */
+    private static Path executablePath(Path path, Vector3 currentFeet) {
+        if (path == null || path.waypoints().size() >= 2) return path;
+        if (path.waypoints().isEmpty()) return null;
+        List<Vector3> points = new ArrayList<>();
+        points.add(currentFeet);
+        points.addAll(path.waypoints());
+        return Path.of(points, path.movementProfile(), path.environmentRevision());
+    }
+
+    private boolean applyModePlan(ModePlan plan, PlayerState player, long sessionTick) {
         try {
             var keys = RegionVersion.pathChunkKeys(plan.path().waypoints(), PATH_CHUNK_MARGIN);
             RegionVersion scoped = planVersion.subset(keys);
@@ -461,6 +476,20 @@ public final class GeoPathNavigationSession {
                         + " scoped=" + scoped.chunkCount();
                 return false;
             }
+            Path executable = executablePath(plan.path(), player.feet());
+            if (executable == null) {
+                detail = "mode plan has no waypoints";
+                return false;
+            }
+            if (executable != plan.path()) {
+                keys = RegionVersion.pathChunkKeys(executable.waypoints(), PATH_CHUNK_MARGIN);
+                scoped = planVersion.subset(keys);
+                if (scoped.chunkCount() != keys.size()) {
+                    detail = "mode plan path chunks missing from snapshot version: keys=" + keys.size()
+                            + " scoped=" + scoped.chunkCount();
+                    return false;
+                }
+            }
             PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(plan.timedPath(), sessionTick,
                     DynamicRevision.current(), DynamicRevision.current(), 600);
             if (!verdict.accepted()) {
@@ -468,7 +497,7 @@ public final class GeoPathNavigationSession {
                 return false;
             }
             controller = newController();
-            controller.start(new NavigationExecutionController.ExecutionHandle(0L, plan.path(), worldToken,
+            controller.start(new NavigationExecutionController.ExecutionHandle(0L, executable, worldToken,
                     dimension, scoped, coverage));
             startRecoverySession(0L);
             detail = plan.note() + " waypoints=" + plan.path().waypoints().size();
@@ -503,14 +532,26 @@ public final class GeoPathNavigationSession {
             detail = "plan schedule rejected: " + verdict.reason();
             return false;
         }
+        Path executable = executablePath(accepted.path(), player.feet());
+        if (executable == null) {
+            detail = "plan has no waypoints";
+            return false;
+        }
         RegionVersion scoped = accepted.regionVersion().subset(
-                RegionVersion.pathChunkKeys(accepted.path().waypoints(), PATH_CHUNK_MARGIN));
+                RegionVersion.pathChunkKeys(executable.waypoints(), PATH_CHUNK_MARGIN));
+        if (scoped.chunkCount() != RegionVersion.pathChunkKeys(executable.waypoints(), PATH_CHUNK_MARGIN).size()) {
+            detail = "plan path chunks missing from snapshot version";
+            return false;
+        }
         controller = newController();
         controller.start(new NavigationExecutionController.ExecutionHandle(accepted.requestId(),
-                accepted.path(), worldToken, dimension, scoped, coverage));
+                executable, worldToken, dimension, scoped, coverage));
         startRecoverySession(accepted.requestId());
         detail = "planned waypoints=" + accepted.path().waypoints().size()
                 + " status=" + accepted.status();
+        if (executable != accepted.path()) {
+            detail += " executableWaypoints=" + executable.waypoints().size();
+        }
         return true;
     }
 
@@ -607,20 +648,25 @@ public final class GeoPathNavigationSession {
         RecoverySession.Output out = recovery.tick(sessionTick, new RecoverySession.RealState(player,
                 state.vx(), state.vy(), state.vz(), state.yaw(), false, worldToken, dimension), recoveryPorts);
         if (out.readyPath() != null) {
-            if (out.readyPath().waypoints().size() < 2) {
-                // A rest-to-rest recovery plan whose start and goal coincide can have a single
-                // waypoint; ExecutionHandle requires >=2. Never throw out of the tick loop (it
-                // kills the probe/control process): invalidate and replan instead.
-                detail = "recovery path has <2 waypoints (waypoints="
-                        + out.readyPath().waypoints().size() + ")";
+            if (out.readyPath().waypoints().isEmpty()) {
+                detail = "recovery path has no waypoints";
                 recovery.invalidate(sessionTick, detail, null, 0);
                 return new Step(Phase.RECOVERING, null, detail);
             }
-            PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(out.timedPath(), sessionTick,
+            Path executable = executablePath(out.readyPath(), player.feet());
+            boolean synthesized = executable != out.readyPath();
+            TimedPath gateTimed = out.timedPath();
+            if (synthesized && gateTimed != null) {
+                gateTimed = TimedPath.of(executable, gateTimed.planStartTick(), gateTimed.arrivalTick(),
+                        gateTimed.dynamicRevision());
+            }
+            PlanScheduleGate.Verdict verdict = gateTimed == null
+                    ? new PlanScheduleGate.Verdict(false, "missing recovery timed path")
+                    : PlanScheduleGate.validate(gateTimed, sessionTick,
                     out.dynamicRevision(), DynamicRevision.current(),
                     api.capabilities().limits().maxScheduleLeadTicks());
             if (verdict.accepted()) {
-                var keys = RegionVersion.pathChunkKeys(out.readyPath().waypoints(), PATH_CHUNK_MARGIN);
+                var keys = RegionVersion.pathChunkKeys(executable.waypoints(), PATH_CHUNK_MARGIN);
                 RegionVersion scoped = out.version().subset(keys);
                 if (scoped.chunkCount() != keys.size()) {
                     // subset silently drops chunks the recovery snapshot did not cover; never start
@@ -632,9 +678,10 @@ public final class GeoPathNavigationSession {
                 }
                 controller = newController();
                 controller.start(new NavigationExecutionController.ExecutionHandle(out.requestId(),
-                        out.readyPath(), worldToken, dimension, scoped, out.coverage()));
+                        executable, worldToken, dimension, scoped, out.coverage()));
                 recovering = false;
                 detail = "recovery resumed";
+                if (synthesized) detail += " (single-waypoint path anchored at current feet)";
                 return new Step(Phase.RUNNING, null, detail);
             }
             detail = "recovery schedule rejected: " + verdict.reason();

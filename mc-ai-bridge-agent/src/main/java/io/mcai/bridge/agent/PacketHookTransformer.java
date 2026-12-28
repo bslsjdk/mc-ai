@@ -17,13 +17,21 @@ public final class PacketHookTransformer implements ClassFileTransformer {
     private final Map<String, String> hooksByMethodKey;
 
     public PacketHookTransformer(String targetClass, Map<String, String> hooksByMethodKey) {
-        this.targetClass = targetClass;
+        // ClassFileTransformer receives JVM internal names (a/b/C), while identity mappings
+        // (26.3) store dotted names; normalize so both mapped and identity properties match.
+        this.targetClass = targetClass == null ? null : targetClass.replace('.', '/');
         this.hooksByMethodKey = hooksByMethodKey;
     }
 
     @Override
     public byte[] transform(Module module, ClassLoader loader, String className, Class<?> classBeingRedefined,
                             ProtectionDomain protectionDomain, byte[] classfileBuffer) throws IllegalClassFormatException {
+        if (className != null && className.endsWith("ClientPacketListener")
+                && !className.equals(targetClass)) {
+            System.out.println("MC_AI_AGENT_PACKET_TARGET_MISMATCH actual=" + className
+                    + " target=" + targetClass);
+            System.out.flush();
+        }
         if (className == null || !className.equals(targetClass)) {
             return null;
         }

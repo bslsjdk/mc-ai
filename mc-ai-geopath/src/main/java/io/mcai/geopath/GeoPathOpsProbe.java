@@ -680,7 +680,88 @@ public final class GeoPathOpsProbe {
             }
             System.out.println("GEO_OPS_PROBE_BREED_OK");
 
-            // 13) protocol alignment: capability snapshot + operation_request/action_result/operation_result.
+            // 13) redstone: lever toggles an adjacent redstone lamp (real block state).
+            int leverX = bx - 2;
+            int leverY = by;
+            int leverZ = bz;
+            int lampX = leverX + 1;
+            System.out.println("GEO_OPS_PROBE_REDSTONE_READY x=" + leverX + " y=" + leverY + " z=" + leverZ);
+            drainTicks(client, source, 20, deadline);
+            if (!requestBlocks(client, source, "ops-redstone", leverX - 1, leverY - 1, leverZ - 1,
+                    lampX + 1, leverY + 1, leverZ + 1, deadline)) {
+                System.err.println("GEO_OPS_PROBE_FAILED no redstone block snapshot");
+                return 1;
+            }
+            String leverBlock = source.blockIdAt(leverX, leverY, leverZ);
+            String lampBlock = source.blockIdAt(lampX, leverY, leverZ);
+            if (!"minecraft:lever".equals(leverBlock) || !"minecraft:redstone_lamp".equals(lampBlock)) {
+                System.err.println("GEO_OPS_PROBE_FAILED redstone blocks missing: lever=" + leverBlock
+                        + " lamp=" + lampBlock);
+                return 1;
+            }
+            Integer lampOffState = source.stateIdAt(lampX, leverY, leverZ);
+            useBlock(client, leverX, leverY, leverZ);
+            drainTicks(client, source, 12, deadline);
+            requestBlocks(client, source, "ops-redstone-on", lampX, leverY, leverZ, lampX, leverY, leverZ, deadline);
+            Integer lampOnState = source.stateIdAt(lampX, leverY, leverZ);
+            boolean redstoneOnOk = lampOffState != null && lampOnState != null
+                    && !lampOffState.equals(lampOnState);
+            System.out.println("GEO_OPS_PROBE_REDSTONE_ON stateBefore=" + lampOffState
+                    + " stateAfter=" + lampOnState + " ok=" + redstoneOnOk);
+            if (!redstoneOnOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED lever did not power redstone lamp");
+                return 1;
+            }
+            useBlock(client, leverX, leverY, leverZ);
+            drainTicks(client, source, 12, deadline);
+            requestBlocks(client, source, "ops-redstone-off", lampX, leverY, leverZ, lampX, leverY, leverZ, deadline);
+            Integer lampOffAgain = source.stateIdAt(lampX, leverY, leverZ);
+            boolean redstoneOffOk = lampOffState != null && lampOffState.equals(lampOffAgain);
+            System.out.println("GEO_OPS_PROBE_REDSTONE_OFF state=" + lampOffAgain + " ok=" + redstoneOffOk);
+            if (!redstoneOffOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED lever did not unpower redstone lamp");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_REDSTONE_OK");
+
+            // 14) vehicle: place a minecart entity on the ground and observe it in entities_snapshot.
+            int vehicleGroundX = bx + 2;
+            int vehicleGroundY = by - 1;
+            int vehicleGroundZ = bz + 2;
+            System.out.println("GEO_OPS_PROBE_VEHICLE_READY x=" + vehicleGroundX + " y=" + vehicleGroundY
+                    + " z=" + vehicleGroundZ);
+            drainTicks(client, source, 20, deadline);
+            int cartSlot = awaitHotbarItem(client, source, "minecraft:minecart", deadline);
+            if (cartSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED minecart missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, cartSlot);
+            drainTicks(client, source, 6, deadline);
+            useBlock(client, vehicleGroundX, vehicleGroundY, vehicleGroundZ);
+            drainTicks(client, source, 12, deadline);
+            long cartDeadline = System.currentTimeMillis() + 8000L;
+            boolean cartSeen = false;
+            while (System.currentTimeMillis() < cartDeadline && !cartSeen) {
+                JsonObject entities = requestEntities(client, source, "ops-vehicle", 8, cartDeadline);
+                if (entities != null) {
+                    for (var element : entities.getAsJsonArray("entities")) {
+                        if ("minecraft:minecart".equals(element.getAsJsonObject().get("type").getAsString())) {
+                            cartSeen = true;
+                            break;
+                        }
+                    }
+                }
+                if (!cartSeen) drainTicks(client, source, 8, cartDeadline);
+            }
+            System.out.println("GEO_OPS_PROBE_VEHICLE_MINECART placed=" + cartSeen + " ok=" + cartSeen);
+            if (!cartSeen) {
+                System.err.println("GEO_OPS_PROBE_FAILED minecart entity was not observed");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_VEHICLE_OK");
+
+            // 15) protocol alignment: capability snapshot + operation_request/action_result/operation_result.
             JsonObject capRequest = BridgeClient.message("request_capabilities");
             capRequest.addProperty("requestId", "ops-cap");
             client.send(capRequest);

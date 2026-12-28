@@ -103,6 +103,8 @@ GIVEN_CRAFT=0
 GIVEN_FURNACE=0
 GIVEN_FARM=0
 GIVEN_BREED=0
+GIVEN_REDSTONE=0
+GIVEN_VEHICLE=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -174,6 +176,27 @@ for _ in $(seq 1 420); do
         echo "summon minecraft:cow $(awk -v x="$BX" 'BEGIN{printf "%.3f", x+1.5}') $BY $BZ {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
         echo "summon minecraft:cow $(awk -v x="$BX" 'BEGIN{printf "%.3f", x+2.5}') $BY $BZ {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
         GIVEN_BREED=1
+      fi
+    fi
+    if [ "$GIVEN_REDSTONE" = 0 ] && grep -q '^GEO_OPS_PROBE_REDSTONE_READY ' "$WORK/ops.out"; then
+      RXYZ=$(read_marker_xyz GEO_OPS_PROBE_REDSTONE_READY)
+      RX=$(echo "$RXYZ" | awk '{print $1}'); RY=$(echo "$RXYZ" | awk '{print $2}'); RZ=$(echo "$RXYZ" | awk '{print $3}')
+      if [ -n "$RX" ] && [ -n "$RZ" ]; then
+        echo "setblock $RX $RY $RZ minecraft:lever[face=floor,facing=east]" >&3
+        echo "setblock $((RX+1)) $RY $RZ minecraft:redstone_lamp" >&3
+        GIVEN_REDSTONE=1
+      fi
+    fi
+    if [ "$GIVEN_VEHICLE" = 0 ] && grep -q '^GEO_OPS_PROBE_VEHICLE_READY ' "$WORK/ops.out"; then
+      VXYZ=$(read_marker_xyz GEO_OPS_PROBE_VEHICLE_READY)
+      VX=$(echo "$VXYZ" | awk '{print $1}'); VY=$(echo "$VXYZ" | awk '{print $2}'); VZ=$(echo "$VXYZ" | awk '{print $3}')
+      if [ -n "$VX" ] && [ -n "$VZ" ]; then
+        echo "clear Tester minecraft:wheat" >&3
+        echo "clear Tester minecraft:bone_meal" >&3
+        echo "clear Tester minecraft:wheat_seeds" >&3
+        echo "clear Tester minecraft:diamond_hoe" >&3
+        echo "give Tester minecraft:minecart 1" >&3
+        GIVEN_VEHICLE=1
       fi
     fi
   fi
