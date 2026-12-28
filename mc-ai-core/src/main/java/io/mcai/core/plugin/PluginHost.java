@@ -22,25 +22,37 @@ public final class PluginHost implements AutoCloseable {
     private final PluginStore store;
     private final PluginManager manager;
     private final PluginLog log;
+    private final PluginIsolationConfig isolation;
     private final Map<String, PluginLoader.LoadedPlugin> loaded = new LinkedHashMap<>();
+    private final Map<String, PluginHostProcess> isolated = new LinkedHashMap<>();
+    private final Set<String> startedIsolated = new LinkedHashSet<>();
 
     public PluginHost(PluginStore store, PluginManager manager) {
-        this(store, manager, new PluginLog());
+        this(store, manager, new PluginLog(), null);
     }
 
     public PluginHost(PluginStore store, PluginManager manager, PluginLog log) {
+        this(store, manager, log, null);
+    }
+
+    public PluginHost(PluginStore store, PluginManager manager, PluginLog log, PluginIsolationConfig isolation) {
         this.store = store;
         this.manager = manager;
         this.log = log;
+        this.isolation = isolation;
     }
 
     public PluginLog log() {
         return log;
     }
 
+    public PluginIsolationConfig isolation() {
+        return isolation;
+    }
+
     /** Loads an installed plugin into the kernel after checking its permission grant. */
     public PluginDescriptor load(String id) throws IOException {
-        if (loaded.containsKey(id)) {
+        if (loaded.containsKey(id) || isolated.containsKey(id)) {
             throw new PluginException(id, "Plugin '" + id + "' is already loaded", null);
         }
         PluginStore.InstalledPlugin installed = store.find(id)
@@ -51,8 +63,26 @@ public final class PluginHost implements AutoCloseable {
             log.record(id, "ERROR", message);
             throw new PluginException(id, message, null);
         }
-        PluginLoader.LoadedPlugin loadedPlugin;
         PluginDescriptor descriptor = descriptorOf(installed.manifest());
+        if (isolation != null && isolation.isolated().test(id)) {
+            try {
+                PluginHostProcess child = PluginHostProcess.start(installed,
+                        isolation.apiJar().toString(),
+                        isolation.bootstrapJar() == null ? null : isolation.bootstrapJar().toString(),
+                        isolation.heapMb(), isolation.readyMs());
+                isolated.put(id, child);
+                log.record(id, "INFO", "Loaded isolated host " + installed.version());
+                return descriptor;
+            } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                log.record(id, "ERROR", "Isolated load failed: " + e.getMessage());
+                throw new PluginException(id, "Failed to start isolated host for '" + id + "': "
+                        + e.getMessage(), e);
+            }
+        }
+        PluginLoader.LoadedPlugin loadedPlugin;
         try {
             loadedPlugin = PluginLoader.load(installed.dir(), installed.manifest());
         } catch (RuntimeException e) {
@@ -91,9 +121,30 @@ public final class PluginHost implements AutoCloseable {
         for (String id : loaded.keySet()) {
             log.record(id, "INFO", "Started");
         }
+        for (Map.Entry<String, PluginHostProcess> entry : isolated.entrySet()) {
+            try {
+                entry.getValue().send("START");
+                startedIsolated.add(entry.getKey());
+                log.record(entry.getKey(), "INFO", "Started isolated host");
+            } catch (IOException e) {
+                log.record(entry.getKey(), "ERROR", "Isolated start failed: " + e.getMessage());
+                throw new PluginException(entry.getKey(), "Failed to start isolated plugin: " + e.getMessage(), e);
+            }
+        }
     }
 
     public void stopAll() {
+        for (Map.Entry<String, PluginHostProcess> entry : isolated.entrySet()) {
+            try {
+                if (entry.getValue().alive()) {
+                    entry.getValue().send("STOP");
+                }
+                startedIsolated.remove(entry.getKey());
+                log.record(entry.getKey(), "INFO", "Stopped isolated host");
+            } catch (IOException e) {
+                log.record(entry.getKey(), "ERROR", "Isolated stop failed: " + e.getMessage());
+            }
+        }
         try {
             manager.stopAll();
         } catch (RuntimeException e) {
@@ -107,6 +158,12 @@ public final class PluginHost implements AutoCloseable {
 
     public void unload(String id) {
         try {
+            PluginHostProcess child = isolated.remove(id);
+            if (child != null) {
+                startedIsolated.remove(id);
+                child.close();
+                log.record(id, "INFO", "Unloaded isolated host");
+            }
             if (loaded.containsKey(id) && manager.stateOf(id) == PluginState.STARTED) {
                 manager.stop(id);
             }
@@ -122,16 +179,30 @@ public final class PluginHost implements AutoCloseable {
     }
 
     public boolean isLoaded(String id) {
-        return loaded.containsKey(id);
+        return loaded.containsKey(id) || isolated.containsKey(id);
     }
 
     /** Kernel state of a loaded plugin; NOT_LOADED when it is not loaded. */
     public String stateOf(String id) {
+        PluginHostProcess child = isolated.get(id);
+        if (child != null) {
+            if (!child.alive()) {
+                return PluginState.FAILED.name();
+            }
+            return startedIsolated.contains(id) ? PluginState.STARTED.name() : "LOADED";
+        }
         return loaded.containsKey(id) ? manager.stateOf(id).name() : "NOT_LOADED";
     }
 
     @Override
     public void close() {
+        for (String id : new LinkedHashSet<>(isolated.keySet())) {
+            try {
+                unload(id);
+            } catch (RuntimeException ignored) {
+                // keep releasing the remaining plugins
+            }
+        }
         for (String id : new LinkedHashSet<>(loaded.keySet())) {
             try {
                 unload(id);

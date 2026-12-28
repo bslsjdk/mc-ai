@@ -69,6 +69,7 @@ public final class PluginToolSurface {
             capabilities.addAll(installed.manifest().capabilities());
         }
         result.put("installedCapabilities", new ArrayList<>(capabilities));
+        result.put("isolationAvailable", operations.host().isolation() != null);
         return result;
     }
 

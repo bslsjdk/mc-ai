@@ -41,8 +41,15 @@
 - 工具表收敛为真实已实现的 13 个（删除尚未落地的 `create_project`/`build`/`test` 占位）。
 - `PluginMcpEndpointTest` 真实 HTTP 覆盖鉴权拒绝、initialize、tools/list、tools/call、resources/read、未知方法与缺参；core 测试 31 → 32 全过。
 
+## 独立宿主默认路径（本轮）
+
+- `PluginIsolationConfig`（apiJar + 可选 bootstrapJar + 32–512MB 堆 + ready 超时 + isolated 判定），`PluginHost` 新增构造参数；命中的插件在 `loadEnabled()`/`load()` 时走独立 JVM，授权校验不变。
+- `startAll()` 向子进程发 `START`，`stopAll()`/`unload()`/`close()` 发 `STOP` 并关闭子进程；隔离插件状态区分 `LOADED` / `STARTED` / `FAILED`，不注册进主进程 `PluginManager`。
+- `PluginHostIsolationTest` 用真实子 JVM 覆盖无授权拒绝、默认加载路径、START/STOP 标记与状态流转；core 测试 32 → 33 全过。
+- 说明：子进程与宿主之间的权限 RPC 边界仍待接入（当前子进程只看到 api + 自己的 jar + PluginHostMain，生命周期命令走 stdin/stdout）。
+
 ## 尚未做（阶段 7 剩余）
 
-- 把 `PluginHostProcess` 接进 `PluginHost`/`PluginToolSurface` 的第三方插件默认加载路径，并给子进程权限执行边界。
+- 隔离插件与宿主之间的权限 RPC 边界（游戏状态/操作等 API 代理）。
 - AI 生成插件模板/编译/测试工具链（`plugin.create_project`/`plugin.build`/`plugin.test`）。
 - 权限授权的 UI 确认流（当前 core 已拆 request/confirm，由 UI 层调用 confirm）。
