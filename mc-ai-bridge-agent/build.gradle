@@ -10,10 +10,10 @@ configurations {
 }
 
 dependencies {
-    implementation 'org.ow2.asm:asm:9.7.1'
+    implementation 'org.ow2.asm:asm:9.11.1'
     implementation 'com.google.code.gson:gson:2.11.0'
     implementation project(':mc-ai-bridge-protocol')
-    agentLib 'org.ow2.asm:asm:9.7.1'
+    agentLib 'org.ow2.asm:asm:9.11.1'
     agentLib 'com.google.code.gson:gson:2.11.0'
     agentLib project(':mc-ai-bridge-protocol')
 }
