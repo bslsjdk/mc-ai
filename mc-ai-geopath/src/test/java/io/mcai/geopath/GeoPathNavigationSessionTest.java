@@ -137,5 +137,14 @@ class GeoPathNavigationSessionTest {
             }
         }
         assertEquals(GeoPathNavigationSession.Phase.RUNNING, reset.phase(), "detail=" + session.detail());
+
+        // Manual takeover must end in FAILED, never ARRIVED, and release input.
+        GeoPathNavigationSession.Step takeover = session.tick(player(2.4, 64.0, 0.5), 9000L, true);
+        assertEquals(GeoPathNavigationSession.Phase.FAILED, takeover.phase());
+        assertTrue(takeover.detail().contains("manual takeover"), takeover.detail());
+        assertTrue(takeover.releaseInput());
+        assertTrue(session.controllerState() == NavigationExecutionController.State.FAILED
+                || session.controllerState() == NavigationExecutionController.State.STOPPED,
+                "controller must be terminal-not-arrived, was " + session.controllerState());
     }
 }

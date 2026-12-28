@@ -490,10 +490,13 @@ public final class GeoPathNavProbe {
             }
             boolean inputReleased = !inputHeld;
             if (takeoverMode) {
+                NavigationExecutionController.State cs = session.controllerState();
+                boolean terminalNotArrived = cs == NavigationExecutionController.State.FAILED
+                        || cs == NavigationExecutionController.State.STOPPED;
                 if (takeoverVerified && session.phase() == GeoPathNavigationSession.Phase.FAILED
-                        && session.controllerState() == NavigationExecutionController.State.FAILED
-                        && inputReleased) {
-                    System.out.println("GEO_NAV_PROBE_RESULT ticks=" + ticks + " phase=FAILED controller=FAILED inputReleased=true detail=" + session.detail());
+                        && terminalNotArrived && inputReleased) {
+                    System.out.println("GEO_NAV_PROBE_RESULT ticks=" + ticks + " phase=FAILED controller=" + cs
+                            + " inputReleased=true detail=" + session.detail());
                     System.out.println("GEO_NAV_TAKEOVER_PROBE_OK");
                     return 0;
                 }
