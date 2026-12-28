@@ -16,9 +16,9 @@ import java.util.concurrent.TimeUnit;
  * host environment variables and communicates through a line-oriented protocol on stdin/stdout.
  *
  * <p>Important: a separate JVM is fault/resource isolation and API-level permission gating via
- * {@link PluginRpcBroker}, NOT a security sandbox. Untrusted plugin code can still access the
+ * {@link PluginRpcBroker}, NOT a security sandbox. Third-party plugin code can still access the
  * filesystem, network and native processes with the host user's privileges. See
- * docs/PLUGIN-SECURITY-BOUNDARY.md before running untrusted plugins.
+ * docs/PLUGIN-SECURITY-BOUNDARY.md before running unvetted plugins.
  */
 public final class PluginHostProcess implements AutoCloseable {
     private static final Duration STOP_TIMEOUT = Duration.ofSeconds(5);
@@ -89,7 +89,7 @@ public final class PluginHostProcess implements AutoCloseable {
             command.add(1, "-Dmcai.test.marker=" + marker);
         }
         ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(false);
-        // Never inherit host credentials or configuration; untrusted plugin code must not see them.
+        // Never inherit host credentials or configuration; unvetted plugin code must not see them.
         builder.environment().clear();
         Process process = builder.start();
         PluginHostProcess host = new PluginHostProcess(installed.id(), process, broker);
