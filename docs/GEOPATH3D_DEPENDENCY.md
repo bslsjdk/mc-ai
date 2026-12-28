@@ -2,7 +2,7 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.4.6`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.6，含扩展接口、SNEAK/SPRINT 引擎侧支持与 0.4.2–0.4.6 增量）；`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.4.6`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.6，含扩展接口、SNEAK/SPRINT 引擎侧支持与 0.4.2–0.4.6 增量）；`v0.4.5`/`v0.4.1`/`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
 - 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.6`
 
@@ -196,3 +196,10 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - 制品：`geopath3d-0.4.1.jar` 789,495 字节，SHA-256 `c2bb02ece0bcfeaeec9f991bad0064345571f559dd12b8f0397e87720777d7e7`，392 classes；协议 1.0，`Implementation-Version: 0.4.1`。
 - 新增（向后兼容）：`MotionParameters` 的 18 参构造与 `sprintGroundSpeedFactor`(1.3)/`sneakGroundSpeedFactor`(0.3)/`sneakEdgeBackOff`(0.05)；`ActionGenerator.generate(...,MovementMode)`、`ActionMotionChecker(...,MovementMode)`、`MinecraftPlayerProfiles.fromStateForMode(...)`、`ProgramNode.Move(mode,goal)`、`NavigationExecutionController.Output.sprint()/sneak()`；`Capabilities` 不变（SPRINT/SNEAK 仍标 UNSUPPORTED，待真客户端探针后由 0.5.0 双方确认加入）。
 - mc-ai 侧评估与验证：现有 `mc-ai-geopath` 测试在 0.4.1 下本地 `-Xlint:all -Werror` 编译通过；pin 从 0.4.0 升到 0.4.1（`866a97a`）。适配器已接入：`276ba60` 把 `Output.sprint()/sneak()` 写回 bridge 5 参 `set_input` 并改用 18 参 `MotionParameters`（sprint 1.3 / sneak 0.3 / edgeBackOff 0.05）；`3bf958b` 为 `GeoPathNavigationSession` 增加 SPRINT/SNEAK 模式规划（基于 0.4.1 `TemporalActionPlanner` + `fromStateForMode` + `ActionMotionChecker(mode)`）并把 `ProgramNode.Move.mode` 经 `TaskSession`/`ProgramRunner` 传到 `GeoPathTaskBridgeHost`。本地 geopath 测试 30/30 全绿（含 SPRINT/SNEAK 模式规划与输出 flag 测试）；真实客户端 SNEAK/SPRINT 探针（WALK vs SPRINT tick、SNEAK 边缘/1.5 高缝隙）尚未补，`Capabilities` 仍不宣称支持 SPRINT/SNEAK。
+
+## v0.4.6（PHASE-44 边界修复，2026-12-28）
+
+- 制品：`geopath3d-0.4.6.jar` 792,502 字节，SHA-256 `7389547133dbfac666374273e37198059cf8e07550fdd5c15c3e9f41a8bd87e3`，协议 1.0，`Implementation-Version: 0.4.6`；公开 API 签名与 0.4.5 逐行一致（相对于 0.4.1 无破坏性变更，见 GeoPath3D `docs/COMPATIBILITY-0.4.1-TO-0.4.5.md` §5/§7）。
+- 运行时修复：UNKNOWN 实体预测保守包络按 `speed * max(0, hi - observedTick)` 计算（避免宽相剪枝漏风险）；`RecoverySession` 的 `dynamicRiskInEnvelope` 始终检查，不再依赖 revision 支持。
+- mc-ai pin 升级：PR #121（commit `1f958a1`，merge `476671186ba71bd224f3c031b8338fcd5394083e`）把 CI/build/README/文档从 0.4.1 切到 0.4.6 并校验上述 SHA-256；两个 CI run `52304140598`、`52304101427` 全部 success（build + 单测 + 全部 `geopath-*` 真客户端探针，含 mode/delta/place/blockchange/nav/entity/container/program/task/takeover/state）。本地用 0.4.6 jar 并 `-Xlint:all -Werror` 编译 geopath，单测 30/30 通过（升级当时）。
+- `Capabilities` 仍不含 SPRINT/SNEAK（UNSUPPORTED）；`api.request()...mode()` 的 facade 简化与扩展点 `PlanningExtension` 注册仍留待后续（不属于本 pin PR）。
