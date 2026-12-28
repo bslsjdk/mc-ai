@@ -1038,12 +1038,12 @@ public final class BridgeHooks {
             Object state = getBlockState.invoke(currentLevel, breakPos);
             boolean air = (Boolean) blockStateIsAir.invoke(state);
             if (air || breakTicks >= 200) {
-                if (!air) {
-                    try {
-                        gameModeStopDestroy.invoke(gameMode);
-                    } catch (Throwable ignored) {
-                        // best-effort abort
-                    }
+                // Always leave destroy state (isDestroying=false); startUseItem() refuses to
+                // run while the game mode still thinks a block is being destroyed.
+                try {
+                    gameModeStopDestroy.invoke(gameMode);
+                } catch (Throwable ignored) {
+                    // best-effort abort
                 }
                 log("MC_AI_AGENT_BREAK_DONE tick=" + tickCount + " ticks=" + breakTicks
                         + " broken=" + air + " startTick=" + breakStartTick + " pos=" + breakPos);

@@ -130,11 +130,17 @@
   `MC_AI_AGENT_TRANSFORM_ERROR java.lang.IllegalArgumentException: Unsupported class file major version 69`
   —— `mc-ai-bridge-agent/build.gradle` 打包的 ASM 9.7.1 不支持 Java 25（major 69），
   `MinecraftTickTransformer` 未完成转换，`Minecraft.tick` 没有注入 `onClientTick`；不是 hook 目标错。
-- 修复：`mc-ai-bridge-agent/build.gradle` ASM 9.7.1 → **9.9**（先试 9.11.1 但 CI 的 Maven
-  Central 返回 429；ASM 9.9 实测同样支持 major 69，已回退到 9.9，commit 见 p2 最新）；
-  本地用 ASM 9.9 对 26.3 `client-26.3.jar` 实测
-  `MinecraftTickTransformer` 转换成功（`MC_AI_AGENT_TRANSFORMED net.minecraft.client.Minecraft.tick`，
-  151,134 B）以及对 `SoundEngine.loadLibrary` 的 `MethodSkipTransformer` 转换成功（28,298 B）。
+- 修复（最终方案，避免新增 Maven 依赖被 429）：保留 CI 已缓存的 **ASM 9.7.1**，新增
+  `ClassVersionCompat.normalize`（仅把 class 头 major>68 归一化为 68 后交给 ASM；Minecraft
+  26.3 类字节码无新常量池 tag，JVM25 接受重新输出的 major-68 class）；四个 transformer
+  （MinecraftTick/PacketHook/RenderSkip/MethodSkip）统一使用。本地用 **ASM 9.7.1** 对 26.3
+  `client-26.3.jar` 实测全部转换成功：
+  - `Minecraft.tick` 151,134 B（`MC_AI_AGENT_TRANSFORMED net.minecraft.client.Minecraft.tick`）
+  - `Minecraft.runTick` render-skip 151,188 B（`MC_AI_AGENT_RENDER_SKIP_INSTALLED`）
+  - `ClientPacketListener` 4 个 packet hook 174,264 B（`MC_AI_AGENT_PACKET_HOOKS_INSTALLED count=4`）
+  - `SoundEngine.loadLibrary` 28,290 B（`MC_AI_AGENT_SOUND_SKIP_INSTALLED`）
+- 注：先试过 ASM 9.11.1/9.9，但 CI 的 Maven Central 对未缓存版本返回 429 导致 job build 失败；
+  9.7.1 + ClassVersionCompat 不需要新下载，更稳。
 - 第二次真实客户端失败（A run `52379484575` job `162016715973`）：`Minecraft.tick` 已转换成功，
   但 `MC_AI_AGENT_HOOK_ERROR java.lang.NoSuchFieldException: x`（5 次）；根因 26.3
   `net.minecraft.world.level.ChunkPos` 是 Record，`x/z` 为 private final，BridgeHooks 用

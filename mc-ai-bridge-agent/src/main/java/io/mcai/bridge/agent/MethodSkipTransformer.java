@@ -33,7 +33,7 @@ public final class MethodSkipTransformer implements ClassFileTransformer {
             return null;
         }
         try {
-            ClassReader reader = new ClassReader(classfileBuffer);
+            ClassReader reader = new ClassReader(ClassVersionCompat.normalize(classfileBuffer));
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             boolean[] replaced = {false};
             ClassVisitor visitor = new ClassVisitor(Opcodes.ASM9, writer) {
