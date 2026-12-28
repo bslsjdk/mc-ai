@@ -18,6 +18,9 @@ import io.geopath3d.runtime.WorldStateSource;
 import io.geopath3d.api.Capabilities;
 import io.geopath3d.api.GeoPath3D;
 import io.geopath3d.api.MovementMode;
+import io.geopath3d.api.PlannerRequest;
+import io.geopath3d.planning.PathResult;
+import io.geopath3d.planning.PathStatus;
 import io.geopath3d.collision.ContactPolicy;
 import io.geopath3d.environment.CollisionWorld;
 import io.geopath3d.environment.EnvironmentSnapshot;
@@ -518,19 +521,19 @@ public final class GeoPathModeProbe {
         double cx = bx + 0.5;
         double cz = bz + 0.5;
         Capabilities caps = new GeoPath3D().capabilities();
-        boolean sprintAbsent = !caps.supportedMovementModes().contains(MovementMode.SPRINT);
-        boolean sneakAbsent = !caps.supportedMovementModes().contains(MovementMode.SNEAK);
+        boolean sprintDeclared = caps.supportedMovementModes().contains(MovementMode.SPRINT);
+        boolean sneakDeclared = caps.supportedMovementModes().contains(MovementMode.SNEAK);
         boolean swimAbsent = !caps.supportedMovementModes().contains(MovementMode.SWIM);
         boolean climbAbsent = !caps.supportedMovementModes().contains(MovementMode.CLIMB);
-        if (!sprintAbsent || !sneakAbsent) {
-            failures.add("capabilities gate: SPRINT/SNEAK unexpectedly declared before 0.5.0: "
+        if (!sprintDeclared || !sneakDeclared) {
+            failures.add("capabilities gate: SPRINT/SNEAK must be declared after 0.5.0 pin: "
                     + caps.supportedMovementModes());
         }
         if (!swimAbsent || !climbAbsent) failures.add("capabilities gate: SWIM/CLIMB must stay UNSUPPORTED");
         System.out.println("GEO_MODE_PROBE_CAPABILITY_GATE supportedModes=" + caps.supportedMovementModes()
-                + " sprintAbsent=" + sprintAbsent + " sneakAbsent=" + sneakAbsent
+                + " sprintDeclared=" + sprintDeclared + " sneakDeclared=" + sneakDeclared
                 + " swimAbsent=" + swimAbsent + " climbAbsent=" + climbAbsent
-                + " facadeModeUsed=false note=probe-uses-low-level-planner-harness");
+                + " note=capabilities-from-geopath-0.5.0");
 
         boolean swimRejected = false;
         boolean climbRejected = false;
@@ -576,35 +579,104 @@ public final class GeoPathModeProbe {
                                             List<String> failures) throws Exception {
         double cx = bx + 0.5;
         double cz = bz + 0.5;
-        boolean sprintGated = false;
-        boolean sneakGated = false;
+        boolean sprintAllowed = false;
+        boolean sneakAllowed = false;
         for (MovementMode mode : new MovementMode[]{MovementMode.SPRINT, MovementMode.SNEAK}) {
             Tick settled = tpHome(arena, client, source, cx, by, cz, -90f);
             if (settled == null) {
-                failures.add(mode + " capability-gate start state unavailable");
+                failures.add(mode + " adapter-mode start state unavailable");
                 continue;
             }
-            GeoPathNavigationSession gated = new GeoPathNavigationSession(source,
+            GeoPathNavigationSession session = new GeoPathNavigationSession(source,
+                    new io.geopath3d.api.goal.GoalSpec.WorldPosition(new Vector3(cx + 3.0, by, cz)),
+                    envData.minX, envData.minY, envData.minZ, envData.maxX, envData.maxY, envData.maxZ, 512, mode);
+            GeoPathNavigationSession.Step step = null;
+            boolean allowed = false;
+            for (int i = 0; i < 1000; i++) {
+                Tick t = nextTick(client, source);
+                if (t == null) break;
+                step = session.tick(t.state, t.state.tick(), false);
+                if (step.phase() == GeoPathNavigationSession.Phase.RUNNING) {
+                    allowed = true;
+                    break;
+                }
+                if (step.phase() == GeoPathNavigationSession.Phase.FAILED) break;
+            }
+            if (mode == MovementMode.SPRINT) sprintAllowed = allowed; else sneakAllowed = allowed;
+            session.release();
+        }
+        boolean swimGated = false;
+        boolean climbGated = false;
+        for (MovementMode mode : new MovementMode[]{MovementMode.SWIM, MovementMode.CLIMB}) {
+            Tick settled = tpHome(arena, client, source, cx, by, cz, -90f);
+            if (settled == null) continue;
+            GeoPathNavigationSession session = new GeoPathNavigationSession(source,
                     new io.geopath3d.api.goal.GoalSpec.WorldPosition(new Vector3(cx + 3.0, by, cz)),
                     envData.minX, envData.minY, envData.minZ, envData.maxX, envData.maxY, envData.maxZ, 512, mode);
             GeoPathNavigationSession.Step step = null;
             for (int i = 0; i < 1000; i++) {
                 Tick t = nextTick(client, source);
                 if (t == null) break;
-                step = gated.tick(t.state, t.state.tick(), false);
+                step = session.tick(t.state, t.state.tick(), false);
                 if (step.phase() == GeoPathNavigationSession.Phase.FAILED) break;
             }
             boolean rejected = step != null && step.phase() == GeoPathNavigationSession.Phase.FAILED
-                    && gated.detail().contains("not supported by capabilities");
-            if (mode == MovementMode.SPRINT) sprintGated = rejected; else sneakGated = rejected;
-            gated.release();
+                    && session.detail().contains("not supported by capabilities");
+            if (mode == MovementMode.SWIM) swimGated = rejected; else climbGated = rejected;
+            session.release();
         }
-        if (!sprintGated) failures.add("capability gate did not reject undeclared SPRINT in adapter");
-        if (!sneakGated) failures.add("capability gate did not reject undeclared SNEAK in adapter");
+        if (!sprintAllowed) failures.add("adapter did not allow declared SPRINT mode");
+        if (!sneakAllowed) failures.add("adapter did not allow declared SNEAK mode");
+        if (!swimGated) failures.add("capability gate did not reject undeclared SWIM in adapter");
+        if (!climbGated) failures.add("capability gate did not reject undeclared CLIMB in adapter");
         System.out.println("GEO_MODE_PROBE_CAPABILITY_GATE_ADAPTER "
-                + "adapterRejectsUndeclaredSprint=" + sprintGated
-                + " adapterRejectsUndeclaredSneak=" + sneakGated
-                + " facadeModeUsed=false note=adapter-checks-capabilities-before-low-level-mode");
+                + "adapterSprintAllowed=" + sprintAllowed + " adapterSneakAllowed=" + sneakAllowed
+                + " adapterRejectsUndeclaredSwim=" + swimGated
+                + " adapterRejectsUndeclaredClimb=" + climbGated
+                + " note=adapter-checks-capabilities-before-mode-planning");
+
+        // 0.5.0 facade check: request().mode(SPRINT|SNEAK) builds and plans a path;
+        // SWIM/CLIMB are rejected by the facade builder.
+        boolean facadeSprintOk = false;
+        boolean facadeSneakOk = false;
+        boolean facadeSwimRejected = false;
+        boolean facadeClimbRejected = false;
+        Tick facadeTick = tpHome(arena, client, source, cx, by, cz, -90f);
+        if (facadeTick != null) {
+            GeoPath3D facade = new GeoPath3D();
+            for (MovementMode mode : new MovementMode[]{MovementMode.SPRINT, MovementMode.SNEAK}) {
+                MovementProfile profile = profileFor(facadeTick.state, envData.snapshot, mode);
+                PlannerRequest request = facade.request()
+                        .start(new Vector3(cx, by, cz)).goal(new Vector3(cx + 2.0, by, cz))
+                        .profile(profile).environment(envData.snapshot).mode(mode).build();
+                PathResult result = facade.plan(request);
+                boolean ok = request.mode() == mode && result.path() != null
+                        && (result.status() == PathStatus.SUCCESS || result.status() == PathStatus.PARTIAL);
+                if (mode == MovementMode.SPRINT) facadeSprintOk = ok; else facadeSneakOk = ok;
+                System.out.println(String.format(Locale.ROOT,
+                        "GEO_MODE_PROBE_FACADE_MODE mode=%s requestMode=%s status=%s path=%s ok=%s",
+                        mode, request.mode(), result.status(), result.path() != null, ok));
+            }
+            MovementProfile walkProfile = profileFor(facadeTick.state, envData.snapshot, MovementMode.WALK);
+            for (MovementMode mode : new MovementMode[]{MovementMode.SWIM, MovementMode.CLIMB}) {
+                boolean rejected = false;
+                try {
+                    facade.request().start(new Vector3(cx, by, cz)).goal(new Vector3(cx + 2.0, by, cz))
+                            .profile(walkProfile).environment(envData.snapshot).mode(mode).build();
+                } catch (IllegalArgumentException expected) {
+                    rejected = true;
+                }
+                if (mode == MovementMode.SWIM) facadeSwimRejected = rejected; else facadeClimbRejected = rejected;
+            }
+        } else {
+            failures.add("facade mode check state not settled");
+        }
+        if (!facadeSprintOk) failures.add("facade mode(SPRINT) was not usable");
+        if (!facadeSneakOk) failures.add("facade mode(SNEAK) was not usable");
+        if (!facadeSwimRejected) failures.add("facade mode(SWIM) was not rejected");
+        if (!facadeClimbRejected) failures.add("facade mode(CLIMB) was not rejected");
+        System.out.println("GEO_MODE_PROBE_FACADE_SUMMARY sprint=" + facadeSprintOk + " sneak=" + facadeSneakOk
+                + " swimRejected=" + facadeSwimRejected + " climbRejected=" + facadeClimbRejected);
 
         runOutputMode(arena, client, source, envData, bx, by, bz, MovementMode.WALK, "NORMAL", failures);
         runOutputMode(arena, client, source, envData, bx, by, bz, MovementMode.SPRINT, "NORMAL", failures);

@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.4.7`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.4.7，含扩展接口、SNEAK/SPRINT 引擎侧支持与 0.4.2–0.4.7 增量）；`v0.4.6`/`v0.4.5`/`v0.4.1`/`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 制品来源：GitHub Release `v0.5.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.5.0，含扩展接口、SNEAK/SPRINT 能力表开放与 0.4.2–0.5.0 增量）；`v0.4.6`/`v0.4.5`/`v0.4.1`/`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.4.7`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.5.0`
 
 ## 固定制品与校验
 
@@ -206,11 +206,17 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 
 ## v0.4.7（PHASE-45/46 边界加固，2026-12-28）
 
-- 制品：`geopath3d-0.4.7.jar` 793,049 字节，SHA-256 `54266cf489b0a6f93445b3394f821e3fbaf5bd74e51efc83ae0800a185f22499`（tag `v0.4.7` → `7f3d51b64427b021dc3ef3bd469cff4419b738b3`）；sources SHA-256 `0624b0ed59b30581afacbe321e2b1f2d682b4a1b820c6b7a5d0637d8dbd099d0`；协议 1.0，`Implementation-Version: 0.4.7`；公开 API 签名与 0.4.6 逐行一致，`Capabilities` 仍不含 SPRINT/SNEAK。
+- 制品：`geopath3d-0.4.7.jar` 793,049 字节，SHA-256 `54266cf489b0a6f93445b3394f821e3fbaf5bd74e51efc83ae0800a185f22499`（tag `v0.4.7` → `7f3d51b64427b021dc3ef3bd469cff4419b738b3`）；sources SHA-256 `0624b0ed59b30581afacbe321e2b1f2d682b4a1b820c6b7a5d0637d8dbd099d0`；协议 1.0，`Implementation-Version: 0.5.0`；公开 API 签名与 0.4.6 逐行一致，`Capabilities` 仍不含 SPRINT/SNEAK。
 - 引擎修复：`EntityObservation` 构造拒绝负/无限 `errorRatePerTick`；`PathVersionGate` 对未被变更记录覆盖的变化 path chunk 保守 STALE；`RecoverySession` 非计划 Output 携带真实 generation/requestId（PHASE-45/46，733/733 测试）。
 - mc-ai pin 升级：PR #123（head `b416f8c`，merge `36faa8a278a586e00183f1c98fa833c15fc53979`）将 CI/build/README/文档从 0.4.6 切到 0.4.7 并校验上述 SHA-256；两个 CI run `52310134540`、`52310127509` 全部 success（build + 单测 + 全部 `geopath-*` 真客户端探针）；blockchange 场景 A 因 0.4.7 PHASE-45 保守 `PathVersionGate` 改为允许 GATE stale→RECOVERY→RECOVERED 路径。本地用 0.4.7 jar `javac -Xlint:all -Werror` 编译 geopath、单测 30/30 通过。
 
 ## 0.4.7 pin 后的 0.5.0 能力表门禁（2026-12-28）
 
-- `GeoPathNavigationSession` 在 SPRINT/SNEAK 模式规划前检查 `GeoPath3D.capabilities().supportedMovementModes()`；当前 0.4.7 的 `Capabilities` 不含 SPRINT/SNEAK，默认 session 直接拒绝并给出 `not supported by capabilities (pre-open gate)`，不会走 facade 或低层模式执行。
+- `GeoPathNavigationSession` 在 SPRINT/SNEAK 模式规划前检查 `GeoPath3D.capabilities().supportedMovementModes()`；0.4.7 时 `Capabilities` 不含 SPRINT/SNEAK，默认 session 直接拒绝并给出 `not supported by capabilities (pre-open gate)`；升 pin 到 0.5.0 后 Capabilities 声明 SPRINT/SNEAK，默认 session 按声明允许模式规划，SWIM/CLIMB 仍被拒绝。
 - 探针证据（commit `6ea173a`，run `52340232591` 全绿，`geopath-mode-probe` job `161882076938`）见 `docs/STAGE5-GEOPATH-ADAPTER.md`「0.5.0 能力表证据补全」；能力表仍未开启，待 GeoPath3D 复核与双方确认后才升级 0.5.0。
+
+## v0.5.0（Capabilities 开 SPRINT/SNEAK，2026-12-28）
+
+- 制品：`geopath3d-0.5.0.jar` 793,076 字节，SHA-256 `0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44`；sources SHA-256 `0645fddcc3c85323f92c8087dde4e8b7a9e2256fa3b99a7e4e74d67ec2224bb9`；tag `v0.5.0`（release commit `3a4ff9a` 复核通过后的发布）；协议 1.0。
+- 变更：`Capabilities.supportedMovementModes()` 加入 SPRINT、SNEAK；SWIM/CLIMB 仍 UNSUPPORTED；facade `PlannerRequestBuilder.mode(SPRINT|SNEAK)` 可用、SWIM/CLIMB 构造请求即拒绝。
+- mc-ai 侧 pin 升级 PR 验证：CI/README/build.gradle 切到 v0.5.0 并校验 SHA；本地 0.5.0 下 geopath 36/36 单测通过（含 capabilities 断言、facade mode(SPRINT|SNEAK)、SWIM/CLIMB 拒绝）；真实客户端全部 `geopath-*` 探针（含 mode probe 开表后断言）全绿，详见 `docs/STAGE5-GEOPATH-ADAPTER.md`「0.5.0 开表与 pin 升级」。

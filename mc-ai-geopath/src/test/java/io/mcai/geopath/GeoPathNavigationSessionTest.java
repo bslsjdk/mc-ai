@@ -178,7 +178,7 @@ class GeoPathNavigationSessionTest {
             FlatWorld source = new FlatWorld();
             GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
             GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
-                    -4, 62, -4, 4, 66, 4, 64, mode, true);
+                    -4, 62, -4, 4, 66, 4, 64, mode);
             GeoPathNavigationSession.Step step = null;
             boolean sawFlag = false;
             int ticks = 0;
@@ -225,7 +225,7 @@ class GeoPathNavigationSessionTest {
         FlatWorld source = new FlatWorld();
         GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
         GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
-                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT, true);
+                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT);
         // A wall of UNKNOWN-motion entities blocks the corridor; the mode planner must see the
         // dynamic obstacles and refuse to plan through them (before this wiring it used List.of()).
         Map<Long, EntityObservation> wall = new java.util.HashMap<>();
@@ -253,7 +253,7 @@ class GeoPathNavigationSessionTest {
         FlatWorld source = new FlatWorld();
         GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
         GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
-                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT, true);
+                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT);
         GeoPathNavigationSession.Step step = null;
         int ticks = 0;
         while (ticks++ < 3000) {
@@ -283,9 +283,33 @@ class GeoPathNavigationSessionTest {
     }
 
     @Test
-    void defaultSessionRejectsUndeclaredSprintAndSneakModes() throws Exception {
+    void defaultSessionAllowsDeclaredModesAndRejectsUndeclaredSwimClimb() throws Exception {
+        io.geopath3d.api.Capabilities caps = new io.geopath3d.api.GeoPath3D().capabilities();
+        assertTrue(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SPRINT));
+        assertTrue(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SNEAK));
+        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SWIM));
+        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.CLIMB));
         for (io.geopath3d.api.MovementMode mode : new io.geopath3d.api.MovementMode[]{
                 io.geopath3d.api.MovementMode.SPRINT, io.geopath3d.api.MovementMode.SNEAK}) {
+            FlatWorld source = new FlatWorld();
+            GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
+            GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                    -4, 62, -4, 4, 66, 4, 64, mode);
+            GeoPathNavigationSession.Step step = null;
+            boolean running = false;
+            for (int i = 0; i < 500 && !running; i++) {
+                step = session.tick(playerWithMotion(0.5, 64.0, 0.5), 100L + i, false);
+                Thread.sleep(1);
+                running = step.phase() == GeoPathNavigationSession.Phase.RUNNING && step.output() != null;
+                if (step.phase() == GeoPathNavigationSession.Phase.FAILED) {
+                    throw new AssertionError("declared mode " + mode + " was rejected: " + session.detail());
+                }
+            }
+            assertTrue(running, "declared mode " + mode + " never reached RUNNING: " + session.detail());
+            session.release();
+        }
+        for (io.geopath3d.api.MovementMode mode : new io.geopath3d.api.MovementMode[]{
+                io.geopath3d.api.MovementMode.SWIM, io.geopath3d.api.MovementMode.CLIMB}) {
             FlatWorld source = new FlatWorld();
             GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
             GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
@@ -303,10 +327,50 @@ class GeoPathNavigationSessionTest {
     }
 
     @Test
-    void walkOutputNeverCarriesModeFlagsAndCapabilitiesStayClosed() throws Exception {
+    void facadeModeBuilderAcceptsSprintSneakAndRejectsSwimClimb() throws Exception {
+        FlatWorld source = new FlatWorld();
+        io.geopath3d.runtime.IncrementalSnapshotCollector collector =
+                new io.geopath3d.runtime.IncrementalSnapshotCollector(source, "world-1", "overworld",
+                        -4, 62, -4, 4, 66, 4, 4096);
+        while (!collector.isComplete()) collector.collectSlice(4096);
+        io.geopath3d.environment.EnvironmentSnapshot env = collector.build().snapshot();
+        io.geopath3d.action.MotionParameters motion = io.geopath3d.action.MotionParameters.minecraftDefaults();
+        io.geopath3d.api.GeoPath3D api = new io.geopath3d.api.GeoPath3D();
+        for (io.geopath3d.api.MovementMode mode : new io.geopath3d.api.MovementMode[]{
+                io.geopath3d.api.MovementMode.SPRINT, io.geopath3d.api.MovementMode.SNEAK}) {
+            io.geopath3d.runtime.PlayerState state = io.geopath3d.runtime.PlayerState.ofMinecraftFeet(
+                    0.5, 64.0, 0.5, 0.6, mode == io.geopath3d.api.MovementMode.SNEAK ? 1.5 : 1.8,
+                    true, false, false, false, false, false);
+            io.geopath3d.movement.MovementProfile profile = io.geopath3d.runtime.MinecraftPlayerProfiles
+                    .fromStateForMode(state, motion, new io.geopath3d.action.SnapshotMotionQuery(env),
+                            env.hasSurfaceProperties(), mode);
+            io.geopath3d.api.PlannerRequest req = api.request()
+                    .start(new Vector3(0.5, 64.0, 0.5)).goal(new Vector3(3.5, 64.0, 0.5))
+                    .profile(profile).environment(env).mode(mode).build();
+            assertEquals(mode, req.mode());
+            io.geopath3d.planning.PathResult result = api.plan(req);
+            assertNotNull(result.path(), "facade mode " + mode + " failed: " + result.status() + " " + result.diagnostics());
+            assertTrue(result.status() == io.geopath3d.planning.PathStatus.SUCCESS
+                    || result.status() == io.geopath3d.planning.PathStatus.PARTIAL, result.status().name());
+        }
+        io.geopath3d.runtime.PlayerState walkState = io.geopath3d.runtime.PlayerState.ofMinecraftFeet(
+                0.5, 64.0, 0.5, 0.6, 1.8, true, false, false, false, false, false);
+        io.geopath3d.movement.MovementProfile walkProfile = io.geopath3d.runtime.MinecraftPlayerProfiles
+                .fromStateForMode(walkState, motion, new io.geopath3d.action.SnapshotMotionQuery(env),
+                        env.hasSurfaceProperties(), io.geopath3d.api.MovementMode.WALK);
+        for (io.geopath3d.api.MovementMode mode : new io.geopath3d.api.MovementMode[]{
+                io.geopath3d.api.MovementMode.SWIM, io.geopath3d.api.MovementMode.CLIMB}) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> api.request()
+                    .start(new Vector3(0.5, 64.0, 0.5)).goal(new Vector3(3.5, 64.0, 0.5))
+                    .profile(walkProfile).environment(env).mode(mode).build());
+        }
+    }
+
+    @Test
+    void walkOutputNeverCarriesModeFlagsAndCapabilitiesDeclareModes() throws Exception {
         io.geopath3d.api.Capabilities caps = new io.geopath3d.api.GeoPath3D().capabilities();
-        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SPRINT));
-        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SNEAK));
+        assertTrue(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SPRINT));
+        assertTrue(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SNEAK));
         assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SWIM));
         assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.CLIMB));
         FlatWorld source = new FlatWorld();
@@ -336,7 +400,7 @@ class GeoPathNavigationSessionTest {
         ThreadTrackingWorld source = new ThreadTrackingWorld();
         GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(3.5, 64.0, 0.5));
         GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
-                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT, true);
+                -4, 62, -4, 4, 66, 4, 64, io.geopath3d.api.MovementMode.SPRINT);
         EntityObservation farEntity = new EntityObservation(1L, "minecraft:zombie",
                 new BoxShape(AABB.of(-0.3, 0, -0.3, 0.3, 1.95, 0.3)),
                 new Vector3(3.0, 64.0, 3.0), new Vector3(0, 0, 0),

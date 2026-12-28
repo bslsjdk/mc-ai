@@ -5,6 +5,7 @@ import io.geopath3d.action.ActionMotionChecker;
 import io.geopath3d.action.MotionParameters;
 import io.geopath3d.action.SnapshotMotionQuery;
 import io.geopath3d.api.GeoPath3D;
+import io.geopath3d.api.PlannerRequest;
 import io.geopath3d.api.MovementMode;
 import io.geopath3d.api.goal.GoalContext;
 import io.geopath3d.api.goal.GoalResolution;
@@ -390,6 +391,21 @@ public final class GeoPathNavigationSession {
             final EnvironmentSnapshot modeEnv = snapshot;
             final MovementProfile modeProfile = MinecraftPlayerProfiles.fromStateForMode(player, motion,
                     new SnapshotMotionQuery(snapshot), snapshot.hasSurfaceProperties(), mode);
+            // 0.5.0 facade path: build the declared-mode planner request via request().mode(...).
+            // The low-level TemporalActionPlanner below still handles dynamic entity obstacles;
+            // this call verifies the engine facade accepts the mode/profile snapshot request.
+            try {
+                PlannerRequest facadeRequest = api.request()
+                        .start(player.feet()).goal(goal.feetPosition())
+                        .profile(modeProfile).environment(snapshot).mode(mode).build();
+                if (facadeRequest.mode() != mode) {
+                    detail = "facade request mode mismatch: " + facadeRequest.mode();
+                    return false;
+                }
+            } catch (RuntimeException rejected) {
+                detail = "mode " + mode + " rejected by facade request: " + rejected.getMessage();
+                return false;
+            }
             activeProfile = modeProfile;
             final Vector3 modeStart = player.feet();
             final Vector3 modeGoal = goal.feetPosition();
