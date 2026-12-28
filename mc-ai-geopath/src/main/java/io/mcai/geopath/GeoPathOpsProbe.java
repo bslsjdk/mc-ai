@@ -747,17 +747,9 @@ public final class GeoPathOpsProbe {
                         + source.blockIdAt(railX, railY, railZ));
                 return 1;
             }
-            double eyeY = start.y() + 1.62;
-            double dx = railX + 0.5 - start.x();
-            double dy = railY + 0.5 - eyeY;
-            double dz = railZ + 0.5 - start.z();
-            float railYaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-            float railPitch = (float) (-Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
-            client.send(BridgeClient.setLook(railYaw, railPitch));
-            drainTicks(client, source, 8, deadline);
-            JsonObject cartUse = BridgeClient.message("action_use");
-            cartUse.addProperty("hand", "main");
-            client.send(cartUse);
+            // MinecartItem.useOn requires the clicked block itself to be in BlockTags.RAILS;
+            // click the rail block directly (no raycast/aim dependency).
+            useBlock(client, railX, railY, railZ);
             drainTicks(client, source, 12, deadline);
             long cartDeadline = System.currentTimeMillis() + 8000L;
             boolean cartSeen = false;
