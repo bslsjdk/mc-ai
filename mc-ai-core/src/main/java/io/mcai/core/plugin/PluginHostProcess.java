@@ -11,10 +11,14 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Starts an installed plugin in a separate JVM with a bounded heap and timeout. The child JVM
- * loads only {@code mc-ai-api} plus the plugin's own jars, so third-party / AI-generated code is
- * not in the host's address space. Communication stays a line-oriented protocol on stdin/stdout;
- * the child never receives host classpath or credentials.
+ * Starts an installed plugin in a separate JVM with a bounded heap, direct-memory cap and ready
+ * timeout. The child JVM loads only {@code mc-ai-api} plus the plugin's own jars, inherits no
+ * host environment variables and communicates through a line-oriented protocol on stdin/stdout.
+ *
+ * <p>Important: a separate JVM is fault/resource isolation and API-level permission gating via
+ * {@link PluginRpcBroker}, NOT a security sandbox. Untrusted plugin code can still access the
+ * filesystem, network and native processes with the host user's privileges. See
+ * docs/PLUGIN-SECURITY-BOUNDARY.md before running untrusted plugins.
  */
 public final class PluginHostProcess implements AutoCloseable {
     private static final Duration STOP_TIMEOUT = Duration.ofSeconds(5);
@@ -76,14 +80,17 @@ public final class PluginHostProcess implements AutoCloseable {
         }
         String javaExecutable = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
         List<String> command = new ArrayList<>(List.of(
-                javaExecutable, "-Xmx" + heapMb + "m", "-cp", String.join(java.io.File.pathSeparator, classpath),
+                javaExecutable, "-Xmx" + heapMb + "m", "-XX:MaxDirectMemorySize=" + heapMb + "m",
+                "-cp", String.join(java.io.File.pathSeparator, classpath),
                 PluginHostMain.class.getName(),
                 installed.manifest().entrypoint(), installed.id(), installed.version()));
-        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(false);
         String marker = System.getProperty("mcai.test.marker");
         if (marker != null && !marker.isBlank()) {
-            builder.environment().put("MCAI_TEST_MARKER", marker);
+            command.add(1, "-Dmcai.test.marker=" + marker);
         }
+        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(false);
+        // Never inherit host credentials or configuration; untrusted plugin code must not see them.
+        builder.environment().clear();
         Process process = builder.start();
         PluginHostProcess host = new PluginHostProcess(installed.id(), process, broker);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readyMs);

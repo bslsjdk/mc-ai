@@ -76,7 +76,12 @@
 - CI 新增 `plugin-client-probe` job：构建 CLI → 生成示例插件 `example.client` 并 build/test/check → `install --approve` → Xvfb 真实 Fabric 客户端带插件目录启动 → 校验插件加载/启动/停止标记。
 - 云端 run `52272240099` / `52272234302` 的 `plugin-client-probe` 均 success（build 也绿；其余探针当时在跑）。
 
+## 安全边界审计（本轮）
+
+- 详见 `docs/PLUGIN-SECURITY-BOUNDARY.md`：独立 JVM 提供故障/资源隔离与 API 级权限门禁，但不是安全沙箱；子进程环境变量已清空（新增 `PluginHostEnvironmentTest`，core 测试 39 → 40 全过）；文件/网络/子进程无 OS 级限制，未审核插件在 OS 级隔离可用前不应视为安全可执行。
+- 可信插件（同进程）与受限插件（独立 JVM）在产品文档中分开描述。
+
 ## 尚未做（阶段 7 剩余）
 
 - 示例视觉/音频能力包的真实客户端按需安装验收。
-- `mc-ai-geopath` 对接 GeoPath3D 0.4.0 扩展接口（`PlanningExtension`），当前 pin 仍 0.3.9，协议 1.0。
+- `mc-ai-geopath` 对接 GeoPath3D 0.4.0 扩展接口（`PlanningExtension`）；0.4.0 pin 已切换，扩展注册待接入，协议 1.0。
