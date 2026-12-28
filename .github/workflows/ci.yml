@@ -2,7 +2,7 @@ name: Java CI
 
 on:
   push:
-    branches: [mc-ai, 'phase1/**', 'phase2/**', 'stage*/**']
+    branches: [mc-ai, 'phase1/**', 'phase2/**', 'stage*/**', 'p1/**']
   pull_request:
   workflow_dispatch:
     inputs:
