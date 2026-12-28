@@ -577,6 +577,15 @@ public final class GeoPathNavigationSession {
         RecoverySession.Output out = recovery.tick(sessionTick, new RecoverySession.RealState(player,
                 state.vx(), state.vy(), state.vz(), state.yaw(), false, worldToken, dimension), recoveryPorts);
         if (out.readyPath() != null) {
+            if (out.readyPath().waypoints().size() < 2) {
+                // A rest-to-rest recovery plan whose start and goal coincide can have a single
+                // waypoint; ExecutionHandle requires >=2. Never throw out of the tick loop (it
+                // kills the probe/control process): invalidate and replan instead.
+                detail = "recovery path has <2 waypoints (waypoints="
+                        + out.readyPath().waypoints().size() + ")";
+                recovery.invalidate(sessionTick, detail, null, 0);
+                return new Step(Phase.RECOVERING, null, detail);
+            }
             PlanScheduleGate.Verdict verdict = PlanScheduleGate.validate(out.timedPath(), sessionTick,
                     out.dynamicRevision(), DynamicRevision.current(),
                     api.capabilities().limits().maxScheduleLeadTicks());

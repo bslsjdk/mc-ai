@@ -208,4 +208,4 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 
 - 制品：`geopath3d-0.4.7.jar` 793,049 字节，SHA-256 `54266cf489b0a6f93445b3394f821e3fbaf5bd74e51efc83ae0800a185f22499`（tag `v0.4.7` → `7f3d51b64427b021dc3ef3bd469cff4419b738b3`）；sources SHA-256 `0624b0ed59b30581afacbe321e2b1f2d682b4a1b820c6b7a5d0637d8dbd099d0`；协议 1.0，`Implementation-Version: 0.4.7`；公开 API 签名与 0.4.6 逐行一致，`Capabilities` 仍不含 SPRINT/SNEAK。
 - 引擎修复：`EntityObservation` 构造拒绝负/无限 `errorRatePerTick`；`PathVersionGate` 对未被变更记录覆盖的变化 path chunk 保守 STALE；`RecoverySession` 非计划 Output 携带真实 generation/requestId（PHASE-45/46，733/733 测试）。
-- mc-ai pin 升级：PR #123 将 CI/build/README/文档从 0.4.6 切到 0.4.7 并校验上述 SHA-256；本地用 0.4.7 jar `javac -Xlint:all -Werror` 编译 geopath、单测 30/30 通过；真实客户端 `geopath-*` 全部探针以 PR CI 结果为准。
+- mc-ai pin 升级：PR #123（head `b416f8c`，merge `36faa8a278a586e00183f1c98fa833c15fc53979`）将 CI/build/README/文档从 0.4.6 切到 0.4.7 并校验上述 SHA-256；两个 CI run `52310134540`、`52310127509` 全部 success（build + 单测 + 全部 `geopath-*` 真客户端探针）；blockchange 场景 A 因 0.4.7 PHASE-45 保守 `PathVersionGate` 改为允许 GATE stale→RECOVERY→RECOVERED 路径。本地用 0.4.7 jar `javac -Xlint:all -Werror` 编译 geopath、单测 30/30 通过。
