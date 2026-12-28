@@ -555,22 +555,22 @@ public final class GeoPathModeProbe {
         boolean swimRejected = false;
         boolean climbRejected = false;
         // Build a real player profile from a fresh state to test ActionMotionChecker mode rejection.
-        if (tpHome(arena, client, source, cx, by, cz, -90f) != null) {
-            Tick probeState = nextTick(client, source);
-            if (probeState != null) {
-                MovementProfile profile = profileFor(probeState.state, env, MovementMode.WALK);
-                CollisionWorld world = new CollisionWorld(env);
-                try {
-                    new ActionMotionChecker(world, profile, true, MovementMode.SWIM);
-                } catch (IllegalArgumentException expected) {
-                    swimRejected = true;
-                }
-                try {
-                    new ActionMotionChecker(world, profile, true, MovementMode.CLIMB);
-                } catch (IllegalArgumentException expected) {
-                    climbRejected = true;
-                }
+        Tick probeState = tpHome(arena, client, source, cx, by, cz, -90f);
+        if (probeState != null) {
+            MovementProfile profile = profileFor(probeState.state, env, MovementMode.WALK);
+            CollisionWorld world = new CollisionWorld(env);
+            try {
+                new ActionMotionChecker(world, profile, true, MovementMode.SWIM);
+            } catch (IllegalArgumentException expected) {
+                swimRejected = true;
             }
+            try {
+                new ActionMotionChecker(world, profile, true, MovementMode.CLIMB);
+            } catch (IllegalArgumentException expected) {
+                climbRejected = true;
+            }
+        } else {
+            failures.add("capability gate probe state not settled");
         }
         if (!swimRejected) failures.add("ActionMotionChecker accepted SWIM");
         if (!climbRejected) failures.add("ActionMotionChecker accepted CLIMB");
