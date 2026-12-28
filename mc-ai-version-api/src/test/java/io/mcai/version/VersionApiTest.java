@@ -43,8 +43,10 @@ class VersionApiTest {
     void registryDetectsCapabilitiesAndRejectsDuplicates() {
         VersionEvidence evidence = new VersionEvidence(EvidenceKind.REAL_CLIENT,
                 "run 1 / job 2", "26.3 launcher real client world test");
-        VersionDescriptor descriptor = BuiltinVersionMatrix.target263(evidence);
-        assertEquals(SupportLevel.EXPERIMENTAL, descriptor.supportLevel());
+        VersionEvidence stateEvidence = new VersionEvidence(EvidenceKind.REAL_CLIENT,
+                "run 2 / job 3", "26.3 agent state probe");
+        VersionDescriptor descriptor = BuiltinVersionMatrix.target263(evidence, stateEvidence);
+        assertEquals(SupportLevel.SUPPORTED, descriptor.supportLevel());
         assertTrue(descriptor.realEvidence());
         VersionAdapter adapter = new VersionAdapter() {
             @Override public String adapterId() { return descriptor.adapterId(); }
@@ -90,7 +92,7 @@ class VersionApiTest {
 
     @Test
     void capabilityReportMergesDegradationsAndMissing() {
-        VersionDescriptor descriptor = BuiltinVersionMatrix.target263(null);
+        VersionDescriptor descriptor = BuiltinVersionMatrix.target263(null, null);
         assertEquals(SupportLevel.EXPERIMENTAL, descriptor.supportLevel());
         VersionEvidence evidence = new VersionEvidence(EvidenceKind.REAL_CLIENT, "run", "real");
         CapabilityReport report = new CapabilityReport("26.3", descriptor.adapterId(), Map.of(

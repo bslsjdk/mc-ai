@@ -8,7 +8,7 @@
 
 | 版本 | 角色 | 支持级别 | Java | 证据/说明 |
 |---|---|---|---|---|
-| 26.3 | PRIMARY_TARGET | EXPERIMENTAL（launcher 真实客户端进世界证据已回填；等待 26.3 agent/probe 证据后才升 SUPPORTED） | 25 | 用户指定优先适配；run 52367346480 / job 161974787848 及 run 52369319214 / job 161981846125 真实客户端进世界；能力表中仅 `client.world_join` 标记 AVAILABLE（带 sdl-offscreen-software-egl 降级），其余 gameplay 操作仍 UNAVAILABLE/NOT_VERIFIED 直到 26.3 探针通过；见 `docs/P1-26.3-LAUNCHER.md` |
+| 26.3 | PRIMARY_TARGET | SUPPORTED（launcher 真实进世界 + agent state probe 真实客户端证据） | 25 | 用户指定优先适配；run 52367346480 / job 161974787848（launcher）、run 52385359944 / job 162036891705（agent state probe：Minecraft.tick hook + bridge agent + GeoPath3D WorldStateSource 通过）；能力表 `client.world_join`、`player.state`、`world.blocks` AVAILABLE，其余 gameplay 操作仍 UNAVAILABLE/NOT_VERIFIED 直到对应 26.3 ops/nav 探针；见 `docs/P1-26.3-LAUNCHER.md` |
 | 1.21.1 | REGRESSION_BASELINE | SUPPORTED | 21 | 既有真实客户端 launcher/bridge/geopath 证据（run 52352301733 等）只作回归基线，不是主要目标 |
 | 26.4.1 及后续新版本 | 后续跟进 | UNVERIFIED/EXPERIMENTAL（按需注册描述） | 以 version json 为准 | 26.4.1 已核对 manifest（Java 25、assets 36），待 26.3 验收后跟进，不宣称 supported |
 | 旧版本（1.20.1/1.18.2/1.16.5/1.12.2/1.8.9 等） | UNSUPPORTED | 明确不做 | - | 用户明确“旧版本没人玩，别做旧版本适配”；旧格式兼容不投入 |
