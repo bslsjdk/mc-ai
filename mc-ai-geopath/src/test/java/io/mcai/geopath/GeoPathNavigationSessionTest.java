@@ -278,6 +278,36 @@ class GeoPathNavigationSessionTest {
         assertNotNull(risk);
         assertEquals(GeoPathNavigationSession.Phase.RECOVERING, risk.phase(), "detail=" + session.detail());
         assertTrue(session.detail().contains("dynamic risk"), session.detail());
+        assertTrue(risk.releaseInput(), "dynamic risk recovery must release sprint/sneak input");
+        session.release();
+    }
+
+    @Test
+    void walkOutputNeverCarriesModeFlagsAndCapabilitiesStayClosed() throws Exception {
+        io.geopath3d.api.Capabilities caps = new io.geopath3d.api.GeoPath3D().capabilities();
+        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SPRINT));
+        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SNEAK));
+        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.SWIM));
+        assertFalse(caps.supportedMovementModes().contains(io.geopath3d.api.MovementMode.CLIMB));
+        FlatWorld source = new FlatWorld();
+        GoalSpec goal = new GoalSpec.WorldPosition(new Vector3(2.5, 64.0, 0.5));
+        GeoPathNavigationSession session = new GeoPathNavigationSession(source, goal,
+                -4, 62, -4, 4, 66, 4, 64);
+        GeoPathNavigationSession.Step step = null;
+        int running = 0;
+        for (int i = 0; i < 2000 && running < 3; i++) {
+            step = session.tick(player(0.5, 64.0, 0.5), 100L + i, false);
+            Thread.sleep(1);
+            if (step.phase() == GeoPathNavigationSession.Phase.RUNNING && step.output() != null) {
+                running++;
+                assertFalse(step.output().sprint(), "WALK output must not carry sprint");
+                assertFalse(step.output().sneak(), "WALK output must not carry sneak");
+            }
+            if (step.phase() == GeoPathNavigationSession.Phase.FAILED) {
+                throw new AssertionError("WALK planning failed: " + session.detail());
+            }
+        }
+        assertTrue(running > 0, "WALK session never reached RUNNING: " + session.detail());
         session.release();
     }
 
