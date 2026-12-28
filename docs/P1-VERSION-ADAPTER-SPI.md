@@ -8,7 +8,7 @@
 
 | 版本 | 角色 | 支持级别 | Java | 证据/说明 |
 |---|---|---|---|---|
-| 26.3 | PRIMARY_TARGET | 先 EXPERIMENTAL，真实客户端 CI 通过并回填证据后 SUPPORTED | 25 | 用户指定优先适配；Mojang manifest `latest.release` 会随新版本变化，以实时 manifest 为准；真实客户端进世界 CI 待补/见 `docs/P1-26.3-LAUNCHER.md` |
+| 26.3 | PRIMARY_TARGET | SUPPORTED（launcher 安装/启动/进入真实单人世界证据已回填） | 25 | 用户指定优先适配；run 52367346480 / job 161974787848 真实客户端进世界；能力表中仅 `client.world_join` 标记 AVAILABLE，其余 gameplay 操作仍 NOT_VERIFIED(UNAVAILABLE) 直到 26.3 探针通过；见 `docs/P1-26.3-LAUNCHER.md` |
 | 1.21.1 | REGRESSION_BASELINE | SUPPORTED | 21 | 既有真实客户端 launcher/bridge/geopath 证据（run 52352301733 等）只作回归基线，不是主要目标 |
 | 26.4.1 及后续新版本 | 后续跟进 | UNVERIFIED/EXPERIMENTAL（按需注册描述） | 以 version json 为准 | 26.4.1 已核对 manifest（Java 25、assets 36），待 26.3 验收后跟进，不宣称 supported |
 | 旧版本（1.20.1/1.18.2/1.16.5/1.12.2/1.8.9 等） | UNSUPPORTED | 明确不做 | - | 用户明确“旧版本没人玩，别做旧版本适配”；旧格式兼容不投入 |
@@ -26,7 +26,7 @@
 - `VersionAdapter`：`adapterId()`、`descriptor()`、`supports(versionId)`、`detectCapabilities(CapabilityDetectionContext)`。
 - `VersionAdapterRegistry`：按 versionId 解析 adapter/descriptor，按需检测能力；拒绝重复 version/adapterId、拒绝 adapterId 与 descriptor 不一致。
 - `CapabilityId`：稳定字符串能力 ID（可扩展，版本特有扩展不破坏通用接口）：
-  `player.state`、`inventory`、`inventory.hotbar_equip`、`world.blocks`、`world.entities`、`player.movement`、`player.look`、`block.break`、`block.place`、`item.use`、`item.drop`、`item.pickup`、`container`、`crafting`、`entity.attack`、`entity.interact`、`execution.results`、`capability.discovery`。
+  `client.world_join`、`player.state`、`inventory`、`inventory.hotbar_equip`、`world.blocks`、`world.entities`、`player.movement`、`player.look`、`block.break`、`block.place`、`item.use`、`item.drop`、`item.pickup`、`container`、`crafting`、`entity.attack`、`entity.interact`、`execution.results`、`capability.discovery`。
 - 能力登记/执行模型：
   - 声明：`CapabilityDeclaration(capability, availability, declaredBy, detail, degradations, evidence, error)`；
     `CapabilityAvailability` = AVAILABLE / EXPERIMENTAL / UNAVAILABLE / NOT_IMPLEMENTED；非 AVAILABLE 必须有 `CapabilityError`。

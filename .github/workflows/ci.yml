@@ -284,8 +284,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
 
-      - name: Install vanilla 26.3, generate world and launch real vanilla client
+      - name: Install vanilla 26.3 (minimal assets), generate world and launch real vanilla client
         run: tools/run_launcher_vanilla_test.sh "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" "$RUNNER_TEMP/mcai-vanilla-26.3" 26.3 25 minimal
+
+      - name: Install vanilla 26.3 (full assets for comparison) and launch real vanilla client
+        run: tools/run_launcher_vanilla_test.sh "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" "$RUNNER_TEMP/mcai-vanilla-26.3-full" 26.3 25 full
 
       - name: Upload launcher 26.3 test artifacts
         if: always()
@@ -299,6 +302,9 @@ jobs:
             ${{ runner.temp }}/mcai-vanilla-26.3/server/server.log
             ${{ runner.temp }}/mcai-vanilla-26.3/game/mcai-session.json
             ${{ runner.temp }}/mcai-vanilla-26.3/game/logs/latest.log
+            ${{ runner.temp }}/mcai-vanilla-26.3-full/install.log
+            ${{ runner.temp }}/mcai-vanilla-26.3-full/launcher.out
+            ${{ runner.temp }}/mcai-vanilla-26.3-full/client-stdout.log
           if-no-files-found: ignore
 
   headless-experiment:

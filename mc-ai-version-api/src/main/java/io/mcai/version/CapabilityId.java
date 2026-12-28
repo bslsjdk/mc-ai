@@ -24,6 +24,7 @@ public record CapabilityId(String id) implements Comparable<CapabilityId> {
     public static final CapabilityId ENTITY_INTERACT = of("entity.interact");
     public static final CapabilityId EXECUTION_RESULTS = of("execution.results");
     public static final CapabilityId CAPABILITY_DISCOVERY = of("capability.discovery");
+    public static final CapabilityId CLIENT_WORLD_JOIN = of("client.world_join");
 
     public CapabilityId {
         if (id == null || !PATTERN.matcher(id).matches()) {

@@ -26,6 +26,7 @@ public final class UnifiedOperations {
     public static final String ENTITY_INTERACT = "entity.interact";
     public static final String EXECUTION_RESULTS = "execution.results";
     public static final String CAPABILITY_DISCOVERY = "capability.discovery";
+    public static final String CLIENT_WORLD_JOIN = "client.world_join";
 
     private UnifiedOperations() {
     }

@@ -20,6 +20,7 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 
 | 操作名 | 能力 ID | 参数（arguments） | 真实结果验证（observation/证据） |
 |---|---|---|---|
+| `client.world_join` | client.world_join | 无/启动 | 真实客户端进入单人世界/世界会话证据（launcher/agent 日志），当前 26.3 仅此项已验证 |
 | `player.state` | player.state | 无/订阅 | 现有 `player_state` 流：tick/位置/速度/朝向/onGround/尺寸/潜行疾跑/eyeHeight |
 | `inventory` | inventory | 无 | `inventory_snapshot` 槽位内容；操作后对比 slot/itemId/count |
 | `inventory.hotbar_equip` | inventory.hotbar_equip | slot/hand/armorSlot | 选中槽/装备变化通过 `player_state`/inventory 快照确认 |

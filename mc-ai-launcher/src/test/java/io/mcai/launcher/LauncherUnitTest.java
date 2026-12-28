@@ -226,13 +226,17 @@ class LauncherUnitTest {
         VersionDescriptor target = catalog.descriptor("26.3").orElseThrow();
         assertEquals("1.21.1", baseline.id());
         assertTrue(baseline.supported());
-        assertEquals(io.mcai.version.SupportLevel.EXPERIMENTAL, target.supportLevel());
+        assertEquals(io.mcai.version.SupportLevel.SUPPORTED, target.supportLevel());
         assertEquals(io.mcai.version.VersionRole.PRIMARY_TARGET, target.role());
         assertEquals(25, target.javaMajor());
         assertEquals("34", target.assetsIndex());
-        assertTrue(catalog.warnings().stream().anyMatch(w -> w.contains("26.3")));
+        assertTrue(target.realEvidence());
+        assertTrue(catalog.warnings().isEmpty());
         var report = catalog.detectCapabilities(target, true, true);
-        assertTrue(report.callable(io.mcai.version.CapabilityId.PLAYER_STATE));
+        assertTrue(report.callable(io.mcai.version.CapabilityId.CLIENT_WORLD_JOIN));
+        assertFalse(report.callable(io.mcai.version.CapabilityId.PLAYER_STATE));
+        assertEquals(io.mcai.version.MissingReason.NOT_VERIFIED,
+                report.missingReason(io.mcai.version.CapabilityId.PLAYER_STATE).orElseThrow().reason());
         assertFalse(report.degradations().isEmpty());
         var missing = catalog.detectCapabilities(baseline, false, false);
         assertEquals(io.mcai.version.CapabilityAvailability.UNAVAILABLE,

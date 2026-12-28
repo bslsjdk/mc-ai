@@ -7,6 +7,7 @@ import io.mcai.version.CapabilityError;
 import io.mcai.version.CapabilityId;
 import io.mcai.version.CapabilityReport;
 import io.mcai.version.Degradation;
+import io.mcai.version.EvidenceKind;
 import io.mcai.version.MissingReason;
 import io.mcai.version.VersionAdapter;
 import io.mcai.version.VersionAdapterRegistry;
@@ -26,7 +27,9 @@ import java.util.Optional;
  */
 public final class LauncherVersionCatalog {
     /** Real-client evidence is attached only after the matching CI run has passed. */
-    private static final VersionEvidence TARGET_263_EVIDENCE = null;
+    private static final VersionEvidence TARGET_263_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
+            "run 52367346480 / job 161974787848",
+            "26.3 vanilla launcher installs and enters singleplayer world under Xvfb + SDL offscreen (Mesa EGL software)");
 
     private final VersionAdapterRegistry registry = new VersionAdapterRegistry();
     private final List<String> warnings = new ArrayList<>();

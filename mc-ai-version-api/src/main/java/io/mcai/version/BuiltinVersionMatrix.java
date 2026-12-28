@@ -17,7 +17,8 @@ public final class BuiltinVersionMatrix {
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
                 CapabilityId.CONTAINER, CapabilityId.ITEM_USE, CapabilityId.ENTITY_ATTACK,
-                CapabilityId.EXECUTION_RESULTS, CapabilityId.CAPABILITY_DISCOVERY)) {
+                CapabilityId.EXECUTION_RESULTS, CapabilityId.CAPABILITY_DISCOVERY,
+                CapabilityId.CLIENT_WORLD_JOIN)) {
             capabilities.put(capability, available(capability, "mcai.vanilla.1.21.1",
                     "existing 1.21.1 real-client bridge/geopath probes (PR #120-#127, run 52352301733)"));
         }
@@ -38,14 +39,28 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ENTITIES, CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
                 CapabilityId.CONTAINER, CapabilityId.ITEM_USE, CapabilityId.ENTITY_ATTACK,
                 CapabilityId.EXECUTION_RESULTS, CapabilityId.CAPABILITY_DISCOVERY)) {
+            // Real-client 26.3 launcher/world entry evidence does not yet verify these gameplay
+            // operations; keep them NOT_VERIFIED until matching 26.3 probes pass.
             capabilities.put(capability, new CapabilityDeclaration(capability,
-                    evidence == null ? CapabilityAvailability.EXPERIMENTAL : CapabilityAvailability.AVAILABLE,
-                    "mcai.vanilla.26.3",
+                    CapabilityAvailability.UNAVAILABLE, "mcai.vanilla.26.3",
                     evidence == null ? "26.3 launcher/client support awaiting real-client CI evidence"
-                            : "26.3 real-client launcher/world evidence attached",
-                    List.of(), evidenceList, evidence == null ? new CapabilityError("NOT_VERIFIED",
-                    "26.3 has no real-client CI evidence yet", false, MissingReason.NOT_VERIFIED) : null));
+                            : "26.3 gameplay capability not yet verified by a real-client probe",
+                    List.of(), evidenceList, new CapabilityError("NOT_VERIFIED",
+                    "26.3 capability not yet verified by a real-client probe", false,
+                    MissingReason.NOT_VERIFIED)));
         }
+        capabilities.put(CapabilityId.CLIENT_WORLD_JOIN, new CapabilityDeclaration(
+                CapabilityId.CLIENT_WORLD_JOIN,
+                evidence == null ? CapabilityAvailability.EXPERIMENTAL : CapabilityAvailability.AVAILABLE,
+                "mcai.vanilla.26.3",
+                evidence == null ? "26.3 launcher/client support awaiting real-client CI evidence"
+                        : "26.3 vanilla launcher installs and enters a singleplayer world under real client CI",
+                List.of(new Degradation(CapabilityId.CLIENT_WORLD_JOIN, "sdl-offscreen-software-egl",
+                        "Xvfb+GLX lacks the sRGB visual requested by 26.3 renderpearl; SDL offscreen + Mesa EGL software context is used in CI",
+                        "window is offscreen/software rendered; client logic and world join stay vanilla")),
+                evidenceList,
+                evidence == null ? new CapabilityError("NOT_VERIFIED",
+                        "26.3 has no real-client CI evidence yet", false, MissingReason.NOT_VERIFIED) : null));
         return new VersionDescriptor("26.3", "mcai.vanilla.26.3", "vanilla-modern-arguments",
                 VersionRole.PRIMARY_TARGET, evidence == null ? SupportLevel.EXPERIMENTAL : SupportLevel.SUPPORTED,
                 "vanilla", 25, "34",
