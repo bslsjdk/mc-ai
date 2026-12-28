@@ -27,6 +27,11 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
     private io.geopath3d.api.MovementMode navMode;
     private boolean inputHeld;
     private String note = "";
+    private float lastInputForward;
+    private float lastInputSideways;
+    private boolean lastInputJump;
+    private boolean lastInputSneak;
+    private boolean lastInputSprint;
 
     public GeoPathTaskBridgeHost(BridgeClient client, BridgeWorldStateSource source,
                                  int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
@@ -39,6 +44,12 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
     public String note() { return note; }
 
     public PlayerState lastState() { return last; }
+
+    public float lastInputForward() { return lastInputForward; }
+    public float lastInputSideways() { return lastInputSideways; }
+    public boolean lastInputJump() { return lastInputJump; }
+    public boolean lastInputSneak() { return lastInputSneak; }
+    public boolean lastInputSprint() { return lastInputSprint; }
 
     @Override
     public GeoPathTaskSession.MoveStatus move(GoalSpec goal, long tick) {
@@ -136,6 +147,11 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
                 source.apply(message);
                 if ("player_state".equals(message.get("type").getAsString())) {
                     last = PlayerState.from(message);
+                    lastInputForward = message.has("inputForward") ? message.get("inputForward").getAsFloat() : 0f;
+                    lastInputSideways = message.has("inputSideways") ? message.get("inputSideways").getAsFloat() : 0f;
+                    lastInputJump = message.has("inputJump") && message.get("inputJump").getAsBoolean();
+                    lastInputSneak = message.has("inputSneak") && message.get("inputSneak").getAsBoolean();
+                    lastInputSprint = message.has("inputSprint") && message.get("inputSprint").getAsBoolean();
                     return last;
                 }
             }

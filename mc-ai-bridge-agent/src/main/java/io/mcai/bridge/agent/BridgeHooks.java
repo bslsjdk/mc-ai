@@ -77,6 +77,11 @@ public final class BridgeHooks {
     private static Method getEyeHeight;
     private static boolean injectedSprint;
     private static boolean originalSprinting;
+    private static float appliedForward;
+    private static float appliedSideways;
+    private static boolean appliedJump;
+    private static boolean appliedSneak;
+    private static boolean appliedSprint;
     private static Field vecX;
     private static Field vecY;
     private static Field vecZ;
@@ -644,8 +649,17 @@ public final class BridgeHooks {
         upField.setBoolean(injected, forward > 0.0f);
         jumpingField.setBoolean(injected, jump);
         shiftKeyDownField.setBoolean(injected, sneak);
-        injectedSprint = sprint;
-        setSprinting.invoke(player, sprint);
+        // Crouching cancels sprinting (vanilla sneak/sprint are mutually exclusive); keep the
+        // injected sprint state consistent so sneak+sprint uses the 0.3 sneak speed and no
+        // sprint-jump boost.
+        boolean effectiveSprint = sprint && !sneak;
+        injectedSprint = effectiveSprint;
+        setSprinting.invoke(player, effectiveSprint);
+        appliedForward = forward;
+        appliedSideways = sideways;
+        appliedJump = jump;
+        appliedSneak = sneak;
+        appliedSprint = effectiveSprint;
     }
 
     private static void restoreInput(Object player) throws Exception {
@@ -658,6 +672,11 @@ public final class BridgeHooks {
         inputOn = false;
         injectedSprint = false;
         originalInput = null;
+        appliedForward = 0.0f;
+        appliedSideways = 0.0f;
+        appliedJump = false;
+        appliedSneak = false;
+        appliedSprint = false;
     }
 
     /** Real per-tick motion inputs (gravity/step/jump/speed/slipperiness) or null when unavailable. */
@@ -722,6 +741,13 @@ public final class BridgeHooks {
         state.addProperty("sneaking", sneaking);
         state.addProperty("sprinting", sprinting);
         state.addProperty("eyeHeight", eyeHeight);
+        // Applied input snapshot for real-client probes (tick-aligned with the state above).
+        state.addProperty("inputActive", inputOn);
+        state.addProperty("inputForward", appliedForward);
+        state.addProperty("inputSideways", appliedSideways);
+        state.addProperty("inputJump", appliedJump);
+        state.addProperty("inputSneak", appliedSneak);
+        state.addProperty("inputSprint", appliedSprint);
         if (motionParams != null) {
             state.addProperty("gravity", motionParams[0]);
             state.addProperty("stepHeight", motionParams[1]);

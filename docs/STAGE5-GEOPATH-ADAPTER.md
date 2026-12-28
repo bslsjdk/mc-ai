@@ -179,3 +179,19 @@
   - 说明：手动接管调用 `session.release()` → `controller.stop()`，控制器终态为 `STOPPED`（会话 `FAILED`），不是 `ARRIVED`。
 - 任务取消真实客户端证据（run `52279919167` job `161677918654`，job `geopath-task-probe` success）：`GEO_TASK_PROBE_PAUSE_OK ticks=98`、`GEO_TASK_PROBE_CANCEL cancelled=true state=CANCELLED movedAfterCancel=0.2766`、`GEO_TASK_PROBE_CANCEL_OK`、`GEO_TASK_PROBE_OK`。
 - 仍存在：超时（deadline）场景的独立真实客户端探针未单独建立（由 verifier 拒绝非 ARRIVED 终态保证不会误报成功）；路径失效重规划在 nav 探针中触发并恢复成功属实测，不是合成数据。
+
+## 0.5.0 能力表证据补全（2026-12-28，按 GeoPath3D `docs/0.5.0-CAPABILITY-OPEN-CHECKLIST.md` §2）
+
+- 状态：**Capabilities 保持 SPRINT/SNEAK UNSUPPORTED，不开 0.5.0**。本 PR 修复探针口径与能力门禁并补齐真实客户端证据；最终开表仍待 GeoPath3D 复核与双方确认。
+- 真实客户端证据：commit `6ea173a`，run `52340232591`（push）全 job success，`geopath-mode-probe` job `161882076938`；逐 tick 日志在 job artifacts 的 `probe.out`（`GEO_MODE_PROBE_STEADY_TICK` / `OUTPUT` / `EDGE` / `EDGE_REPLAY`）。
+- 根因与修复（2.2/2.4 速度口径）：
+  - 旧探针按导航执行统计（`distance/movingTicks` + 导航减速/启动制动），WALK 0.0594 b/t 不是真实稳态速度；改成 raw `set_input{forward=1}`、无规划器、无转向、平坦地面的逐 tick 测量：先 30 tick 稳定、再 40 tick 采样，`dx = (x_i - x_{i-1})/Δtick`，断言相邻 `player_state.tick` 差=1、输入回显恒定（`inputForward=1`、sneak/sprint 与请求一致）、位置单调。
+  - 实测稳态：WALK **0.21586 b/t**（引擎/原版约 0.215）；SPRINT **0.28062**，比值 **1.3000**（判据 [1.235,1.365]）；SNEAK **0.06476**，比值 **0.3000**（判据 [0.285,0.315]）；SNEAK+SPRINT 同时置位按 SNEAK **0.06476**，报告 `sneaking=true sprinting=false`；SNEAK bbox 高 **1.5**、eyeHeight **1.27**。探针同时上报 `forwardImpulse` 注入后的有效输入回显（`inputForward/inputSneak/inputSprint`，Agent 在 `player_state` 中新增，均为实际安装到原版 Input 的值；sneak 时按 `attributes.SNEAKING_SPEED` 只缩放一次 0.3）。
+- 2.3 跳跃：一次输入后找 `inputJump=true` tick，比较 `dxJump - dxGround`；WALK/SNEAK/SNEAK+SPRINT = 0.0000，SPRINT **0.2000**（判据 ±0.02），`sprintVsWalkJumpDx=0.2648`（含 1.3 基础速度差）。
+- 2.5 平台边缘（3x3 stone 平台，y=by+3）：SNEAK 八个方向（E/W/S/N/SE/NW/NE/SW）全程 `onGround=true`、y 不掉、停在边缘，过悬 0.2766–0.2944 格（≤0.3），末 10 tick 位移 0（`lastStep=0`，实际位移速度清零）；注意原版上报的 `deltaMovement` 仍为 sneak 稳态残值 0.0354（位置不再移动），探针同时记录 `reportedDeltaMovement`，不把它误判为移动速度。同平台 WALK/SPRINT 均掉落（`fell=true`，minY=-60）。东向 SNEAK 轨迹重放 `maxPosError=3.74e-09`、`maxVelError=0.0353577`（仅上述边缘残值差），`sneakEdgeBackOff=0` 的累计模拟掉落（minYNoBackOff=-60）。
+- 2.6 缝隙：1.50 顶板缝隙 WALK/SPRINT 被挡、SNEAK 通过（sneakEnd 穿过、height=1.5、onGround）；低于 1.50 的缝隙：真实客户端实测 2 层雪地板上表面 y=by+0.125（`floorY=-59.875`），顶板底面 by+1.5，净空 **1.375**，SNEAK 被挡（end x 停在入口）。原版方块碰撞面无法精确构造 1.49（1 层雪无碰撞、地毯无碰撞、实心碰撞高度是粗粒度网格），1.49 精确边界由 GeoPath3D 引擎单测覆盖；本探针明确记录 `exact149Note` 与实测 clearances。
+- 2.7 逐 tick 重放对拍：真实客户端 rest-to-rest（起始/结束 onGround、水平速度≈0、输入回显对齐）采集 WALK/SPRINT/SNEAK，构造 `ActionTrajectory.Sample`/`Action`（WALK 不带 mode，SPRINT/SNEAK 带 mode）；`ActionTrajectoryVerifier` 全部 **VALID**，独立 `JumpDynamics.step` 重放最大误差：WALK pos 4.5e-9/vel 1.2e-8、SPRINT pos 1.4e-8/vel 2.0e-8、SNEAK pos 3.7e-9/vel 4.8e-9（容差 1e-6，tick 差=1）；篡改 mode（SPRINT→WALK、SNEAK→WALK、WALK→SPRINT）与 BOGUS mode 全部 **INVALID**。
+- 2.8 输出/清零/门禁：`NavigationExecutionController.Output.sprint()/sneak()` 通过真实 bridge 5 参 `set_input` 回写；WALK 动作 param 无 mode、输出无 sprint/sneak；SPRINT 正常执行 `sprintOut/Input=true` 到 ARRIVED；SNEAK 正常执行 `sneakOut/Input=true` 到 ARRIVED；SPRINT 中途 `pause()` → PAUSED 且输入清零；SNEAK 手动接管（failure/STOPPED）输入清零；到达输入清零（`cleared=true`）；单元测试覆盖 TaskSession pause/cancel、动态风险 recovery `releaseInput` 与失败 releasing。
+- 2.9 能力门禁：`GeoPath3D.capabilities()` 输出 `supportedModes` 不含 SPRINT/SNEAK/SWIM/CLIMB（`sprintAbsent=true sneakAbsent=true swimAbsent=true climbAbsent=true`）；默认 `GeoPathNavigationSession` 在模式规划前检查 `capabilities().supportedMovementModes()`，未声明时直接 FAILED（detail 含 `not supported by capabilities`），探针实测 `adapterRejectsUndeclaredSprint=true adapterRejectsUndeclaredSneak=true`；探针不再拷贝 Capabilities 手动加模式（旧 `compile()` 覆盖已删除），模式输出/重放均由低层引擎 harness 直接驱动，`facadeModeUsed=false`；SWIM/CLIMB 被 `ActionMotionChecker` 以 IllegalArgumentException 拒绝（`swimRejected=true climbRejected=true`）。
+- 2.10：RSS ~1.1–1.28GB、无硬件 GPU、OS 级沙箱与 `PlanningExtension` 注册按既有记录留待后续，不阻塞能力表。
+

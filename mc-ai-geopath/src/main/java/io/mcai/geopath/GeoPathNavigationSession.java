@@ -69,6 +69,8 @@ public final class GeoPathNavigationSession {
     private final String dimension;
     private final GeoPath3D api;
     private final MovementMode mode;
+    /** Package-private test hook only; production sessions always honor capabilities(). */
+    private final boolean allowUnsupportedMode;
     private GoalSpec goalSpec;
     private NavigationExecutionController controller = newController();
     private final int minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice;
@@ -106,12 +108,19 @@ public final class GeoPathNavigationSession {
     public GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
                                     int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
                                     int blocksPerSlice) {
-        this(source, goalSpec, minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice, MovementMode.WALK);
+        this(source, goalSpec, minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice, MovementMode.WALK, false);
     }
 
     public GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
                                     int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
                                     int blocksPerSlice, MovementMode mode) {
+        this(source, goalSpec, minX, minY, minZ, maxX, maxY, maxZ, blocksPerSlice, mode, false);
+    }
+
+    /** Package-private test harness constructor; allowUnsupportedMode bypasses the capability gate. */
+    GeoPathNavigationSession(WorldStateSource source, GoalSpec goalSpec,
+                             int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                             int blocksPerSlice, MovementMode mode, boolean allowUnsupportedMode) {
         if (source == null || goalSpec == null) throw new IllegalArgumentException("source and goal required");
         this.source = source;
         this.goalSpec = goalSpec;
@@ -123,6 +132,7 @@ public final class GeoPathNavigationSession {
         this.maxX = maxX; this.maxY = maxY; this.maxZ = maxZ;
         this.blocksPerSlice = blocksPerSlice;
         this.mode = mode == null ? MovementMode.WALK : mode;
+        this.allowUnsupportedMode = allowUnsupportedMode;
     }
 
     public Phase phase() {
@@ -369,6 +379,10 @@ public final class GeoPathNavigationSession {
         dynamicAttempted = obstacles != null;
         dynamicObstaclesEmpty = obstacles != null && obstacles.isEmpty();
         if (mode != MovementMode.WALK) {
+            if (!allowUnsupportedMode && !api.capabilities().supportedMovementModes().contains(mode)) {
+                detail = "mode " + mode + " not supported by capabilities (pre-open gate)";
+                return false;
+            }
             if (motion == null) {
                 detail = "mode planning requires real motion parameters";
                 return false;
