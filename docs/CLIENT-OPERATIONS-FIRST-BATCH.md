@@ -145,3 +145,12 @@
   operation_result 包装；界面打开时 operation_request/capabilities；`docs/CLIENT-XP-COMPONENT-PROTOCOL-REQUIREMENTS.md`
   列出附魔台/铁砧/钓鱼所需 XP/组件/改名/附魔按钮字段给 A。
 - 附魔台、铁砧、钓鱼未做：等 A 对 XP/组件/rename/click_menu_button 的协议决策；本轮不伪造支持。
+
+## 5. 第五轮（2026-12-29）：导航 recovery 修复 + 红石/载具探针
+
+- blockchange 导航 recovery 失败根因与修复见 `docs/CLIENT-BLOCKCHANGE-RECOVERY-FIX.md`（near-goal
+  单 waypoint 合成可执行 path；未降低到达判据）；修复后 blockchange/place/delta 全 success。
+- 新探针阶段：红石 lever→相邻 redstone_lamp 的真实 stateId 开关验证；minecart 通过原版物品使用
+  放在地面后验证 `entities_snapshot` 出现 `minecraft:minecart`（真机证据待 CI 结果；不胜提前宣称）。
+- 26.3 packet hook 根因：identity mapping 点分 class 名 vs ClassFileTransformer 斜杠名；已在
+  `BridgeAgent` + `PacketHookTransformer` 归一化（`220b7b0`），加 `PACKET_SETUP` 诊断日志。
