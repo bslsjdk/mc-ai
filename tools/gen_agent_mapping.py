@@ -69,6 +69,31 @@ def need(classes, name):
     return classes[name]
 
 
+def has_class(classes, name):
+    return name in classes
+
+
+def try_pick(cls, prefix):
+    try:
+        return pick(cls, prefix)
+    except SystemExit:
+        return None
+
+
+def try_pick_args(cls, name):
+    try:
+        return pick_args(cls, name)
+    except SystemExit:
+        return None
+
+
+def try_pick_method(cls, name):
+    try:
+        return pick_method(cls, name)
+    except SystemExit:
+        return None
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: gen_agent_mapping.py <client_mappings.txt> <out.properties>")
@@ -84,8 +109,16 @@ def main():
     put("minecraft.runTick", mc["methods"]["runTick(boolean)"])
     put("minecraft.playerField", mc["fields"]["player"])
     put("minecraft.levelField", mc["fields"]["level"])
-    put("minecraft.screenField", mc["fields"]["screen"])
-    put("minecraft.setScreen", pick_args(mc, "setScreen"))
+    if "screen" in mc["fields"]:
+        put("minecraft.screenField", mc["fields"]["screen"])
+        put("minecraft.setScreen", pick_args(mc, "setScreen"))
+    else:
+        # 26.3: screen moved to Minecraft.gui; setScreen -> setScreenAndShow
+        gui = need(classes, "net.minecraft.client.gui.Gui")
+        put("minecraft.guiField", mc["fields"]["gui"])
+        put("gui.screen", pick_method(gui, "screen"))
+        put("gui.setScreen", pick_args(gui, "setScreen"))
+        put("minecraft.setScreen", pick_args(mc, "setScreenAndShow"))
     put("minecraft.gameMode", mc["fields"]["gameMode"])
     inv = need(classes, "net.minecraft.client.gui.screens.inventory.InventoryScreen")
     put("inventoryscreen.class", inv["obf"])
@@ -93,11 +126,24 @@ def main():
     lp = need(classes, "net.minecraft.client.player.LocalPlayer")
     put("localplayer.class", lp["obf"])
     put("localplayer.inputField", lp["fields"]["input"])
+    if "drop(boolean)" in lp["methods"]:
+        put("localplayer.drop", lp["methods"]["drop(boolean)"])
 
-    inp = need(classes, "net.minecraft.client.player.Input")
-    put("input.class", inp["obf"])
-    for field in ("leftImpulse", "forwardImpulse", "up", "jumping", "shiftKeyDown"):
-        put("input." + field, inp["fields"][field])
+    if has_class(classes, "net.minecraft.client.player.Input"):
+        inp = need(classes, "net.minecraft.client.player.Input")
+        put("input.class", inp["obf"])
+        for field in ("leftImpulse", "forwardImpulse", "up", "jumping", "shiftKeyDown"):
+            put("input." + field, inp["fields"][field])
+    else:
+        # 26.3: LocalPlayer.input is ClientInput (keyPresses record + moveVector Vec2)
+        for name in ("net.minecraft.client.player.ClientInput", "net.minecraft.world.entity.player.Input"):
+            need(classes, name)
+        ci = need(classes, "net.minecraft.client.player.ClientInput")
+        put("input.class", ci["obf"])
+        put("input.keyPresses", ci["fields"]["keyPresses"])
+        put("input.moveVector", ci["fields"]["moveVector"])
+        put("inputstate.class", need(classes, "net.minecraft.world.entity.player.Input")["obf"])
+        put("inputstate.moveClass", need(classes, "net.minecraft.world.phys.Vec2")["obf"])
 
     ent = need(classes, "net.minecraft.world.entity.Entity")
     put("entity.class", ent["obf"])
@@ -113,9 +159,15 @@ def main():
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
     gm = need(classes, "net.minecraft.client.multiplayer.MultiPlayerGameMode")
     put("gamemode.class", gm["obf"])
+    drop_item = try_pick_args(gm, "dropItem")
+    if drop_item is not None:
+        put("gamemode.dropItem", drop_item)
     put("gamemode.useItem", pick_args(gm, "useItem"))
     put("gamemode.useItemOn", pick_args(gm, "useItemOn"))
     put("gamemode.attack", pick_args(gm, "attack"))
+    put("gamemode.startDestroyBlock", pick_args(gm, "startDestroyBlock"))
+    put("gamemode.continueDestroyBlock", pick_args(gm, "continueDestroyBlock"))
+    put("gamemode.stopDestroyBlock", pick_method(gm, "stopDestroyBlock"))
     hand = need(classes, "net.minecraft.world.InteractionHand")
     put("interactionhand.class", hand["obf"])
     put("interactionhand.MAIN_HAND", hand["fields"]["MAIN_HAND"])
@@ -164,7 +216,10 @@ def main():
     put("builtinregistries.ITEM", bir2["fields"]["ITEM"])
     effects = need(classes, "net.minecraft.world.effect.MobEffects")
     put("mobeffects.class", effects["obf"])
-    put("mobeffects.JUMP", effects["fields"]["JUMP"])
+    if "JUMP" in effects["fields"]:
+        put("mobeffects.JUMP", effects["fields"]["JUMP"])
+    else:
+        put("mobeffects.JUMP", effects["fields"]["JUMP_BOOST"])
     effectInstance = need(classes, "net.minecraft.world.effect.MobEffectInstance")
     put("mobeffectinstance.class", effectInstance["obf"])
     put("mobeffectinstance.getAmplifier", pick_method(effectInstance, "getAmplifier"))
@@ -215,11 +270,20 @@ def main():
     put("level.dimension", pick(lvl, "net.minecraft.resources.ResourceKey dimension()"))
     rk = need(classes, "net.minecraft.resources.ResourceKey")
     put("resourcekey.class", rk["obf"])
-    put("resourcekey.location", pick(rk, "net.minecraft.resources.ResourceLocation location()"))
+    loc = try_pick_method(rk, "location")
+    if loc is not None:
+        put("resourcekey.location", loc)
+    else:
+        put("resourcekey.location", pick_method(rk, "identifier"))
     lha = need(classes, "net.minecraft.world.level.LevelHeightAccessor")
     put("levelheight.class", lha["obf"])
-    put("levelheight.getMinBuildHeight", pick(lha, "int getMinBuildHeight()"))
-    put("levelheight.getMaxBuildHeight", pick(lha, "int getMaxBuildHeight()"))
+    if "int getMinBuildHeight()" in [left for left, _ in lha["members_raw"]]:
+        put("levelheight.getMinBuildHeight", pick(lha, "int getMinBuildHeight()"))
+        put("levelheight.getMaxBuildHeight", pick(lha, "int getMaxBuildHeight()"))
+    else:
+        # 26.3: getMinBuildHeight/getMaxBuildHeight renamed to getMinY/getMaxY (max is inclusive)
+        put("levelheight.getMinY", pick_method(lha, "getMinY"))
+        put("levelheight.getMaxY", pick_method(lha, "getMaxY"))
 
     put("level.entitiesForRendering", pick(level, "java.lang.Iterable entitiesForRendering()"))
     ent2 = need(classes, "net.minecraft.world.entity.Entity")
@@ -227,7 +291,13 @@ def main():
                    "getBbHeight", "isAlive", "isRemoved"):
         put("entity." + method, pick_method(ent2, method))
     put("registry.class", need(classes, "net.minecraft.core.Registry")["obf"])
-    put("registry.getKey", pick(need(classes, "net.minecraft.core.Registry"), "net.minecraft.resources.ResourceLocation getKey("))
+    reg = need(classes, "net.minecraft.core.Registry")
+    get_key = try_pick(reg, "net.minecraft.resources.ResourceLocation getKey(")
+    if get_key is None:
+        get_key = try_pick(reg, "net.minecraft.resources.Identifier getKey(")
+    if get_key is None:
+        get_key = pick_args(reg, "getKey")
+    put("registry.getKey", get_key)
     bir = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
     put("builtinregistries.class", bir["obf"])
     put("builtinregistries.ENTITY_TYPE", bir["fields"]["ENTITY_TYPE"])
@@ -251,8 +321,14 @@ def main():
     put("sectionpacket.runUpdates", pick_args(sec, "runUpdates"))
     load = need(classes, "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket")
     put("chunkloadpacket.class", load["obf"])
-    put("chunkloadpacket.getX", pick_method(load, "getX"))
-    put("chunkloadpacket.getZ", pick_method(load, "getZ"))
+    x_get = try_pick_method(load, "getX")
+    if x_get is None:
+        x_get = pick_method(load, "x")
+    z_get = try_pick_method(load, "getZ")
+    if z_get is None:
+        z_get = pick_method(load, "z")
+    put("chunkloadpacket.getX", x_get)
+    put("chunkloadpacket.getZ", z_get)
     forget = need(classes, "net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket")
     put("forgetpacket.class", forget["obf"])
     put("forgetpacket.posField", forget["fields"]["pos"])

@@ -3,6 +3,9 @@
 # action_use -> verify block_delta/request_blocks/blockIdAt/inventory diff.
 # Usage: run_geopath_place_probe.sh <launcher-bin> <agent-jar> <geopath-probe-bin> <mapping-props> <work-dir>
 set -euo pipefail
+VERSION="${MCAI_MC_VERSION:-1.21.1}"
+JAVA_BIN="${MCAI_JAVA:-java}"
+LAUNCHER_ARGS=(${MCAI_LAUNCHER_ARGS:-})
 LAUNCHER="$1"
 AGENT_JAR="$2"
 GEO_PROBE_BIN="$3"
@@ -13,8 +16,8 @@ GAME="$WORK/game"
 rm -rf "$WORK"
 mkdir -p "$ROOT" "$GAME"
 
-echo "== install vanilla 1.21.1"
-"$LAUNCHER" install --root "$ROOT" --version 1.21.1 --server
+echo "== install vanilla $VERSION"
+"$LAUNCHER" install --root "$ROOT" --version "$VERSION" --server
 
 echo "== start dedicated superflat server"
 SERVER_DIR="$WORK/server"
@@ -22,7 +25,7 @@ mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
 printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=false\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
-( cd "$SERVER_DIR" && java -Xmx1G -jar "$ROOT/versions/1.21.1/server.jar" nogui \
+( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
 SERVER_PID=$!
 exec 3>"$SERVER_DIR/stdin.fifo"
@@ -45,9 +48,9 @@ ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
 xvfb-run -a -s "-screen 0 1280x720x24" \
-  "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
+  "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
   --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
-  --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
+  "${LAUNCHER_ARGS[@]}" --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
   --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
   > "$WORK/launcher.out" 2>&1 &
 LAUNCHER_PID=$!
@@ -82,6 +85,34 @@ if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_PLACE_PROBE_OK' "$WORK/probe.out"; t
   echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
   echo "--- client log tail"; tail -120 "$CLIENT_LOG" | cut -c1-300 || true
   echo "--- server log tail"; tail -40 "$SERVER_DIR/server.log" || true
+  "$LAUNCHER" stop --session "$SESSION" || true
+  echo "stop" >&3 || true
+  pkill -f 'mc-ai-launcher' || true
+  pkill -f 'net.minecraft.client.main.Main' || true
+  exit 1
+fi
+echo "== run the real-client operations probe (break/select/drop/recovery)"
+set +e
+"$GEO_PROBE_BIN" --ops "$ENDPOINT" 90 > "$WORK/ops.out" 2>&1 &
+OPS_PID=$!
+GIVEN_OPS=0
+for _ in $(seq 1 200); do
+  if [ "$GIVEN_OPS" = 0 ] && [ -f "$WORK/ops.out" ] && grep -q 'GEO_OPS_PROBE_READY' "$WORK/ops.out"; then
+    echo "give Tester minecraft:stone 16" >&3
+    GIVEN_OPS=1
+  fi
+  if ! kill -0 "$OPS_PID" 2>/dev/null; then break; fi
+  sleep 0.5
+done
+wait "$OPS_PID"
+OPS_CODE=$?
+set -e
+cat "$WORK/ops.out" | tee -a "$WORK/probe.out"
+if [ "$OPS_CODE" != 0 ] || ! grep -q 'GEO_OPS_PROBE_OK' "$WORK/ops.out"; then
+  echo "geopath ops probe failed (exit $OPS_CODE)"
+  echo "--- ops.out"; cat "$WORK/ops.out" || true
+  echo "--- client log tail"; tail -150 "$CLIENT_LOG" | cut -c1-300 || true
+  echo "--- server log tail"; tail -60 "$SERVER_DIR/server.log" || true
   "$LAUNCHER" stop --session "$SESSION" || true
   echo "stop" >&3 || true
   pkill -f 'mc-ai-launcher' || true
