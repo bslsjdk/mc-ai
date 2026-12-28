@@ -19,6 +19,11 @@
   `renderSkipActive` 在世界已加入且当前没有打开的界面（`screen == null`）的客户端 tick 中置位。
   这样保留启动/资源重载/quick-play 阶段的渲染路径（1.21.1 的资源重载完成依赖 render 路径），
   避免世界加载卡死。
+- 与 launcher 协作：Agent 侧已支持 `-Dmcai.agent.headless=true`；launcher 默认无画面与
+  `--rendered`/`--headless false` 图像模式由 Agent A 落地（其分支 `p1/platform` `4019a89`）。
+  B 侧 `tools/run_client_memory_longrun.sh`（rendered 模式）与 `tools/run_bridge_ipc_experiment.sh`
+  （非 headless 路径）已加入 `--rendered` 能力探测：launcher `--help` 含 `--rendered` 时显式传，
+  旧 launcher 未支持时自动不传，避免 rendered 基线被新默认无画面吞掉。
 - 无画面仍通过 launcher 启动**真实原版客户端**，在 `xvfb-run` + Mesa llvmpipe 软件 GL 下运行；
   未删除任何必需文件、未改游戏逻辑、未关闭客户端。可选图像渲染模式（不传 headless / 不设该
   属性）保持原样，可用于截图/视觉输入。
@@ -62,12 +67,16 @@ launcher 进程与客户端 JVM 进程分开的启动前/峰值/结束 RSS 与�
     clientRssAfterMiB=1066.3 clientCpuDeltaMs=40080 launcherRssBeforeMiB=2.1 launcherRssPeakMiB=2.1
     launcherRssAfterMiB=2.1 launcherCpuDeltaMs=0`、`headless render-skip markers present: 25 lines`、
     `BRIDGE_PROBE_OK`。
-  - 说明：启动 2018 ms 为从 `xvfb-run` 启动到 endpoint 就绪（含 agent premain/world join）；
-    客户端 RSS 在探针周期内 124→1066 MB（world join 后加载/资源峰值），探针期间 CPU 40.08 s
-    （20 s 墙钟周期的多线程语义，含软件渲染/资源线程）；该次 `launcherPid` 实际是 `xvfb-run`
-    supervisor（2.1 MB），不是 launcher JVM；后续脚本改为按 `io.mcai.launcher.Main` 识别
-    launcher JVM 并单独计量（新 run 证据待补），不要把上行的 2.1 MB 当 launcher JVM RSS。
+  - 后续修正（run `52367711506`，commit `b911125`，headless job `161976085833` success）：
+    `RESOURCE_METRICS headless=1 startupMs=1147 clientRssBeforeMiB=200.3 clientRssPeakMiB=1080.7
+    clientRssAfterMiB=1080.6 clientCpuDeltaMs=25960 launcherRssBeforeMiB=73.4 launcherRssPeakMiB=73.4
+    launcherRssAfterMiB=72.4 launcherCpuDeltaMs=10`、`headless render-skip markers present: 23 lines`、
+    `BRIDGE_PROBE_OK`；脚本现在按 `io.mcai.launcher.Main` 识别 launcher JVM 与 supervisor。
+    （首轮 run `52365000154` 的 `launcherPid` 实际是 `xvfb-run` supervisor 2.1 MB，已不再是口径。）
   - 外部 probe 进程 RSS 已另行在长跑中不混入客户端；agent 在客户端 JVM 内计入客户端 RSS。
+    `startupMs` 是 endpoint 就绪时间（含 agent premain/快速进入服务器前的启动段），不是完整首帧；
+    客户端 RSS 在探针周期内 200→峰值 1080.7 MB，探针期间客户端 JVM CPU 25.96 s（多线程/软渲染
+    包含资源与渲染线程）；launcher JVM 73.4 MB RSS / CPU 10 ms。
 
 ## 4. 后续方向（按版本实测，不套用单一版本）
 

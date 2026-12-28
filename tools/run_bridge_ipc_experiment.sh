@@ -53,12 +53,17 @@ ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
 EXTRA_AGENT_ARGS=()
+RENDERED_ARGS=()
 if [ "${MCAI_AGENT_HEADLESS:-0}" = "1" ]; then
   EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.headless=true")
+elif "$LAUNCHER" --help 2>&1 | grep -q -- '--rendered'; then
+  # Newer launcher defaults to headless; keep this non-headless experiment truly rendered.
+  RENDERED_ARGS+=("--rendered")
 fi
 xvfb-run -a -s "-screen 0 1280x720x24" \
   "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
   --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
+  "${RENDERED_ARGS[@]}" \
   --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
   --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
   "${EXTRA_AGENT_ARGS[@]}" \
