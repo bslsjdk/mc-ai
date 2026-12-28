@@ -721,6 +721,44 @@ public final class GeoPathOpsProbe {
             }
             send(client, "select_slot", "slot", 0);
             drainTicks(client, source, 4, deadline);
+            // action_use_hold requestId -> STARTED/COMPLETED action_result.
+            JsonObject holdReq = BridgeClient.message("action_use_hold");
+            holdReq.addProperty("requestId", "ops-hold");
+            holdReq.addProperty("ticks", 2);
+            holdReq.addProperty("hand", "main");
+            client.send(holdReq);
+            JsonObject holdDone = awaitTerminalAction(client, source, "ops-hold", deadline);
+            boolean holdOk = holdDone != null && "COMPLETED".equals(holdDone.get("status").getAsString());
+            System.out.println("GEO_OPS_PROBE_HOLD_RESULT status="
+                    + (holdDone == null ? "null" : holdDone.get("status").getAsString()) + " ok=" + holdOk);
+            if (!holdOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED action_use_hold requestId result missing");
+                return 1;
+            }
+            // world.blocks observation operation wrapper -> operation_result VERIFIED.
+            JsonObject blocksOp = BridgeClient.message("operation_request");
+            blocksOp.addProperty("requestId", "ops-op-blocks");
+            blocksOp.addProperty("operation", "world.blocks");
+            JsonObject blockArgs = new JsonObject();
+            blockArgs.addProperty("minX", farmX - 1);
+            blockArgs.addProperty("minY", farmGroundY - 1);
+            blockArgs.addProperty("minZ", farmZ - 1);
+            blockArgs.addProperty("maxX", farmX + 1);
+            blockArgs.addProperty("maxY", farmCropY + 1);
+            blockArgs.addProperty("maxZ", farmZ + 1);
+            blocksOp.add("arguments", blockArgs);
+            client.send(blocksOp);
+            JsonObject blocksOpResult = awaitMessage(client, source, "operation_result", "ops-op-blocks", deadline);
+            boolean blocksOpOk = blocksOpResult != null && "VERIFIED".equals(blocksOpResult.get("state").getAsString())
+                    && blocksOpResult.has("observation")
+                    && blocksOpResult.getAsJsonObject("observation").has("states");
+            System.out.println("GEO_OPS_PROBE_OPERATION_BLOCKS state="
+                    + (blocksOpResult == null ? "null" : blocksOpResult.get("state").getAsString())
+                    + " ok=" + blocksOpOk);
+            if (!blocksOpOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED world.blocks operation wrapper not VERIFIED");
+                return 1;
+            }
 
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
@@ -939,6 +977,24 @@ public final class GeoPathOpsProbe {
             drainTicks(client, source, 6, limit);
         }
         return -1;
+    }
+
+    private static JsonObject awaitTerminalAction(BridgeClient client, BridgeWorldStateSource source,
+                                                  String requestId, long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for action_result");
+            source.apply(message);
+            if ("action_result".equals(message.get("type").getAsString())
+                    && requestId.equals(message.get("requestId").getAsString())) {
+                String status = message.get("status").getAsString();
+                if ("COMPLETED".equals(status) || "FAILED".equals(status) || "REJECTED".equals(status)) {
+                    return message;
+                }
+            }
+        }
+        return null;
     }
 
     private static JsonObject awaitMessage(BridgeClient client, BridgeWorldStateSource source, String type,
