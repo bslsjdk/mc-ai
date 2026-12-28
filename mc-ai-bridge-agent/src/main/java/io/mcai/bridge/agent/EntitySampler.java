@@ -90,6 +90,19 @@ final class EntitySampler {
             }
         }
         snapshot.add("entities", list);
+        if (command.has("operationRequest")) {
+            JsonObject result = new JsonObject();
+            result.addProperty("type", "operation_result");
+            result.addProperty("requestId", snapshot.get("requestId").getAsString());
+            result.addProperty("operation", command.get("operationRequest").getAsString());
+            result.addProperty("state", "VERIFIED");
+            result.addProperty("verified", true);
+            result.addProperty("detail", "entities snapshot");
+            result.add("observation", snapshot);
+            result.addProperty("tick", tick);
+            server.send(result);
+            return;
+        }
         server.send(snapshot);
     }
 

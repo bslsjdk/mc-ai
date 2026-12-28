@@ -423,12 +423,29 @@ public final class BridgeHooks {
                         log("MC_AI_AGENT_USE_HOLD_DONE tick=" + tickCount + " calls=" + holdUseCount
                                 + " using=" + safeBool(localPlayerIsUsingItem, player)
                                 + " remaining=" + safeInt(localPlayerUseRemaining, player));
+                        if (!holdUseRequestId.isEmpty()) {
+                            JsonObject done = new JsonObject();
+                            done.addProperty("requestId", holdUseRequestId);
+                            JsonObject delta = new JsonObject();
+                            delta.addProperty("calls", holdUseCount);
+                            delta.addProperty("using", safeBool(localPlayerIsUsingItem, player));
+                            sendActionResult(done, "action_use_hold", "COMPLETED", 0,
+                                    "held use finished calls=" + holdUseCount, "", delta);
+                            holdUseRequestId = "";
+                        }
                     }
                 }
             } else {
                 if (holdUseTicks > 0) {
                     holdUseTicks = 0;
                     setHoldKey(client, false);
+                    if (!holdUseRequestId.isEmpty()) {
+                        JsonObject aborted = new JsonObject();
+                        aborted.addProperty("requestId", holdUseRequestId);
+                        sendActionResult(aborted, "action_use_hold", "FAILED", 0,
+                                "screen opened during held use", "CANCELLED", new JsonObject());
+                        holdUseRequestId = "";
+                    }
                     log("MC_AI_AGENT_USE_HOLD_ABORTED tick=" + tickCount + " reason=screen-open");
                 }
                 if (breaking) {
@@ -751,9 +768,11 @@ public final class BridgeHooks {
             return;
         }
         if ("world.blocks".equals(operation) || "world.entities".equals(operation)) {
-            sendOperationResult(requestId, operation, "UNSUPPORTED", false,
-                    "use request_blocks/request_entities for now", operationError("UNSUPPORTED", "observation wrapper not implemented"),
-                    new JsonObject());
+            JsonObject direct = arguments.deepCopy();
+            direct.addProperty("type", "world.blocks".equals(operation) ? "request_blocks" : "request_entities");
+            direct.addProperty("requestId", requestId);
+            direct.addProperty("operationRequest", operation);
+            SYNTHETIC_COMMANDS.addLast(direct);
             return;
         }
         String wire = wireOperationName(operation);
@@ -987,6 +1006,10 @@ public final class BridgeHooks {
                 handleRequestContainer(player, command);
             } else if ("request_inventory".equals(type)) {
                 handleRequestInventory(player, command);
+            } else if ("request_capabilities".equals(type)) {
+                handleCapabilityRequest(command);
+            } else if ("operation_request".equals(type)) {
+                handleOperationRequest(client, player, command);
             } else if ("click_container_slot".equals(type)) {
                 handleClickContainerSlotCommand(client, player, command);
             } else if ("move_item".equals(type) || "inventory_move".equals(type)
@@ -1163,6 +1186,7 @@ public final class BridgeHooks {
                         worldInfo.addProperty("dimension", dimension);
                         worldInfo.addProperty("minY", minY);
                         worldInfo.addProperty("maxY", maxY);
+                        worldInfo.addProperty("tick", tickCount);
                         log("MC_AI_AGENT_BLOCKS_REQUEST tick=" + tickCount);
                         blockSampler.handle(level, command, server, client.getClass().getClassLoader(), worldInfo);
                     }
@@ -1179,6 +1203,7 @@ public final class BridgeHooks {
                         JsonObject worldInfo = new JsonObject();
                         worldInfo.addProperty("worldToken", worldToken);
                         worldInfo.addProperty("dimension", dimension);
+                        worldInfo.addProperty("tick", tickCount);
                         entitySampler.handle(level, player, command, server, client.getClass().getClassLoader(),
                                 worldInfo, tickCount);
                     }
@@ -1383,6 +1408,14 @@ public final class BridgeHooks {
                         holdUseHand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
                         holdUseTicks = ticks;
                         holdUseCount = 0;
+                        holdUseRequestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
+                        if (!holdUseRequestId.isEmpty()) {
+                            JsonObject started = new JsonObject();
+                            started.addProperty("requestId", holdUseRequestId);
+                            started.addProperty("hand", handName);
+                            started.addProperty("ticks", ticks);
+                            sendActionResult(command, "action_use_hold", "STARTED", 0, "", "", started);
+                        }
                         log("MC_AI_AGENT_USE_HOLD_STARTED tick=" + tickCount + " ticks=" + ticks + " hand=" + handName);
                     } catch (Throwable failure) {
                         log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);

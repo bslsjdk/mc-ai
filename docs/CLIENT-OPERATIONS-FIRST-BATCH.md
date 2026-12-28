@@ -136,3 +136,12 @@
     需 `spawn-animals=true`（否则刷出的 cow 会被 `ServerLevel.tickNonPassenger` 丢弃）。
 - 本地静态/编译：`mc-ai-bridge-agent` + `mc-ai-geopath` 主源码 `javac -Xlint:all` 通过；
   真实客户端是否通过以上述 CI 为准（不以本地静态检查冒充真实客户端验收）。
+
+## 4. 第四轮（2026-12-29）：耕种/养殖 + 协议收尾
+
+- 耕种：锄地→播种→骨粉→收获真实方块/stateId 验证（`docs/CLIENT-FARMING-BREEDING.md`）；
+- 养殖：两头牛喂小麦→等待小牛实体（request_entities 数量 2→3）；
+- 协议：`action_use_hold` requestId STARTED/COMPLETED/FAILED；world.blocks/world.entities
+  operation_result 包装；界面打开时 operation_request/capabilities；`docs/CLIENT-XP-COMPONENT-PROTOCOL-REQUIREMENTS.md`
+  列出附魔台/铁砧/钓鱼所需 XP/组件/改名/附魔按钮字段给 A。
+- 附魔台、铁砧、钓鱼未做：等 A 对 XP/组件/rename/click_menu_button 的协议决策；本轮不伪造支持。

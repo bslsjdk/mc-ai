@@ -525,7 +525,162 @@ public final class GeoPathOpsProbe {
             drainTicks(client, source, 8, deadline);
             System.out.println("GEO_OPS_PROBE_FURNACE_OK");
 
-            // 11) protocol alignment: capability snapshot + operation_request/action_result/operation_result.
+            // 11) farming: hoe dirt -> farmland, plant wheat seeds, bone meal growth, harvest.
+            int farmX = bx - 2;
+            int farmGroundY = by - 1;
+            int farmCropY = by;
+            int farmZ = bz;
+            System.out.println("GEO_OPS_PROBE_FARM_READY x=" + farmX + " y=" + farmGroundY + " z=" + farmZ);
+            drainTicks(client, source, 20, deadline);
+            if (!requestBlocks(client, source, "ops-farm-block", farmX - 1, farmGroundY - 1, farmZ - 1,
+                    farmX + 1, farmCropY + 1, farmZ + 1, deadline)) {
+                System.err.println("GEO_OPS_PROBE_FAILED no farm block snapshot");
+                return 1;
+            }
+            String farmInitial = source.blockIdAt(farmX, farmGroundY, farmZ);
+            boolean farmInitOk = "minecraft:dirt".equals(farmInitial) || "minecraft:grass_block".equals(farmInitial);
+            if (!farmInitOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED farm ground not dirt/grass: " + farmInitial);
+                return 1;
+            }
+            int hoeSlot = awaitHotbarItem(client, source, "minecraft:diamond_hoe", deadline);
+            if (hoeSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED diamond_hoe missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, hoeSlot);
+            drainTicks(client, source, 6, deadline);
+            useBlock(client, farmX, farmGroundY, farmZ);
+            drainTicks(client, source, 12, deadline);
+            requestBlocks(client, source, "ops-farm-tilled", farmX, farmGroundY, farmZ, farmX, farmGroundY, farmZ, deadline);
+            String tilled = source.blockIdAt(farmX, farmGroundY, farmZ);
+            boolean tillOk = "minecraft:farmland".equals(tilled);
+            System.out.println("GEO_OPS_PROBE_FARM_TILL block=" + tilled + " ok=" + tillOk);
+            if (!tillOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED hoe did not create farmland");
+                return 1;
+            }
+            int seedsSlot = awaitHotbarItem(client, source, "minecraft:wheat_seeds", deadline);
+            if (seedsSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED wheat_seeds missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, seedsSlot);
+            drainTicks(client, source, 6, deadline);
+            useBlock(client, farmX, farmGroundY, farmZ);
+            drainTicks(client, source, 12, deadline);
+            requestBlocks(client, source, "ops-farm-planted", farmX, farmGroundY, farmZ, farmX, farmCropY, farmZ, deadline);
+            String planted = source.blockIdAt(farmX, farmCropY, farmZ);
+            boolean plantOk = "minecraft:wheat".equals(planted);
+            System.out.println("GEO_OPS_PROBE_FARM_PLANT crop=" + planted + " ok=" + plantOk);
+            if (!plantOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED seeds did not place wheat crop");
+                return 1;
+            }
+            int boneSlot = awaitHotbarItem(client, source, "minecraft:bone_meal", deadline);
+            if (boneSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED bone_meal missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, boneSlot);
+            drainTicks(client, source, 6, deadline);
+            Integer cropStateBefore = source.stateIdAt(farmX, farmCropY, farmZ);
+            for (int i = 0; i < 4; i++) {
+                useBlock(client, farmX, farmCropY, farmZ);
+                drainTicks(client, source, 8, deadline);
+                requestBlocks(client, source, "ops-farm-bonemeal-" + i, farmX, farmCropY, farmZ,
+                        farmX, farmCropY, farmZ, deadline);
+            }
+            Integer cropStateAfter = source.stateIdAt(farmX, farmCropY, farmZ);
+            boolean boneOk = cropStateBefore != null && cropStateAfter != null
+                    && !cropStateBefore.equals(cropStateAfter);
+            System.out.println("GEO_OPS_PROBE_FARM_BONEMEAL stateBefore=" + cropStateBefore
+                    + " stateAfter=" + cropStateAfter + " ok=" + boneOk);
+            if (!boneOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED bone meal did not change crop state");
+                return 1;
+            }
+            JsonObject harvest = BridgeClient.message("action_break");
+            harvest.addProperty("x", farmX);
+            harvest.addProperty("y", farmCropY);
+            harvest.addProperty("z", farmZ);
+            harvest.addProperty("face", "up");
+            client.send(harvest);
+            drainTicks(client, source, 30, deadline);
+            requestBlocks(client, source, "ops-farm-harvest", farmX, farmCropY, farmZ, farmX, farmCropY, farmZ, deadline);
+            String afterHarvest = source.blockIdAt(farmX, farmCropY, farmZ);
+            boolean harvestOk = !"minecraft:wheat".equals(afterHarvest);
+            System.out.println("GEO_OPS_PROBE_FARM_HARVEST crop=" + afterHarvest + " ok=" + harvestOk);
+            if (!harvestOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED harvested wheat still present");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_FARM_OK");
+
+            // 12) breeding: feed two cows wheat, wait for baby cow to appear.
+            System.out.println("GEO_OPS_PROBE_BREED_READY x=" + bx + " y=" + by + " z=" + bz);
+            drainTicks(client, source, 20, deadline);
+            long cowIds = -1;
+            long secondCowId = -1;
+            long breedDeadline = System.currentTimeMillis() + 10000L;
+            while (System.currentTimeMillis() < breedDeadline && secondCowId < 0) {
+                JsonObject entities = requestEntities(client, source, "ops-breed-cows", 8, breedDeadline);
+                if (entities != null) {
+                    java.util.List<Long> ids = new java.util.ArrayList<>();
+                    for (var element : entities.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:cow".equals(entity.get("type").getAsString())) {
+                            ids.add(entity.get("entityId").getAsLong());
+                        }
+                    }
+                    if (ids.size() >= 2) {
+                        cowIds = ids.get(0);
+                        secondCowId = ids.get(1);
+                    }
+                }
+                if (secondCowId < 0) drainTicks(client, source, 10, breedDeadline);
+            }
+            if (secondCowId < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED two cows were not observed for breeding");
+                return 1;
+            }
+            int wheatSlot = awaitHotbarItem(client, source, "minecraft:wheat", deadline);
+            if (wheatSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED wheat missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, wheatSlot);
+            drainTicks(client, source, 6, deadline);
+            interactEntity(client, source, cowIds, deadline);
+            drainTicks(client, source, 8, deadline);
+            interactEntity(client, source, secondCowId, deadline);
+            drainTicks(client, source, 8, deadline);
+            int cowsAfter = 0;
+            long bestCowsSeen = 0;
+            long breedWait = System.currentTimeMillis() + 40000L;
+            while (System.currentTimeMillis() < breedWait) {
+                JsonObject entities = requestEntities(client, source, "ops-breed-check", 8, breedWait);
+                if (entities != null) {
+                    int countCows = 0;
+                    for (var element : entities.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:cow".equals(entity.get("type").getAsString())) countCows++;
+                    }
+                    cowsAfter = countCows;
+                    bestCowsSeen = countCows;
+                    if (countCows >= 3) break;
+                }
+                drainTicks(client, source, 20, breedWait);
+            }
+            boolean breedOk = bestCowsSeen >= 3;
+            System.out.println("GEO_OPS_PROBE_BREED cowsBefore=2 cowsAfter=" + bestCowsSeen + " ok=" + breedOk);
+            if (!breedOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED breeding did not produce a baby cow");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_BREED_OK");
+
+            // 13) protocol alignment: capability snapshot + operation_request/action_result/operation_result.
             JsonObject capRequest = BridgeClient.message("request_capabilities");
             capRequest.addProperty("requestId", "ops-cap");
             client.send(capRequest);
@@ -566,6 +721,44 @@ public final class GeoPathOpsProbe {
             }
             send(client, "select_slot", "slot", 0);
             drainTicks(client, source, 4, deadline);
+            // action_use_hold requestId -> STARTED/COMPLETED action_result.
+            JsonObject holdReq = BridgeClient.message("action_use_hold");
+            holdReq.addProperty("requestId", "ops-hold");
+            holdReq.addProperty("ticks", 2);
+            holdReq.addProperty("hand", "main");
+            client.send(holdReq);
+            JsonObject holdDone = awaitTerminalAction(client, source, "ops-hold", deadline);
+            boolean holdOk = holdDone != null && "COMPLETED".equals(holdDone.get("status").getAsString());
+            System.out.println("GEO_OPS_PROBE_HOLD_RESULT status="
+                    + (holdDone == null ? "null" : holdDone.get("status").getAsString()) + " ok=" + holdOk);
+            if (!holdOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED action_use_hold requestId result missing");
+                return 1;
+            }
+            // world.blocks observation operation wrapper -> operation_result VERIFIED.
+            JsonObject blocksOp = BridgeClient.message("operation_request");
+            blocksOp.addProperty("requestId", "ops-op-blocks");
+            blocksOp.addProperty("operation", "world.blocks");
+            JsonObject blockArgs = new JsonObject();
+            blockArgs.addProperty("minX", farmX - 1);
+            blockArgs.addProperty("minY", farmGroundY - 1);
+            blockArgs.addProperty("minZ", farmZ - 1);
+            blockArgs.addProperty("maxX", farmX + 1);
+            blockArgs.addProperty("maxY", farmCropY + 1);
+            blockArgs.addProperty("maxZ", farmZ + 1);
+            blocksOp.add("arguments", blockArgs);
+            client.send(blocksOp);
+            JsonObject blocksOpResult = awaitMessage(client, source, "operation_result", "ops-op-blocks", deadline);
+            boolean blocksOpOk = blocksOpResult != null && "VERIFIED".equals(blocksOpResult.get("state").getAsString())
+                    && blocksOpResult.has("observation")
+                    && blocksOpResult.getAsJsonObject("observation").has("states");
+            System.out.println("GEO_OPS_PROBE_OPERATION_BLOCKS state="
+                    + (blocksOpResult == null ? "null" : blocksOpResult.get("state").getAsString())
+                    + " ok=" + blocksOpOk);
+            if (!blocksOpOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED world.blocks operation wrapper not VERIFIED");
+                return 1;
+            }
 
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
@@ -742,6 +935,64 @@ public final class GeoPathOpsProbe {
                 return snapshot;
             }
             drainTicks(client, source, 8, limit);
+        }
+        return null;
+    }
+
+    private static void selectSlot(BridgeClient client, int slot) throws Exception {
+        JsonObject message = BridgeClient.message("select_slot");
+        message.addProperty("slot", slot);
+        client.send(message);
+    }
+
+    private static void useBlock(BridgeClient client, int x, int y, int z) throws Exception {
+        JsonObject use = BridgeClient.message("action_use");
+        use.addProperty("hand", "main");
+        use.addProperty("x", x);
+        use.addProperty("y", y);
+        use.addProperty("z", z);
+        use.addProperty("face", "up");
+        use.addProperty("u", 0.5);
+        use.addProperty("v", 0.5);
+        client.send(use);
+    }
+
+    private static void interactEntity(BridgeClient client, BridgeWorldStateSource source, long entityId,
+                                       long deadline) throws Exception {
+        JsonObject interact = BridgeClient.message("action_interact");
+        interact.addProperty("entityId", entityId);
+        interact.addProperty("hand", "main");
+        client.send(interact);
+    }
+
+    private static int awaitHotbarItem(BridgeClient client, BridgeWorldStateSource source, String itemId,
+                                       long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject menu = requestContainer(client, source, "ops-hotbar-" + itemId, limit);
+            if (menu != null) {
+                int slot = findContainerSlotInRange(menu, itemId, 36, 44);
+                if (slot >= 0) return slot - 36;
+            }
+            drainTicks(client, source, 6, limit);
+        }
+        return -1;
+    }
+
+    private static JsonObject awaitTerminalAction(BridgeClient client, BridgeWorldStateSource source,
+                                                  String requestId, long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for action_result");
+            source.apply(message);
+            if ("action_result".equals(message.get("type").getAsString())
+                    && requestId.equals(message.get("requestId").getAsString())) {
+                String status = message.get("status").getAsString();
+                if ("COMPLETED".equals(status) || "FAILED".equals(status) || "REJECTED".equals(status)) {
+                    return message;
+                }
+            }
         }
         return null;
     }
