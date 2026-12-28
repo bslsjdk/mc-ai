@@ -30,7 +30,7 @@ public final class BridgeAgent {
                         case "handleLevelChunkWithLight" -> "onChunkLoadPacket";
                         default -> "onChunkUnloadPacket";
                     };
-                    packetHooks.put(name + desc, hook);
+                    packetHooks.put(name + desc.replace('.', '/'), hook);
                 }
             }
             String packetTarget = BridgeHooks.mappingProperty("packetlistener.class");
