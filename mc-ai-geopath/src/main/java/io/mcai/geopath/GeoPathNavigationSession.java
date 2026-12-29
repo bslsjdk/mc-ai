@@ -755,6 +755,17 @@ public final class GeoPathNavigationSession {
                 return new Step(Phase.RUNNING, null, detail);
             }
             detail = "recovery schedule rejected: " + verdict.reason();
+            // tickReady() has already transitioned the recovery state machine to RUNNING
+            // before returning readyPath. If the schedule gate rejects the path we must
+            // invalidate so the next tick re-evaluates instead of observing RUNNING with a
+            // null readyPath forever (observed as long-run "recovery RUNNING" hangs).
+            recovery.invalidate(sessionTick, detail, null, 0);
+            return new Step(Phase.RECOVERING, null, detail);
+        }
+        if (out.state() == io.geopath3d.runtime.RecoveryState.RUNNING && out.readyPath() == null) {
+            detail = "recovery RUNNING without ready path";
+            recovery.invalidate(sessionTick, detail, null, 0);
+            return new Step(Phase.RECOVERING, null, detail);
         }
         if (recovery.isTerminalFailure()) {
             recovering = false;
