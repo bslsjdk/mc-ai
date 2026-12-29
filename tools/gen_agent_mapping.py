@@ -510,6 +510,31 @@ def main():
             picked = try_pick_method(fh, mn)
             if picked is not None:
                 put(mk, picked)
+    mm_name = "net.minecraft.world.inventory.MerchantMenu"
+    if has_class(classes, mm_name):
+        mm = need(classes, mm_name)
+        put("merchantmenu.class", mm["obf"])
+        mo_name0 = "net.minecraft.world.item.trading.MerchantOffer"
+        if has_class(classes, mo_name0):
+            put("merchantoffer.class", need(classes, mo_name0)["obf"])
+        for key, name in (("merchantmenu.getOffers", "getOffers"),
+                          ("merchantmenu.getTraderLevel", "getTraderLevel"),
+                          ("merchantmenu.getTraderXp", "getTraderXp")):
+            picked = try_pick_method(mm, name)
+            if picked is not None:
+                put(key, picked)
+    mo_name = "net.minecraft.world.item.trading.MerchantOffer"
+    if has_class(classes, mo_name):
+        mo = need(classes, mo_name)
+        for key, name in (("merchantoffer.getCostA", "getCostA"),
+                          ("merchantoffer.getCostB", "getCostB"),
+                          ("merchantoffer.getResult", "getResult"),
+                          ("merchantoffer.getUses", "getUses"),
+                          ("merchantoffer.getMaxUses", "getMaxUses"),
+                          ("merchantoffer.isOutOfStock", "isOutOfStock")):
+            picked = try_pick_method(mo, name)
+            if picked is not None:
+                put(key, picked)
     blk = need(classes, "net.minecraft.world.level.block.Block")
     req = try_pick(blk, "net.minecraft.world.flag.FeatureFlagSet requiredFeatures")
     if req is not None:
