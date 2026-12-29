@@ -840,6 +840,7 @@ public final class GeoPathOpsProbe {
             requestBlocks(client, source, "ops-power-lever-after", powerLeverX, powerLeverY, powerLeverZ,
                     powerLeverX, powerLeverY, powerLeverZ, deadline);
             Integer leverStateAfter = source.stateIdAt(powerLeverX, powerLeverY, powerLeverZ);
+            System.out.println("GEO_OPS_PROBE_MINECART_POWER_CHECK x=" + railX + " y=" + railY + " z=" + railZ);
             JsonObject cartAfter = requestEntities(client, source, "ops-cart-after", 32, deadline);
             double cartX1 = cartX0, cartY1 = cartY0, cartZ1 = cartZ0;
             boolean cartFoundAfter = false;
@@ -1250,7 +1251,10 @@ public final class GeoPathOpsProbe {
             // 18) fishing: cast rod at a water source, observe fishing_bobber entity, reel in.
             JsonObject fishState = awaitPlayerStateJson(client, source, deadline);
             int fishX = (int) Math.floor(fishState.get("x").getAsDouble());
-            int fishY = (int) Math.floor(fishState.get("y").getAsDouble()) - 1;
+            // Put the water source at feet level (the surface one block below the eye): the
+            // previous y-1 hole placed the bobber above the water block, so vanilla never
+            // started the bite timer (biting stayed false for the whole wait).
+            int fishY = (int) Math.floor(fishState.get("y").getAsDouble());
             int fishZ = (int) Math.floor(fishState.get("z").getAsDouble()) + 2;
             System.out.println("GEO_OPS_PROBE_FISH_READY x=" + fishX + " y=" + fishY + " z=" + fishZ);
             drainTicks(client, source, 20, deadline);
