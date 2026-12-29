@@ -1131,6 +1131,7 @@ public final class BridgeHooks {
                 return;
             }
             gameModeClickButton.invoke(gameModeField.get(client), containerId, buttonId);
+            log("MC_AI_AGENT_MENU_BUTTON tick=" + tickCount + " containerId=" + containerId + " button=" + buttonId);
             JsonObject delta = new JsonObject();
             delta.addProperty("containerId", containerId);
             delta.addProperty("buttonId", buttonId);

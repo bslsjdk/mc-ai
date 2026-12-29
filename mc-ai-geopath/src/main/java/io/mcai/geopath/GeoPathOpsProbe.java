@@ -1350,16 +1350,43 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED enchantOptions missing/empty enchantmentId");
                 return 1;
             }
+            JsonObject enchantXpState = awaitPlayerStateJson(client, source, deadline);
+            System.out.println("GEO_OPS_PROBE_ENCHANT_XP level=" + enchantXpState.get("experienceLevel")
+                    + " progress=" + enchantXpState.get("experienceProgress")
+                    + " optionCost=" + (enchantOptions == null ? -1 : enchantOptions.get(optionButton).getAsJsonObject().get("levelCost").getAsInt()));
+            JsonObject enchantBeforeClick = requestContainer(client, source, "ops-enchant-before-click", deadline);
+            JsonObject beforeSlot0 = null;
+            if (enchantBeforeClick != null) {
+                for (var element : enchantBeforeClick.getAsJsonArray("slots")) {
+                    JsonObject slot = element.getAsJsonObject();
+                    if (slot.get("slot").getAsInt() == 0) { beforeSlot0 = slot; break; }
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_ENCHANT_INPUT slot0=" + (beforeSlot0 == null ? "empty" : beforeSlot0.toString()));
             JsonObject enchantClick = BridgeClient.message("click_menu_button");
             enchantClick.addProperty("requestId", "ops-enchant-click");
             enchantClick.addProperty("buttonId", optionButton);
             client.send(enchantClick);
             JsonObject enchantClickResult = awaitTerminalAction(client, source, "ops-enchant-click", deadline);
-            drainTicks(client, source, 10, deadline);
-            JsonObject enchantDone = requestContainer(client, source, "ops-enchant-done", deadline);
-            JsonObject swordComponents = containerSlotComponents(enchantDone, 0);
-            JsonObject enchMap = swordComponents != null && swordComponents.has("enchantments")
-                    ? swordComponents.getAsJsonObject("enchantments") : null;
+            JsonObject enchantDone = null;
+            JsonObject enchMap = null;
+            for (int attempt = 0; attempt < 20; attempt++) {
+                drainTicks(client, source, 8, deadline);
+                enchantDone = requestContainer(client, source, "ops-enchant-done-" + attempt, deadline);
+                JsonObject swordComponents = containerSlotComponents(enchantDone, 0);
+                enchMap = swordComponents != null && swordComponents.has("enchantments")
+                        ? swordComponents.getAsJsonObject("enchantments") : null;
+                if (enchMap != null && enchMap.size() > 0) break;
+            }
+            String doneSlot0 = "empty";
+            if (enchantDone != null) {
+                for (var element : enchantDone.getAsJsonArray("slots")) {
+                    JsonObject slot = element.getAsJsonObject();
+                    if (slot.get("slot").getAsInt() == 0) { doneSlot0 = slot.toString(); break; }
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_ENCHANT_DONE slot0=" + doneSlot0 + " enchanted=" + (enchMap == null ? 0 : enchMap.size()));
+            if (enchMap == null) enchMap = new JsonObject();
             boolean enchantOk = enchantClickResult != null
                     && "COMPLETED".equals(enchantClickResult.get("status").getAsString())
                     && enchMap != null && enchMap.size() > 0;
