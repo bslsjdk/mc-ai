@@ -307,6 +307,53 @@ jobs:
             ${{ runner.temp }}/mcai-vanilla-26.3-full/client-stdout.log
           if-no-files-found: ignore
 
+
+  launcher-vanilla-2641-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher distribution
+        run: ./gradlew :mc-ai-launcher:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL, SDL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Install vanilla 26.4.1 (minimal assets), generate world and launch real vanilla client
+        run: tools/run_launcher_vanilla_test.sh "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" "$RUNNER_TEMP/mcai-vanilla-26.4.1" 26.4.1 25 minimal
+
+      - name: Install vanilla 26.4.1 (full assets for comparison) and launch real vanilla client
+        run: tools/run_launcher_vanilla_test.sh "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" "$RUNNER_TEMP/mcai-vanilla-26.4.1-full" 26.4.1 25 full
+
+      - name: Upload launcher 26.4.1 test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-vanilla-2641-test
+          path: |
+            ${{ runner.temp }}/mcai-vanilla-26.4.1/client-stdout.log
+            ${{ runner.temp }}/mcai-vanilla-26.4.1/launcher.out
+            ${{ runner.temp }}/mcai-vanilla-26.4.1/install.log
+            ${{ runner.temp }}/mcai-vanilla-26.4.1/server/server.log
+            ${{ runner.temp }}/mcai-vanilla-26.4.1/game/mcai-session.json
+            ${{ runner.temp }}/mcai-vanilla-26.4.1/game/logs/latest.log
+            ${{ runner.temp }}/mcai-vanilla-26.4.1-full/install.log
+            ${{ runner.temp }}/mcai-vanilla-26.4.1-full/launcher.out
+            ${{ runner.temp }}/mcai-vanilla-26.4.1-full/client-stdout.log
+          if-no-files-found: ignore
   headless-experiment:
     needs: build
     runs-on: ubuntu-latest
@@ -576,6 +623,73 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-26.3/server/server.log
           if-no-files-found: ignore
 
+
+  geopath-state-probe-2641:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent jar and geopath state probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Install Java 25 and generate 26.4.1 identity agent mappings
+        run: |
+          LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+          JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+          echo "$JAVA25_LINE"
+          JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+          echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+          "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-2641" --version 26.4.1
+          python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-2641/versions/26.4.1/26.4.1.jar" "$RUNNER_TEMP/mappings-26.4.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+          wc -l "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+
+      - name: Run GeoPath3D WorldStateSource adapter probe on real 26.4.1 vanilla client
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION=26.4.1 MCAI_JAVA="$JAVA25" MCAI_LAUNCHER_ARGS="--rendered" \
+            tools/run_geopath_state_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-26.4.1.properties" \
+              "$RUNNER_TEMP/mcai-geopath-26.4.1"
+
+      - name: Upload geopath 26.4.1 state probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geopath-state-probe-2641
+          path: |
+            ${{ runner.temp }}/mcai-geopath-26.4.1/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-26.4.1/probe.out
+            ${{ runner.temp }}/mcai-geopath-26.4.1/launcher.out
+            ${{ runner.temp }}/mcai-geopath-26.4.1/server/server.log
+          if-no-files-found: ignore
   external-agent-probe-263:
     needs: build
     runs-on: ubuntu-latest
@@ -637,6 +751,67 @@ jobs:
             ${{ runner.temp }}/mcai-external-probe-263/server/server.log
           if-no-files-found: ignore
 
+
+  external-agent-probe-2641:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher, agent jar and protocol control client
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Install Java 25 and generate 26.4.1 identity agent mappings
+        run: |
+          LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+          JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+          echo "$JAVA25_LINE"
+          JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+          echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+          "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-2641" --version 26.4.1
+          python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-2641/versions/26.4.1/26.4.1.jar" "$RUNNER_TEMP/mappings-26.4.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+          wc -l "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+
+      - name: Run external-agent deterministic E2E probe on real 26.4.1 client
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION=26.4.1 MCAI_JAVA="$JAVA25" MCAI_LAUNCHER_ARGS="--rendered" \
+            tools/run_external_agent_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol" \
+              "$RUNNER_TEMP/agent-mapping-26.4.1.properties" \
+              "$RUNNER_TEMP/mcai-external-probe-2641"
+
+      - name: Upload external-agent probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: external-agent-probe-2641
+          path: |
+            ${{ runner.temp }}/mcai-external-probe-2641/probe.out
+            ${{ runner.temp }}/mcai-external-probe-2641/client-stdout.log
+            ${{ runner.temp }}/mcai-external-probe-2641/launcher.out
+            ${{ runner.temp }}/mcai-external-probe-2641/server/server.log
+          if-no-files-found: ignore
   launcher-asset-multi-263:
     needs: build
     runs-on: ubuntu-latest
@@ -1084,6 +1259,73 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-place-26.3/server/server.log
           if-no-files-found: ignore
 
+
+  geopath-place-probe-2641:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent jar and geopath place probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Install Java 25 and generate 26.4.1 identity agent mappings
+        run: |
+          LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+          JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+          echo "$JAVA25_LINE"
+          JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+          echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+          "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-2641" --version 26.4.1
+          python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-2641/versions/26.4.1/26.4.1.jar" "$RUNNER_TEMP/mappings-26.4.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+          wc -l "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+
+      - name: Run interaction place/ops/crafting/furnace probe on real 26.4.1 client
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION=26.4.1 MCAI_JAVA="$JAVA25" MCAI_LAUNCHER_ARGS="--rendered" \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-26.4.1.properties" \
+              "$RUNNER_TEMP/mcai-geopath-place-26.4.1"
+
+      - name: Upload geopath 26.4.1 place probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geopath-place-probe-2641
+          path: |
+            ${{ runner.temp }}/mcai-geopath-place-26.4.1/probe.out
+            ${{ runner.temp }}/mcai-geopath-place-26.4.1/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-place-26.4.1/launcher.out
+            ${{ runner.temp }}/mcai-geopath-place-26.4.1/server/server.log
+          if-no-files-found: ignore
   geopath-state-probe-263-headless:
     needs: build
     runs-on: ubuntu-latest
@@ -1153,6 +1395,75 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-263-headless/server/server.log
           if-no-files-found: ignore
 
+
+  geopath-state-probe-2641-headless:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent jar and geopath state probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Install Java 25 and generate 26.4.1 identity agent mappings
+        run: |
+          LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+          JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+          echo "$JAVA25_LINE"
+          JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+          echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+          "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-2641" --version 26.4.1
+          python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-2641/versions/26.4.1/26.4.1.jar" "$RUNNER_TEMP/mappings-26.4.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+          wc -l "$RUNNER_TEMP/mappings-26.4.1.txt" "$RUNNER_TEMP/agent-mapping-26.4.1.properties"
+
+      - name: Run headless 26.4.1 state probe (render-skip)
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION=26.4.1 MCAI_JAVA="$JAVA25" MCAI_LAUNCHER_ARGS="" \
+            tools/run_geopath_state_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-26.4.1.properties" \
+              "$RUNNER_TEMP/mcai-geopath-2641-headless"
+          grep -q 'MC_AI_AGENT_RENDER_SKIP_INSTALLED' "$RUNNER_TEMP/mcai-geopath-2641-headless/client-stdout.log"
+          grep -q 'MC_AI_AGENT_RENDER_SKIPPED' "$RUNNER_TEMP/mcai-geopath-2641-headless/client-stdout.log"
+
+      - name: Upload geopath 26.4.1 headless artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geopath-state-probe-2641-headless
+          path: |
+            ${{ runner.temp }}/mcai-geopath-2641-headless/probe.out
+            ${{ runner.temp }}/mcai-geopath-2641-headless/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-2641-headless/launcher.out
+            ${{ runner.temp }}/mcai-geopath-2641-headless/server/server.log
+          if-no-files-found: ignore
   geopath-program-probe:
     needs: build
     runs-on: ubuntu-latest
