@@ -840,6 +840,7 @@ public final class GeoPathOpsProbe {
             requestBlocks(client, source, "ops-power-lever-after", powerLeverX, powerLeverY, powerLeverZ,
                     powerLeverX, powerLeverY, powerLeverZ, deadline);
             Integer leverStateAfter = source.stateIdAt(powerLeverX, powerLeverY, powerLeverZ);
+            System.out.println("GEO_OPS_PROBE_MINECART_POWER_CHECK x=" + railX + " y=" + railY + " z=" + railZ);
             JsonObject cartAfter = requestEntities(client, source, "ops-cart-after", 32, deadline);
             double cartX1 = cartX0, cartY1 = cartY0, cartZ1 = cartZ0;
             boolean cartFoundAfter = false;

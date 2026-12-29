@@ -126,6 +126,7 @@ GIVEN_GAMEMODE=0
 GIVEN_SHIELD=0
 GIVEN_RESPAWN=0
 GIVEN_VILLAGER=0
+GIVEN_CART_CHECK=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -337,6 +338,15 @@ for LOOP in $(seq 1 420); do
         echo "tp Tester $((PX+2)) $((PY+1)) $PZ" >&3
         echo "summon minecraft:minecart $(awk -v x="$PX" 'BEGIN{printf "%.2f", x+0.5}') $((PY+1)) $(awk -v z="$PZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
         GIVEN_CART_POWER=1
+      fi
+    fi
+    if [ "$GIVEN_CART_CHECK" = 0 ] && grep -q '^GEO_OPS_PROBE_MINECART_POWER_CHECK ' "$WORK/ops.out"; then
+      CXYZ=$(read_marker_xyz GEO_OPS_PROBE_MINECART_POWER_CHECK)
+      CX=$(echo "$CXYZ" | awk '{print $1}'); CY=$(echo "$CXYZ" | awk '{print $2}'); CZ=$(echo "$CXYZ" | awk '{print $3}')
+      if [ -n "$CX" ] && [ -n "$CZ" ]; then
+        echo "execute if block $CX $CY $CZ minecraft:powered_rail[powered=true] run say MC_RAIL_POWERED_TRUE" >&3
+        echo "execute if block $CX $CY $CZ minecraft:powered_rail[powered=false] run say MC_RAIL_POWERED_FALSE" >&3
+        GIVEN_CART_CHECK=1
       fi
     fi
     if [ "$GIVEN_FISH" = 0 ] && grep -q '^GEO_OPS_PROBE_FISH_READY ' "$WORK/ops.out"; then
