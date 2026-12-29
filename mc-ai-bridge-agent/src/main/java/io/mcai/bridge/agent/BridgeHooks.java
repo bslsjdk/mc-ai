@@ -584,6 +584,8 @@ public final class BridgeHooks {
         }
     }
 
+    private static int componentDiagCount = 0;
+
     private static void addSlotComponents(JsonObject entry, Object stack) {
         if (stack == null) return;
         try {
@@ -632,6 +634,13 @@ public final class BridgeHooks {
                 log("MC_AI_AGENT_COMPONENT_ERROR " + failure);
             }
             if (components.size() > 0) entry.add("components", components);
+            if (componentDiagCount++ < 4) {
+                log("MC_AI_AGENT_COMPONENT_DIAG methods damage=" + (itemStackGetDamage != null)
+                        + " max=" + (itemStackGetMaxDamage != null)
+                        + " ench=" + (itemStackGetEnchantments != null && itemEnchantmentsEntrySet != null
+                        && enchantmentDescription != null && holderValue != null && componentGetString != null)
+                        + " components=" + components.toString());
+            }
         } catch (Throwable failure) {
             log("MC_AI_AGENT_COMPONENT_OUTER_ERROR " + failure);
         }

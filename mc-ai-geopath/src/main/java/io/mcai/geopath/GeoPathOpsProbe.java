@@ -1385,7 +1385,8 @@ public final class GeoPathOpsProbe {
                     if (slot.get("slot").getAsInt() == 0) { doneSlot0 = slot.toString(); break; }
                 }
             }
-            System.out.println("GEO_OPS_PROBE_ENCHANT_DONE slot0=" + doneSlot0 + " enchanted=" + (enchMap == null ? 0 : enchMap.size()));
+            System.out.println("GEO_OPS_PROBE_ENCHANT_DONE slot0=" + doneSlot0 + " enchanted=" + (enchMap == null ? 0 : enchMap.size())
+                    + " snapshot=" + (enchantDone == null ? "null" : enchantDone.toString()));
             if (enchMap == null) enchMap = new JsonObject();
             boolean enchantOk = enchantClickResult != null
                     && "COMPLETED".equals(enchantClickResult.get("status").getAsString())
