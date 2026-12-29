@@ -575,6 +575,8 @@ def main():
 
     pl = need(classes, "net.minecraft.client.multiplayer.ClientPacketListener")
     put("packetlistener.class", pl["obf"])
+    if has_class(classes, "net.minecraft.world.flag.FeatureFlagSet"):
+        put("featureflagset.class", need(classes, "net.minecraft.world.flag.FeatureFlagSet")["obf"])
     is_feat = try_pick(pl, "boolean isFeatureEnabled(net.minecraft.world.flag.FeatureFlagSet)")
     if is_feat is not None:
         put("packetlistener.isFeatureEnabled", is_feat)

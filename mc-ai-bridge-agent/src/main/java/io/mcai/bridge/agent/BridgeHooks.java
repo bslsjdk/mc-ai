@@ -2533,7 +2533,7 @@ public final class BridgeHooks {
             worldBorderIsWithinBounds = wbCls.getMethod(required("worldborder.isWithinBounds"), bpCls);
         }
         if (MAPPING.getProperty("packetlistener.isFeatureEnabled") != null) {
-            Class<?> ffCls = Class.forName("net.minecraft.world.flag.FeatureFlagSet", false, loader);
+            Class<?> ffCls = Class.forName(required("featureflagset.class"), false, loader);
             packetListenerIsFeatureEnabled = Class.forName(required("packetlistener.class"), false, loader)
                     .getMethod(required("packetlistener.isFeatureEnabled"), ffCls);
         }
