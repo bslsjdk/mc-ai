@@ -308,8 +308,10 @@ for LOOP in $(seq 1 600); do
       fi
     fi
     if [ "$GIVEN_BOW" = 0 ] && grep -q '^GEO_OPS_PROBE_BOW_READY ' "$WORK/ops.out"; then
-      echo "kill @e[type=minecraft:slime]" >&3
-      echo "kill @e[type=minecraft:arrow]" >&3
+      # Clear all non-player entities before shooting so a real arrow cannot hit a stray
+      # cow/chicken and despawn before entities_snapshot sees it (1.21.1 flake). Breeding
+      # already finished earlier; later villager/mount phases summon their own entities.
+      echo "kill @e[type=!player]" >&3
       echo "clear Tester" >&3
       echo "give Tester minecraft:bow 1" >&3
       echo "give Tester minecraft:arrow 5" >&3
