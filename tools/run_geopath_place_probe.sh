@@ -127,6 +127,7 @@ GIVEN_SHIELD=0
 GIVEN_RESPAWN=0
 GIVEN_VILLAGER=0
 GIVEN_CART_CHECK=0
+GIVEN_MOUNT=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -287,6 +288,14 @@ for LOOP in $(seq 1 600); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_MOUNT" = 0 ] && grep -q '^GEO_OPS_PROBE_MOUNT_READY ' "$WORK/ops.out"; then
+      MXYZ=$(read_marker_xyz GEO_OPS_PROBE_MOUNT_READY)
+      MX=$(echo "$MXYZ" | awk '{print $1}'); MY=$(echo "$MXYZ" | awk '{print $2}'); MZ=$(echo "$MXYZ" | awk '{print $3}')
+      if [ -n "$MX" ] && [ -n "$MZ" ]; then
+        echo "summon minecraft:horse $(awk -v x="$MX" 'BEGIN{printf "%.2f", x+1.5}') $MY $(awk -v z="$MZ" 'BEGIN{printf "%.2f", z+0.5}') {PersistenceRequired:1b}" >&3
+        GIVEN_MOUNT=1
+      fi
     fi
     if [ "$GIVEN_VILLAGER" = 0 ] && grep -q '^GEO_OPS_PROBE_VILLAGER_READY ' "$WORK/ops.out"; then
       VXYZ=$(read_marker_xyz GEO_OPS_PROBE_VILLAGER_READY)

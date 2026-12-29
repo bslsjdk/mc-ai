@@ -1894,6 +1894,68 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_VILLAGER_OK");
             }
 
+            // 28) opt-in mount: tame/mount a real horse, verify passenger=true, then dismount.
+            if (System.getenv("MCAI_OPS_MOUNT") == null) {
+                System.out.println("GEO_OPS_PROBE_MOUNT_SKIPPED reason=opt_in");
+            } else {
+                JsonObject mState = awaitPlayerStateJson(client, source, deadline);
+                System.out.println("GEO_OPS_PROBE_MOUNT_READY x=" + mState.get("x") + " y=" + mState.get("y")
+                        + " z=" + mState.get("z"));
+                drainTicks(client, source, 25, deadline);
+                long horseId = -1;
+                long mountDeadline = Math.min(deadline, System.currentTimeMillis() + 8000L);
+                while (System.currentTimeMillis() < mountDeadline && horseId < 0) {
+                    JsonObject ents = requestEntities(client, source, "ops-mount-horse", 12, mountDeadline);
+                    if (ents != null) {
+                        for (var element : ents.getAsJsonArray("entities")) {
+                            JsonObject e = element.getAsJsonObject();
+                            if ("minecraft:horse".equals(e.get("type").getAsString())) {
+                                horseId = e.get("entityId").getAsLong();
+                                break;
+                            }
+                        }
+                    }
+                    if (horseId < 0) drainTicks(client, source, 8, mountDeadline);
+                }
+                if (horseId < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED horse missing for mount probe");
+                    return 1;
+                }
+                boolean horseMounted = false;
+                for (int attempt = 0; attempt < 15 && !horseMounted; attempt++) {
+                    JsonObject ents = requestEntities(client, source, "ops-mount-find", 12, deadline);
+                    if (ents != null) {
+                        for (var element : ents.getAsJsonArray("entities")) {
+                            JsonObject e = element.getAsJsonObject();
+                            if ("minecraft:horse".equals(e.get("type").getAsString())) {
+                                horseId = e.get("entityId").getAsLong();
+                                break;
+                            }
+                        }
+                    }
+                    interactEntity(client, source, horseId, deadline);
+                    drainTicks(client, source, 8, deadline);
+                    JsonObject st = awaitPlayerStateJson(client, source, deadline);
+                    horseMounted = st.has("passenger") && st.get("passenger").getAsBoolean();
+                }
+                System.out.println("GEO_OPS_PROBE_MOUNT_RESULT horse=" + horseId + " passenger=" + horseMounted
+                        + " ok=" + horseMounted);
+                if (!horseMounted) {
+                    System.err.println("GEO_OPS_PROBE_FAILED horse mount did not set passenger");
+                    return 1;
+                }
+                sendInput(client, 0f, 0f, false, true, false);
+                drainTicks(client, source, 14, deadline);
+                client.send(BridgeClient.message("release_input"));
+                boolean horseDismounted = awaitPassenger(client, source, false, deadline);
+                System.out.println("GEO_OPS_PROBE_MOUNT_DISMOUNT passenger=" + horseDismounted + " ok=" + horseDismounted);
+                if (!horseDismounted) {
+                    System.err.println("GEO_OPS_PROBE_FAILED horse dismount did not clear passenger");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_MOUNT_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
