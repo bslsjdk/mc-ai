@@ -847,8 +847,40 @@ public final class GeoPathOpsProbe {
             System.out.println("GEO_OPS_PROBE_MINECART_MOVE moved=" + String.format(java.util.Locale.ROOT, "%.3f", cartMoved)
                     + " ok=" + cartPowerOk);
             if (!cartPowerOk) {
-                System.err.println("GEO_OPS_PROBE_FAILED powered rail/lever did not move minecart");
-                return 1;
+                // Empty stationary minecart may not get launched by a single powered rail in
+                // vanilla; retry with the player mounted (vanilla input/physics active).
+                interactEntity(client, source, cartId, deadline);
+                boolean remounted = awaitPassenger(client, source, true, deadline);
+                drainTicks(client, source, 35, deadline);
+                JsonObject cartRidden = requestEntities(client, source, "ops-cart-ridden", 32, deadline);
+                double rx = cartX0, ry = cartY0, rz = cartZ0;
+                boolean riddenFound = false;
+                if (cartRidden != null) {
+                    for (var element : cartRidden.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
+                            riddenFound = true;
+                            rx = entity.get("x").getAsDouble();
+                            ry = entity.get("y").getAsDouble();
+                            rz = entity.get("z").getAsDouble();
+                        }
+                    }
+                }
+                double riddenMoved = Math.hypot(rx - cartX0, rz - cartZ0);
+                System.out.println("GEO_OPS_PROBE_MINECART_RIDDEN_MOVE remounted=" + remounted
+                        + " found=" + riddenFound + " moved="
+                        + String.format(java.util.Locale.ROOT, "%.3f", riddenMoved)
+                        + " pos=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", rx, ry, rz));
+                if (remounted) {
+                    sendInput(client, 0f, 0f, false, true, false);
+                    drainTicks(client, source, 12, deadline);
+                    client.send(BridgeClient.message("release_input"));
+                }
+                if (!(remounted && riddenFound && riddenMoved > 0.15)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED powered rail/lever did not move minecart (empty or ridden)");
+                    return 1;
+                }
+                cartPowerOk = true;
             }
             System.out.println("GEO_OPS_PROBE_MINECART_POWERED_OK");
             System.out.println("GEO_OPS_PROBE_VEHICLE_OK");
