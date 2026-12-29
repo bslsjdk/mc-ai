@@ -1227,6 +1227,12 @@ public final class BridgeHooks {
             }
             Object packet = respawnPacketCtor.newInstance(respawnAction);
             packetListenerSend.invoke(connection, packet);
+            // Vanilla DeathScreen does player.respawn() AND minecraft.setScreen(null); sending
+            // only the packet leaves the death/loading screen in place and the client never
+            // becomes controllable again. Clear the screen immediately after the packet.
+            if (setScreen != null && activeClient != null) {
+                setScreen.invoke(activeClient, (Object) null);
+            }
             pendingRespawnRequestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
             pendingRespawnCommand = command;
             respawnStartTick = tickCount;
@@ -1242,7 +1248,8 @@ public final class BridgeHooks {
         if (pendingRespawnRequestId.isEmpty()) return;
         boolean screenGone = !state.has("screen") || state.get("screen").getAsString().isEmpty();
         boolean controllable = state.has("controllable") && state.get("controllable").getAsBoolean();
-        if (screenGone && controllable) {
+        float health = state.has("health") ? state.get("health").getAsFloat() : 0f;
+        if (screenGone && controllable && health > 0f) {
             JsonObject delta = new JsonObject();
             delta.addProperty("controllable", true);
             delta.addProperty("deathScreenGone", true);
