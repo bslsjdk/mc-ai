@@ -240,7 +240,7 @@ class LauncherUnitTest {
         assertTrue(report2641.callable(io.mcai.version.CapabilityId.ENCHANTING));
         assertTrue(report2641.callable(io.mcai.version.CapabilityId.ANVIL));
         assertTrue(report2641.callable(io.mcai.version.CapabilityId.FISHING));
-        assertFalse(report2641.callable(io.mcai.version.CapabilityId.ENTITY_ATTACK));
+        assertTrue(report2641.callable(io.mcai.version.CapabilityId.ENTITY_ATTACK));
         var report = catalog.detectCapabilities(target, true, true);
         assertTrue(report.callable(io.mcai.version.CapabilityId.CLIENT_WORLD_JOIN));
         assertTrue(report.callable(io.mcai.version.CapabilityId.PLAYER_STATE));
@@ -248,9 +248,7 @@ class LauncherUnitTest {
         assertTrue(report.callable(io.mcai.version.CapabilityId.MOVEMENT));
         assertTrue(report.callable(io.mcai.version.CapabilityId.CRAFTING));
         assertTrue(report.callable(io.mcai.version.CapabilityId.CONTAINER));
-        assertFalse(report.callable(io.mcai.version.CapabilityId.ENTITY_ATTACK));
-        assertEquals(io.mcai.version.MissingReason.NOT_VERIFIED,
-                report.missingReason(io.mcai.version.CapabilityId.ENTITY_ATTACK).orElseThrow().reason());
+        assertTrue(report.callable(io.mcai.version.CapabilityId.ENTITY_ATTACK));
         assertFalse(report.degradations().isEmpty());
         var missing = catalog.detectCapabilities(baseline, false, false);
         assertEquals(io.mcai.version.CapabilityAvailability.UNAVAILABLE,
