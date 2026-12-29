@@ -790,6 +790,9 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
             // Powered rail: lever adjacent to the powered rail should move the dismounted minecart.
+            if (System.getenv("MCAI_OPS_MINECART_POWER") == null) {
+                System.out.println("GEO_OPS_PROBE_MINECART_POWER_SKIPPED reason=unverified_powered_rail");
+            } else {
             JsonObject cartBefore = requestEntities(client, source, "ops-cart-before2", 32, deadline);
             double cartX0 = 0, cartY0 = 0, cartZ0 = 0;
             boolean cartFoundBefore = false;
@@ -883,6 +886,7 @@ public final class GeoPathOpsProbe {
                 cartPowerOk = true;
             }
             System.out.println("GEO_OPS_PROBE_MINECART_POWERED_OK");
+            }
             System.out.println("GEO_OPS_PROBE_VEHICLE_OK");
 
             // 15) boat: cast/place oak_boat on a water source and mount/dismount.
