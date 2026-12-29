@@ -507,7 +507,7 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
             // Smelting takes 200 client ticks; wait a little beyond one item.
-            drainTicks(client, source, 215, deadline);
+            drainTicks(client, source, 260, deadline);
             JsonObject furnaceDone = requestContainer(client, source, "ops-furnace-done", deadline);
             String smelted = containerSlotItem(furnaceDone, 2);
             int ingotCount = containerSlotCount(furnaceDone, 2);
