@@ -247,4 +247,31 @@ class LauncherUnitTest {
                 missing.missingReason(io.mcai.version.CapabilityId.PLAYER_STATE).orElseThrow().reason());
     }
 
+    @Test
+    void headlessDefaultAndRenderedSwitch(@TempDir Path temp) throws Exception {
+        VersionJson version = VersionJson.parse(VERSION_JSON);
+        Path root = temp.resolve("root");
+        Files.createDirectories(root.resolve("libraries/a/b/1"));
+        Files.writeString(root.resolve("libraries/a/b/1/b-1.jar"), "x");
+        Files.createDirectories(root.resolve("versions/1.21.1"));
+        Files.writeString(root.resolve("versions/1.21.1/1.21.1.jar"), "x");
+        JavaInfo java = new JavaInfo(Path.of("/opt/java/bin/java"), 21, "openjdk", false);
+        CommandBuilder.LaunchContext headlessContext = new CommandBuilder.LaunchContext(java, root, "1.21.1",
+                version, temp.resolve("game"), root.resolve("assets"), temp.resolve("natives"), null,
+                Account.offline("Tester"), 512, List.of(), List.of(), true);
+        assertTrue(CommandBuilder.build(headlessContext).contains("-Dmcai.agent.headless=true"));
+        CommandBuilder.LaunchContext renderedContext = new CommandBuilder.LaunchContext(java, root, "1.21.1",
+                version, temp.resolve("game"), root.resolve("assets"), temp.resolve("natives"), null,
+                Account.offline("Tester"), 512, List.of("--rendered"), List.of(), false);
+        List<String> rendered = CommandBuilder.build(renderedContext);
+        assertTrue(rendered.contains("-Dmcai.agent.headless=false"));
+        assertFalse(rendered.contains("-Dmcai.agent.headless=true"));
+        CommandBuilder.LaunchContext overrideContext = new CommandBuilder.LaunchContext(java, root, "1.21.1",
+                version, temp.resolve("game"), root.resolve("assets"), temp.resolve("natives"), null,
+                Account.offline("Tester"), 512, List.of("-Dmcai.agent.headless=false"), List.of(), true);
+        List<String> overridden = CommandBuilder.build(overrideContext);
+        assertTrue(overridden.contains("-Dmcai.agent.headless=false"));
+        assertFalse(overridden.contains("-Dmcai.agent.headless=true"));
+    }
+
 }

@@ -148,6 +148,15 @@ if [ "$JOINED" != 1 ]; then
 fi
 JOIN_MS=$(( $(date +%s%3N) - LAUNCH_START_MS ))
 echo "JOIN_METRICS version=$VERSION assets=$ASSET_POLICY attempt=$LAST_ATTEMPT join_ms=$JOIN_MS"
+if [ -f "$SESSION" ]; then
+  CLIENT_PID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['pid'])" "$SESSION" 2>/dev/null || true)
+  if [ -n "${CLIENT_PID:-}" ]; then
+    RSS_KB=$(ps -o rss= -p "$CLIENT_PID" 2>/dev/null | tr -d ' ' || true)
+    if [ -n "${RSS_KB:-}" ]; then
+      echo "PROCESS_METRICS version=$VERSION assets=$ASSET_POLICY pid=$CLIENT_PID rss_kb=$RSS_KB rss_mb=$(awk -v k="$RSS_KB" 'BEGIN{printf "%.1f", k/1024}')"
+    fi
+  fi
+fi
 grep -E 'joined the game|Time elapsed:|Loaded [0-9]+ advancements' "$CLIENT_LOG" | tail -6 || true
 cp "$CLIENT_LOG" "$WORK/client-stdout.log" 2>/dev/null || true
 echo "== client entered the world; stopping via launcher"

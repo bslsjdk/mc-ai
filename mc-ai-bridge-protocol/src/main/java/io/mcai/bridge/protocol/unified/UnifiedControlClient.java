@@ -28,6 +28,7 @@ public final class UnifiedControlClient implements Closeable {
     private final Map<String, ActionResult> results = new LinkedHashMap<>();
     private final List<ActionResult> history = new ArrayList<>();
     private PlayerState latestPlayer;
+    private JsonObject lastPlayerMessage;
     private long latestTick = -1;
     private JsonObject lastBlockDelta;
     private CapabilitySnapshot capabilities;
@@ -50,6 +51,22 @@ public final class UnifiedControlClient implements Closeable {
     }
 
     public PlayerState latestPlayer() { return latestPlayer; }
+    public JsonObject lastPlayerMessage() { return lastPlayerMessage; }
+
+    /** Optional additive experience/food fields from the latest player_state, or null if absent. */
+    public PlayerExperience playerExperience() {
+        return PlayerExperience.from(lastPlayerMessage);
+    }
+
+    /** Optional additive components of one slot in an inventory/container snapshot; null if absent. */
+    public SlotComponents slotComponents(JsonObject snapshot, int slotId) {
+        if (snapshot == null || !snapshot.has("slots")) return null;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (slot.has("slot") && slot.get("slot").getAsInt() == slotId) return SlotComponents.fromSlot(slot);
+        }
+        return null;
+    }
     public long latestTick() { return latestTick; }
     public JsonObject lastBlockDelta() { return lastBlockDelta; }
     public CapabilitySnapshot capabilities() { return capabilities; }
@@ -195,6 +212,191 @@ public final class UnifiedControlClient implements Closeable {
         }
     }
 
+    /**
+     * Outer unified operation API: one OperationResult for observations and actions. For wire
+     * compatibility with the current agent, action operations are sent as their direct command
+     * (type + requestId) and mapped from action_result; observation operations use the existing
+     * request/snapshot messages. No silence is treated as success.
+     */
+    public OperationResult executeOperation(String operation, JsonObject arguments, long timeoutMs)
+            throws IOException {
+        if (operation == null || operation.isBlank()) throw new IllegalArgumentException("operation required");
+        JsonObject args = arguments == null ? new JsonObject() : arguments.deepCopy();
+        if (isActionOperation(operation) || UnifiedOperations.PLAYER_STATE.equals(operation)
+                || UnifiedOperations.INVENTORY.equals(operation)
+                || UnifiedOperations.CONTAINER.equals(operation)
+                || UnifiedOperations.CAPABILITY_DISCOVERY.equals(operation)
+                || UnifiedOperations.WORLD_BLOCKS.equals(operation)
+                || UnifiedOperations.ENTITIES.equals(operation)) {
+            return executeNativeOperation(operation, args, timeoutMs);
+        }
+        if (UnifiedOperations.ITEM_PICKUP.equals(operation)) {
+            return waitForPickup(operation, args, timeoutMs);
+        }
+        return operationFailure(operation, ExecutionState.UNSUPPORTED,
+                "unknown unified operation: " + operation,
+                new ApiError("NOT_IMPLEMENTED", "operation not implemented: " + operation, false,
+                        ErrorReason.NOT_IMPLEMENTED));
+    }
+
+    private OperationResult executeNativeOperation(String operation, JsonObject args, long timeoutMs)
+            throws IOException {
+        String requestId = nextRequestId("op");
+        JsonObject request = new JsonObject();
+        request.addProperty("type", UnifiedOperations.MESSAGE_OPERATION_REQUEST);
+        request.addProperty("requestId", requestId);
+        request.addProperty("operation", operation);
+        request.add("arguments", args.deepCopy());
+        bridge.send(request);
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        while (true) {
+            JsonObject message = nextMessage(deadline);
+            if (message == null) {
+                return new OperationResult(requestId, operation, ExecutionState.TIMEOUT, false,
+                        "timed out waiting for operation_result",
+                        new ApiError("TIMEOUT", "no operation_result within " + timeoutMs + "ms", false,
+                                ErrorReason.TIMEOUT), new JsonObject(), latestTick);
+            }
+            ingest(message);
+            if (UnifiedOperations.MESSAGE_OPERATION_RESULT.equals(type(message))
+                    && requestId.equals(string(message, "requestId"))) {
+                return OperationResult.from(message);
+            }
+        }
+    }
+
+    private OperationResult executeActionOperation(String operation, JsonObject args, long timeoutMs)
+            throws IOException {
+        if (UnifiedOperations.ITEM_USE.equals(operation)) {
+            boolean hold = args.has("holdTicks");
+            JsonObject commandArgs = args.deepCopy();
+            if (hold) {
+                commandArgs.addProperty("ticks", commandArgs.get("holdTicks").getAsInt());
+                commandArgs.remove("holdTicks");
+                return mapActionResult(operation, executeWireAction(UnifiedOperations.ACTION_USE_HOLD,
+                        commandArgs, timeoutMs));
+            }
+            return mapActionResult(operation, executeWireAction(UnifiedOperations.ACTION_USE,
+                    commandArgs, timeoutMs));
+        }
+        return mapActionResult(operation, executeWireAction(operation, args, timeoutMs));
+    }
+
+    private ActionResult executeWireAction(String wireAction, JsonObject args, long timeoutMs) throws IOException {
+        return executeAction(wireAction, args, timeoutMs);
+    }
+
+    private OperationResult mapActionResult(String operation, ActionResult result) {
+        JsonObject observation = result.stateDelta() == null ? new JsonObject() : result.stateDelta().deepCopy();
+        long tick = latestTick;
+        if (result.status() == ActionStatus.COMPLETED) {
+            return new OperationResult(result.requestId(), operation, ExecutionState.VERIFIED, true,
+                    result.reason().isEmpty() ? "action completed with stateDelta" : result.reason(),
+                    null, observation, tick);
+        }
+        if (result.status() == ActionStatus.ACCEPTED || result.status() == ActionStatus.STARTED) {
+            return new OperationResult(result.requestId(), operation, ExecutionState.RUNNING, false,
+                    result.reason(), null, observation, tick);
+        }
+        ExecutionState state = result.status() == ActionStatus.REJECTED
+                && ("UNSUPPORTED".equals(result.errorCode()) || "NOT_IMPLEMENTED".equals(result.errorCode()))
+                ? ExecutionState.UNSUPPORTED
+                : (result.status() == ActionStatus.REJECTED ? ExecutionState.FAILED : ExecutionState.FAILED);
+        ErrorReason reason = switch (result.errorCode()) {
+            case "UNSUPPORTED" -> ErrorReason.NOT_IMPLEMENTED;
+            case "NOT_IMPLEMENTED" -> ErrorReason.NOT_IMPLEMENTED;
+            case "TIMEOUT" -> ErrorReason.TIMEOUT;
+            case "INVALID_ARGUMENT" -> ErrorReason.INVALID_ARGUMENT;
+            case "NOT_VERIFIED" -> ErrorReason.NOT_VERIFIED;
+            case "ENVIRONMENT_MISSING" -> ErrorReason.ENVIRONMENT_MISSING;
+            case "VERSION_UNSUPPORTED" -> ErrorReason.VERSION_UNSUPPORTED;
+            case "LOADER_UNSUPPORTED" -> ErrorReason.LOADER_UNSUPPORTED;
+            case "DISABLED_BY_CONFIGURATION" -> ErrorReason.DISABLED_BY_CONFIGURATION;
+            case "PROTOCOL_UNSUPPORTED" -> ErrorReason.PROTOCOL_UNSUPPORTED;
+            default -> ErrorReason.ACTION_FAILED;
+        };
+        String code = result.errorCode().isEmpty() ? "ACTION_FAILED" : result.errorCode();
+        String message = result.reason().isEmpty() ? "action " + result.action() + " " + result.status() : result.reason();
+        return new OperationResult(result.requestId(), operation, state, false, result.reason(),
+                new ApiError(code, message, false, reason), observation, tick);
+    }
+
+    private OperationResult waitForPickup(String operation, JsonObject args, long timeoutMs) throws IOException {
+        String itemId = args.has("itemId") ? args.get("itemId").getAsString() : "";
+        long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
+        JsonObject before = requestInventory(Math.max(1L, deadline - System.currentTimeMillis()));
+        int baseline = before == null ? 0 : itemCount(before, itemId);
+        while (System.currentTimeMillis() < deadline) {
+            JsonObject after = requestInventory(Math.max(1L, deadline - System.currentTimeMillis()));
+            if (after != null && itemCount(after, itemId) > baseline) {
+                JsonObject observation = after.deepCopy();
+                observation.addProperty("itemId", itemId);
+                observation.addProperty("beforeCount", baseline);
+                observation.addProperty("afterCount", itemCount(after, itemId));
+                return new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
+                        "pickup verified by inventory_snapshot delta", null, observation, latestTick);
+            }
+            try {
+                Thread.sleep(20L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return operationFailure(operation, ExecutionState.TIMEOUT,
+                "no inventory increase for item " + itemId + " within " + timeoutMs + "ms",
+                new ApiError("TIMEOUT", "pickup not observed within " + timeoutMs + "ms", false,
+                        ErrorReason.TIMEOUT));
+    }
+
+    private static int itemCount(JsonObject inventorySnapshot, String itemId) {
+        if (inventorySnapshot == null || !inventorySnapshot.has("slots")) return 0;
+        int total = 0;
+        for (var element : inventorySnapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (slot.has("itemId") && itemId.equals(slot.get("itemId").getAsString())) {
+                total += slot.has("count") ? slot.get("count").getAsInt() : 1;
+            }
+        }
+        return total;
+    }
+
+    private static boolean isActionOperation(String operation) {
+        return switch (operation) {
+            case UnifiedOperations.ACTION_BREAK, UnifiedOperations.SELECT_SLOT,
+                    UnifiedOperations.ACTION_DROP, UnifiedOperations.CLICK_CONTAINER_SLOT,
+                    UnifiedOperations.ACTION_INTERACT, UnifiedOperations.ACTION_USE,
+                    UnifiedOperations.ACTION_ATTACK, UnifiedOperations.ACTION_USE_HOLD,
+                    UnifiedOperations.INVENTORY_MOVE_COMMAND, UnifiedOperations.INVENTORY_EQUIP_COMMAND,
+                    UnifiedOperations.ITEM_USE -> true;
+            default -> false;
+        };
+    }
+
+    private static OperationResult operationFailure(String operation, ExecutionState state, String detail,
+                                                    ApiError error) {
+        return new OperationResult(operation, operation, state, false, detail, error, new JsonObject(), -1L);
+    }
+
+    public ActionResult actionUse(String hand, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        if (hand != null) args.addProperty("hand", hand);
+        return executeAction(UnifiedOperations.ACTION_USE, args, timeoutMs);
+    }
+
+    public ActionResult actionUseHold(String hand, int ticks, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        if (hand != null) args.addProperty("hand", hand);
+        args.addProperty("ticks", ticks);
+        return executeAction(UnifiedOperations.ACTION_USE_HOLD, args, timeoutMs);
+    }
+
+    public ActionResult actionAttack(int entityId, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("entityId", entityId);
+        return executeAction(UnifiedOperations.ACTION_ATTACK, args, timeoutMs);
+    }
+
     public ActionResult actionBreak(int x, int y, int z, String face, long timeoutMs) throws IOException {
         JsonObject args = new JsonObject();
         args.addProperty("x", x);
@@ -305,6 +507,7 @@ public final class UnifiedControlClient implements Closeable {
         if ("player_state".equals(type)) {
             try {
                 latestPlayer = PlayerState.from(message);
+                lastPlayerMessage = message.deepCopy();
                 latestTick = latestPlayer.tick();
             } catch (RuntimeException ignored) {
                 // ignore malformed frame

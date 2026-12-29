@@ -1,5 +1,6 @@
 package io.mcai.bridge.protocol.unified;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.mcai.bridge.protocol.BridgeEndpoint;
@@ -42,12 +43,38 @@ class UnifiedControlClientTest {
                             + "\"z\":2.0,\"vx\":0.0,\"vy\":0.0,\"vz\":0.0,\"yaw\":0.0,\"pitch\":0.0,"
                             + "\"onGround\":true,\"controllable\":true}"));
                     String commandType = "";
+                    int inventoryCalls = 0;
                     while (true) {
                         JsonObject command = JsonLines.read(reader);
                         if (command == null) break;
                         received.add(command);
                         commandType = command.has("type") ? command.get("type").getAsString() : "";
-                        if ("action_break".equals(commandType)) {
+                        if ("operation_request".equals(commandType)) {
+                            String requestId = command.get("requestId").getAsString();
+                            String operation = command.get("operation").getAsString();
+                            if ("action_break".equals(operation)) {
+                                JsonLines.write(out, json("{\"type\":\"operation_result\",\"requestId\":\""
+                                        + requestId + "\",\"operation\":\"action_break\",\"state\":\"VERIFIED\","
+                                        + "\"verified\":true,\"detail\":\"block changed\",\"observation\":{"
+                                        + "\"afterBlockId\":\"air\"},\"tick\":6}"));
+                            } else if ("item.use".equals(operation)) {
+                                JsonLines.write(out, json("{\"type\":\"operation_result\",\"requestId\":\""
+                                        + requestId + "\",\"operation\":\"item.use\",\"state\":\"VERIFIED\","
+                                        + "\"verified\":true,\"detail\":\"used\",\"observation\":{"
+                                        + "\"itemUsed\":true},\"tick\":6}"));
+                            } else if ("inventory".equals(operation)) {
+                                JsonLines.write(out, json("{\"type\":\"operation_result\",\"requestId\":\""
+                                        + requestId + "\",\"operation\":\"inventory\",\"state\":\"VERIFIED\","
+                                        + "\"verified\":true,\"detail\":\"inventory\",\"observation\":{"
+                                        + "\"type\":\"inventory_snapshot\",\"selectedSlot\":0,\"slots\":[]},"
+                                        + "\"tick\":6}"));
+                            }
+                        } else if ("action_use".equals(commandType)) {
+                            String requestId = command.get("requestId").getAsString();
+                            JsonLines.write(out, json("{\"type\":\"action_result\",\"requestId\":\""
+                                    + requestId + "\",\"action\":\"action_use\",\"status\":\"COMPLETED\","
+                                    + "\"ticks\":2,\"stateDelta\":{\"itemUsed\":true}}"));
+                        } else if ("action_break".equals(commandType)) {
                             String requestId = command.get("requestId").getAsString();
                             JsonLines.write(out, json("{\"type\":\"action_result\",\"requestId\":\""
                                     + requestId + "\",\"action\":\"action_break\",\"status\":\"STARTED\","
@@ -63,8 +90,19 @@ class UnifiedControlClientTest {
                                     + "\"stateDelta\":{}}"));
                         } else if ("request_inventory".equals(commandType)) {
                             String requestId = command.get("requestId").getAsString();
-                            JsonLines.write(out, json("{\"type\":\"inventory_snapshot\",\"requestId\":\""
-                                    + requestId + "\",\"selectedSlot\":0,\"slots\":[]}"));
+                            inventoryCalls++;
+                            JsonArray slots = new JsonArray();
+                            if (inventoryCalls >= 3) {
+                                JsonObject stack = new JsonObject();
+                                stack.addProperty("slot", 0);
+                                stack.addProperty("itemId", "stone");
+                                stack.addProperty("count", inventoryCalls - 2);
+                                slots.add(stack);
+                            }
+                            JsonObject snapshot = json("{\"type\":\"inventory_snapshot\",\"requestId\":\""
+                                    + requestId + "\",\"selectedSlot\":0,\"slots\":[]}");
+                            snapshot.add("slots", slots);
+                            JsonLines.write(out, snapshot);
                         } else if ("request_capabilities".equals(commandType)) {
                             JsonLines.write(out, json("{\"type\":\"capabilities_snapshot\",\"version\":\"26.3\","
                                     + "\"adapterId\":\"test-adapter\",\"loader\":\"vanilla\",\"capabilities\":["
@@ -107,6 +145,25 @@ class UnifiedControlClientTest {
                         new JsonObject(), 100);
                 assertEquals(ActionStatus.FAILED, timeout.status());
                 assertEquals("TIMEOUT", timeout.errorCode());
+                OperationResult outerBreak = client.executeOperation(UnifiedOperations.ACTION_BREAK,
+                        json("{\"x\":3,\"y\":64,\"z\":2}"), 1000);
+                assertEquals(ExecutionState.VERIFIED, outerBreak.state());
+                assertTrue(outerBreak.verified());
+                assertEquals("air", outerBreak.observation().get("afterBlockId").getAsString());
+                OperationResult outerUse = client.executeOperation(UnifiedOperations.ITEM_USE,
+                        json("{\"hand\":\"main\"}"), 1000);
+                assertEquals(ExecutionState.VERIFIED, outerUse.state());
+                assertTrue(outerUse.observation().get("itemUsed").getAsBoolean());
+                OperationResult outerInv = client.executeOperation(UnifiedOperations.INVENTORY,
+                        new JsonObject(), 1000);
+                assertEquals(ExecutionState.VERIFIED, outerInv.state());
+                OperationResult outerPickup = client.executeOperation(UnifiedOperations.ITEM_PICKUP,
+                        json("{\"itemId\":\"stone\"}"), 1000);
+                assertEquals(ExecutionState.VERIFIED, outerPickup.state());
+                assertEquals(1, outerPickup.observation().get("afterCount").getAsInt());
+                OperationResult outerUnknown = client.executeOperation("unknown.op", new JsonObject(), 100);
+                assertEquals(ExecutionState.UNSUPPORTED, outerUnknown.state());
+                assertEquals(ErrorReason.NOT_IMPLEMENTED, outerUnknown.error().reason());
             }
             peer.join(2000);
         }
