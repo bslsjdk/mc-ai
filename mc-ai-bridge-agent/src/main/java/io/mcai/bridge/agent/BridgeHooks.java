@@ -77,6 +77,11 @@ public final class BridgeHooks {
     private static Field hitResultField;
     private static Method gameModeEnsureCarried;
     private static Field gameModeCarriedIndexField;
+    private static Field experienceLevelField;
+    private static Field experienceProgressField;
+    private static Field totalExperienceField;
+    private static Method itemStackGetDamage;
+    private static Method itemStackGetMaxDamage;
     private static Field optionsField;
     private static Field optionsKeyUseField;
     private static Method keyMappingSetDown;
@@ -494,7 +499,7 @@ public final class BridgeHooks {
             }
             sendPlayerState(x, y, z, vx, vy, vz, yaw, pitch, ground, !screenOpen,
                     width, height, inWater, inLava, flying, swimming, passenger,
-                    sneaking, sprinting, eyeHeight, motionParams);
+                    sneaking, sprinting, eyeHeight, motionParams, player);
 
             if (tickCount % logEvery == 0) {
                 log("MC_AI_AGENT_TICK tick=" + tickCount + " pos=" + fmt(x, y, z) + " vel=" + fmt(vx, vy, vz)
@@ -540,6 +545,21 @@ public final class BridgeHooks {
             }
         } catch (Throwable failure) {
             log("MC_AI_AGENT_CARRIED_SLOT_ERROR " + failure);
+        }
+    }
+
+    private static void addSlotComponents(JsonObject entry, Object stack) {
+        if (stack == null || (itemStackGetDamage == null && itemStackGetMaxDamage == null)) return;
+        try {
+            int maxDamage = itemStackGetMaxDamage == null ? 0 : ((Number) itemStackGetMaxDamage.invoke(stack)).intValue();
+            int damage = itemStackGetDamage == null ? 0 : ((Number) itemStackGetDamage.invoke(stack)).intValue();
+            if (maxDamage <= 0 && damage <= 0) return;
+            JsonObject components = new JsonObject();
+            if (damage >= 0) components.addProperty("damage", damage);
+            if (maxDamage >= 0) components.addProperty("maxDamage", maxDamage);
+            entry.add("components", components);
+        } catch (Throwable failure) {
+            // optional additive fields
         }
     }
 
@@ -843,6 +863,7 @@ public final class BridgeHooks {
                             entry.addProperty("slot", index);
                             entry.addProperty("itemId", String.valueOf(key));
                             entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                            addSlotComponents(entry, stack);
                             slots.add(entry);
                         }
                     }
@@ -1035,6 +1056,7 @@ public final class BridgeHooks {
                 entry.addProperty("slot", index);
                 entry.addProperty("itemId", String.valueOf(key));
                 entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                addSlotComponents(entry, stack);
                 slots.add(entry);
             }
             index++;
@@ -1237,6 +1259,7 @@ public final class BridgeHooks {
                                 "useItemOn result=" + result, "", new JsonObject());
                     } else {
                         Object result = gameModeUseItem.invoke(gameMode, player, hand);
+                        log("MC_AI_AGENT_USE_ITEM_NO_COORD result=" + result + " tick=" + tickCount);
                         sendActionResult(command, "action_use", "COMPLETED", 0,
                                 "useItem result=" + result, "", new JsonObject());
                     }
@@ -1629,7 +1652,7 @@ public final class BridgeHooks {
                                         double width, double height, boolean inWater, boolean inLava,
                                         boolean flying, boolean swimming, boolean passenger,
                                         boolean sneaking, boolean sprinting, double eyeHeight,
-                                        double[] motionParams) {
+                                        double[] motionParams, Object player) {
         if (server == null || !server.isConnected()) {
             return;
         }
@@ -1654,6 +1677,15 @@ public final class BridgeHooks {
         state.addProperty("flying", flying);
         state.addProperty("swimming", swimming);
         state.addProperty("passenger", passenger);
+        try {
+            if (experienceLevelField != null && experienceProgressField != null && totalExperienceField != null) {
+                state.addProperty("experienceLevel", experienceLevelField.getInt(player));
+                state.addProperty("experienceProgress", experienceProgressField.getFloat(player));
+                state.addProperty("totalExperience", totalExperienceField.getInt(player));
+            }
+        } catch (Throwable failure) {
+            // optional additive fields; absence means unknown
+        }
         state.addProperty("sneaking", sneaking);
         state.addProperty("sprinting", sprinting);
         state.addProperty("eyeHeight", eyeHeight);
@@ -1928,6 +1960,13 @@ public final class BridgeHooks {
             }
         }
         getInventory = playerClass2.getMethod(required("player.getInventory"));
+        if (MAPPING.getProperty("player.experienceLevel") != null
+                && MAPPING.getProperty("player.experienceProgress") != null
+                && MAPPING.getProperty("player.totalExperience") != null) {
+            experienceLevelField = fieldAny(playerClass2, required("player.experienceLevel"));
+            experienceProgressField = fieldAny(playerClass2, required("player.experienceProgress"));
+            totalExperienceField = fieldAny(playerClass2, required("player.totalExperience"));
+        }
         Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);
         inventoryItemsField = fieldAny(inventoryClass, required("inventory.items"));
         inventorySelectedField = fieldAny(inventoryClass, required("inventory.selected"));
@@ -1935,6 +1974,12 @@ public final class BridgeHooks {
         stackGetItem = itemStackClass.getMethod(required("itemstack.getItem"));
         stackGetCount = itemStackClass.getMethod(required("itemstack.getCount"));
         stackIsEmpty = itemStackClass.getMethod(required("itemstack.isEmpty"));
+        if (MAPPING.getProperty("itemstack.getDamageValue") != null) {
+            itemStackGetDamage = itemStackClass.getMethod(required("itemstack.getDamageValue"));
+        }
+        if (MAPPING.getProperty("itemstack.getMaxDamage") != null) {
+            itemStackGetMaxDamage = itemStackClass.getMethod(required("itemstack.getMaxDamage"));
+        }
         Class<?> builtinClass2 = Class.forName(required("builtinregistries.class"), false, loader);
         itemRegistry = builtinClass2.getField(required("builtinregistries.ITEM")).get(null);
         blockRegistry = builtinClass2.getField(required("builtinregistries.BLOCK")).get(null);

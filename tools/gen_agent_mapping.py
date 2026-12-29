@@ -268,6 +268,9 @@ def main():
     player = need(classes, "net.minecraft.world.entity.player.Player")
     put("player.class", player["obf"])
     put("player.getInventory", pick_method(player, "getInventory"))
+    for exp_field in ("experienceLevel", "experienceProgress", "totalExperience"):
+        if exp_field in player["fields"]:
+            put("player." + exp_field, player["fields"][exp_field])
     put("player.containerMenu", player["fields"]["containerMenu"])
     put("player.closeContainer", pick_method(player, "closeContainer"))
     put("containerscreen.class", need(classes, "net.minecraft.client.gui.screens.inventory.ContainerScreen")["obf"])
@@ -288,6 +291,11 @@ def main():
     put("itemstack.getItem", pick_method(stack, "getItem"))
     put("itemstack.getCount", pick_method(stack, "getCount"))
     put("itemstack.isEmpty", pick_method(stack, "isEmpty"))
+    for method_key, method_name in (("itemstack.getDamageValue", "getDamageValue"),
+                                    ("itemstack.getMaxDamage", "getMaxDamage")):
+        picked = try_pick_method(stack, method_name)
+        if picked is not None:
+            put(method_key, picked)
     bir2 = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
     put("builtinregistries.ITEM", bir2["fields"]["ITEM"])
     effects = need(classes, "net.minecraft.world.effect.MobEffects")

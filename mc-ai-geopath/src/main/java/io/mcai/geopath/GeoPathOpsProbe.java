@@ -794,7 +794,9 @@ public final class GeoPathOpsProbe {
             // Player may have been moved by the minecart mount/dismount; place water next to
             // the vehicle position and aim from the current player position.
             int waterX = vehicleGroundX - 1;
-            int waterY = vehicleGroundY;
+            // Keep the water block at air/feet level (not inside the ground hole): the boat's
+            // bounding box must be collision-free when BoatItem places it on the water surface.
+            int waterY = by;
             int waterZ = vehicleGroundZ;
             System.out.println("GEO_OPS_PROBE_BOAT_READY x=" + waterX + " y=" + waterY + " z=" + waterZ);
             drainTicks(client, source, 20, deadline);
@@ -818,6 +820,9 @@ public final class GeoPathOpsProbe {
             double bdz = waterZ + 0.5 - boatOrigin.z();
             float boatYaw = (float) (Math.toDegrees(Math.atan2(bdz, bdx)) - 90.0);
             float boatPitch = (float) (-Math.toDegrees(Math.atan2(bdy, Math.hypot(bdx, bdz))));
+            System.out.println("GEO_OPS_PROBE_BOAT_AIM from=" + boatOrigin.x() + "," + boatOrigin.y()
+                    + "," + boatOrigin.z() + " yaw=" + boatYaw + " pitch=" + boatPitch
+                    + " water=" + waterX + "," + waterY + "," + waterZ);
             client.send(BridgeClient.setLook(boatYaw, boatPitch));
             drainTicks(client, source, 22, deadline);
             JsonObject boatUse = BridgeClient.message("action_use");
