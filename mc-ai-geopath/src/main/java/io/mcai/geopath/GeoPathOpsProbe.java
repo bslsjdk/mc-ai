@@ -1289,6 +1289,40 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED fishing bobber entity was not observed");
                 return 1;
             }
+            boolean fishBiteOptIn = "1".equals(System.getenv("MCAI_OPS_FISH_BITE"));
+            if (fishBiteOptIn) {
+                long biteStart = System.currentTimeMillis();
+                long biteDeadline = Math.min(deadline, biteStart + 45000L);
+                boolean biteSeen = false;
+                boolean openWaterSeen = false;
+                int lastNibble = -1;
+                int lastTimeUntilHooked = -1;
+                while (System.currentTimeMillis() < biteDeadline && !biteSeen) {
+                    JsonObject ents = requestEntities(client, source, "ops-fish-bite", 8, biteDeadline);
+                    if (ents != null) {
+                        for (var element : ents.getAsJsonArray("entities")) {
+                            JsonObject e = element.getAsJsonObject();
+                            if (!"minecraft:fishing_bobber".equals(e.get("type").getAsString())) continue;
+                            if (e.has("bobberBiting") && e.get("bobberBiting").getAsBoolean()) biteSeen = true;
+                            if (e.has("bobberOpenWater") && e.get("bobberOpenWater").getAsBoolean()) openWaterSeen = true;
+                            if (e.has("bobberNibble")) lastNibble = e.get("bobberNibble").getAsInt();
+                            if (e.has("bobberTimeUntilHooked")) {
+                                lastTimeUntilHooked = e.get("bobberTimeUntilHooked").getAsInt();
+                            }
+                        }
+                    }
+                    if (!biteSeen) drainTicks(client, source, 10, biteDeadline);
+                }
+                long waited = System.currentTimeMillis() - biteStart;
+                System.out.println("GEO_OPS_PROBE_FISH_BITE biting=" + biteSeen + " openWater="
+                        + openWaterSeen + " nibble=" + lastNibble + " timeUntilHooked="
+                        + lastTimeUntilHooked + " waitedMs=" + waited + " ok=" + biteSeen);
+                if (!biteSeen) {
+                    System.err.println("GEO_OPS_PROBE_FAILED fishing bobber never reported biting");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_FISH_BITE_OK");
+            }
             JsonObject reelUse = BridgeClient.message("action_use");
             reelUse.addProperty("hand", "main");
             client.send(reelUse);

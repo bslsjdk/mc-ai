@@ -33,6 +33,11 @@ final class EntitySampler {
     private Field vecX;
     private Field vecY;
     private Field vecZ;
+    private Field fishingBiting;
+    private Field fishingNibble;
+    private Field fishingTimeUntilHooked;
+    private Method fishingIsOpenWater;
+    private Method fishingGetHookedIn;
 
     EntitySampler(Properties mapping) {
         this.mapping = mapping;
@@ -131,6 +136,23 @@ final class EntitySampler {
         boolean finite = Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
                 && Double.isFinite(vx) && Double.isFinite(vy) && Double.isFinite(vz);
         object.addProperty("finite", finite);
+        if (String.valueOf(key).endsWith("fishing_bobber")) {
+            try {
+                if (fishingBiting != null) object.addProperty("bobberBiting", fishingBiting.getBoolean(entity));
+                if (fishingNibble != null) object.addProperty("bobberNibble", fishingNibble.getInt(entity));
+                if (fishingTimeUntilHooked != null) {
+                    object.addProperty("bobberTimeUntilHooked", fishingTimeUntilHooked.getInt(entity));
+                }
+                if (fishingIsOpenWater != null) {
+                    object.addProperty("bobberOpenWater", (Boolean) fishingIsOpenWater.invoke(entity));
+                }
+                if (fishingGetHookedIn != null) {
+                    object.addProperty("bobberHooked", fishingGetHookedIn.invoke(entity) != null);
+                }
+            } catch (Throwable failure) {
+                // optional additive fields; absence means unknown
+            }
+        }
         return object;
     }
 
@@ -155,6 +177,18 @@ final class EntitySampler {
         registryGetKey = registryClass.getMethod(required("registry.getKey"), Object.class);
         Class<?> builtinClass = Class.forName(required("builtinregistries.class"), false, loader);
         entityTypeRegistry = builtinClass.getField(required("builtinregistries.ENTITY_TYPE")).get(null);
+        if (mapping.getProperty("fishinghook.class") != null) {
+            Class<?> fhClass = Class.forName(required("fishinghook.class"), false, loader);
+            fishingBiting = optionalField(fhClass, "fishinghook.biting");
+            fishingNibble = optionalField(fhClass, "fishinghook.nibble");
+            fishingTimeUntilHooked = optionalField(fhClass, "fishinghook.timeUntilHooked");
+            if (mapping.getProperty("fishinghook.isOpenWaterFishing") != null) {
+                fishingIsOpenWater = fhClass.getMethod(required("fishinghook.isOpenWaterFishing"));
+            }
+            if (mapping.getProperty("fishinghook.getHookedIn") != null) {
+                fishingGetHookedIn = fhClass.getMethod(required("fishinghook.getHookedIn"));
+            }
+        }
         Class<?> vecClass = Class.forName(required("vec3.class"), false, loader);
         vecX = vecClass.getField(required("vec3.x"));
         vecY = vecClass.getField(required("vec3.y"));
@@ -168,5 +202,17 @@ final class EntitySampler {
             throw new IllegalStateException("missing mapping key: " + key);
         }
         return value;
+    }
+
+    private Field optionalField(Class<?> cls, String key) {
+        String name = mapping.getProperty(key);
+        if (name == null) return null;
+        try {
+            Field field = cls.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable failure) {
+            return null;
+        }
     }
 }
