@@ -623,7 +623,7 @@ public final class BridgeHooks {
                     }
                 }
             } catch (Throwable failure) {
-                // optional additive components
+                log("MC_AI_AGENT_COMPONENT_ERROR " + failure);
             }
             if (components.size() > 0) entry.add("components", components);
         } catch (Throwable failure) {
