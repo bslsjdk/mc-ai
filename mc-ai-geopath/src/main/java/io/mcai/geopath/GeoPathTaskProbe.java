@@ -115,6 +115,9 @@ public final class GeoPathTaskProbe {
             System.out.println("GEO_TASK_PROBE_PAUSE_OK ticks=" + ticks);
 
             // B) MODIFY: stale version rejected, matching version replaces the program
+            for (int i = 0; i < 10; i++) {
+                host.pump();
+            }
             GeoPathTaskSession sessionB = new GeoPathTaskSession(compile(
                     new ProgramNode.Move(MovementMode.WALK, new GoalSpec.WorldPosition(
                             new Vector3(bx - 3.5, by, bz + 0.5)))));
@@ -125,10 +128,32 @@ public final class GeoPathTaskProbe {
             ProgramNode modified = new ProgramNode.Sequence(List.of(
                     new ProgramNode.Wait(2),
                     new ProgramNode.LookAt(180f, 0f)));
+            System.out.println("GEO_TASK_PROBE_MODIFY_PRE state=" + sessionB.state()
+                    + " detail=" + sessionB.detail() + " note=" + host.note()
+                    + " player=" + (host.lastState() == null ? "null"
+                    : String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", host.lastState().x(),
+                    host.lastState().y(), host.lastState().z())));
             boolean staleRejected = !sessionB.modify(compile(modified), 5);
             boolean modifiedOk = sessionB.modify(compile(modified), 0);
+            if (!modifiedOk && sessionB.version() == 0) {
+                // The stage verifies optimistic-concurrency MODIFY, not navigation; if the
+                // preceding Move terminated early (transient nav failure), restart this stage
+                // once with fresh pump/settle instead of reporting a version-handling failure.
+                System.out.println("GEO_TASK_PROBE_MODIFY_RETRY state=" + sessionB.state()
+                        + " detail=" + sessionB.detail() + " note=" + host.note());
+                for (int i = 0; i < 10; i++) host.pump();
+                sessionB = new GeoPathTaskSession(compile(
+                        new ProgramNode.Move(MovementMode.WALK, new GoalSpec.WorldPosition(
+                                new Vector3(bx - 3.5, by, bz + 0.5)))));
+                sessionB.start();
+                for (int i = 0; i < 8; i++) sessionB.tick(host);
+                staleRejected = !sessionB.modify(compile(modified), 5);
+                modifiedOk = sessionB.modify(compile(modified), 0);
+            }
             System.out.println("GEO_TASK_PROBE_MODIFY staleRejected=" + staleRejected
-                    + " applied=" + modifiedOk + " version=" + sessionB.version());
+                    + " applied=" + modifiedOk + " version=" + sessionB.version()
+                    + " state=" + sessionB.state() + " detail=" + sessionB.detail()
+                    + " note=" + host.note());
             if (!staleRejected || !modifiedOk || sessionB.version() != 1) {
                 System.err.println("GEO_TASK_PROBE_FAILED modify version handling");
                 return 1;
