@@ -7,7 +7,7 @@
 
 ## 2. P2 协议/控制侧（A 先落 schema/控制方法，B 真机探针；未验不标 supported）
 - 钓鱼咬钩/收杆：`fishing.bite` 事件/观察（bobber 状态/咬钩/收杆结果），可复用 `world.entities` + `player.survival`；先补 `fishing` 子状态字段/观察，不加 capability 直到真机。
-- 村民交易：`villager.trades`（观察 menu `merchant_offers`）+ `trade.select{offerIndex}` 动作（走 `click_menu_button`/`selectTrade` + `click_container_slot` 拿结果），需交易菜单 snapshot 扩展（offers/价格/余额）；未过标 NOT_VERIFIED。
+- 村民交易：B `4b574b1` 已实现 `villager.trades`（真实 MerchantMenu offers/level/xp/emeraldBalance）与 `trade.select`（click_menu_button 选 offer + 结果槽 QUICK_MOVE + stateDelta）；A 已加 `MCAI_OPS_VILLAGER=1` opt-in CI 步骤（与 boat/minecart/fishbite 同 job，continue-on-error 仅收日志）；真机前矩阵 NOT_VERIFIED。
 - 专用菜单（铁砧外）：织布机/切石机/制图台/锻造台等先由通用 `container`/`click_container_slot` 覆盖，逐个补 schema 与真实探针。
 - 载具：船/矿车控制（上下车/移动/转向/动力），`vehicle.board`/`vehicle.control` 只在 boat/minecart 基线通过后排。
 - 死亡/重生已完成 `player.respawn`；睡眠/床交互、`game.mode` 已有；补 26.x 回归。
