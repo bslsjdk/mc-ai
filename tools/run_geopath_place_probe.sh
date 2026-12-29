@@ -107,6 +107,7 @@ GIVEN_REDSTONE=0
 GIVEN_VEHICLE=0
 GIVEN_BOAT=0
 GIVEN_SURVIVAL=0
+GIVEN_FISH=0
 GIVEN_HUNGRY=0
 GIVEN_AIR_ON=0
 GIVEN_AIR_OFF=0
@@ -200,7 +201,8 @@ for _ in $(seq 1 420); do
         echo "clear Tester minecraft:bone_meal" >&3
         echo "clear Tester minecraft:wheat_seeds" >&3
         echo "clear Tester minecraft:diamond_hoe" >&3
-        echo "setblock $VX $((VY+1)) $VZ minecraft:rail" >&3
+        echo "setblock $VX $((VY+1)) $VZ minecraft:powered_rail" >&3
+        echo "setblock $((VX-1)) $((VY+1)) $VZ minecraft:lever[face=floor,facing=east]" >&3
         echo "give Tester minecraft:minecart 1" >&3
         GIVEN_VEHICLE=1
       fi
@@ -232,6 +234,15 @@ for _ in $(seq 1 420); do
         echo "setblock $AX $AY $AZ minecraft:air" >&3
         echo "setblock $AX $((AY+1)) $AZ minecraft:air" >&3
         GIVEN_AIR_OFF=1
+      fi
+    fi
+    if [ "$GIVEN_FISH" = 0 ] && grep -q '^GEO_OPS_PROBE_FISH_READY ' "$WORK/ops.out"; then
+      FISHXYZ=$(read_marker_xyz GEO_OPS_PROBE_FISH_READY)
+      FX=$(echo "$FISHXYZ" | awk '{print $1}'); FY=$(echo "$FISHXYZ" | awk '{print $2}'); FZ=$(echo "$FISHXYZ" | awk '{print $3}')
+      if [ -n "$FX" ] && [ -n "$FZ" ]; then
+        echo "setblock $FX $FY $FZ minecraft:water" >&3
+        echo "give Tester minecraft:fishing_rod 1" >&3
+        GIVEN_FISH=1
       fi
     fi
     if [ "$GIVEN_BOAT" = 0 ] && grep -q '^GEO_OPS_PROBE_BOAT_READY ' "$WORK/ops.out"; then

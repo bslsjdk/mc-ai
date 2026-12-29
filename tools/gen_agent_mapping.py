@@ -405,6 +405,16 @@ def main():
         put("levelheight.getMaxY", pick_method(lha, "getMaxY"))
 
     put("level.entitiesForRendering", pick(level, "java.lang.Iterable entitiesForRendering()"))
+    for vis_key, vis_class_name, vis_methods in (
+            ("levelrenderer", "net.minecraft.client.renderer.LevelRenderer", ("allChanged", "tick")),
+            ("particleengine", "net.minecraft.client.particle.ParticleEngine", ("tick",))):
+        if has_class(classes, vis_class_name):
+            vis = need(classes, vis_class_name)
+            put(vis_key + ".class", vis["obf"])
+            for vis_method in vis_methods:
+                picked = try_pick_method(vis, vis_method)
+                if picked is not None:
+                    put(vis_key + "." + vis_method, picked)
     ent2 = need(classes, "net.minecraft.world.entity.Entity")
     for method in ("getId", "getType", "getX", "getY", "getZ", "getDeltaMovement", "getBbWidth",
                    "getBbHeight", "isAlive", "isRemoved"):
