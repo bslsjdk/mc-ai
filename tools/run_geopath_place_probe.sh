@@ -207,6 +207,7 @@ for _ in $(seq 1 420); do
         echo "setblock $VX $((VY+1)) $((VZ+1)) minecraft:rail" >&3
         echo "setblock $VX $((VY+1)) $((VZ+2)) minecraft:rail" >&3
         echo "setblock $((VX-1)) $((VY+1)) $VZ minecraft:lever[face=floor,facing=east]" >&3
+        echo "setblock $((VX+1)) $((VY+1)) $VZ minecraft:redstone_block" >&3
         echo "give Tester minecraft:minecart 1" >&3
         GIVEN_VEHICLE=1
       fi
