@@ -554,6 +554,7 @@ public final class GeoPathNavProbe {
                                             long deadline) throws Exception {
         PlayerState start = null;
         int eligible = 0;
+        JsonObject lastPlayerMessage = null;
         while (System.currentTimeMillis() < deadline) {
             JsonObject message = client.read();
             if (message == null) {
@@ -561,6 +562,7 @@ public final class GeoPathNavProbe {
             }
             source.apply(message);
             if ("player_state".equals(message.get("type").getAsString())) {
+                lastPlayerMessage = message;
                 PlayerState state = PlayerState.from(message);
                 if (state.onGround() && state.controllable()) {
                     eligible++;
@@ -572,6 +574,16 @@ public final class GeoPathNavProbe {
                     eligible = 0;
                 }
             }
+        }
+        if (start == null && lastPlayerMessage != null) {
+            System.out.println("GEO_NAV_PROBE_WAIT_TIMEOUT"
+                    + " screen=" + (lastPlayerMessage.has("screen") ? lastPlayerMessage.get("screen").getAsString() : "?")
+                    + " health=" + (lastPlayerMessage.has("health") ? lastPlayerMessage.get("health").getAsString() : "?")
+                    + " maxHealth=" + (lastPlayerMessage.has("maxHealth") ? lastPlayerMessage.get("maxHealth").getAsString() : "?")
+                    + " food=" + (lastPlayerMessage.has("foodLevel") ? lastPlayerMessage.get("foodLevel").getAsString() : "?")
+                    + " onGround=" + (lastPlayerMessage.has("onGround") ? lastPlayerMessage.get("onGround").getAsString() : "?")
+                    + " pos=" + lastPlayerMessage.get("x") + "," + lastPlayerMessage.get("y") + "," + lastPlayerMessage.get("z")
+                    + " tick=" + (lastPlayerMessage.has("tick") ? lastPlayerMessage.get("tick").getAsString() : "?"));
         }
         return start;
     }

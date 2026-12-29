@@ -179,7 +179,16 @@ while true; do
   echo "round=$ROUND probe=$PROBE ok=$OK fail=$FAIL_CLASS exit=$CODE elapsed=${ELAPSED}s rss=$(rss_mb)MB threads=$(threads) heap=$(heap_used_mb)MB" | tee -a "$WORK/memory-report.txt"
   if [ "$OK" != 1 ]; then
     echo "--- probe $ROUND ($PROBE) failed (exit $CODE), tail:"
-    tail -5 "$OUT" || true
+    tail -8 "$OUT" || true
+    {
+      echo "== round $ROUND probe=$PROBE fail=$FAIL_CLASS exit=$CODE elapsed=${ELAPSED}s"
+      echo "-- probe tail"
+      tail -30 "$OUT" || true
+      echo "-- server death/death-screen keys"
+      grep -Ei "slain|died|death|killed|damage|Tester" "$SERVER_DIR/server.log" 2>/dev/null | tail -30 || true
+      echo "-- client screen/use keys"
+      grep -E "MC_AI_AGENT_SCREEN|USE_HOLD|USE_STATE|COMPONENT_" "$CLIENT_LOG" 2>/dev/null | tail -30 || true
+    } > "$WORK/failure-round-$ROUND.txt" 2>&1 || true
   fi
   # stop early if the client died
   if ! kill -0 "$CLIENT_PID" 2>/dev/null; then echo "client exited at round $ROUND"; break; fi
