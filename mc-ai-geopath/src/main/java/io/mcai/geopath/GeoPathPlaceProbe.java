@@ -191,6 +191,41 @@ public final class GeoPathPlaceProbe {
                 return 1;
             }
 
+            // Explicitly select the stone hotbar slot. 26.4.1 can leave a different slot
+            // selected even though stone is present in the inventory (giving does not
+            // guarantee the selected slot), which made action_use place nothing.
+            int stoneHotbar = -1;
+            JsonObject selReq = BridgeClient.message("request_inventory");
+            selReq.addProperty("requestId", "inv-sel");
+            client.send(selReq);
+            long selLimit = Math.min(actionDeadline, System.currentTimeMillis() + 10000L);
+            while (System.currentTimeMillis() < selLimit) {
+                JsonObject selMsg = client.read();
+                if (selMsg == null) throw new java.io.IOException("bridge closed while selecting stone");
+                source.apply(selMsg);
+                if ("inventory_snapshot".equals(selMsg.get("type").getAsString())
+                        && "inv-sel".equals(selMsg.get("requestId").getAsString())) {
+                    for (var element : selMsg.getAsJsonArray("slots")) {
+                        JsonObject slot = element.getAsJsonObject();
+                        if (slot.get("slot").getAsInt() < 9
+                                && "minecraft:stone".equals(slot.get("itemId").getAsString())) {
+                            stoneHotbar = slot.get("slot").getAsInt();
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            if (stoneHotbar < 0) {
+                System.err.println("GEO_PLACE_PROBE_FAILED stone not in hotbar");
+                return 1;
+            }
+            JsonObject select = BridgeClient.message("select_slot");
+            select.addProperty("slot", stoneHotbar);
+            client.send(select);
+            Thread.sleep(200L);
+            System.out.println("GEO_PLACE_PROBE_SELECT stoneSlot=" + stoneHotbar);
+
             Integer stateBefore = source.stateIdAt(gx, by, gz);
             // 4) action_use on the clicked block's UP face
             JsonObject use = BridgeClient.message("action_use");
