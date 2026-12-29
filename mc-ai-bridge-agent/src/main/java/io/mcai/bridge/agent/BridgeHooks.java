@@ -1742,7 +1742,7 @@ public final class BridgeHooks {
                     }
                     effects.add(effect);
                 }
-                state.add("activeEffects", effects);
+                state.add("effects", effects);
             }
         } catch (Throwable failure) {
             // optional additive survival fields

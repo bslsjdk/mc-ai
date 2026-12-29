@@ -998,15 +998,15 @@ public final class GeoPathOpsProbe {
                     && survival.has("health") && survival.get("health").getAsFloat() > 0f
                     && survival.has("maxHealth") && survival.get("maxHealth").getAsFloat() > 0f
                     && survival.has("foodLevel") && survival.has("airSupply")
-                    && survival.has("maxAirSupply") && survival.has("activeEffects")
-                    && survival.get("activeEffects").isJsonArray();
+                    && survival.has("maxAirSupply") && survival.has("effects")
+                    && survival.get("effects").isJsonArray();
             System.out.println("GEO_OPS_PROBE_SURVIVAL health="
                     + (survival == null ? "?" : survival.get("health"))
                     + " maxHealth=" + (survival == null ? "?" : survival.get("maxHealth"))
                     + " food=" + (survival == null ? "?" : survival.get("foodLevel"))
                     + " air=" + (survival == null ? "?" : survival.get("airSupply"))
-                    + " effects=" + (survival != null && survival.has("activeEffects")
-                    ? survival.getAsJsonArray("activeEffects").size() : -1)
+                    + " effects=" + (survival != null && survival.has("effects")
+                    ? survival.getAsJsonArray("effects").size() : -1)
                     + " ok=" + survivalOk);
             if (!survivalOk) {
                 System.err.println("GEO_OPS_PROBE_FAILED survival fields missing from player_state");
