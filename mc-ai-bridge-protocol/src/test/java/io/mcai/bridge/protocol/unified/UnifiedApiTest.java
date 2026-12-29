@@ -127,7 +127,7 @@ class UnifiedApiTest {
         state.addProperty("airSupply", 250);
         JsonArray effects = new JsonArray();
         JsonObject effect = new JsonObject();
-        effect.addProperty("id", "speed");
+        effect.addProperty("effect", "speed");
         effect.addProperty("amplifier", 1);
         effect.addProperty("duration", 200);
         effects.add(effect);
@@ -136,7 +136,7 @@ class UnifiedApiTest {
         assertEquals(14.5f, vitals.health());
         assertEquals(17, vitals.foodLevel());
         assertEquals(1, vitals.effects().size());
-        assertEquals("speed", vitals.effects().get(0).id());
+        assertEquals("speed", vitals.effects().get(0).effect());
         assertNull(PlayerVitals.from(new JsonObject()));
 
         JsonObject snapshot = new JsonObject();

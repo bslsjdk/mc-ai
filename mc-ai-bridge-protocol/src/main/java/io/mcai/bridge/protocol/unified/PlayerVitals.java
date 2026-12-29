@@ -14,9 +14,9 @@ public record PlayerVitals(float health, float maxHealth, int foodLevel, float s
         effects = effects == null ? List.of() : List.copyOf(effects);
     }
 
-    public record StatusEffect(String id, int amplifier, int duration) {
+    public record StatusEffect(String effect, int amplifier, int duration) {
         public StatusEffect {
-            id = id == null ? "" : id;
+            effect = effect == null ? "" : effect;
         }
     }
 
@@ -27,7 +27,9 @@ public record PlayerVitals(float health, float maxHealth, int foodLevel, float s
             for (JsonElement element : state.getAsJsonArray("effects")) {
                 if (!element.isJsonObject()) continue;
                 JsonObject effect = element.getAsJsonObject();
-                effects.add(new StatusEffect(effect.has("id") ? effect.get("id").getAsString() : "",
+                String effectId = effect.has("effect") ? effect.get("effect").getAsString()
+                        : (effect.has("id") ? effect.get("id").getAsString() : "");
+                effects.add(new StatusEffect(effectId,
                         effect.has("amplifier") ? effect.get("amplifier").getAsInt() : 0,
                         effect.has("duration") ? effect.get("duration").getAsInt() : 0));
             }
@@ -52,7 +54,7 @@ public record PlayerVitals(float health, float maxHealth, int foodLevel, float s
         JsonArray array = new JsonArray();
         for (StatusEffect effect : effects) {
             JsonObject entry = new JsonObject();
-            entry.addProperty("id", effect.id());
+            entry.addProperty("effect", effect.effect());
             entry.addProperty("amplifier", effect.amplifier());
             entry.addProperty("duration", effect.duration());
             array.add(entry);
