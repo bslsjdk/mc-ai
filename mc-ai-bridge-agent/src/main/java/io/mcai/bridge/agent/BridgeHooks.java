@@ -137,6 +137,8 @@ public final class BridgeHooks {
     private static String pendingRespawnRequestId = "";
     private static JsonObject pendingRespawnCommand;
     private static long respawnStartTick;
+    private static Class<?> receivingLevelScreenClass;
+    private static int respawnPendingLogs;
     private static final java.util.ArrayDeque<JsonObject> SYNTHETIC_COMMANDS = new java.util.ArrayDeque<>();
     private static String outerOperationRequestId = "";
     private static String outerOperationName = "";
@@ -1236,6 +1238,7 @@ public final class BridgeHooks {
             pendingRespawnRequestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
             pendingRespawnCommand = command;
             respawnStartTick = tickCount;
+            respawnPendingLogs = 0;
             log("MC_AI_AGENT_RESPAWN_SENT tick=" + tickCount);
         } catch (Throwable failure) {
             sendActionResult(command, "player.respawn", "FAILED", 0,
@@ -1249,8 +1252,15 @@ public final class BridgeHooks {
         boolean screenGone = !state.has("screen") || state.get("screen").getAsString().isEmpty();
         boolean controllable = state.has("controllable") && state.get("controllable").getAsBoolean();
         float health = state.has("health") ? state.get("health").getAsFloat() : 0f;
-        if (!screenGone && health > 0f && lastScreenName != null
-                && lastScreenName.contains("ReceivingLevelScreen")) {
+        boolean receivingScreen = lastScreenName != null
+                && (lastScreenName.contains("ReceivingLevelScreen")
+                || (receivingLevelScreenClass != null && lastScreenName.equals(receivingLevelScreenClass.getName())));
+        if (respawnPendingLogs++ < 8) {
+            log("MC_AI_AGENT_RESPAWN_PENDING tick=" + tickCount + " screen=" + lastScreenName
+                    + " health=" + health + " controllable=" + controllable
+                    + " receivingScreen=" + receivingScreen);
+        }
+        if (!screenGone && health > 0f && receivingScreen) {
             // 1.21.1 ReceivingLevelScreen waits for LevelRenderer.hasRenderedAllChunks(); under
             // the headless render-skip that never becomes true, so it only auto-closes after its
             // 30s fallback. During an explicit pending respawn the server already respawned the
@@ -2466,6 +2476,9 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("gamemode.clickMenuButton") != null) {
             gameModeClickButton = gameModeClass.getMethod(required("gamemode.clickMenuButton"), int.class, int.class);
+        }
+        if (MAPPING.getProperty("receivingscreen.class") != null) {
+            receivingLevelScreenClass = Class.forName(required("receivingscreen.class"), false, loader);
         }
         if (MAPPING.getProperty("clientcommand.class") != null && MAPPING.getProperty("clientcommand.action") != null
                 && MAPPING.getProperty("clientcommand.PERFORM_RESPAWN") != null) {
