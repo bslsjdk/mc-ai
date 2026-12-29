@@ -801,16 +801,27 @@ public final class GeoPathOpsProbe {
             double cartX0 = 0, cartY0 = 0, cartZ0 = 0;
             boolean cartFoundBefore = false;
             if (cartBefore != null) {
+                double bestDist = Double.MAX_VALUE;
                 for (var element : cartBefore.getAsJsonArray("entities")) {
                     JsonObject entity = element.getAsJsonObject();
                     if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
-                        cartFoundBefore = true;
-                        cartX0 = entity.get("x").getAsDouble();
-                        cartY0 = entity.get("y").getAsDouble();
-                        cartZ0 = entity.get("z").getAsDouble();
+                        double ex = entity.get("x").getAsDouble();
+                        double ey = entity.get("y").getAsDouble();
+                        double ez = entity.get("z").getAsDouble();
+                        double dist = Math.hypot(ex - (railX + 0.5), ez - (railZ + 0.5));
+                        if (!cartFoundBefore || dist < bestDist) {
+                            cartFoundBefore = true;
+                            bestDist = dist;
+                            cartX0 = ex; cartY0 = ey; cartZ0 = ez;
+                        }
                     }
                 }
             }
+            System.out.println("GEO_OPS_PROBE_MINECART_CART blockAtCart="
+                    + (cartFoundBefore ? source.blockIdAt((int) Math.floor(cartX0), (int) Math.floor(cartY0),
+                    (int) Math.floor(cartZ0)) : "none")
+                    + " railAt=" + railX + "," + railY + "," + railZ
+                    + " cart=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", cartX0, cartY0, cartZ0));
             System.out.println("GEO_OPS_PROBE_MINECART_POWER_READY x=" + vehicleGroundX
                     + " y=" + vehicleGroundY + " z=" + vehicleGroundZ);
             drainTicks(client, source, 12, deadline);

@@ -324,6 +324,7 @@ for LOOP in $(seq 1 420); do
       PX=$(echo "$PXYZ" | awk '{print $1}'); PY=$(echo "$PXYZ" | awk '{print $2}'); PZ=$(echo "$PXYZ" | awk '{print $3}')
       if [ -n "$PX" ] && [ -n "$PZ" ]; then
         echo "tp Tester $((PX+2)) $((PY+1)) $PZ" >&3
+        echo "summon minecraft:minecart $(awk -v x="$PX" 'BEGIN{printf "%.2f", x+0.5}') $((PY+1)) $(awk -v z="$PZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
         GIVEN_CART_POWER=1
       fi
     fi
