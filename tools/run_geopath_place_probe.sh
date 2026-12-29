@@ -23,7 +23,7 @@ echo "== start dedicated superflat server"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=normal\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
 ( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
@@ -38,10 +38,9 @@ done
 if [ "$READY" != 1 ]; then
   echo "server did not start"; tail -80 "$SERVER_DIR/server.log" || true; exit 1
 fi
-# Slimes can still spawn in superflat worlds even with spawn-monsters=false on 26.x and kill
-# the probe player mid-run (observed DeathScreen "slain by Slime"). Disable all natural
-# spawning and clear any slimes that already spawned before probes start.
-echo "gamerule doMobSpawning false" >&3
+# 26.3 renamed/changed the gamerule command ("doMobSpawning" was rejected), so do not
+# depend on it: start on peaceful and clear slimes periodically, switching to normal only
+# for the survival damage/hunger test block (where the probe needs real food/health).
 echo "kill @e[type=minecraft:slime]" >&3
 
 printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
@@ -112,6 +111,7 @@ GIVEN_REDSTONE=0
 GIVEN_VEHICLE=0
 GIVEN_BOAT=0
 GIVEN_SURVIVAL=0
+GIVEN_SURVIVAL_OFF=0
 GIVEN_FISH=0
 GIVEN_CART_POWER=0
 GIVEN_ENCHANT=0
@@ -124,8 +124,11 @@ GIVEN_AIR_OFF=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
-for _ in $(seq 1 420); do
+for LOOP in $(seq 1 420); do
   if [ -f "$WORK/ops.out" ]; then
+    if [ $((LOOP % 10)) -eq 0 ]; then
+      echo "kill @e[type=minecraft:slime]" >&3
+    fi
     if [ "$GIVEN_OPS" = 0 ] && grep -q '^GEO_OPS_PROBE_READY ' "$WORK/ops.out"; then
       echo "give Tester minecraft:stone 16" >&3
       GIVEN_OPS=1
@@ -222,11 +225,17 @@ for _ in $(seq 1 420); do
       fi
     fi
     if [ "$GIVEN_SURVIVAL" = 0 ] && grep -q '^GEO_OPS_PROBE_SURVIVAL_READY ' "$WORK/ops.out"; then
+      echo "difficulty normal" >&3
       echo "damage Tester 5" >&3
       echo "effect give Tester minecraft:speed 20 1" >&3
       echo "effect give Tester minecraft:hunger 6 255" >&3
       echo "give Tester minecraft:cooked_beef 2" >&3
       GIVEN_SURVIVAL=1
+    fi
+    if [ "$GIVEN_SURVIVAL_OFF" = 0 ] && grep -q '^GEO_OPS_PROBE_SURVIVAL_OK$' "$WORK/ops.out"; then
+      echo "difficulty peaceful" >&3
+      echo "kill @e[type=minecraft:slime]" >&3
+      GIVEN_SURVIVAL_OFF=1
     fi
     if [ "$GIVEN_HUNGRY" = 0 ] && grep -q '^GEO_OPS_PROBE_SURVIVAL_HUNGRY$' "$WORK/ops.out"; then
       echo "effect clear Tester minecraft:hunger" >&3
@@ -254,7 +263,8 @@ for _ in $(seq 1 420); do
       fi
     fi
     if [ "$GIVEN_BOW" = 0 ] && grep -q '^GEO_OPS_PROBE_BOW_READY ' "$WORK/ops.out"; then
-      echo "kill @e[type=!player]" >&3
+      echo "kill @e[type=minecraft:slime]" >&3
+      echo "kill @e[type=minecraft:arrow]" >&3
       echo "clear Tester" >&3
       echo "give Tester minecraft:bow 1" >&3
       echo "give Tester minecraft:arrow 5" >&3

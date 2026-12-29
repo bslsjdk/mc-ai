@@ -48,7 +48,6 @@ fi
 # Slimes can still spawn in superflat worlds even with spawn-monsters=false on 26.x and kill
 # the probe player mid-run (observed DeathScreen "slain by Slime"). Disable all natural
 # spawning and clear any slimes that already spawned before probes start.
-echo "gamerule doMobSpawning false" >&3
 echo "kill @e[type=!player]" >&3
 echo "kill @e[type=minecraft:slime]" >&3
 

@@ -1202,7 +1202,21 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
             System.out.println("GEO_OPS_PROBE_SURVIVAL_AIR_READY x=" + sbx + " y=" + sby + " z=" + sbz);
-            drainTicks(client, source, 8, deadline);
+            drainTicks(client, source, 20, deadline);
+            boolean waterReady = false;
+            for (int attempt = 0; attempt < 10; attempt++) {
+                requestBlocks(client, source, "ops-air-water-" + attempt, sbx, sby, sbz, sbx, sby + 2, sbz, deadline);
+                waterReady = "minecraft:water".equals(source.blockIdAt(sbx, sby, sbz))
+                        && "minecraft:water".equals(source.blockIdAt(sbx, sby + 1, sbz));
+                if (waterReady) break;
+                drainTicks(client, source, 8, deadline);
+            }
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_AIR_BLOCK feet=" + source.blockIdAt(sbx, sby, sbz)
+                    + " head=" + source.blockIdAt(sbx, sby + 1, sbz) + " ok=" + waterReady);
+            if (!waterReady) {
+                System.err.println("GEO_OPS_PROBE_FAILED underwater water blocks not applied");
+                return 1;
+            }
             JsonObject airBefore = awaitPlayerStateJson(client, source, deadline);
             int airBeforeVal = airBefore.get("airSupply").getAsInt();
             loggerDrain: {
