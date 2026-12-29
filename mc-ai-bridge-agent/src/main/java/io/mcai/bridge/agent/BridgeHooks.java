@@ -585,14 +585,16 @@ public final class BridgeHooks {
     }
 
     private static void addSlotComponents(JsonObject entry, Object stack) {
-        if (stack == null || (itemStackGetDamage == null && itemStackGetMaxDamage == null)) return;
+        if (stack == null) return;
         try {
-            int maxDamage = itemStackGetMaxDamage == null ? 0 : ((Number) itemStackGetMaxDamage.invoke(stack)).intValue();
-            int damage = itemStackGetDamage == null ? 0 : ((Number) itemStackGetDamage.invoke(stack)).intValue();
             JsonObject components = new JsonObject();
-            if (maxDamage > 0 || damage > 0) {
-                if (damage >= 0) components.addProperty("damage", damage);
-                if (maxDamage >= 0) components.addProperty("maxDamage", maxDamage);
+            if (itemStackGetDamage != null && itemStackGetMaxDamage != null) {
+                int maxDamage = ((Number) itemStackGetMaxDamage.invoke(stack)).intValue();
+                int damage = ((Number) itemStackGetDamage.invoke(stack)).intValue();
+                if (maxDamage > 0 || damage > 0) {
+                    if (damage >= 0) components.addProperty("damage", damage);
+                    if (maxDamage >= 0) components.addProperty("maxDamage", maxDamage);
+                }
             }
             try {
                 if (itemStackGetEnchantments != null && itemEnchantmentsEntrySet != null
