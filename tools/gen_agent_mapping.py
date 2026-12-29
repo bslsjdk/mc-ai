@@ -489,9 +489,22 @@ def main():
     if has_class(classes, fh_name):
         fh = need(classes, fh_name)
         put("fishinghook.class", fh["obf"])
-        for fk in ("biting", "nibble", "timeUntilHooked"):
+        for fk in ("biting", "nibble", "timeUntilHooked", "DATA_BITING"):
             if fk in fh["fields"]:
                 put("fishinghook." + fk, fh["fields"][fk])
+        ent_cls = need(classes, "net.minecraft.world.entity.Entity")
+        ed_get = try_pick_method(ent_cls, "getEntityData")
+        if ed_get is not None:
+            put("entity.getEntityData", ed_get)
+        sed_name = "net.minecraft.network.syncher.SynchedEntityData"
+        if has_class(classes, sed_name):
+            sed = need(classes, sed_name)
+            put("synchedentitydata.class", sed["obf"])
+            sed_get = try_pick(sed, "java.lang.Object get(net.minecraft.network.syncher.EntityDataAccessor)")
+            if sed_get is None:
+                sed_get = try_pick_args(sed, "get")
+            if sed_get is not None:
+                put("synchedentitydata.get", sed_get)
         for mk, mn in (("fishinghook.isOpenWaterFishing", "isOpenWaterFishing"),
                        ("fishinghook.getHookedIn", "getHookedIn")):
             picked = try_pick_method(fh, mn)
