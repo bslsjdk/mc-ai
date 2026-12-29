@@ -2308,8 +2308,8 @@ public final class BridgeHooks {
         // enchantments/customName emission.
         try {
             if (holderValue == null && MAPPING.getProperty("holder.value") != null) {
-                Class<?> holderClass = Class.forName(required("holder.class"), false, loader);
-                holderValue = holderClass.getMethod(required("holder.value"));
+                Class<?> holderClassForComponent = Class.forName(required("holder.class"), false, loader);
+                holderValue = holderClassForComponent.getMethod(required("holder.value"));
             }
             if (itemStackGetEnchantments == null && MAPPING.getProperty("itemstack.getEnchantments") != null) {
                 itemStackGetEnchantments = itemStackClass.getMethod(required("itemstack.getEnchantments"));
