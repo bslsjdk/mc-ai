@@ -82,6 +82,13 @@ public final class BridgeHooks {
     private static Field totalExperienceField;
     private static Method itemStackGetDamage;
     private static Method itemStackGetMaxDamage;
+    private static Method itemStackGetEnchantments;
+    private static Method itemStackGetComponents;
+    private static Method itemEnchantmentsEntrySet;
+    private static Method enchantmentDescription;
+    private static Method dataComponentMapGet;
+    private static Method componentGetString;
+    private static Object customNameComponentType;
     private static Method livingGetHealth;
     private static Method livingGetMaxHealth;
     private static Method entityGetAirSupply;
@@ -573,11 +580,43 @@ public final class BridgeHooks {
         try {
             int maxDamage = itemStackGetMaxDamage == null ? 0 : ((Number) itemStackGetMaxDamage.invoke(stack)).intValue();
             int damage = itemStackGetDamage == null ? 0 : ((Number) itemStackGetDamage.invoke(stack)).intValue();
-            if (maxDamage <= 0 && damage <= 0) return;
             JsonObject components = new JsonObject();
-            if (damage >= 0) components.addProperty("damage", damage);
-            if (maxDamage >= 0) components.addProperty("maxDamage", maxDamage);
-            entry.add("components", components);
+            if (maxDamage > 0 || damage > 0) {
+                if (damage >= 0) components.addProperty("damage", damage);
+                if (maxDamage >= 0) components.addProperty("maxDamage", maxDamage);
+            }
+            try {
+                if (itemStackGetEnchantments != null && itemEnchantmentsEntrySet != null
+                        && enchantmentDescription != null && holderValue != null && componentGetString != null) {
+                    Object enchants = itemStackGetEnchantments.invoke(stack);
+                    if (enchants != null) {
+                        JsonObject map = new JsonObject();
+                        for (Object element : (Iterable<?>) itemEnchantmentsEntrySet.invoke(enchants)) {
+                            java.util.Map.Entry<?, ?> e = (java.util.Map.Entry<?, ?>) element;
+                            Object holder = e.getKey();
+                            if (holder == null) continue;
+                            Object enchantment = holderValue.invoke(holder);
+                            Object description = enchantmentDescription.invoke(enchantment);
+                            String name = String.valueOf(componentGetString.invoke(description));
+                            map.addProperty(name, ((Number) e.getValue()).intValue());
+                        }
+                        if (map.size() > 0) components.add("enchantments", map);
+                    }
+                }
+                if (itemStackGetComponents != null && dataComponentMapGet != null
+                        && customNameComponentType != null && componentGetString != null) {
+                    Object comps = itemStackGetComponents.invoke(stack);
+                    if (comps != null) {
+                        Object custom = dataComponentMapGet.invoke(comps, customNameComponentType);
+                        if (custom != null) {
+                            components.addProperty("customName", String.valueOf(componentGetString.invoke(custom)));
+                        }
+                    }
+                }
+            } catch (Throwable failure) {
+                // optional additive components
+            }
+            if (components.size() > 0) entry.add("components", components);
         } catch (Throwable failure) {
             // optional additive fields
         }
@@ -2150,6 +2189,34 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("itemstack.getMaxDamage") != null) {
             itemStackGetMaxDamage = itemStackClass.getMethod(required("itemstack.getMaxDamage"));
+        }
+        if (MAPPING.getProperty("itemstack.getEnchantments") != null
+                && MAPPING.getProperty("itemenchantments.entrySet") != null
+                && MAPPING.getProperty("enchantment.description") != null
+                && MAPPING.getProperty("holder.value") != null
+                && MAPPING.getProperty("component.getString") != null) {
+            itemStackGetEnchantments = itemStackClass.getMethod(required("itemstack.getEnchantments"));
+            Class<?> ieClass = Class.forName(required("itemenchantments.class"), false, loader);
+            itemEnchantmentsEntrySet = ieClass.getMethod(required("itemenchantments.entrySet"));
+            Class<?> enchClass = Class.forName(required("enchantment.class"), false, loader);
+            enchantmentDescription = enchClass.getMethod(required("enchantment.description"));
+            Class<?> compClass = Class.forName(required("component.class"), false, loader);
+            componentGetString = compClass.getMethod(required("component.getString"));
+        }
+        if (MAPPING.getProperty("itemstack.getComponents") != null
+                && MAPPING.getProperty("datacomponentmap.get") != null
+                && MAPPING.getProperty("datacomponents.CUSTOM_NAME") != null
+                && MAPPING.getProperty("component.getString") != null) {
+            itemStackGetComponents = itemStackClass.getMethod(required("itemstack.getComponents"));
+            Class<?> dcmClass = Class.forName(required("datacomponentmap.class"), false, loader);
+            Class<?> dctClass = Class.forName(required("datacomponenttype.class"), false, loader);
+            dataComponentMapGet = dcmClass.getMethod(required("datacomponentmap.get"), dctClass);
+            Class<?> dcClass = Class.forName(required("datacomponents.class"), false, loader);
+            customNameComponentType = dcClass.getField(required("datacomponents.CUSTOM_NAME")).get(null);
+            if (componentGetString == null) {
+                Class<?> compClass = Class.forName(required("component.class"), false, loader);
+                componentGetString = compClass.getMethod(required("component.getString"));
+            }
         }
         Class<?> survivalLivingClass = Class.forName(required("livingentity.class"), false, loader);
         if (MAPPING.getProperty("livingentity.getHealth") != null) {

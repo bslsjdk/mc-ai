@@ -791,7 +791,7 @@ public final class GeoPathOpsProbe {
             }
             // Powered rail: lever adjacent to the powered rail should move the dismounted minecart.
             JsonObject cartBefore = requestEntities(client, source, "ops-cart-before2", 32, deadline);
-            double cartX0 = 0, cartZ0 = 0;
+            double cartX0 = 0, cartY0 = 0, cartZ0 = 0;
             boolean cartFoundBefore = false;
             if (cartBefore != null) {
                 for (var element : cartBefore.getAsJsonArray("entities")) {
@@ -799,6 +799,7 @@ public final class GeoPathOpsProbe {
                     if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
                         cartFoundBefore = true;
                         cartX0 = entity.get("x").getAsDouble();
+                        cartY0 = entity.get("y").getAsDouble();
                         cartZ0 = entity.get("z").getAsDouble();
                     }
                 }
@@ -822,7 +823,7 @@ public final class GeoPathOpsProbe {
                     powerLeverX, powerLeverY, powerLeverZ, deadline);
             Integer leverStateAfter = source.stateIdAt(powerLeverX, powerLeverY, powerLeverZ);
             JsonObject cartAfter = requestEntities(client, source, "ops-cart-after", 32, deadline);
-            double cartX1 = cartX0, cartZ1 = cartZ0;
+            double cartX1 = cartX0, cartY1 = cartY0, cartZ1 = cartZ0;
             boolean cartFoundAfter = false;
             if (cartAfter != null) {
                 for (var element : cartAfter.getAsJsonArray("entities")) {
@@ -830,23 +831,56 @@ public final class GeoPathOpsProbe {
                     if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
                         cartFoundAfter = true;
                         cartX1 = entity.get("x").getAsDouble();
+                        cartY1 = entity.get("y").getAsDouble();
                         cartZ1 = entity.get("z").getAsDouble();
                     }
                 }
             }
             double cartMoved = Math.hypot(cartX1 - cartX0, cartZ1 - cartZ0);
             System.out.println("GEO_OPS_PROBE_MINECART_DIAG before=" + cartFoundBefore + "@"
-                    + String.format(java.util.Locale.ROOT, "%.3f,%.3f", cartX0, cartZ0)
+                    + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", cartX0, cartY0, cartZ0)
                     + " after=" + cartFoundAfter + "@"
-                    + String.format(java.util.Locale.ROOT, "%.3f,%.3f", cartX1, cartZ1)
+                    + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", cartX1, cartY1, cartZ1)
                     + " leverState=" + leverStateBefore + "->" + leverStateAfter
                     + " railState=" + railStateBefore + "->" + railStateAfter);
             boolean cartPowerOk = cartMoved > 0.15;
             System.out.println("GEO_OPS_PROBE_MINECART_MOVE moved=" + String.format(java.util.Locale.ROOT, "%.3f", cartMoved)
                     + " ok=" + cartPowerOk);
             if (!cartPowerOk) {
-                System.err.println("GEO_OPS_PROBE_FAILED powered rail/lever did not move minecart");
-                return 1;
+                // Empty stationary minecart may not get launched by a single powered rail in
+                // vanilla; retry with the player mounted (vanilla input/physics active).
+                interactEntity(client, source, cartId, deadline);
+                boolean remounted = awaitPassenger(client, source, true, deadline);
+                drainTicks(client, source, 35, deadline);
+                JsonObject cartRidden = requestEntities(client, source, "ops-cart-ridden", 32, deadline);
+                double rx = cartX0, ry = cartY0, rz = cartZ0;
+                boolean riddenFound = false;
+                if (cartRidden != null) {
+                    for (var element : cartRidden.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
+                            riddenFound = true;
+                            rx = entity.get("x").getAsDouble();
+                            ry = entity.get("y").getAsDouble();
+                            rz = entity.get("z").getAsDouble();
+                        }
+                    }
+                }
+                double riddenMoved = Math.hypot(rx - cartX0, rz - cartZ0);
+                System.out.println("GEO_OPS_PROBE_MINECART_RIDDEN_MOVE remounted=" + remounted
+                        + " found=" + riddenFound + " moved="
+                        + String.format(java.util.Locale.ROOT, "%.3f", riddenMoved)
+                        + " pos=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", rx, ry, rz));
+                if (remounted) {
+                    sendInput(client, 0f, 0f, false, true, false);
+                    drainTicks(client, source, 12, deadline);
+                    client.send(BridgeClient.message("release_input"));
+                }
+                if (!(remounted && riddenFound && riddenMoved > 0.15)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED powered rail/lever did not move minecart (empty or ridden)");
+                    return 1;
+                }
+                cartPowerOk = true;
             }
             System.out.println("GEO_OPS_PROBE_MINECART_POWERED_OK");
             System.out.println("GEO_OPS_PROBE_VEHICLE_OK");
@@ -893,9 +927,25 @@ public final class GeoPathOpsProbe {
                     + " water=" + waterX + "," + waterY + "," + waterZ);
             client.send(BridgeClient.setLook(boatYaw, boatPitch));
             drainTicks(client, source, 22, deadline);
+            JsonObject boatNear = requestEntities(client, source, "ops-boat-near", 8, deadline);
+            StringBuilder boatTypes = new StringBuilder();
+            if (boatNear != null) {
+                for (var element : boatNear.getAsJsonArray("entities")) {
+                    JsonObject e = element.getAsJsonObject();
+                    boatTypes.append(e.get("type").getAsString()).append('@')
+                            .append(String.format(java.util.Locale.ROOT, "%.2f,%.2f", e.get("x").getAsDouble(),
+                                    e.get("z").getAsDouble())).append(' ');
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_BOAT_NEAR " + boatTypes);
             JsonObject boatUse = BridgeClient.message("action_use");
             boatUse.addProperty("hand", "main");
+            boatUse.addProperty("requestId", "ops-boat-use");
             client.send(boatUse);
+            JsonObject boatUseResult = awaitTerminalAction(client, source, "ops-boat-use", deadline);
+            System.out.println("GEO_OPS_PROBE_BOAT_USE_RESULT status="
+                    + (boatUseResult == null ? "null" : boatUseResult.get("status").getAsString())
+                    + " reason=" + (boatUseResult == null ? "" : boatUseResult.get("reason").getAsString()));
             drainTicks(client, source, 14, deadline);
             long boatDeadline = System.currentTimeMillis() + 8000L;
             long boatId = -1;

@@ -25,3 +25,14 @@
 - 铁砧：打开 anvil 菜单 + 放物品 → `anvil_rename` → 验证输出槽/`components.customName` 变化
   （并确认 rename 包是否需单独构造 `ServerboundRenameItemPacket` 发送）；
 - 验证前不把 click_menu_button/anvil_rename 加入 capabilities 或 supported 矩阵。
+
+
+## 2. 2026-12-29 客户端侧补充（仍未真机验证）
+- `components.enchantments`：反射 `ItemStack.getEnchantments()` → `ItemEnchantments.entrySet()` →
+  `Holder.value()` → `Enchantment.description().getString()` → Component.getString，key 暂用附魔
+  显示名（1.21.1 附魔为数据驱动注册表，`BuiltInRegistries.ENCHANTMENT`/`registry.byId` 映射未命中，
+  `enchantmentId` 仍空串；正式 ID 待接 registryAccess/Registry lookup）。
+- `components.customName`：`ItemStack.getComponents()` → `DataComponentMap.get(DataComponents.CUSTOM_NAME)`
+  → `Component.getString()`；无 custom name 不发射。
+- 映射 242 条目（1.21.1，coverage `missing_unexpected=0`）；`components` 只在非空时发射；未加 capabilities。
+- 待真机验证；不把未验证字段当 supported。
