@@ -458,12 +458,33 @@ public final class GeoPathNavigationSession {
      * zero/short segment is a real path from where the player currently is to the goal waypoint;
      * arrival still has to be confirmed by the controller and NavigationArrivalVerifier.
      */
-    private static Path executablePath(Path path, Vector3 currentFeet) {
-        if (path == null || path.waypoints().size() >= 2) return path;
-        if (path.waypoints().isEmpty()) return null;
+    private static Path executablePath(Path path, Vector3 currentFeet, Vector3 goal) {
+        if (path == null || path.waypoints().isEmpty()) return null;
         List<Vector3> points = new ArrayList<>();
-        points.add(currentFeet);
-        points.addAll(path.waypoints());
+        if (path.waypoints().size() < 2) {
+            points.add(currentFeet);
+            points.addAll(path.waypoints());
+        } else {
+            points.addAll(path.waypoints());
+        }
+        // The planner can end a plan on a cell node up to ~1 block away from the resolved goal
+        // (scenario C observed goal 34.5 but last waypoint 35.5, controller ARRIVED at 35.204,
+        // verifier rejected 0.704 > 0.6). Pin the final waypoint to the resolved goal so the
+        // controller's ARRIVED terminal matches the goal the verifier checks; never change the
+        // verifier tolerance.
+        if (goal != null) {
+            Vector3 last = points.get(points.size() - 1);
+            double dx = last.x() - goal.x();
+            double dz = last.z() - goal.z();
+            double dy = last.y() - goal.y();
+            double horizontal = Math.hypot(dx, dz);
+            if (horizontal > 1e-6 && horizontal <= 1.5 && Math.abs(dy) <= 1.0) {
+                points.set(points.size() - 1, goal);
+            }
+        }
+        if (points.size() < 2) return null;
+        boolean changed = path.waypoints().size() < 2 || !points.equals(path.waypoints());
+        if (!changed) return path;
         return Path.of(points, path.movementProfile(), path.environmentRevision());
     }
 
@@ -476,7 +497,7 @@ public final class GeoPathNavigationSession {
                         + " scoped=" + scoped.chunkCount();
                 return false;
             }
-            Path executable = executablePath(plan.path(), player.feet());
+            Path executable = executablePath(plan.path(), player.feet(), pendingGoal);
             if (executable == null) {
                 detail = "mode plan has no waypoints";
                 return false;
@@ -532,7 +553,7 @@ public final class GeoPathNavigationSession {
             detail = "plan schedule rejected: " + verdict.reason();
             return false;
         }
-        Path executable = executablePath(accepted.path(), player.feet());
+        Path executable = executablePath(accepted.path(), player.feet(), pendingGoal);
         if (executable == null) {
             detail = "plan has no waypoints";
             return false;
@@ -653,7 +674,7 @@ public final class GeoPathNavigationSession {
                 recovery.invalidate(sessionTick, detail, null, 0);
                 return new Step(Phase.RECOVERING, null, detail);
             }
-            Path executable = executablePath(out.readyPath(), player.feet());
+            Path executable = executablePath(out.readyPath(), player.feet(), pendingGoal);
             boolean synthesized = executable != out.readyPath();
             TimedPath gateTimed = out.timedPath();
             if (synthesized && gateTimed != null) {
