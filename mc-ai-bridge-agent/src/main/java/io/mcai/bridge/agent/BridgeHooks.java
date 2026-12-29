@@ -786,7 +786,8 @@ public final class BridgeHooks {
                 "entity.interact", "inventory.move", "inventory.equip", "inventory.hotbar_equip",
                 "action_break", "select_slot", "action_drop", "click_container_slot", "inventory_move",
                 "inventory_equip", "action_interact", "action_use", "action_attack", "action_use_hold",
-                "client.world_join", "capability.discovery", "execution.results"
+                "client.world_join", "capability.discovery", "execution.results",
+                "click_menu_button", "anvil_rename"
         };
         for (String id : available) {
             JsonObject cap = new JsonObject();
@@ -884,7 +885,8 @@ public final class BridgeHooks {
         if (!wire.startsWith("action_") && !wire.equals("select_slot") && !wire.equals("click_container_slot")
                 && !wire.equals("inventory_move") && !wire.equals("inventory_equip")
                 && !wire.equals("move_item") && !wire.equals("request_inventory")
-                && !wire.equals("request_container")) {
+                && !wire.equals("request_container") && !wire.equals("click_menu_button")
+                && !wire.equals("anvil_rename")) {
             sendOperationResult(requestId, operation, "UNSUPPORTED", false,
                     "unknown operation: " + operation, operationError("NOT_IMPLEMENTED", "unknown operation"),
                     new JsonObject());
@@ -913,6 +915,7 @@ public final class BridgeHooks {
                     entry.addProperty("slot", index);
                     entry.addProperty("itemId", String.valueOf(key));
                     entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                    addSlotComponents(entry, stack);
                     slots.add(entry);
                 }
                 index++;
