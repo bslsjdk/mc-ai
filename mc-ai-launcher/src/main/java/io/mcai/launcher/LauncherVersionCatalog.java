@@ -33,13 +33,16 @@ public final class LauncherVersionCatalog {
     private static final VersionEvidence TARGET_263_STATE_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
             "run 52385359944 / job 162036891705 (agent state probe)",
             "26.3 real client Minecraft.tick hook + bridge agent + GeoPath3D WorldStateSource state probe passed");
+    private static final VersionEvidence TARGET_263_PLACE_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
+            "run 52420669124 / job 162156196885 (place/ops/crafting/furnace probe)",
+            "26.3 real client place/ops/crafting/furnace/farm/breed/redstone/minecart/operation wrappers passed; boat gated unresolved");
 
     private final VersionAdapterRegistry registry = new VersionAdapterRegistry();
     private final List<String> warnings = new ArrayList<>();
 
     public LauncherVersionCatalog() {
         register(BuiltinVersionMatrix.baseline1211());
-        register(BuiltinVersionMatrix.target263(TARGET_263_EVIDENCE, TARGET_263_STATE_EVIDENCE));
+        register(BuiltinVersionMatrix.target263(TARGET_263_EVIDENCE, TARGET_263_STATE_EVIDENCE, TARGET_263_PLACE_EVIDENCE));
     }
 
     private void register(VersionDescriptor descriptor) {

@@ -58,6 +58,16 @@ public final class UnifiedControlClient implements Closeable {
         return PlayerExperience.from(lastPlayerMessage);
     }
 
+    /** Optional additive survival fields from the latest player_state, or null if absent. */
+    public PlayerVitals playerVitals() {
+        return PlayerVitals.from(lastPlayerMessage);
+    }
+
+    /** Optional enchanting options from a container_snapshot; empty when absent. */
+    public List<EnchantOption> enchantOptions(JsonObject containerSnapshot) {
+        return EnchantOption.listFrom(containerSnapshot);
+    }
+
     /** Optional additive components of one slot in an inventory/container snapshot; null if absent. */
     public SlotComponents slotComponents(JsonObject snapshot, int slotId) {
         if (snapshot == null || !snapshot.has("slots")) return null;
@@ -368,7 +378,8 @@ public final class UnifiedControlClient implements Closeable {
                     UnifiedOperations.ACTION_INTERACT, UnifiedOperations.ACTION_USE,
                     UnifiedOperations.ACTION_ATTACK, UnifiedOperations.ACTION_USE_HOLD,
                     UnifiedOperations.INVENTORY_MOVE_COMMAND, UnifiedOperations.INVENTORY_EQUIP_COMMAND,
-                    UnifiedOperations.ITEM_USE -> true;
+                    UnifiedOperations.ITEM_USE, UnifiedOperations.CLICK_MENU_BUTTON,
+                    UnifiedOperations.ANVIL_RENAME -> true;
             default -> false;
         };
     }
@@ -389,6 +400,18 @@ public final class UnifiedControlClient implements Closeable {
         if (hand != null) args.addProperty("hand", hand);
         args.addProperty("ticks", ticks);
         return executeAction(UnifiedOperations.ACTION_USE_HOLD, args, timeoutMs);
+    }
+
+    public ActionResult clickMenuButton(int buttonId, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("buttonId", buttonId);
+        return executeAction(UnifiedOperations.CLICK_MENU_BUTTON, args, timeoutMs);
+    }
+
+    public ActionResult anvilRename(String text, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("text", text == null ? "" : text);
+        return executeAction(UnifiedOperations.ANVIL_RENAME, args, timeoutMs);
     }
 
     public ActionResult actionAttack(int entityId, long timeoutMs) throws IOException {

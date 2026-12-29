@@ -35,18 +35,38 @@ public final class BuiltinVersionMatrix {
     /** 26.3 primary target: SUPPORTED only when launcher + agent state probe evidence are attached. */
     public static VersionDescriptor target263(VersionEvidence launcherEvidence,
                                               VersionEvidence stateEvidence) {
+        return target263(launcherEvidence, stateEvidence, null);
+    }
+
+    /** 26.3 primary target: place/ops evidence verifies the gameplay capability subset; boat/enchant/anvil remain unverified. */
+    public static VersionDescriptor target263(VersionEvidence launcherEvidence,
+                                              VersionEvidence stateEvidence,
+                                              VersionEvidence placeEvidence) {
         Map<CapabilityId, CapabilityDeclaration> capabilities = new LinkedHashMap<>();
         List<VersionEvidence> evidenceList = new ArrayList<>();
         if (launcherEvidence != null) evidenceList.add(launcherEvidence);
         if (stateEvidence != null) evidenceList.add(stateEvidence);
+        if (placeEvidence != null) evidenceList.add(placeEvidence);
         boolean stateVerified = stateEvidence != null;
+        boolean placeVerified = placeEvidence != null;
         boolean supported = launcherEvidence != null && stateEvidence != null;
+        List<CapabilityId> stateCaps = List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS);
+        List<CapabilityId> placeCaps = List.of(CapabilityId.WORLD_BLOCKS, CapabilityId.ENTITIES,
+                CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
+                CapabilityId.HOTBAR_EQUIP, CapabilityId.INVENTORY_MOVE, CapabilityId.INVENTORY_EQUIP,
+                CapabilityId.BLOCK_BREAK, CapabilityId.BLOCK_PLACE, CapabilityId.ITEM_USE,
+                CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
+                CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.EXECUTION_RESULTS,
+                CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.PLAYER_STATE);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
-                CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
-                CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY, CapabilityId.CONTAINER,
-                CapabilityId.ITEM_USE, CapabilityId.ENTITY_ATTACK)) {
-            boolean verified = stateVerified && (capability.equals(CapabilityId.PLAYER_STATE)
-                    || capability.equals(CapabilityId.WORLD_BLOCKS));
+                CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
+                CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
+                CapabilityId.HOTBAR_EQUIP, CapabilityId.INVENTORY_MOVE, CapabilityId.INVENTORY_EQUIP,
+                CapabilityId.BLOCK_BREAK, CapabilityId.BLOCK_PLACE, CapabilityId.ITEM_USE,
+                CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
+                CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK)) {
+            boolean verified = (stateVerified && stateCaps.contains(capability))
+                    || (placeVerified && placeCaps.contains(capability));
             if (verified) {
                 capabilities.put(capability, new CapabilityDeclaration(capability,
                         CapabilityAvailability.AVAILABLE, "mcai.vanilla.26.3",
