@@ -37,3 +37,11 @@
 - 已落地：1.21.1 跳音频 + render-skip；26.3 state/headless 真机通过。
 - 未落地：跳过纹理/字体/模型/粒子/实体渲染器、无窗口 GL 替代、26.3 资源指标；下一轮需先做可回退开关 + CI A/B 对比（同版本 rendered/headless、长跑均值/峰值/启动/CPU），
   以真实操作探针（place/ops/container）不回归为硬约束。
+
+## 5. 下一项可回退开关（2026-12-29，默认关闭）
+- 结构事实：`FontManager`/`TextureManager`/`ModelManager` 的资源加载入口 `reload(...)` 均返回 `CompletableFuture`（`prepare/loadBlockModels/loadBlockStates` 同理），不是 no-arg void，不能直接用现有 `MethodSkipTransformer` 跳过；要做需 future-aware 注入（返回已完成的 empty/placeholder 结果并确保后续 apply 不 NPE），风险高，留作后续独立实验。
+- 本轮落地拆分 `LevelRenderer` 跳过开关（默认全关，先真机 join/基础 ops 再谈 A/B）：
+  - `-Dmcai.agent.visualSkip.levelRendererTick=true`（仅跳 `LevelRenderer.tick`）
+  - `-Dmcai.agent.visualSkip.levelRendererAllChanged=true`（仅跳 `LevelRenderer.allChanged`）
+  - 旧 `-Dmcai.agent.visualSkip.levelRenderer=true` 仍同时开两者（历史实验，曾导致 1.21.1 join player=null，不推荐默认）。
+- A/B 接入点：`tools/run_bridge_ipc_experiment.sh` 已透传 `MCAI_AGENT_VISUAL_SKIP_TICK` / `MCAI_AGENT_VISUAL_SKIP_ALLCHANGED`；`run_visual_skip_ab.sh` 每次调用该脚本，A 可在 job env 设置任一 flag 对 `RESOURCE_METRICS` 做多轮对比（先 `tick`-only，保留旧 ops 回归）。当前**没有任何收益结论**，只有开关和接入点。
