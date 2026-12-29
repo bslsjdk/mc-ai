@@ -742,9 +742,10 @@ public final class GeoPathOpsProbe {
             int railY = vehicleGroundY + 1;
             int railZ = vehicleGroundZ;
             requestBlocks(client, source, "ops-vehicle-rail", railX, railY, railZ, railX, railY, railZ, deadline);
-            if (!"minecraft:rail".equals(source.blockIdAt(railX, railY, railZ))) {
+            String railBlockNow = source.blockIdAt(railX, railY, railZ);
+            if (!"minecraft:rail".equals(railBlockNow) && !"minecraft:powered_rail".equals(railBlockNow)) {
                 System.err.println("GEO_OPS_PROBE_FAILED rail missing for minecart: "
-                        + source.blockIdAt(railX, railY, railZ));
+                        + railBlockNow);
                 return 1;
             }
             // MinecartItem.useOn requires the clicked block itself to be in BlockTags.RAILS;
@@ -788,6 +789,44 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED minecart dismount did not clear passenger");
                 return 1;
             }
+            // Powered rail: lever adjacent to the powered rail should move the dismounted minecart.
+            long beforeEnv = requestEntities(client, source, "ops-cart-before", 8, deadline) == null ? -1 : 0;
+            JsonObject cartBefore = requestEntities(client, source, "ops-cart-before2", 8, deadline);
+            double cartX0 = 0, cartZ0 = 0;
+            if (cartBefore != null) {
+                for (var element : cartBefore.getAsJsonArray("entities")) {
+                    JsonObject entity = element.getAsJsonObject();
+                    if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
+                        cartX0 = entity.get("x").getAsDouble();
+                        cartZ0 = entity.get("z").getAsDouble();
+                    }
+                }
+            }
+            int powerLeverX = vehicleGroundX - 1;
+            int powerLeverY = vehicleGroundY + 1;
+            int powerLeverZ = vehicleGroundZ;
+            useBlock(client, powerLeverX, powerLeverY, powerLeverZ);
+            drainTicks(client, source, 30, deadline);
+            JsonObject cartAfter = requestEntities(client, source, "ops-cart-after", 8, deadline);
+            double cartX1 = cartX0, cartZ1 = cartZ0;
+            if (cartAfter != null) {
+                for (var element : cartAfter.getAsJsonArray("entities")) {
+                    JsonObject entity = element.getAsJsonObject();
+                    if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
+                        cartX1 = entity.get("x").getAsDouble();
+                        cartZ1 = entity.get("z").getAsDouble();
+                    }
+                }
+            }
+            double cartMoved = Math.hypot(cartX1 - cartX0, cartZ1 - cartZ0);
+            boolean cartPowerOk = cartMoved > 0.15;
+            System.out.println("GEO_OPS_PROBE_MINECART_MOVE moved=" + String.format(java.util.Locale.ROOT, "%.3f", cartMoved)
+                    + " ok=" + cartPowerOk);
+            if (!cartPowerOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED powered rail/lever did not move minecart");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_MINECART_POWERED_OK");
             System.out.println("GEO_OPS_PROBE_VEHICLE_OK");
 
             // 15) boat: cast/place oak_boat on a water source and mount/dismount.
@@ -1102,6 +1141,80 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
             System.out.println("GEO_OPS_PROBE_SURVIVAL_OK");
+
+            // 18) fishing: cast rod at a water source, observe fishing_bobber entity, reel in.
+            JsonObject fishState = awaitPlayerStateJson(client, source, deadline);
+            int fishX = (int) Math.floor(fishState.get("x").getAsDouble());
+            int fishY = (int) Math.floor(fishState.get("y").getAsDouble()) - 1;
+            int fishZ = (int) Math.floor(fishState.get("z").getAsDouble()) + 2;
+            System.out.println("GEO_OPS_PROBE_FISH_READY x=" + fishX + " y=" + fishY + " z=" + fishZ);
+            drainTicks(client, source, 20, deadline);
+            requestBlocks(client, source, "ops-fish-water", fishX, fishY, fishZ, fishX, fishY, fishZ, deadline);
+            if (!"minecraft:water".equals(source.blockIdAt(fishX, fishY, fishZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED fishing water missing: " + source.blockIdAt(fishX, fishY, fishZ));
+                return 1;
+            }
+            int rodSlot = awaitHotbarItem(client, source, "minecraft:fishing_rod", deadline);
+            if (rodSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED fishing_rod missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, rodSlot);
+            drainTicks(client, source, 6, deadline);
+            PlayerState fishOrigin = awaitPlayerState(client, source, deadline);
+            if (fishOrigin == null) fishOrigin = start;
+            double fdx = fishX + 0.5 - fishOrigin.x();
+            double fdy = fishY + 0.5 - (fishOrigin.y() + 1.62);
+            double fdz = fishZ + 0.5 - fishOrigin.z();
+            float fishYaw = (float) (Math.toDegrees(Math.atan2(fdz, fdx)) - 90.0);
+            float fishPitch = (float) (-Math.toDegrees(Math.atan2(fdy, Math.hypot(fdx, fdz))));
+            client.send(BridgeClient.setLook(fishYaw, fishPitch));
+            drainTicks(client, source, 22, deadline);
+            JsonObject fishUse = BridgeClient.message("action_use");
+            fishUse.addProperty("hand", "main");
+            client.send(fishUse);
+            drainTicks(client, source, 16, deadline);
+            long bobberDeadline = System.currentTimeMillis() + 10000L;
+            long bobberId = -1;
+            while (System.currentTimeMillis() < bobberDeadline && bobberId < 0) {
+                JsonObject entities = requestEntities(client, source, "ops-fish", 8, bobberDeadline);
+                if (entities != null) {
+                    for (var element : entities.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:fishing_bobber".equals(entity.get("type").getAsString())) {
+                            bobberId = entity.get("entityId").getAsLong();
+                            break;
+                        }
+                    }
+                }
+                if (bobberId < 0) drainTicks(client, source, 8, bobberDeadline);
+            }
+            boolean castOk = bobberId >= 0;
+            System.out.println("GEO_OPS_PROBE_FISH_CAST bobberId=" + bobberId + " ok=" + castOk);
+            if (!castOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED fishing bobber entity was not observed");
+                return 1;
+            }
+            JsonObject reelUse = BridgeClient.message("action_use");
+            reelUse.addProperty("hand", "main");
+            client.send(reelUse);
+            drainTicks(client, source, 20, deadline);
+            JsonObject afterReel = requestEntities(client, source, "ops-fish-reel", 8, deadline);
+            boolean bobberGone = afterReel != null;
+            if (afterReel != null) {
+                for (var element : afterReel.getAsJsonArray("entities")) {
+                    if ("minecraft:fishing_bobber".equals(element.getAsJsonObject().get("type").getAsString())) {
+                        bobberGone = false;
+                        break;
+                    }
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_FISH_REEL bobberGone=" + bobberGone + " ok=" + bobberGone);
+            if (!bobberGone) {
+                System.err.println("GEO_OPS_PROBE_FAILED fishing bobber still present after reel");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_FISH_OK");
 
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
