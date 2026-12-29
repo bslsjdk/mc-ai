@@ -41,6 +41,7 @@ final class EntitySampler {
     private Field fishingBitingAccessor;
     private Method entityGetEntityData;
     private Method synchedDataGet;
+    private Method entityIsInWater;
 
     EntitySampler(Properties mapping) {
         this.mapping = mapping;
@@ -173,6 +174,9 @@ final class EntitySampler {
                 if (fishingGetHookedIn != null) {
                     object.addProperty("bobberHooked", fishingGetHookedIn.invoke(entity) != null);
                 }
+                if (entityIsInWater != null) {
+                    object.addProperty("bobberInWater", (Boolean) entityIsInWater.invoke(entity));
+                }
             } catch (Throwable failure) {
                 // optional additive fields; absence means unknown
             }
@@ -193,6 +197,9 @@ final class EntitySampler {
         getY = entityClass.getMethod(required("entity.getY"));
         getZ = entityClass.getMethod(required("entity.getZ"));
         getDeltaMovement = entityClass.getMethod(required("entity.getDeltaMovement"));
+        if (mapping.getProperty("entity.isInWater") != null) {
+            entityIsInWater = entityClass.getMethod(required("entity.isInWater"));
+        }
         getBbWidth = entityClass.getMethod(required("entity.getBbWidth"));
         getBbHeight = entityClass.getMethod(required("entity.getBbHeight"));
         isAlive = entityClass.getMethod(required("entity.isAlive"));

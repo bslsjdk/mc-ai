@@ -286,6 +286,9 @@ def main():
     air = try_pick_method(air_entity, "getAirSupply")
     if air is not None:
         put("entity.getAirSupply", air)
+    water_method = try_pick_method(air_entity, "isInWater")
+    if water_method is not None:
+        put("entity.isInWater", water_method)
     max_air = try_pick_method(air_entity, "getMaxAirSupply")
     if max_air is not None:
         put("entity.getMaxAirSupply", max_air)
