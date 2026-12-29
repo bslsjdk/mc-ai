@@ -6,11 +6,11 @@
 
 - 26.3 launcher 真实进世界（run 52476687818 等）：minimal assets 21MB/50 objects vs full 477MB/5149（index 488MB），**下载量明确收益**（99% 对象跳过；sounds=0、nonEnLang=0）；join/RSS 3 轮区间重叠，不能说 minimal 更快或更省内存（minimal RSS 均 1376.8MB vs full 1411.1MB，均含波动）。
 - 26.4.1 launcher（run 52476687818 job 162341650171）：minimal 11MB/35 objects、join 25472ms、RSS 1297.8MB；full 475MB/5404 objects、join 25358ms、RSS 1234.7MB；同样下载收益明确、内存无明确收益。
-- 26.3/26.4.1 longrun（10min/profile，run `52499056670`，job `162416573764`/`162416573989`，内部仍失败；job success 不代表探针稳定）：
-  - 26.3 rendered 11 rounds，3 ok/8 fail（`player_not_controllable` 为主 + DeathScreen + other），RSS avg 1664.1MB（1634.8-1682.9）、threads 42-49、heap max 444MB。
-  - 26.3 headless 18 rounds，9 ok/9 fail（`player_not_controllable` + other），RSS avg 1498.4MB（1471.7-1530.2）、threads 39-46、heap max 447MB。
-  - 26.4.1 rendered 15 rounds，6 ok/9 fail（`player_not_controllable` + other），RSS avg 1390.3MB（1343.2-1413.2）、threads 44-54、heap max 426.9MB。
-  - 26.4.1 headless 15 rounds，7 ok/8 fail（`player_not_controllable` + other），RSS avg 1276.5MB（1245.1-1298.9）、threads 41-51、heap max 466.8MB；失败分类以 actual fail_class 为准，RSS 10min 内平稳无持续增长。
+- 26.3/26.4.1 longrun（10min/profile，peaceful + recovery 修复后，run `52516605557` job `162480070606`/`162480070553`；job success 但仍需按 fail_class 看）：
+  - 26.3 rendered 46 rounds，44 ok / 2 failed（均 nav `REPLAN_RETRY_EXHAUSTED`），RSS avg 1622.6MB（1599.4-1633.5）、threads 45-49、heap max 480.9MB；26.3 headless 47 rounds，45 ok / 2 failed（同样 `REPLAN_RETRY_EXHAUSTED`），RSS avg 1487.1MB（1455.3-1498.2）、threads 39-46、heap max 459.5MB。
+  - 26.4.1 rendered 47 rounds，46 ok / 1 failed（nav `REPLAN_RETRY_EXHAUSTED`），RSS avg 1371.3MB（1324.4-1385.6）、threads 47-54、heap max 473.8MB；26.4.1 headless 47 rounds，44 ok / 3 failed（同样 `REPLAN_RETRY_EXHAUSTED`），RSS avg 1311.3MB（1277.8-1331.5）、threads 41-51、heap max 468.8MB。
+  - 合计 179/187（约 95.7%）probe 成功；残留失败分类全部是 nav `REPLAN_RETRY_EXHAUSTED`（远距离/随机目标重规划重试耗尽），不再是 DeathScreen/player_not_controllable；RSS 10min 基本平稳；仍未宣称长稳稳定，待 B 继续修 REPLAN_RETRY 后重跑。
+- 历史 10min/profile（peaceful 修复前，run 52499056670）：26.3 rendered 3/11、headless 9/18；26.4.1 rendered 6/15、headless 7/15，失败以 DeathScreen/player_not_controllable/other 为主（slime 击杀/输入残留/历史 recovery 卡死，已由 B 512b9ba/ea7efa1/280ef6f 部分修复）。
 - 28. 历史 5min/profile（run 52487873198）：
   - 26.3 rendered：13 rounds；RSS avg 1629.2MB（1580.7-1671.7）、threads 42-49、heap max 443MB；探针 10 ok/3 failed。
   - 26.3 headless：8 rounds；RSS avg 1535.7MB（1489.8-1554.8）、threads 39-46、heap max 400.8MB；4 ok/4 failed。
