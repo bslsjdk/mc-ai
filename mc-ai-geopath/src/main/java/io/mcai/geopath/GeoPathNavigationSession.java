@@ -19,6 +19,7 @@ import io.geopath3d.geometry.Shape3D;
 import io.geopath3d.math.Vector3;
 import io.geopath3d.movement.MovementProfile;
 import io.geopath3d.path.Path;
+import io.geopath3d.path.PathSegment;
 import io.geopath3d.planning.SearchBudget;
 import io.geopath3d.runtime.ChunkCoverage;
 import io.geopath3d.runtime.DynamicAdapter;
@@ -472,14 +473,23 @@ public final class GeoPathNavigationSession {
         // revision must match, the goal must be collision-free and supported, and the clamped
         // segment must be collision-free. Failure never pins (or fails a single-waypoint path);
         // the verifier tolerance is untouched.
-        if (pendingGoal != null) {
+        boolean hasActions = false;
+        for (PathSegment segment : path.segments()) {
+            if (segment.action() != null) { hasActions = true; break; }
+        }
+        if (pendingGoal != null && !hasActions) {
             Vector3 last = points.get(points.size() - 1);
             double horizontal = Math.hypot(last.x() - pendingGoal.x(), last.z() - pendingGoal.z());
             double vertical = Math.abs(last.y() - pendingGoal.y());
             if (horizontal > 1e-6 && horizontal <= 1.5 && vertical <= 1.0) {
-                boolean revisionMatches = expectedEnv < 0 || path.environmentRevision() == expectedEnv;
+                // Path.environmentRevision() is the planner snapshot's content revision, while
+                // expectedEnv is RegionVersion.environmentVersion(); they are different domains
+                // and comparing them in production skipped every pin (leaving controller arrival
+                // 0.6-0.74 away from the resolved goal). The plan gate / RegionVersion chunk
+                // checks still validate the snapshot; here we validate the clamped segment against
+                // the live source (support + collision) before pinning.
                 Vector3 previous = points.size() >= 2 ? points.get(points.size() - 2) : player.feet();
-                if (revisionMatches && goalPinSafe(source, player, previous, pendingGoal)) {
+                if (goalPinSafe(source, player, previous, pendingGoal)) {
                     points.set(points.size() - 1, pendingGoal);
                 } else if (points.size() < 2) {
                     return null;
@@ -489,7 +499,13 @@ public final class GeoPathNavigationSession {
         if (points.size() < 2) return null;
         boolean changed = path.waypoints().size() < 2 || !points.equals(path.waypoints());
         if (!changed) return path;
-        return Path.of(points, path.movementProfile(), path.environmentRevision());
+        Path rebuilt = Path.of(points, path.movementProfile(), path.environmentRevision());
+        if (path.validationStatus() == Path.ValidationStatus.VALID) {
+            // A clamped segment was validated above against live support/collision; preserve the
+            // source path's stable validation metadata so ExecutionHandle accepts the rebuilt path.
+            rebuilt = rebuilt.withValidationStatus(Path.ValidationStatus.VALID, path.validationFailures());
+        }
+        return rebuilt;
     }
 
     /** Conservative real validation for pinning a replanned terminal waypoint to the goal. */
@@ -728,13 +744,32 @@ public final class GeoPathNavigationSession {
             TimedPath gateTimed = out.timedPath();
             if (gateTimed == null && out.readyPath().waypoints().size() <= 1) {
                 // CompactTemporalActionPlanner returns a zero-length (goal-at-start) schedule
-                // with timedPath == null (the path is just the current feet point). Recovery
-                // near the goal lands here; treating it as a schedule rejection caused 3/3
-                // REPLAN_RETRY_EXHAUSTED. The player is already at the recovery goal, so
-                // finish normally and let the caller's arrival verifier check the real distance.
+                // with timedPath == null (the path is just the current feet point). Do NOT fake
+                // ARRIVED: build a real validated two-point path from current feet to the
+                // resolved goal and let the controller execute/arrive normally. The live
+                // support/collision check below keeps this safe; any failure goes back through
+                // the normal recovery retry/invalidation path.
+                Vector3 zeroGoal = pendingGoal != null ? pendingGoal : out.readyPath().waypoints().get(0);
+                if (!goalPinSafe(source, player, player.feet(), zeroGoal)) {
+                    detail = "zero-length recovery goal failed safety validation";
+                    recovery.invalidate(sessionTick, detail, null, 0);
+                    return new Step(Phase.RECOVERING, null, detail);
+                }
+                Path zeroPath = Path.of(List.of(player.feet(), zeroGoal), out.readyPath().movementProfile(),
+                        out.readyPath().environmentRevision()).withValidationStatus(Path.ValidationStatus.VALID, List.of());
+                var zeroKeys = RegionVersion.pathChunkKeys(zeroPath.waypoints(), PATH_CHUNK_MARGIN);
+                RegionVersion zeroScoped = out.version().subset(zeroKeys);
+                if (zeroScoped.chunkCount() != zeroKeys.size()) {
+                    detail = "zero-length recovery path chunks missing from snapshot version";
+                    recovery.invalidate(sessionTick, detail, null, 0);
+                    return new Step(Phase.RECOVERING, null, detail);
+                }
+                controller = newController();
+                controller.start(new NavigationExecutionController.ExecutionHandle(out.requestId(), zeroPath,
+                        worldToken, dimension, zeroScoped, out.coverage()));
                 recovering = false;
-                detail = "arrived (zero-length recovery path)";
-                return new Step(Phase.ARRIVED, null, detail);
+                detail = "recovery resumed (zero-length goal path)";
+                return new Step(Phase.RUNNING, null, detail);
             }
             if (synthesized && gateTimed != null) {
                 gateTimed = TimedPath.of(executable, gateTimed.planStartTick(), gateTimed.arrivalTick(),
