@@ -1294,9 +1294,12 @@ public final class GeoPathOpsProbe {
             System.out.println("GEO_OPS_PROBE_FISH_OK");
 
             // 19) enchanting table: real enchantOptions + click_menu_button + enchantments component.
-            int enchantX = bx - 2;
-            int enchantY = by;
-            int enchantZ = bz - 6;
+            // Use the current player position: earlier phases (minecart tp / air / fishing) can move
+            // the player far from the initial spawn, so blocks near (bx,by,bz) may be out of reach.
+            JsonObject enchantAnchor = awaitPlayerStateJson(client, source, deadline);
+            int enchantX = (int) Math.floor(enchantAnchor.get("x").getAsDouble()) + 2;
+            int enchantY = (int) Math.floor(enchantAnchor.get("y").getAsDouble());
+            int enchantZ = (int) Math.floor(enchantAnchor.get("z").getAsDouble());
             System.out.println("GEO_OPS_PROBE_ENCHANT_READY x=" + enchantX + " y=" + enchantY + " z=" + enchantZ);
             drainTicks(client, source, 25, deadline);
             requestBlocks(client, source, "ops-enchant-block", enchantX, enchantY, enchantZ, enchantX, enchantY, enchantZ, deadline);
@@ -1372,9 +1375,10 @@ public final class GeoPathOpsProbe {
             System.out.println("GEO_OPS_PROBE_ENCHANT_OK");
 
             // 20) anvil: anvil_rename packet + output customName component.
-            int anvilX = bx - 2;
-            int anvilY = by;
-            int anvilZ = bz - 8;
+            JsonObject anvilAnchor = awaitPlayerStateJson(client, source, deadline);
+            int anvilX = (int) Math.floor(anvilAnchor.get("x").getAsDouble()) + 2;
+            int anvilY = (int) Math.floor(anvilAnchor.get("y").getAsDouble());
+            int anvilZ = (int) Math.floor(anvilAnchor.get("z").getAsDouble()) + 2;
             System.out.println("GEO_OPS_PROBE_ANVIL_READY x=" + anvilX + " y=" + anvilY + " z=" + anvilZ);
             drainTicks(client, source, 25, deadline);
             requestBlocks(client, source, "ops-anvil-block", anvilX, anvilY, anvilZ, anvilX, anvilY, anvilZ, deadline);
