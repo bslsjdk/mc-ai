@@ -792,10 +792,12 @@ public final class GeoPathOpsProbe {
             // Powered rail: lever adjacent to the powered rail should move the dismounted minecart.
             JsonObject cartBefore = requestEntities(client, source, "ops-cart-before2", 32, deadline);
             double cartX0 = 0, cartZ0 = 0;
+            boolean cartFoundBefore = false;
             if (cartBefore != null) {
                 for (var element : cartBefore.getAsJsonArray("entities")) {
                     JsonObject entity = element.getAsJsonObject();
                     if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
+                        cartFoundBefore = true;
                         cartX0 = entity.get("x").getAsDouble();
                         cartZ0 = entity.get("z").getAsDouble();
                     }
@@ -804,20 +806,38 @@ public final class GeoPathOpsProbe {
             int powerLeverX = vehicleGroundX - 1;
             int powerLeverY = vehicleGroundY + 1;
             int powerLeverZ = vehicleGroundZ;
+            requestBlocks(client, source, "ops-power-rail-before", railX, railY, railZ, railX, railY, railZ, deadline);
+            Integer railStateBefore = source.stateIdAt(railX, railY, railZ);
+            requestBlocks(client, source, "ops-power-lever-before", powerLeverX, powerLeverY, powerLeverZ,
+                    powerLeverX, powerLeverY, powerLeverZ, deadline);
+            Integer leverStateBefore = source.stateIdAt(powerLeverX, powerLeverY, powerLeverZ);
             useBlock(client, powerLeverX, powerLeverY, powerLeverZ);
             drainTicks(client, source, 30, deadline);
+            requestBlocks(client, source, "ops-power-rail-after", railX, railY, railZ, railX, railY, railZ, deadline);
+            Integer railStateAfter = source.stateIdAt(railX, railY, railZ);
+            requestBlocks(client, source, "ops-power-lever-after", powerLeverX, powerLeverY, powerLeverZ,
+                    powerLeverX, powerLeverY, powerLeverZ, deadline);
+            Integer leverStateAfter = source.stateIdAt(powerLeverX, powerLeverY, powerLeverZ);
             JsonObject cartAfter = requestEntities(client, source, "ops-cart-after", 32, deadline);
             double cartX1 = cartX0, cartZ1 = cartZ0;
+            boolean cartFoundAfter = false;
             if (cartAfter != null) {
                 for (var element : cartAfter.getAsJsonArray("entities")) {
                     JsonObject entity = element.getAsJsonObject();
                     if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
+                        cartFoundAfter = true;
                         cartX1 = entity.get("x").getAsDouble();
                         cartZ1 = entity.get("z").getAsDouble();
                     }
                 }
             }
             double cartMoved = Math.hypot(cartX1 - cartX0, cartZ1 - cartZ0);
+            System.out.println("GEO_OPS_PROBE_MINECART_DIAG before=" + cartFoundBefore + "@"
+                    + String.format(java.util.Locale.ROOT, "%.3f,%.3f", cartX0, cartZ0)
+                    + " after=" + cartFoundAfter + "@"
+                    + String.format(java.util.Locale.ROOT, "%.3f,%.3f", cartX1, cartZ1)
+                    + " leverState=" + leverStateBefore + "->" + leverStateAfter
+                    + " railState=" + railStateBefore + "->" + railStateAfter);
             boolean cartPowerOk = cartMoved > 0.15;
             System.out.println("GEO_OPS_PROBE_MINECART_MOVE moved=" + String.format(java.util.Locale.ROOT, "%.3f", cartMoved)
                     + " ok=" + cartPowerOk);
