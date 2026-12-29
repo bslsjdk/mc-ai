@@ -82,6 +82,19 @@ public final class BridgeHooks {
     private static Field totalExperienceField;
     private static Method itemStackGetDamage;
     private static Method itemStackGetMaxDamage;
+    private static Method livingGetHealth;
+    private static Method livingGetMaxHealth;
+    private static Method entityGetAirSupply;
+    private static Method entityGetMaxAirSupply;
+    private static Field playerFoodDataField;
+    private static Method foodDataGetFoodLevel;
+    private static Method foodDataGetSaturation;
+    private static Method livingGetActiveEffects;
+    private static Method mobEffectInstanceGetEffect;
+    private static Method mobEffectInstanceGetAmplifier;
+    private static Method mobEffectInstanceGetDuration;
+    private static Method holderValue;
+    private static Object mobEffectRegistry;
     private static Field optionsField;
     private static Field optionsKeyUseField;
     private static Method keyMappingSetDown;
@@ -1686,6 +1699,54 @@ public final class BridgeHooks {
         } catch (Throwable failure) {
             // optional additive fields; absence means unknown
         }
+        try {
+            if (livingGetHealth != null) {
+                state.addProperty("health", ((Number) livingGetHealth.invoke(player)).floatValue());
+            }
+            if (livingGetMaxHealth != null) {
+                state.addProperty("maxHealth", ((Number) livingGetMaxHealth.invoke(player)).floatValue());
+            }
+            if (playerFoodDataField != null && foodDataGetFoodLevel != null) {
+                Object food = playerFoodDataField.get(player);
+                if (food != null) {
+                    state.addProperty("foodLevel", ((Number) foodDataGetFoodLevel.invoke(food)).intValue());
+                    if (foodDataGetSaturation != null) {
+                        state.addProperty("saturation", ((Number) foodDataGetSaturation.invoke(food)).floatValue());
+                    }
+                }
+            }
+            if (entityGetAirSupply != null) {
+                state.addProperty("airSupply", ((Number) entityGetAirSupply.invoke(player)).intValue());
+            }
+            if (entityGetMaxAirSupply != null) {
+                state.addProperty("maxAirSupply", ((Number) entityGetMaxAirSupply.invoke(player)).intValue());
+            }
+            if (livingGetActiveEffects != null) {
+                JsonArray effects = new JsonArray();
+                for (Object instance : (Iterable<?>) livingGetActiveEffects.invoke(player)) {
+                    if (instance == null) continue;
+                    JsonObject effect = new JsonObject();
+                    if (mobEffectInstanceGetEffect != null && holderValue != null
+                            && mobEffectRegistry != null && registryGetKey != null) {
+                        Object holder = mobEffectInstanceGetEffect.invoke(instance);
+                        if (holder != null) {
+                            Object type = holderValue.invoke(holder);
+                            effect.addProperty("effect", String.valueOf(registryGetKey.invoke(mobEffectRegistry, type)));
+                        }
+                    }
+                    if (mobEffectInstanceGetAmplifier != null) {
+                        effect.addProperty("amplifier", ((Number) mobEffectInstanceGetAmplifier.invoke(instance)).intValue());
+                    }
+                    if (mobEffectInstanceGetDuration != null) {
+                        effect.addProperty("duration", ((Number) mobEffectInstanceGetDuration.invoke(instance)).intValue());
+                    }
+                    effects.add(effect);
+                }
+                state.add("activeEffects", effects);
+            }
+        } catch (Throwable failure) {
+            // optional additive survival fields
+        }
         state.addProperty("sneaking", sneaking);
         state.addProperty("sprinting", sprinting);
         state.addProperty("eyeHeight", eyeHeight);
@@ -1979,6 +2040,47 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("itemstack.getMaxDamage") != null) {
             itemStackGetMaxDamage = itemStackClass.getMethod(required("itemstack.getMaxDamage"));
+        }
+        Class<?> survivalLivingClass = Class.forName(required("livingentity.class"), false, loader);
+        if (MAPPING.getProperty("livingentity.getHealth") != null) {
+            livingGetHealth = survivalLivingClass.getMethod(required("livingentity.getHealth"));
+        }
+        if (MAPPING.getProperty("livingentity.getMaxHealth") != null) {
+            livingGetMaxHealth = survivalLivingClass.getMethod(required("livingentity.getMaxHealth"));
+        }
+        if (MAPPING.getProperty("livingentity.getActiveEffects") != null) {
+            livingGetActiveEffects = survivalLivingClass.getMethod(required("livingentity.getActiveEffects"));
+        }
+        Class<?> entityClassForAir = Class.forName(required("entity.class"), false, loader);
+        if (MAPPING.getProperty("entity.getAirSupply") != null) {
+            entityGetAirSupply = entityClassForAir.getMethod(required("entity.getAirSupply"));
+        }
+        if (MAPPING.getProperty("entity.getMaxAirSupply") != null) {
+            entityGetMaxAirSupply = entityClassForAir.getMethod(required("entity.getMaxAirSupply"));
+        }
+        if (MAPPING.getProperty("player.foodData") != null && MAPPING.getProperty("fooddata.getFoodLevel") != null) {
+            playerFoodDataField = fieldAny(playerClass2, required("player.foodData"));
+            Class<?> foodClass = Class.forName(required("fooddata.class"), false, loader);
+            foodDataGetFoodLevel = foodClass.getMethod(required("fooddata.getFoodLevel"));
+            if (MAPPING.getProperty("fooddata.getSaturationLevel") != null) {
+                foodDataGetSaturation = foodClass.getMethod(required("fooddata.getSaturationLevel"));
+            }
+        }
+        if (MAPPING.getProperty("mobeffectinstance.getEffect") != null) {
+            Class<?> effectInstanceClass = Class.forName(required("mobeffectinstance.class"), false, loader);
+            mobEffectInstanceGetEffect = effectInstanceClass.getMethod(required("mobeffectinstance.getEffect"));
+            mobEffectInstanceGetAmplifier = effectInstanceClass.getMethod(required("mobeffectinstance.getAmplifier"));
+            if (MAPPING.getProperty("mobeffectinstance.getDuration") != null) {
+                mobEffectInstanceGetDuration = effectInstanceClass.getMethod(required("mobeffectinstance.getDuration"));
+            }
+            if (MAPPING.getProperty("holder.value") != null) {
+                Class<?> survivalHolderClass = Class.forName(required("holder.class"), false, loader);
+                holderValue = survivalHolderClass.getMethod(required("holder.value"));
+            }
+            if (MAPPING.getProperty("builtinregistries.MOB_EFFECT") != null) {
+                Class<?> builtinClass = Class.forName(required("builtinregistries.class"), false, loader);
+                mobEffectRegistry = builtinClass.getField(required("builtinregistries.MOB_EFFECT")).get(null);
+            }
         }
         Class<?> builtinClass2 = Class.forName(required("builtinregistries.class"), false, loader);
         itemRegistry = builtinClass2.getField(required("builtinregistries.ITEM")).get(null);
