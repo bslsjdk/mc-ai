@@ -1251,7 +1251,10 @@ public final class GeoPathOpsProbe {
             // 18) fishing: cast rod at a water source, observe fishing_bobber entity, reel in.
             JsonObject fishState = awaitPlayerStateJson(client, source, deadline);
             int fishX = (int) Math.floor(fishState.get("x").getAsDouble());
-            int fishY = (int) Math.floor(fishState.get("y").getAsDouble()) - 1;
+            // Put the water source at feet level (the surface one block below the eye): the
+            // previous y-1 hole placed the bobber above the water block, so vanilla never
+            // started the bite timer (biting stayed false for the whole wait).
+            int fishY = (int) Math.floor(fishState.get("y").getAsDouble());
             int fishZ = (int) Math.floor(fishState.get("z").getAsDouble()) + 2;
             System.out.println("GEO_OPS_PROBE_FISH_READY x=" + fishX + " y=" + fishY + " z=" + fishZ);
             drainTicks(client, source, 20, deadline);
