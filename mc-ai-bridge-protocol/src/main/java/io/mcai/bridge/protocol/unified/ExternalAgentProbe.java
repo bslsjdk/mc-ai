@@ -157,12 +157,17 @@ public final class ExternalAgentProbe {
             System.out.println("EXT_PROBE_OPEN_TABLE state=" + open.state() + " verified=" + open.verified());
             JsonObject container = null;
             int logSlot = -1;
-            for (int attempt = 0; attempt < 40; attempt++) {
+            for (int attempt = 0; attempt < 50; attempt++) {
                 OperationResult r = client.executeOperation(UnifiedOperations.CONTAINER, new JsonObject(), 5000);
                 if (r.verified()) {
-                    container = r.observation();
-                    logSlot = slotOf(container, ":oak_log");
-                    if (logSlot >= 0) break;
+                    JsonObject candidate = r.observation();
+                    // The client may still expose the player inventory menu (containerId 0) briefly
+                    // after the use action; only accept the opened crafting table menu.
+                    if (candidate.has("containerId") && candidate.get("containerId").getAsInt() != 0) {
+                        container = candidate;
+                        logSlot = slotOf(container, ":oak_log");
+                        if (logSlot >= 0) break;
+                    }
                 }
                 sleep(200);
             }
