@@ -1679,6 +1679,19 @@ public final class BridgeHooks {
                         Object hitVec = vec3Ctor.newInstance(hx, hy, hz);
                         Object hit = blockHitResultCtor.newInstance(hitVec, face, pos, false);
                         Object result = gameModeUseItemOn.invoke(gameMode, player, hand, hit);
+                        String clickedId = "";
+                        try {
+                            Object level = levelField.get(client);
+                            if (level != null) {
+                                clickedId = blockId(getBlockState.invoke(level, pos));
+                            }
+                        } catch (Throwable ignored) {
+                            clickedId = "?";
+                        }
+                        log("MC_AI_AGENT_USE_BLOCK tick=" + tickCount + " clicked=" + bx + "," + by + "," + bz
+                                + " clickedId=" + clickedId + " face=" + face + " result=" + result
+                                + " selected=" + (lastPlayerStateJson.has("selectedSlot")
+                                ? lastPlayerStateJson.get("selectedSlot").getAsString() : "?"));
                         sendActionResult(command, "action_use", "COMPLETED", 0,
                                 "useItemOn result=" + result, "", new JsonObject());
                     } else {
