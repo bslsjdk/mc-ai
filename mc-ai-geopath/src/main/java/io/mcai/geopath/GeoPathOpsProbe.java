@@ -791,9 +791,11 @@ public final class GeoPathOpsProbe {
             System.out.println("GEO_OPS_PROBE_VEHICLE_OK");
 
             // 15) boat: cast/place oak_boat on a water source and mount/dismount.
-            int waterX = bx;
-            int waterY = by - 1;
-            int waterZ = bz - 2;
+            // Player may have been moved by the minecart mount/dismount; place water next to
+            // the vehicle position and aim from the current player position.
+            int waterX = vehicleGroundX - 1;
+            int waterY = vehicleGroundY;
+            int waterZ = vehicleGroundZ;
             System.out.println("GEO_OPS_PROBE_BOAT_READY x=" + waterX + " y=" + waterY + " z=" + waterZ);
             drainTicks(client, source, 20, deadline);
             requestBlocks(client, source, "ops-boat-water", waterX, waterY, waterZ, waterX, waterY, waterZ, deadline);
@@ -809,13 +811,15 @@ public final class GeoPathOpsProbe {
             }
             selectSlot(client, boatSlot);
             drainTicks(client, source, 6, deadline);
-            double bdx = waterX + 0.5 - start.x();
-            double bdy = waterY + 0.5 - (start.y() + 1.62);
-            double bdz = waterZ + 0.5 - start.z();
+            PlayerState boatOrigin = awaitPlayerState(client, source, deadline);
+            if (boatOrigin == null) boatOrigin = start;
+            double bdx = waterX + 0.5 - boatOrigin.x();
+            double bdy = waterY + 0.5 - (boatOrigin.y() + 1.62);
+            double bdz = waterZ + 0.5 - boatOrigin.z();
             float boatYaw = (float) (Math.toDegrees(Math.atan2(bdz, bdx)) - 90.0);
             float boatPitch = (float) (-Math.toDegrees(Math.atan2(bdy, Math.hypot(bdx, bdz))));
             client.send(BridgeClient.setLook(boatYaw, boatPitch));
-            drainTicks(client, source, 14, deadline);
+            drainTicks(client, source, 22, deadline);
             JsonObject boatUse = BridgeClient.message("action_use");
             boatUse.addProperty("hand", "main");
             client.send(boatUse);
@@ -1223,6 +1227,20 @@ public final class GeoPathOpsProbe {
         input.addProperty("sneak", sneak);
         input.addProperty("sprint", sprint);
         client.send(input);
+    }
+
+    private static PlayerState awaitPlayerState(BridgeClient client, BridgeWorldStateSource source,
+                                                long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 4000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for player_state");
+            source.apply(message);
+            if ("player_state".equals(message.get("type").getAsString())) {
+                return PlayerState.from(message);
+            }
+        }
+        return null;
     }
 
     private static boolean awaitPassenger(BridgeClient client, BridgeWorldStateSource source, boolean expected,
