@@ -348,9 +348,12 @@ def main():
     if has_class(classes, "net.minecraft.core.RegistryAccess"):
         ra = need(classes, "net.minecraft.core.RegistryAccess")
         put("registryaccess.class", ra["obf"])
-        picked = try_pick(ra, "net.minecraft.core.Registry registryOrThrow(net.minecraft.resources.ResourceKey)")
-        if picked is not None:
-            put("registryaccess.registryOrThrow", picked)
+        for rkey, rsig in (
+                ("registryOrThrow", "net.minecraft.core.Registry registryOrThrow(net.minecraft.resources.ResourceKey)"),
+                ("lookupOrThrow", "net.minecraft.core.Registry lookupOrThrow(net.minecraft.resources.ResourceKey)")):
+            picked = try_pick(ra, rsig)
+            if picked is not None:
+                put("registryaccess." + rkey, picked)
     for ckey, cname in (("packet", "net.minecraft.network.protocol.Packet"),):
         if has_class(classes, cname):
             put(ckey + ".class", need(classes, cname)["obf"])
