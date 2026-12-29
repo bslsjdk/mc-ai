@@ -1249,6 +1249,22 @@ public final class BridgeHooks {
         boolean screenGone = !state.has("screen") || state.get("screen").getAsString().isEmpty();
         boolean controllable = state.has("controllable") && state.get("controllable").getAsBoolean();
         float health = state.has("health") ? state.get("health").getAsFloat() : 0f;
+        if (!screenGone && health > 0f && lastScreenName != null
+                && lastScreenName.contains("ReceivingLevelScreen")) {
+            // 1.21.1 ReceivingLevelScreen waits for LevelRenderer.hasRenderedAllChunks(); under
+            // the headless render-skip that never becomes true, so it only auto-closes after its
+            // 30s fallback. During an explicit pending respawn the server already respawned the
+            // player (health>0); dismiss this loading overlay so the client becomes controllable.
+            try {
+                if (setScreen != null && activeClient != null) {
+                    setScreen.invoke(activeClient, (Object) null);
+                    log("MC_AI_AGENT_RESPAWN_DISMISS_RECEIVING_SCREEN tick=" + tickCount);
+                }
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_RESPAWN_DISMISS_ERROR " + failure);
+            }
+            return;
+        }
         if (screenGone && controllable && health > 0f) {
             JsonObject delta = new JsonObject();
             delta.addProperty("controllable", true);
