@@ -223,8 +223,35 @@ public final class GeoPathPlaceProbe {
             JsonObject select = BridgeClient.message("select_slot");
             select.addProperty("slot", stoneHotbar);
             client.send(select);
-            Thread.sleep(200L);
             System.out.println("GEO_PLACE_PROBE_SELECT stoneSlot=" + stoneHotbar);
+            boolean selectedOk = false;
+            long selWait = Math.min(actionDeadline, System.currentTimeMillis() + 5000L);
+            while (System.currentTimeMillis() < selWait) {
+                JsonObject invMsg = BridgeClient.message("request_inventory");
+                invMsg.addProperty("requestId", "inv-sel-check");
+                client.send(invMsg);
+                long invLimit = Math.min(selWait, System.currentTimeMillis() + 1000L);
+                while (System.currentTimeMillis() < invLimit) {
+                    JsonObject m = client.read();
+                    if (m == null) throw new java.io.IOException("bridge closed while waiting selected slot");
+                    source.apply(m);
+                    if ("inventory_snapshot".equals(m.get("type").getAsString())
+                            && "inv-sel-check".equals(m.get("requestId").getAsString())) {
+                        selectedOk = m.has("selectedSlot") && m.get("selectedSlot").getAsInt() == stoneHotbar;
+                        break;
+                    }
+                }
+                if (selectedOk) break;
+                Thread.sleep(100L);
+            }
+            System.out.println("GEO_PLACE_PROBE_SELECTED slot=" + stoneHotbar + " ok=" + selectedOk);
+            if (!selectedOk) {
+                System.err.println("GEO_PLACE_PROBE_FAILED selected slot did not settle on stone");
+                return 1;
+            }
+            requestAndWait(client, source, "place-target-before", gx, by, gz, gx, by, gz, actionDeadline);
+            System.out.println("GEO_PLACE_PROBE_TARGET_BEFORE block=" + source.blockIdAt(gx, by, gz)
+                    + " state=" + source.stateIdAt(gx, by, gz));
 
             Integer stateBefore = source.stateIdAt(gx, by, gz);
             // 4) action_use on the clicked block's UP face
@@ -236,7 +263,10 @@ public final class GeoPathPlaceProbe {
             use.addProperty("face", "up");
             use.addProperty("u", 0.5);
             use.addProperty("v", 0.5);
+            use.addProperty("requestId", "place-use");
             client.send(use);
+            System.out.println("GEO_PLACE_PROBE_USE_SENT clicked=" + clickedX + "," + clickedY + "," + clickedZ
+                    + " face=up target=" + gx + "," + by + "," + gz + " stateBefore=" + stateBefore);
 
             // 5) wait for block_delta at the target cell, then refresh and verify by blockId
             boolean deltaSeen = false;
@@ -245,6 +275,12 @@ public final class GeoPathPlaceProbe {
                 JsonObject message = client.read();
                 if (message == null) throw new java.io.IOException("bridge closed while waiting for delta");
                 source.apply(message);
+                if ("action_result".equals(message.get("type").getAsString())
+                        && "place-use".equals(message.get("requestId").getAsString())) {
+                    System.out.println("GEO_PLACE_PROBE_USE_RESULT status=" + message.get("status").getAsString()
+                            + " reason=" + (message.has("reason") ? message.get("reason").getAsString() : "")
+                            + " delta=" + (message.has("stateDelta") ? message.get("stateDelta").toString() : ""));
+                }
                 if ("block_delta".equals(message.get("type").getAsString())) {
                     var pos = message.getAsJsonArray("pos");
                     int x = pos.get(0).getAsInt(), y = pos.get(1).getAsInt(), z = pos.get(2).getAsInt();
@@ -258,6 +294,10 @@ public final class GeoPathPlaceProbe {
                 }
             }
             if (!deltaSeen) {
+                requestAndWait(client, source, "place-target-after", gx, by, gz, gx, by, gz,
+                        System.currentTimeMillis() + 3000L);
+                System.out.println("GEO_PLACE_PROBE_TARGET_AFTER block=" + source.blockIdAt(gx, by, gz)
+                        + " state=" + source.stateIdAt(gx, by, gz));
                 System.err.println("GEO_PLACE_PROBE_FAILED no block_delta at target");
                 return 1;
             }
