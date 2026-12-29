@@ -1402,7 +1402,10 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
             client.send(BridgeClient.message("close_screen"));
-            drainTicks(client, source, 8, deadline);
+            if (!waitForScreen(client, source, false, deadline)) {
+                System.err.println("GEO_OPS_PROBE_FAILED enchanting screen did not close");
+                return 1;
+            }
             System.out.println("GEO_OPS_PROBE_ENCHANT_OK");
 
             // 20) anvil: anvil_rename packet + output customName component.
@@ -1471,7 +1474,10 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
             client.send(BridgeClient.message("close_screen"));
-            drainTicks(client, source, 8, deadline);
+            if (!waitForScreen(client, source, false, deadline)) {
+                System.err.println("GEO_OPS_PROBE_FAILED anvil screen did not close");
+                return 1;
+            }
             System.out.println("GEO_OPS_PROBE_ANVIL_OK");
 
             // 21) bow: charged action_use_hold -> arrow entity + arrow consumed + bow durability.
