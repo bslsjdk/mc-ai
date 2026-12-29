@@ -121,6 +121,10 @@ GIVEN_APPLE=0
 GIVEN_HUNGRY=0
 GIVEN_AIR_ON=0
 GIVEN_AIR_OFF=0
+GIVEN_XP=0
+GIVEN_GAMEMODE=0
+GIVEN_SHIELD=0
+GIVEN_RESPAWN=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -261,6 +265,23 @@ for LOOP in $(seq 1 420); do
         echo "setblock $AX $((AY+2)) $AZ minecraft:air" >&3
         GIVEN_AIR_OFF=1
       fi
+    fi
+    if [ "$GIVEN_XP" = 0 ] && grep -q '^GEO_OPS_PROBE_XP_READY ' "$WORK/ops.out"; then
+      echo "xp add Tester 5 levels" >&3
+      GIVEN_XP=1
+    fi
+    if [ "$GIVEN_GAMEMODE" = 0 ] && grep -q '^GEO_OPS_PROBE_GAMEMODE_READY' "$WORK/ops.out"; then
+      echo "op Tester" >&3
+      GIVEN_GAMEMODE=1
+    fi
+    if [ "$GIVEN_SHIELD" = 0 ] && grep -q '^GEO_OPS_PROBE_SHIELD_READY ' "$WORK/ops.out"; then
+      echo "clear Tester" >&3
+      echo "give Tester minecraft:shield 1" >&3
+      GIVEN_SHIELD=1
+    fi
+    if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
+      echo "kill Tester" >&3
+      GIVEN_RESPAWN=1
     fi
     if [ "$GIVEN_BOW" = 0 ] && grep -q '^GEO_OPS_PROBE_BOW_READY ' "$WORK/ops.out"; then
       echo "kill @e[type=minecraft:slime]" >&3

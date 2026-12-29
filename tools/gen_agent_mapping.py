@@ -217,6 +217,17 @@ def main():
     click_button = try_pick_args(gm, "handleInventoryButtonClick")
     if click_button is not None:
         put("gamemode.clickMenuButton", click_button)
+    player_mode = try_pick_method(gm, "getPlayerMode")
+    if player_mode is not None:
+        put("gamemode.getPlayerMode", player_mode)
+    if has_class(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket"):
+        cc = need(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket")
+        put("clientcommand.class", cc["obf"])
+        if "net.minecraft.network.protocol.game.ServerboundClientCommandPacket$Action" in classes:
+            cca = need(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket$Action")
+            put("clientcommand.action", cca["obf"])
+            if "PERFORM_RESPAWN" in cca["fields"]:
+                put("clientcommand.PERFORM_RESPAWN", cca["fields"]["PERFORM_RESPAWN"])
         put("containerinput.class", click_type["obf"])
         for click_name_key in ("PICKUP", "QUICK_MOVE", "SWAP", "CLONE", "THROW", "QUICK_CRAFT", "PICKUP_ALL"):
             if click_name_key in click_type["fields"]:
@@ -264,7 +275,8 @@ def main():
     for key_name, cls_obj, method_name in (
             ("livingentity.getHealth", living, "getHealth"),
             ("livingentity.getMaxHealth", living, "getMaxHealth"),
-            ("livingentity.getActiveEffects", living, "getActiveEffects")):
+            ("livingentity.getActiveEffects", living, "getActiveEffects"),
+            ("livingentity.isBlocking", living, "isBlocking")):
         picked = try_pick_method(cls_obj, method_name)
         if picked is not None:
             put(key_name, picked)
@@ -373,6 +385,14 @@ def main():
         put("serverboundrenameitempacket.class", sr["obf"])
     if "connection" in lp["fields"]:
         put("localplayer.connection", lp["fields"]["connection"])
+    has_perm = try_pick_method(lp, "hasPermissions")
+    if has_perm is not None:
+        put("localplayer.hasPermissions", has_perm)
+    if has_class(classes, "net.minecraft.client.multiplayer.ClientPacketListener"):
+        plc = need(classes, "net.minecraft.client.multiplayer.ClientPacketListener")
+        cmd = try_pick(plc, "void sendCommand(java.lang.String)")
+        if cmd is not None:
+            put("packetlistener.sendCommand", cmd)
     for send_cls_name in ("net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl",
                           "net.minecraft.client.multiplayer.ClientPacketListener"):
         if has_class(classes, send_cls_name):

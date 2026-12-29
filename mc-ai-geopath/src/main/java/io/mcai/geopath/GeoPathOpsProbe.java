@@ -1620,6 +1620,161 @@ public final class GeoPathOpsProbe {
             }
             System.out.println("GEO_OPS_PROBE_APPLE_OK");
 
+            // 23) player.experience observation: real XP level change + operation_request.
+            JsonObject xpBefore = awaitPlayerStateJson(client, source, deadline);
+            int levelBefore = xpBefore.has("experienceLevel") ? xpBefore.get("experienceLevel").getAsInt() : -1;
+            System.out.println("GEO_OPS_PROBE_XP_READY x=" + xpBefore.get("x") + " y=" + xpBefore.get("y")
+                    + " z=" + xpBefore.get("z") + " levelBefore=" + levelBefore);
+            long xpWait = Math.min(deadline, System.currentTimeMillis() + 8000L);
+            int levelAfter = levelBefore;
+            while (System.currentTimeMillis() < xpWait && levelAfter <= levelBefore) {
+                JsonObject st = awaitPlayerStateJson(client, source, xpWait);
+                if (st.has("experienceLevel")) levelAfter = st.get("experienceLevel").getAsInt();
+            }
+            JsonObject xpOp = BridgeClient.message("operation_request");
+            xpOp.addProperty("requestId", "ops-xp");
+            xpOp.addProperty("operation", "player.experience");
+            xpOp.add("arguments", new JsonObject());
+            client.send(xpOp);
+            JsonObject xpResult = awaitMessage(client, source, "operation_result", "ops-xp", deadline);
+            JsonObject xpObs = xpResult != null && xpResult.has("observation")
+                    && xpResult.get("observation").isJsonObject() ? xpResult.getAsJsonObject("observation") : null;
+            int observedLevel = xpObs != null && xpObs.has("experienceLevel") ? xpObs.get("experienceLevel").getAsInt() : -1;
+            boolean xpOk = levelBefore >= 0 && levelAfter > levelBefore && xpResult != null
+                    && "VERIFIED".equals(xpResult.get("state").getAsString()) && observedLevel == levelAfter;
+            System.out.println("GEO_OPS_PROBE_XP_RESULT level=" + levelBefore + "->" + levelAfter
+                    + " observed=" + observedLevel + " ok=" + xpOk);
+            if (!xpOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED player.experience fields/operation mismatch");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_XP_OK");
+
+            // 24) game.mode: operator permission + command path + real player_state.gameMode change.
+            System.out.println("GEO_OPS_PROBE_GAMEMODE_READY");
+            drainTicks(client, source, 25, deadline);
+            JsonObject gmCreative = BridgeClient.message("game.mode");
+            gmCreative.addProperty("mode", "creative");
+            gmCreative.addProperty("requestId", "ops-gm-c");
+            client.send(gmCreative);
+            JsonObject gmCreativeResult = awaitTerminalAction(client, source, "ops-gm-c", deadline);
+            boolean creativeSeen = false;
+            long gmDeadline = Math.min(deadline, System.currentTimeMillis() + 8000L);
+            while (System.currentTimeMillis() < gmDeadline && !creativeSeen) {
+                JsonObject st = awaitPlayerStateJson(client, source, gmDeadline);
+                if (st.has("gameMode") && "creative".equals(st.get("gameMode").getAsString())) creativeSeen = true;
+            }
+            JsonObject gmSurvival = BridgeClient.message("game.mode");
+            gmSurvival.addProperty("mode", "survival");
+            gmSurvival.addProperty("requestId", "ops-gm-s");
+            client.send(gmSurvival);
+            JsonObject gmSurvivalResult = awaitTerminalAction(client, source, "ops-gm-s", deadline);
+            boolean survivalSeen = false;
+            long gmDeadline2 = Math.min(deadline, System.currentTimeMillis() + 8000L);
+            while (System.currentTimeMillis() < gmDeadline2 && !survivalSeen) {
+                JsonObject st = awaitPlayerStateJson(client, source, gmDeadline2);
+                if (st.has("gameMode") && "survival".equals(st.get("gameMode").getAsString())) survivalSeen = true;
+            }
+            boolean gmOk = gmCreativeResult != null && "COMPLETED".equals(gmCreativeResult.get("status").getAsString())
+                    && gmSurvivalResult != null && "COMPLETED".equals(gmSurvivalResult.get("status").getAsString())
+                    && creativeSeen && survivalSeen;
+            System.out.println("GEO_OPS_PROBE_GAMEMODE_RESULT creative=" + creativeSeen + " survival=" + survivalSeen
+                    + " ok=" + gmOk);
+            if (!gmOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED game.mode did not change real player_state.gameMode");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_GAMEMODE_OK");
+
+            // 25) shield.block: hold shield and observe real blocking state during hold.
+            System.out.println("GEO_OPS_PROBE_SHIELD_READY x=" + xpBefore.get("x") + " y=" + xpBefore.get("y")
+                    + " z=" + xpBefore.get("z"));
+            drainTicks(client, source, 25, deadline);
+            int shieldSlot = awaitHotbarItem(client, source, "minecraft:shield", deadline);
+            if (shieldSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED shield missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, shieldSlot);
+            drainTicks(client, source, 6, deadline);
+            JsonObject shieldUse = BridgeClient.message("shield.block");
+            shieldUse.addProperty("ticks", 30);
+            shieldUse.addProperty("hand", "main");
+            shieldUse.addProperty("requestId", "ops-shield");
+            client.send(shieldUse);
+            boolean blockingSeen = false;
+            JsonObject shieldTerminal = null;
+            long shieldWait = Math.min(deadline, System.currentTimeMillis() + 12000L);
+            while (System.currentTimeMillis() < shieldWait) {
+                JsonObject m = client.read();
+                if (m == null) throw new java.io.IOException("bridge closed while waiting for shield result");
+                source.apply(m);
+                if ("player_state".equals(m.get("type").getAsString()) && m.has("blocking")
+                        && m.get("blocking").getAsBoolean()) {
+                    blockingSeen = true;
+                }
+                if ("action_result".equals(m.get("type").getAsString())
+                        && "ops-shield".equals(m.get("requestId").getAsString())) {
+                    String st = m.get("status").getAsString();
+                    if ("COMPLETED".equals(st) || "FAILED".equals(st) || "REJECTED".equals(st)) {
+                        shieldTerminal = m;
+                        break;
+                    }
+                }
+            }
+            drainTicks(client, source, 8, deadline);
+            JsonObject shieldAfter = awaitPlayerStateJson(client, source, deadline);
+            boolean blockingAfter = shieldAfter.has("blocking") && shieldAfter.get("blocking").getAsBoolean();
+            boolean shieldOk = shieldTerminal != null && "COMPLETED".equals(shieldTerminal.get("status").getAsString())
+                    && blockingSeen && !blockingAfter;
+            System.out.println("GEO_OPS_PROBE_SHIELD_RESULT status="
+                    + (shieldTerminal == null ? "null" : shieldTerminal.get("status").getAsString())
+                    + " blockingSeen=" + blockingSeen + " blockingAfter=" + blockingAfter + " ok=" + shieldOk);
+            if (!shieldOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED shield did not enter/exit real blocking state");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_SHIELD_OK");
+
+            // 26) player.respawn last: server kills player, agent requests vanilla respawn, verify state.
+            System.out.println("GEO_OPS_PROBE_RESPAWN_READY");
+            drainTicks(client, source, 20, deadline);
+            boolean deadSeen = false;
+            long deathWait = Math.min(deadline, System.currentTimeMillis() + 8000L);
+            while (System.currentTimeMillis() < deathWait && !deadSeen) {
+                JsonObject st = awaitPlayerStateJson(client, source, deathWait);
+                String screen = st.has("screen") ? st.get("screen").getAsString() : "";
+                float health = st.has("health") ? st.get("health").getAsFloat() : 20f;
+                if (screen.contains("DeathScreen") || health <= 0f) deadSeen = true;
+            }
+            if (!deadSeen) {
+                System.err.println("GEO_OPS_PROBE_FAILED player death screen did not appear");
+                return 1;
+            }
+            JsonObject respawn = BridgeClient.message("player.respawn");
+            respawn.addProperty("requestId", "ops-respawn");
+            client.send(respawn);
+            JsonObject respawnResult = awaitTerminalAction(client, source, "ops-respawn", deadline);
+            boolean respawnAlive = false;
+            long respawnWait = Math.min(deadline, System.currentTimeMillis() + 10000L);
+            while (System.currentTimeMillis() < respawnWait && !respawnAlive) {
+                JsonObject st = awaitPlayerStateJson(client, source, respawnWait);
+                String screen = st.has("screen") ? st.get("screen").getAsString() : "";
+                boolean controllable = st.has("controllable") && st.get("controllable").getAsBoolean();
+                float health = st.has("health") ? st.get("health").getAsFloat() : 0f;
+                if (screen.isEmpty() && controllable && health > 0f) respawnAlive = true;
+            }
+            boolean respawnOk = respawnResult != null
+                    && "COMPLETED".equals(respawnResult.get("status").getAsString()) && respawnAlive;
+            System.out.println("GEO_OPS_PROBE_RESPAWN_RESULT status="
+                    + (respawnResult == null ? "null" : respawnResult.get("status").getAsString())
+                    + " alive=" + respawnAlive + " ok=" + respawnOk);
+            if (!respawnOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED respawn did not recover controllable alive player");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_RESPAWN_OK");
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }

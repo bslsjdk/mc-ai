@@ -127,6 +127,16 @@ public final class BridgeHooks {
     private static String breakBeforeBlockId = "";
     private static int breakBeforeStateId = -1;
     private static String holdUseRequestId = "";
+    private static String holdUseActionName = "action_use_hold";
+    private static Constructor<?> respawnPacketCtor;
+    private static Object respawnAction;
+    private static Method packetListenerSendCommand;
+    private static Method gameModeGetPlayerMode;
+    private static Method livingIsBlocking;
+    private static Method localHasPermissions;
+    private static String pendingRespawnRequestId = "";
+    private static JsonObject pendingRespawnCommand;
+    private static long respawnStartTick;
     private static final java.util.ArrayDeque<JsonObject> SYNTHETIC_COMMANDS = new java.util.ArrayDeque<>();
     private static String outerOperationRequestId = "";
     private static String outerOperationName = "";
@@ -485,9 +495,10 @@ public final class BridgeHooks {
                             JsonObject delta = new JsonObject();
                             delta.addProperty("calls", holdUseCount);
                             delta.addProperty("using", safeBool(localPlayerIsUsingItem, player));
-                            sendActionResult(done, "action_use_hold", "COMPLETED", 0,
+                            sendActionResult(done, holdUseActionName, "COMPLETED", 0,
                                     "held use finished calls=" + holdUseCount, "", delta);
                             holdUseRequestId = "";
+                            holdUseActionName = "action_use_hold";
                         }
                     }
                 }
@@ -498,9 +509,10 @@ public final class BridgeHooks {
                     if (!holdUseRequestId.isEmpty()) {
                         JsonObject aborted = new JsonObject();
                         aborted.addProperty("requestId", holdUseRequestId);
-                        sendActionResult(aborted, "action_use_hold", "FAILED", 0,
+                        sendActionResult(aborted, holdUseActionName, "FAILED", 0,
                                 "screen opened during held use", "CANCELLED", new JsonObject());
                         holdUseRequestId = "";
+                        holdUseActionName = "action_use_hold";
                     }
                     log("MC_AI_AGENT_USE_HOLD_ABORTED tick=" + tickCount + " reason=screen-open");
                 }
@@ -871,6 +883,34 @@ public final class BridgeHooks {
                     lastPlayerStateJson);
             return;
         }
+        if ("player.experience".equals(operation)) {
+            JsonObject observation = new JsonObject();
+            if (lastPlayerStateJson.has("experienceLevel")) {
+                observation.addProperty("experienceLevel", lastPlayerStateJson.get("experienceLevel").getAsInt());
+            }
+            if (lastPlayerStateJson.has("experienceProgress")) {
+                observation.addProperty("experienceProgress", lastPlayerStateJson.get("experienceProgress").getAsFloat());
+            }
+            if (lastPlayerStateJson.has("totalExperience")) {
+                observation.addProperty("totalExperience", lastPlayerStateJson.get("totalExperience").getAsInt());
+            }
+            if (lastPlayerStateJson.has("foodLevel")) {
+                observation.addProperty("foodLevel", lastPlayerStateJson.get("foodLevel").getAsInt());
+            }
+            if (lastPlayerStateJson.has("saturation")) {
+                observation.addProperty("saturation", lastPlayerStateJson.get("saturation").getAsFloat());
+            }
+            if (observation.size() == 0) {
+                sendOperationResult(requestId, operation, "UNSUPPORTED", false,
+                        "experience fields absent from player_state",
+                        operationError("NOT_VERIFIED", "experience fields absent from player_state"),
+                        new JsonObject());
+            } else {
+                sendOperationResult(requestId, operation, "VERIFIED", true, "experience fields observed",
+                        null, observation);
+            }
+            return;
+        }
         if ("inventory".equals(operation)) {
             sendOperationResult(requestId, operation, "VERIFIED", true, "inventory snapshot", null,
                     inventorySnapshotObject(player, requestId));
@@ -900,7 +940,10 @@ public final class BridgeHooks {
                 && !wire.equals("inventory_move") && !wire.equals("inventory_equip")
                 && !wire.equals("move_item") && !wire.equals("request_inventory")
                 && !wire.equals("request_container") && !wire.equals("click_menu_button")
-                && !wire.equals("anvil_rename")) {
+                && !wire.equals("anvil_rename") && !wire.equals("player.respawn")
+                && !wire.equals("respawn_player") && !wire.equals("shield.block")
+                && !wire.equals("shield_block") && !wire.equals("game.mode")
+                && !wire.equals("set_game_mode")) {
             sendOperationResult(requestId, operation, "UNSUPPORTED", false,
                     "unknown operation: " + operation, operationError("NOT_IMPLEMENTED", "unknown operation"),
                     new JsonObject());
@@ -1140,10 +1183,170 @@ public final class BridgeHooks {
                 handleClickMenuButton(client, player, command);
             } else if ("anvil_rename".equals(type)) {
                 handleAnvilRename(player, command);
+            } else if ("player.respawn".equals(type) || "respawn_player".equals(type)) {
+                handleRespawn(player, command);
+            } else if ("shield.block".equals(type) || "shield_block".equals(type)) {
+                handleShieldBlock(player, command);
+            } else if ("game.mode".equals(type) || "set_game_mode".equals(type)) {
+                handleGameMode(client, player, command);
             } else if ("move_item".equals(type) || "inventory_move".equals(type)
                     || "inventory_equip".equals(type)) {
                 handleInventoryMoveCommand(client, player, command, type);
             }
+        }
+    }
+
+    private static void handleRespawn(Object player, JsonObject command) {
+        try {
+            if (respawnPacketCtor == null || respawnAction == null || localPlayerConnectionField == null
+                    || packetListenerSend == null) {
+                sendActionResult(command, "player.respawn", "REJECTED", 0,
+                        "respawn packet mapping missing", "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            boolean dead = lastScreenName != null && lastScreenName.contains("DeathScreen");
+            if (!dead && lastPlayerStateJson.has("health")
+                    && lastPlayerStateJson.get("health").getAsFloat() <= 0f) {
+                dead = true;
+            }
+            if (!dead) {
+                sendActionResult(command, "player.respawn", "REJECTED", 0,
+                        "player is not dead", "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            if (!pendingRespawnRequestId.isEmpty()) {
+                sendActionResult(command, "player.respawn", "REJECTED", 0,
+                        "respawn already pending", "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            Object connection = localPlayerConnectionField.get(player);
+            if (connection == null) {
+                sendActionResult(command, "player.respawn", "FAILED", 0,
+                        "no connection", "INTERNAL_ERROR", new JsonObject());
+                return;
+            }
+            Object packet = respawnPacketCtor.newInstance(respawnAction);
+            packetListenerSend.invoke(connection, packet);
+            pendingRespawnRequestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
+            pendingRespawnCommand = command;
+            respawnStartTick = tickCount;
+            log("MC_AI_AGENT_RESPAWN_SENT tick=" + tickCount);
+        } catch (Throwable failure) {
+            sendActionResult(command, "player.respawn", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_RESPAWN_ERROR " + failure);
+        }
+    }
+
+    private static void completePendingRespawn(JsonObject state) {
+        if (pendingRespawnRequestId.isEmpty()) return;
+        boolean screenGone = !state.has("screen") || state.get("screen").getAsString().isEmpty();
+        boolean controllable = state.has("controllable") && state.get("controllable").getAsBoolean();
+        if (screenGone && controllable) {
+            JsonObject delta = new JsonObject();
+            delta.addProperty("controllable", true);
+            delta.addProperty("deathScreenGone", true);
+            if (state.has("x")) delta.addProperty("x", state.get("x").getAsDouble());
+            if (state.has("y")) delta.addProperty("y", state.get("y").getAsDouble());
+            if (state.has("z")) delta.addProperty("z", state.get("z").getAsDouble());
+            if (state.has("health")) delta.addProperty("health", state.get("health").getAsFloat());
+            sendActionResult(pendingRespawnCommand, "player.respawn", "COMPLETED", 0,
+                    "respawned", "", delta);
+            pendingRespawnRequestId = "";
+            pendingRespawnCommand = null;
+        } else if (tickCount - respawnStartTick > 120) {
+            sendActionResult(pendingRespawnCommand, "player.respawn", "FAILED", 0,
+                    "respawn screen did not clear", "TIMEOUT", new JsonObject());
+            pendingRespawnRequestId = "";
+            pendingRespawnCommand = null;
+        }
+    }
+
+    private static void handleShieldBlock(Object player, JsonObject command) {
+        try {
+            if (holdUseTicks > 0) {
+                sendActionResult(command, "shield.block", "REJECTED", 0,
+                        "use already active", "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            Object inventory = getInventory.invoke(player);
+            Object items = inventoryItemsField.get(inventory);
+            int selected = inventorySelectedField.getInt(inventory);
+            Object stack = ((java.util.List<?>) items).get(selected);
+            boolean shield = false;
+            if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                Object item = stackGetItem.invoke(stack);
+                Object key = registryGetKey.invoke(itemRegistry, item);
+                shield = "minecraft:shield".equals(String.valueOf(key));
+            }
+            if (!shield) {
+                sendActionResult(command, "shield.block", "REJECTED", 0,
+                        "shield not selected in main hand", "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            int ticks = command.has("ticks") ? command.get("ticks").getAsInt() : 30;
+            if (ticks < 1) ticks = 1;
+            if (ticks > 200) ticks = 200;
+            String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
+            holdUseHand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
+            holdUseTicks = ticks;
+            holdUseCount = 0;
+            holdUseRequestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
+            holdUseActionName = "shield.block";
+            if (!holdUseRequestId.isEmpty()) {
+                JsonObject started = new JsonObject();
+                started.addProperty("requestId", holdUseRequestId);
+                started.addProperty("hand", handName);
+                started.addProperty("ticks", ticks);
+                sendActionResult(command, "shield.block", "STARTED", 0, "", "", started);
+            }
+            log("MC_AI_AGENT_SHIELD_STARTED tick=" + tickCount + " ticks=" + ticks);
+        } catch (Throwable failure) {
+            sendActionResult(command, "shield.block", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_SHIELD_ERROR " + failure);
+        }
+    }
+
+    private static void handleGameMode(Object client, Object player, JsonObject command) {
+        try {
+            if (packetListenerSendCommand == null || localPlayerConnectionField == null) {
+                sendActionResult(command, "game.mode", "REJECTED", 0,
+                        "command packet mapping missing", "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            String mode = command.has("mode") ? command.get("mode").getAsString().toLowerCase(Locale.ROOT) : "";
+            if (!java.util.Set.of("survival", "creative", "adventure", "spectator").contains(mode)) {
+                sendActionResult(command, "game.mode", "REJECTED", 0,
+                        "invalid mode: " + mode, "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            if (localHasPermissions != null) {
+                Boolean permitted = (Boolean) localHasPermissions.invoke(player, 2);
+                if (permitted == null || !permitted) {
+                    sendActionResult(command, "game.mode", "REJECTED", 0,
+                            "operator permission required", "INSUFFICIENT_PERMISSION", new JsonObject());
+                    return;
+                }
+            }
+            Object connection = localPlayerConnectionField.get(player);
+            if (connection == null) {
+                sendActionResult(command, "game.mode", "FAILED", 0,
+                        "no connection", "INTERNAL_ERROR", new JsonObject());
+                return;
+            }
+            String wireCommand = "gamemode " + mode;
+            packetListenerSendCommand.invoke(connection, wireCommand);
+            JsonObject delta = new JsonObject();
+            delta.addProperty("mode", mode);
+            delta.addProperty("command", wireCommand);
+            sendActionResult(command, "game.mode", "COMPLETED", 0,
+                    "game mode command sent", "", delta);
+            log("MC_AI_AGENT_GAMEMODE_SENT tick=" + tickCount + " mode=" + mode);
+        } catch (Throwable failure) {
+            sendActionResult(command, "game.mode", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_GAMEMODE_ERROR " + failure);
         }
     }
 
@@ -1654,12 +1857,13 @@ public final class BridgeHooks {
                         holdUseTicks = ticks;
                         holdUseCount = 0;
                         holdUseRequestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
+                        holdUseActionName = "action_use_hold";
                         if (!holdUseRequestId.isEmpty()) {
                             JsonObject started = new JsonObject();
                             started.addProperty("requestId", holdUseRequestId);
                             started.addProperty("hand", handName);
                             started.addProperty("ticks", ticks);
-                            sendActionResult(command, "action_use_hold", "STARTED", 0, "", "", started);
+                            sendActionResult(command, holdUseActionName, "STARTED", 0, "", "", started);
                         }
                         log("MC_AI_AGENT_USE_HOLD_STARTED tick=" + tickCount + " ticks=" + ticks + " hand=" + handName);
                     } catch (Throwable failure) {
@@ -1673,6 +1877,9 @@ public final class BridgeHooks {
                 case "close_screen" -> closeScreen(client, player);
                 case "click_menu_button" -> handleClickMenuButton(client, player, command);
                 case "anvil_rename" -> handleAnvilRename(player, command);
+                case "player.respawn", "respawn_player" -> handleRespawn(player, command);
+                case "shield.block", "shield_block" -> handleShieldBlock(player, command);
+                case "game.mode", "set_game_mode" -> handleGameMode(client, player, command);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
@@ -1903,6 +2110,17 @@ public final class BridgeHooks {
             // optional additive fields; absence means unknown
         }
         try {
+            if (gameModeGetPlayerMode != null && activeClient != null) {
+                Object mode = gameModeGetPlayerMode.invoke(gameModeField.get(activeClient));
+                if (mode != null) state.addProperty("gameMode", String.valueOf(mode).toLowerCase(Locale.ROOT));
+            }
+            if (livingIsBlocking != null) {
+                state.addProperty("blocking", (Boolean) livingIsBlocking.invoke(player));
+            }
+        } catch (Throwable failure) {
+            // optional additive fields
+        }
+        try {
             if (livingGetHealth != null) {
                 state.addProperty("health", ((Number) livingGetHealth.invoke(player)).floatValue());
             }
@@ -1972,6 +2190,7 @@ public final class BridgeHooks {
         state.addProperty("worldToken", worldToken);
         state.addProperty("dimension", dimension);
         lastPlayerStateJson = state.deepCopy();
+        completePendingRespawn(state);
         server.send(state);
     }
 
@@ -2211,6 +2430,28 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("gamemode.clickMenuButton") != null) {
             gameModeClickButton = gameModeClass.getMethod(required("gamemode.clickMenuButton"), int.class, int.class);
+        }
+        if (MAPPING.getProperty("clientcommand.class") != null && MAPPING.getProperty("clientcommand.action") != null
+                && MAPPING.getProperty("clientcommand.PERFORM_RESPAWN") != null) {
+            Class<?> ccClass = Class.forName(required("clientcommand.class"), false, loader);
+            Class<?> ccaClass = Class.forName(required("clientcommand.action"), false, loader);
+            respawnAction = ccaClass.getField(required("clientcommand.PERFORM_RESPAWN")).get(null);
+            respawnPacketCtor = ccClass.getConstructor(ccaClass);
+        }
+        if (MAPPING.getProperty("packetlistener.sendCommand") != null) {
+            Class<?> plc = Class.forName(required("packetlistener.class"), false, loader);
+            packetListenerSendCommand = plc.getMethod(required("packetlistener.sendCommand"), String.class);
+        }
+        if (MAPPING.getProperty("gamemode.getPlayerMode") != null) {
+            gameModeGetPlayerMode = gameModeClass.getMethod(required("gamemode.getPlayerMode"));
+        }
+        if (MAPPING.getProperty("livingentity.isBlocking") != null) {
+            Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
+            livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("localplayer.hasPermissions") != null) {
+            Class<?> lpCls = Class.forName(required("localplayer.class"), false, loader);
+            localHasPermissions = lpCls.getMethod(required("localplayer.hasPermissions"), int.class);
         }
         if (MAPPING.getProperty("anvilmenu.class") != null && MAPPING.getProperty("anvilmenu.setItemName") != null) {
             anvilMenuClass = Class.forName(required("anvilmenu.class"), false, loader);
