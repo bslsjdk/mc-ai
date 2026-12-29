@@ -193,6 +193,8 @@ public final class GeoPathEntityProbe {
             }
             if (inputHeld) client.send(BridgeClient.releaseInput());
             if (!arrived) {
+                System.out.println("GEO_ENTITY_PROBE_NAV_TIMEOUT sessionPhase=" + session.phase()
+                        + " detail=" + session.detail());
                 System.err.println("GEO_ENTITY_PROBE_FAILED navigation to stand failed");
                 return 1;
             }
