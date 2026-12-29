@@ -211,3 +211,8 @@
 ## 9. 26.3 PR #132 合并（2026-12-29）
 - A PR #132 merge `0f6c478`：26.3 place/ops/crafting/furnace job 重新加入，真机 run `52420669124`
   job `162156196885` success（除 boat 显式 SKIPPED）；证据见交接 §15/§16；26.3 仍 EXPERIMENTAL。
+
+## 26.3 支持矩阵（2026-12-29，B）
+- 已真机通过（main c9d8065/后续）：place/select/break/drop/recovery/milk/cow interact/pickup/equip/craft/furnace/farm/breed/redstone/operation 包装、state/headless、生存真实变化（damage/effects/food/eat/air 三层水柱）、external-agent-probe-263 E2E。
+- NOT_VERIFIED（不得标 supported）：boat（`MCAI_OPS_BOAT=1` 诊断待真机；默认 BOAT_SKIPPED）、矿车动力（`MCAI_OPS_MINECART_POWER=1` opt-in；空车/单格与 3 格轨道仍 moved=0，机制未解）、附魔台/铁砧（`7a26e40` 探针待真机）、entity.attack（entity probe 代码走 `action_attack`，26.3 需以 entity probe job 真机证据为准）、钓鱼已由 `FISH_OK` 真机通过（若后续回归则撤回）。
+- `run_geopath_state_probe.sh` 现在打印 `RESOURCE_METRICS version=... headless=... startupMs=... clientRss... clientCpuDeltaMs`，供 26.3 headless 资源指标采集；`run_geopath_entity_probe.sh` 支持 `MCAI_MC_VERSION`/`MCAI_LAUNCHER_ARGS` 以跑 26.3 entity.attack probe。

@@ -52,6 +52,10 @@ SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE="${MESA_GL_VERSION_OVERRIDE:-4.5}"
+START_MS=$(date +%s%3N)
+rss_mb() { local p="$1"; local k; k=$(awk '/VmRSS:/{print $2}' "/proc/$p/status" 2>/dev/null || true); [ -n "$k" ] && awk -v k="$k" 'BEGIN{printf "%.1f", k/1024}'; }
+cpu_ms() { local p="$1"; local f; f=$(awk '{print $14+$15}' "/proc/$p/stat" 2>/dev/null || true); [ -n "$f" ] && echo $((f*10)); }
+CLIENT_PID=""
 xvfb-run -a -s "-screen 0 1280x720x24" \
   "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
   --memory 512 --quick-play-singleplayer world --log "$CLIENT_LOG" --session "$SESSION" \
@@ -60,21 +64,35 @@ xvfb-run -a -s "-screen 0 1280x720x24" \
   > "$WORK/launcher.out" 2>&1 &
 LAUNCHER_PID=$!
 
+MAX_CLIENT_RSS=""
 for _ in $(seq 1 180); do
+  if [ -z "$CLIENT_PID" ]; then
+    CLIENT_PID=$(ps -eo pid=,args= | awk '$0 ~ /net\.minecraft\.client\.main\.Main/ && $0 !~ /awk/ {print $1; exit}')
+  fi
+  if [ -n "$CLIENT_PID" ]; then
+    R=$(rss_mb "$CLIENT_PID" || true)
+    if [ -n "$R" ] && { [ -z "$MAX_CLIENT_RSS" ] || awk -v a="$R" -v b="$MAX_CLIENT_RSS" 'BEGIN{exit !(a>b)}'; }; then MAX_CLIENT_RSS="$R"; fi
+  fi
   if [ -f "$ENDPOINT" ]; then break; fi
   if ! kill -0 "$LAUNCHER_PID" 2>/dev/null; then break; fi
   sleep 1
 done
+STARTUP_MS=$(( $(date +%s%3N) - START_MS ))
 if [ ! -f "$ENDPOINT" ]; then
   echo "agent endpoint file was not written"; tail -40 "$WORK/launcher.out" || true; exit 1
 fi
 
 echo "== run GeoPath3D WorldStateSource adapter probe"
+CLIENT_RSS_BEFORE=""; CLIENT_CPU_BEFORE=""
+if [ -n "$CLIENT_PID" ]; then CLIENT_RSS_BEFORE=$(rss_mb "$CLIENT_PID" || true); CLIENT_CPU_BEFORE=$(cpu_ms "$CLIENT_PID" || true); fi
 set +e
 "$GEO_PROBE_BIN" "$ENDPOINT" 150 > "$WORK/probe.out" 2>&1
 PROBE_CODE=$?
 set -e
 cat "$WORK/probe.out"
+CLIENT_RSS_AFTER=""; CLIENT_CPU_AFTER=""
+if [ -n "$CLIENT_PID" ]; then CLIENT_RSS_AFTER=$(rss_mb "$CLIENT_PID" || true); CLIENT_CPU_AFTER=$(cpu_ms "$CLIENT_PID" || true); fi
+echo "RESOURCE_METRICS version=$VERSION headless=1 startupMs=$STARTUP_MS clientRssBeforeMiB=${CLIENT_RSS_BEFORE:-?} clientRssPeakMiB=${MAX_CLIENT_RSS:-?} clientRssAfterMiB=${CLIENT_RSS_AFTER:-?} clientCpuDeltaMs=$(( ${CLIENT_CPU_AFTER:-0} - ${CLIENT_CPU_BEFORE:-0} ))"
 if [ "$PROBE_CODE" != 0 ] || ! grep -q 'GEO_STATE_PROBE_OK' "$WORK/probe.out"; then
   echo "geopath state probe failed (exit $PROBE_CODE)"
   echo "--- launcher.out"; tail -20 "$WORK/launcher.out" || true
