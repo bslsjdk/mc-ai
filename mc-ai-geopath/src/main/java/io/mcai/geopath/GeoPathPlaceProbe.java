@@ -250,8 +250,13 @@ public final class GeoPathPlaceProbe {
                 return 1;
             }
             requestAndWait(client, source, "place-target-before", gx, by, gz, gx, by, gz, actionDeadline);
+            requestAndWait(client, source, "place-clicked-before", clickedX, clickedY, clickedZ,
+                    clickedX, clickedY, clickedZ, actionDeadline);
             System.out.println("GEO_PLACE_PROBE_TARGET_BEFORE block=" + source.blockIdAt(gx, by, gz)
-                    + " state=" + source.stateIdAt(gx, by, gz));
+                    + " state=" + source.stateIdAt(gx, by, gz)
+                    + " clickedBlock=" + source.blockIdAt(clickedX, clickedY, clickedZ)
+                    + " clickedState=" + source.stateIdAt(clickedX, clickedY, clickedZ)
+                    + " selectedSlot=" + stoneHotbar);
 
             Integer stateBefore = source.stateIdAt(gx, by, gz);
             // 4) action_use on the clicked block's UP face
