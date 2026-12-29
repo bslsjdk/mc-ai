@@ -109,6 +109,8 @@ GIVEN_BOAT=0
 GIVEN_SURVIVAL=0
 GIVEN_FISH=0
 GIVEN_CART_POWER=0
+GIVEN_ENCHANT=0
+GIVEN_ANVIL=0
 GIVEN_HUNGRY=0
 GIVEN_AIR_ON=0
 GIVEN_AIR_OFF=0
@@ -241,6 +243,28 @@ for _ in $(seq 1 420); do
         echo "setblock $AX $((AY+1)) $AZ minecraft:air" >&3
         echo "setblock $AX $((AY+2)) $AZ minecraft:air" >&3
         GIVEN_AIR_OFF=1
+      fi
+    fi
+    if [ "$GIVEN_ENCHANT" = 0 ] && grep -q '^GEO_OPS_PROBE_ENCHANT_READY ' "$WORK/ops.out"; then
+      EXYZ=$(read_marker_xyz GEO_OPS_PROBE_ENCHANT_READY)
+      EX=$(echo "$EXYZ" | awk '{print $1}'); EY=$(echo "$EXYZ" | awk '{print $2}'); EZ=$(echo "$EXYZ" | awk '{print $3}')
+      if [ -n "$EX" ] && [ -n "$EZ" ]; then
+        echo "clear Tester" >&3
+        echo "setblock $EX $EY $EZ minecraft:enchanting_table" >&3
+        echo "give Tester minecraft:diamond_sword 1" >&3
+        echo "give Tester minecraft:lapis_lazuli 8" >&3
+        echo "xp add Tester 30 levels" >&3
+        GIVEN_ENCHANT=1
+      fi
+    fi
+    if [ "$GIVEN_ANVIL" = 0 ] && grep -q '^GEO_OPS_PROBE_ANVIL_READY ' "$WORK/ops.out"; then
+      AXYZ=$(read_marker_xyz GEO_OPS_PROBE_ANVIL_READY)
+      AX=$(echo "$AXYZ" | awk '{print $1}'); AY=$(echo "$AXYZ" | awk '{print $2}'); AZ=$(echo "$AXYZ" | awk '{print $3}')
+      if [ -n "$AX" ] && [ -n "$AZ" ]; then
+        echo "clear Tester" >&3
+        echo "setblock $AX $AY $AZ minecraft:anvil" >&3
+        echo "give Tester minecraft:diamond_sword 1" >&3
+        GIVEN_ANVIL=1
       fi
     fi
     if [ "$GIVEN_CART_POWER" = 0 ] && grep -q '^GEO_OPS_PROBE_MINECART_POWER_READY ' "$WORK/ops.out"; then

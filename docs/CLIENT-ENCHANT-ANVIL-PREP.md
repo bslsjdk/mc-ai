@@ -36,3 +36,10 @@
   → `Component.getString()`；无 custom name 不发射。
 - 映射 242 条目（1.21.1，coverage `missing_unexpected=0`）；`components` 只在非空时发射；未加 capabilities。
 - 待真机验证；不把未验证字段当 supported。
+
+
+## 3. 真机探针与 registry 修复（2026-12-29，待 CI 验证）
+- 修复 `enchantOptions.enchantmentId`：通过 `Level.registryAccess()` → `RegistryAccess.registryOrThrow(Registries.ENCHANTMENT)` → `IdMap.byId(id)` → `Registry.getKey`，不再留空串（1.21.1/26.3 均生成 mapping；1.21.1 `missing_unexpected=0`）。
+- `anvil_rename` 现在在调用 `AnvilMenu.setItemName(text)` 后构造并发送 `ServerboundRenameItemPacket(text)`（`LocalPlayer.connection` + `ClientPacketListener.send`），否则服务端不知道改名。
+- `GeoPathOpsProbe` 新增阶段 19/20：附魔台（setblock+剑+青金石+30 级 → 打开 → 放物品 → `enchantOptions` 非空且 enchantmentId 非空 → `click_menu_button` → 槽位 components.enchantments 非空）和铁砧（打开 → 放剑 → `anvil_rename` 发 packet → 输出槽出现剑 → QUICK_MOVE 取出 → components.customName=="McAiBlade"）；脚本 marker `ENCHANT_READY`/`ANVIL_READY` 自动清背包+给物品。
+- 未真机通过前 capabilities_snapshot 仍不登记附魔/铁砧；失败按 probe 输出继续修。

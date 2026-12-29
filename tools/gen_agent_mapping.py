@@ -339,6 +339,43 @@ def main():
                         ("enchantment", "net.minecraft.world.item.enchantment.Enchantment")):
         if has_class(classes, cname):
             put(ckey + ".class", need(classes, cname)["obf"])
+    if has_class(classes, "net.minecraft.world.level.Level"):
+        lvl_cls = need(classes, "net.minecraft.world.level.Level")
+        picked = try_pick_method(lvl_cls, "registryAccess")
+        if picked is not None:
+            put("level.registryAccess", picked)
+    if has_class(classes, "net.minecraft.core.RegistryAccess"):
+        ra = need(classes, "net.minecraft.core.RegistryAccess")
+        put("registryaccess.class", ra["obf"])
+        picked = try_pick(ra, "net.minecraft.core.Registry registryOrThrow(net.minecraft.resources.ResourceKey)")
+        if picked is not None:
+            put("registryaccess.registryOrThrow", picked)
+    for ckey, cname in (("resourcekey", "net.minecraft.resources.ResourceKey"),
+                        ("packet", "net.minecraft.network.protocol.Packet")):
+        if has_class(classes, cname):
+            put(ckey + ".class", need(classes, cname)["obf"])
+    if has_class(classes, "net.minecraft.core.registries.Registries"):
+        regs = need(classes, "net.minecraft.core.registries.Registries")
+        if "ENCHANTMENT" in regs["fields"]:
+            put("registries.ENCHANTMENT", regs["fields"]["ENCHANTMENT"])
+    if has_class(classes, "net.minecraft.core.IdMap"):
+        idmap = need(classes, "net.minecraft.core.IdMap")
+        put("idmap.class", idmap["obf"])
+        picked = try_pick(idmap, "java.lang.Object byId(int)")
+        if picked is not None:
+            put("idmap.byId", picked)
+    if has_class(classes, "net.minecraft.network.protocol.game.ServerboundRenameItemPacket"):
+        sr = need(classes, "net.minecraft.network.protocol.game.ServerboundRenameItemPacket")
+        put("serverboundrenameitempacket.class", sr["obf"])
+    if "connection" in lp["fields"]:
+        put("localplayer.connection", lp["fields"]["connection"])
+    for send_cls_name in ("net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl",
+                          "net.minecraft.client.multiplayer.ClientPacketListener"):
+        if has_class(classes, send_cls_name):
+            send = try_pick(need(classes, send_cls_name), "void send(net.minecraft.network.protocol.Packet)")
+            if send is not None:
+                put("packetlistener.send", send)
+                break
     if has_class(classes, "net.minecraft.core.component.DataComponentMap"):
         dcm = need(classes, "net.minecraft.core.component.DataComponentMap")
         picked = try_pick(dcm, "java.lang.Object get(net.minecraft.core.component.DataComponentType)")
