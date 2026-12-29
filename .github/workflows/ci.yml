@@ -860,7 +860,7 @@ jobs:
       matrix:
         version: ['26.3', '26.4.1']
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -900,35 +900,39 @@ jobs:
           python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings.txt" "$RUNNER_TEMP/agent-mapping.properties"
           wc -l "$RUNNER_TEMP/mappings.txt" "$RUNNER_TEMP/agent-mapping.properties"
 
-      - name: Run rendered 10-minute longrun
+      - name: Run rendered 10-minute longrun (2 consecutive cycles)
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
-          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
-              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
-              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-              MCAI_LAUNCHER_ARGS="--rendered" \
-            tools/run_client_memory_longrun.sh \
-              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
-              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
-              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
-              "$RUNNER_TEMP/agent-mapping.properties" \
-              "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-rendered" 10 rendered \
-            | tee "$RUNNER_TEMP/longrun-${{ matrix.version }}-rendered.out"
+          for CYCLE in 1 2; do
+            env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+                MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+                MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+                MCAI_LAUNCHER_ARGS="--rendered" \
+              tools/run_client_memory_longrun.sh \
+                "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+                "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+                "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+                "$RUNNER_TEMP/agent-mapping.properties" \
+                "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-rendered-$CYCLE" 10 rendered \
+              | tee "$RUNNER_TEMP/longrun-${{ matrix.version }}-rendered-$CYCLE.out"
+          done
 
-      - name: Run headless 10-minute longrun
+      - name: Run headless 10-minute longrun (2 consecutive cycles)
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
-          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
-              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
-              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-              MCAI_LAUNCHER_ARGS="" MCAI_AGENT_VISUAL_SKIP=1 \
-            tools/run_client_memory_longrun.sh \
-              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
-              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
-              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
-              "$RUNNER_TEMP/agent-mapping.properties" \
-              "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-headless" 10 headless \
-            | tee "$RUNNER_TEMP/longrun-${{ matrix.version }}-headless.out"
+          for CYCLE in 1 2; do
+            env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+                MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+                MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+                MCAI_LAUNCHER_ARGS="" MCAI_AGENT_VISUAL_SKIP=1 \
+              tools/run_client_memory_longrun.sh \
+                "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+                "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+                "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+                "$RUNNER_TEMP/agent-mapping.properties" \
+                "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-headless-$CYCLE" 10 headless \
+              | tee "$RUNNER_TEMP/longrun-${{ matrix.version }}-headless-$CYCLE.out"
+          done
 
       - name: Upload longrun artifacts
         if: always()
@@ -937,20 +941,8 @@ jobs:
           name: client-memory-longrun-${{ matrix.version }}
           path: |
             ${{ runner.temp }}/longrun-${{ matrix.version }}-*.out
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/memory-report.*
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/memory.csv
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/client-stdout.log
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/launcher.out
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/server/server.log
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/probe-*.out
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/failure-round-*.txt
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/memory-report.*
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/memory.csv
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/client-stdout.log
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/launcher.out
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/server/server.log
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/probe-*.out
-            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/failure-round-*.txt
+            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered-*/
+            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless-*/
           if-no-files-found: ignore
 
   geopath-nav-probe:
