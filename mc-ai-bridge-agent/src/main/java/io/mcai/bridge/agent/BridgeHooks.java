@@ -1345,6 +1345,7 @@ public final class BridgeHooks {
                         entry.addProperty("slot", index);
                         entry.addProperty("itemId", String.valueOf(key));
                         entry.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+                        addSlotComponents(entry, stack);
                         slots.add(entry);
                     }
                 }
