@@ -34,8 +34,17 @@ public final class LauncherVersionCatalog {
             "run 52385359944 / job 162036891705 (agent state probe)",
             "26.3 real client Minecraft.tick hook + bridge agent + GeoPath3D WorldStateSource state probe passed");
     private static final VersionEvidence TARGET_263_PLACE_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
-            "run 52420669124 / job 162156196885 (place/ops/crafting/furnace probe)",
-            "26.3 real client place/ops/crafting/furnace/farm/breed/redstone/minecart/operation wrappers passed; boat gated unresolved");
+            "run 52476687818 / job 162341650941 (place/ops/enchant/anvil/survival/fishing probe)",
+            "26.3 real client place/ops/crafting/furnace/farm/breed/redstone/survival/fishing/enchant/anvil passed; minecart power/boat gated unresolved");
+    private static final VersionEvidence TARGET_2641_LAUNCHER_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
+            "run 52476687818 / job 162341650171 (launcher 26.4.1 world entry)",
+            "26.4.1 vanilla launcher minimal/full assets install + world join under sdl-offscreen");
+    private static final VersionEvidence TARGET_2641_STATE_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
+            "run 52476687818 / job 162341650940 (state probe)",
+            "26.4.1 real client Minecraft.tick hook + bridge agent + GeoPath3D WorldStateSource state probe passed");
+    private static final VersionEvidence TARGET_2641_PLACE_EVIDENCE = new VersionEvidence(EvidenceKind.REAL_CLIENT,
+            "run 52476687818 / job 162341651002 (place/ops/enchant/anvil probe)",
+            "26.4.1 real client place/ops/crafting/furnace/farm/breed/redstone/survival/fishing/enchant/anvil passed; minecart power/boat gated unresolved");
 
     private final VersionAdapterRegistry registry = new VersionAdapterRegistry();
     private final List<String> warnings = new ArrayList<>();
@@ -43,7 +52,8 @@ public final class LauncherVersionCatalog {
     public LauncherVersionCatalog() {
         register(BuiltinVersionMatrix.baseline1211());
         register(BuiltinVersionMatrix.target263(TARGET_263_EVIDENCE, TARGET_263_STATE_EVIDENCE, TARGET_263_PLACE_EVIDENCE));
-        register(BuiltinVersionMatrix.target2641(null, null, null));
+        register(BuiltinVersionMatrix.target2641(TARGET_2641_LAUNCHER_EVIDENCE,
+                TARGET_2641_STATE_EVIDENCE, TARGET_2641_PLACE_EVIDENCE));
     }
 
     private void register(VersionDescriptor descriptor) {
