@@ -41,3 +41,13 @@
   inventory_snapshot/container_snapshot 槽位的 `components{damage,maxDamage}`。
 - 尚未发射 `components.enchantments`/`customName`；`click_menu_button{buttonId}`、`anvil_rename{text}`、
   `enchantOptions` 尚未实现；附魔台/铁砧真机仍在下一轮，等这些字段后接。
+
+
+## 5. 生存状态字段（2026-12-29 第七轮）
+- A PR #133 增 `PlayerVitals`/`EnchantOption` DTO 与控制侧 schema；`player_state` 可选增量
+  `health/maxHealth/foodLevel/saturation/airSupply/maxAirSupply/effects`（缺省未知不当 0）。
+- B 已发射：health/maxHealth/foodLevel/saturation/airSupply/maxAirSupply/effects
+  （`effects` 数组元素 `{effect,amplifier,duration}`，effect 为 registry key）；映射 1.21.1 217 条 /
+  26.3 219 条。`GeoPathOpsProbe` 新增 `GEO_OPS_PROBE_SURVIVAL` 真机检查（待 CI job 结果）。
+- 仍需 A 合 PR #133 后控制侧解析验证；真实生存变化（饥饿/伤害/药水效果/空气耗尽）尚未做，
+  下一轮补；`enchantOptions`/`click_menu_button`/`anvil_rename` 与 enchantments/customName 组件仍待接。

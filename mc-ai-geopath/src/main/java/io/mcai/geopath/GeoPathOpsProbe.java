@@ -993,6 +993,25 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED operation wrapper while screen open not VERIFIED");
                 return 1;
             }
+            JsonObject survival = awaitPlayerStateJson(client, source, deadline);
+            boolean survivalOk = survival != null
+                    && survival.has("health") && survival.get("health").getAsFloat() > 0f
+                    && survival.has("maxHealth") && survival.get("maxHealth").getAsFloat() > 0f
+                    && survival.has("foodLevel") && survival.has("airSupply")
+                    && survival.has("maxAirSupply") && survival.has("effects")
+                    && survival.get("effects").isJsonArray();
+            System.out.println("GEO_OPS_PROBE_SURVIVAL health="
+                    + (survival == null ? "?" : survival.get("health"))
+                    + " maxHealth=" + (survival == null ? "?" : survival.get("maxHealth"))
+                    + " food=" + (survival == null ? "?" : survival.get("foodLevel"))
+                    + " air=" + (survival == null ? "?" : survival.get("airSupply"))
+                    + " effects=" + (survival != null && survival.has("effects")
+                    ? survival.getAsJsonArray("effects").size() : -1)
+                    + " ok=" + survivalOk);
+            if (!survivalOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED survival fields missing from player_state");
+                return 1;
+            }
 
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
@@ -1240,6 +1259,18 @@ public final class GeoPathOpsProbe {
         input.addProperty("sneak", sneak);
         input.addProperty("sprint", sprint);
         client.send(input);
+    }
+
+    private static JsonObject awaitPlayerStateJson(BridgeClient client, BridgeWorldStateSource source,
+                                                   long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 4000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for player_state");
+            source.apply(message);
+            if ("player_state".equals(message.get("type").getAsString())) return message;
+        }
+        return null;
     }
 
     private static PlayerState awaitPlayerState(BridgeClient client, BridgeWorldStateSource source,

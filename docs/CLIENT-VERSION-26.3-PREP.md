@@ -206,3 +206,8 @@
   redstone/minecart/operation 包装；仍 EXPERIMENTAL（boat、钓鱼、附魔台/铁砧、矿车动力未验证），
   不提前写 supported。packet hook 根因修复 `220b7b0`/`d590975`（点分名/描述符归一化）、interact
   4 参修复 `6cb0547`。
+
+
+## 9. 26.3 PR #132 合并（2026-12-29）
+- A PR #132 merge `0f6c478`：26.3 place/ops/crafting/furnace job 重新加入，真机 run `52420669124`
+  job `162156196885` success（除 boat 显式 SKIPPED）；证据见交接 §15/§16；26.3 仍 EXPERIMENTAL。

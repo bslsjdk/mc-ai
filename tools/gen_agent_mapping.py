@@ -258,6 +258,20 @@ def main():
     bp2 = need(classes, "net.minecraft.core.BlockPos")
     put("blockpos.ctor", pick_ctor(bp2, "int,int,int"))
     put("livingentity.getAttributeValue", pick_args(living, "getAttributeValue"))
+    for key_name, cls_obj, method_name in (
+            ("livingentity.getHealth", living, "getHealth"),
+            ("livingentity.getMaxHealth", living, "getMaxHealth"),
+            ("livingentity.getActiveEffects", living, "getActiveEffects")):
+        picked = try_pick_method(cls_obj, method_name)
+        if picked is not None:
+            put(key_name, picked)
+    air_entity = need(classes, "net.minecraft.world.entity.Entity")
+    air = try_pick_method(air_entity, "getAirSupply")
+    if air is not None:
+        put("entity.getAirSupply", air)
+    max_air = try_pick_method(air_entity, "getMaxAirSupply")
+    if max_air is not None:
+        put("entity.getMaxAirSupply", max_air)
     put("livingentity.getEffect", pick_args(living, "getEffect"))
     put("holder.class", need(classes, "net.minecraft.core.Holder")["obf"])
     attrs = need(classes, "net.minecraft.world.entity.ai.attributes.Attributes")
@@ -267,6 +281,16 @@ def main():
     put("attributes.SNEAKING_SPEED", attrs["fields"]["SNEAKING_SPEED"])
     player = need(classes, "net.minecraft.world.entity.player.Player")
     put("player.class", player["obf"])
+    if "foodData" in player["fields"]:
+        put("player.foodData", player["fields"]["foodData"])
+        food = need(classes, "net.minecraft.world.food.FoodData")
+        put("fooddata.class", food["obf"])
+        fl = try_pick_method(food, "getFoodLevel")
+        if fl is not None:
+            put("fooddata.getFoodLevel", fl)
+        fs = try_pick_method(food, "getSaturationLevel")
+        if fs is not None:
+            put("fooddata.getSaturationLevel", fs)
     put("player.getInventory", pick_method(player, "getInventory"))
     for exp_field in ("experienceLevel", "experienceProgress", "totalExperience"):
         if exp_field in player["fields"]:
@@ -307,6 +331,17 @@ def main():
     effectInstance = need(classes, "net.minecraft.world.effect.MobEffectInstance")
     put("mobeffectinstance.class", effectInstance["obf"])
     put("mobeffectinstance.getAmplifier", pick_method(effectInstance, "getAmplifier"))
+    for key_name, method_name in (("mobeffectinstance.getDuration", "getDuration"),
+                                  ("mobeffectinstance.getEffect", "getEffect")):
+        picked = try_pick_method(effectInstance, method_name)
+        if picked is not None:
+            put(key_name, picked)
+    holder = need(classes, "net.minecraft.core.Holder")
+    holder_value = try_pick_method(holder, "value")
+    if holder_value is not None:
+        put("holder.value", holder_value)
+    if "MOB_EFFECT" in bir2["fields"]:
+        put("builtinregistries.MOB_EFFECT", bir2["fields"]["MOB_EFFECT"])
 
     level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")
     put("level.class", level["obf"])
