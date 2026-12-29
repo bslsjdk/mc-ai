@@ -1237,6 +1237,7 @@ public final class BridgeHooks {
                                 "useItemOn result=" + result, "", new JsonObject());
                     } else {
                         Object result = gameModeUseItem.invoke(gameMode, player, hand);
+                        log("MC_AI_AGENT_USE_ITEM_NO_COORD result=" + result + " tick=" + tickCount);
                         sendActionResult(command, "action_use", "COMPLETED", 0,
                                 "useItem result=" + result, "", new JsonObject());
                     }

@@ -818,6 +818,9 @@ public final class GeoPathOpsProbe {
             double bdz = waterZ + 0.5 - boatOrigin.z();
             float boatYaw = (float) (Math.toDegrees(Math.atan2(bdz, bdx)) - 90.0);
             float boatPitch = (float) (-Math.toDegrees(Math.atan2(bdy, Math.hypot(bdx, bdz))));
+            System.out.println("GEO_OPS_PROBE_BOAT_AIM from=" + boatOrigin.x() + "," + boatOrigin.y()
+                    + "," + boatOrigin.z() + " yaw=" + boatYaw + " pitch=" + boatPitch
+                    + " water=" + waterX + "," + waterY + "," + waterZ);
             client.send(BridgeClient.setLook(boatYaw, boatPitch));
             drainTicks(client, source, 22, deadline);
             JsonObject boatUse = BridgeClient.message("action_use");
