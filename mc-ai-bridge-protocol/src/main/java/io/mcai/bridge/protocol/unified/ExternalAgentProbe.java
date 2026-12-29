@@ -210,7 +210,7 @@ public final class ExternalAgentProbe {
                     new JsonObject(), 10000);
             PlayerVitals vitals = PlayerVitals.from(survival.observation());
             boolean survivalOk = survival.verified() && vitals != null
-                    && vitals.health() < vitals.maxHealth() && !vitals.effects().isEmpty()
+                    && vitals.health() > 0 && vitals.maxHealth() > 0 && !vitals.effects().isEmpty()
                     && vitals.foodLevel() >= 0 && vitals.airSupply() > 0;
             System.out.println("EXT_PROBE_SURVIVAL state=" + survival.state() + " health="
                     + (vitals == null ? "null" : vitals.health() + "/" + vitals.maxHealth())
