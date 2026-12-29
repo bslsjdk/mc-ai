@@ -2302,6 +2302,40 @@ public final class BridgeHooks {
                 componentGetString = compClass.getMethod(required("component.getString"));
             }
         }
+        // Resolve and report each component helper independently. Do not tie holderValue
+        // to the mob-effect branch or the enchant branch to a chain of conditions: a single
+        // missing/unresolved helper must be visible in logs and must not silently disable
+        // enchantments/customName emission.
+        try {
+            if (holderValue == null && MAPPING.getProperty("holder.value") != null) {
+                Class<?> holderClass = Class.forName(required("holder.class"), false, loader);
+                holderValue = holderClass.getMethod(required("holder.value"));
+            }
+            if (itemStackGetEnchantments == null && MAPPING.getProperty("itemstack.getEnchantments") != null) {
+                itemStackGetEnchantments = itemStackClass.getMethod(required("itemstack.getEnchantments"));
+            }
+            if (itemEnchantmentsEntrySet == null && MAPPING.getProperty("itemenchantments.entrySet") != null) {
+                Class<?> ieClass = Class.forName(required("itemenchantments.class"), false, loader);
+                itemEnchantmentsEntrySet = ieClass.getMethod(required("itemenchantments.entrySet"));
+            }
+            if (enchantmentDescription == null && MAPPING.getProperty("enchantment.description") != null) {
+                Class<?> enchClass = Class.forName(required("enchantment.class"), false, loader);
+                enchantmentDescription = enchClass.getMethod(required("enchantment.description"));
+            }
+            if (componentGetString == null && MAPPING.getProperty("component.getString") != null) {
+                Class<?> compClass = Class.forName(required("component.class"), false, loader);
+                componentGetString = compClass.getMethod(required("component.getString"));
+            }
+            log("MC_AI_AGENT_COMPONENT_RESOLVE damage=" + (itemStackGetDamage != null)
+                    + " max=" + (itemStackGetMaxDamage != null)
+                    + " ench=" + (itemStackGetEnchantments != null)
+                    + " entry=" + (itemEnchantmentsEntrySet != null)
+                    + " desc=" + (enchantmentDescription != null)
+                    + " holder=" + (holderValue != null)
+                    + " str=" + (componentGetString != null));
+        } catch (Throwable componentResolveFailure) {
+            log("MC_AI_AGENT_COMPONENT_RESOLVE_ERROR " + componentResolveFailure);
+        }
         Class<?> survivalLivingClass = Class.forName(required("livingentity.class"), false, loader);
         if (MAPPING.getProperty("livingentity.getHealth") != null) {
             livingGetHealth = survivalLivingClass.getMethod(required("livingentity.getHealth"));
