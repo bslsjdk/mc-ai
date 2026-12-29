@@ -105,6 +105,7 @@ public final class GeoPathNavigationSession {
     private boolean failed;
     private boolean terminal;
     private int approachAttempts;
+    private int initialPlanRetries;
     private String detail = "";
     private String pendingGate = "";
 
@@ -245,6 +246,21 @@ public final class GeoPathNavigationSession {
                     return new Step(Phase.PLANNING, null, detail);
                 }
                 if (!applyResult(result, player, sessionTick)) {
+                    // A fresh snapshot can legitimately go STALE while planning: the player is
+                    // still walking/loading chunks and the live region version advances. Do not
+                    // turn that transient into a terminal move failure; recollect a fresh bounded
+                    // snapshot and replan, keeping the real STALE check and its bounds intact.
+                    if (detail != null && detail.contains("plan rejected: STALE")
+                            && initialPlanRetries < 3) {
+                        initialPlanRetries++;
+                        collector = null;
+                        planned = false;
+                        planning = false;
+                        failed = false;
+                        detail = "plan rejected STALE, retrying with fresh snapshot ("
+                                + initialPlanRetries + "/3)";
+                        return new Step(Phase.COLLECTING, null, detail);
+                    }
                     terminal = true;
                     return new Step(Phase.FAILED, null, detail);
                 }
