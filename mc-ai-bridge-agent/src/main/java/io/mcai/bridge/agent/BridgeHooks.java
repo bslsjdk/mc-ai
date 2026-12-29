@@ -101,6 +101,14 @@ public final class BridgeHooks {
     private static Method mobEffectInstanceGetAmplifier;
     private static Method mobEffectInstanceGetDuration;
     private static Method gameModeClickButton;
+    private static Object activeClient;
+    private static Method levelRegistryAccess;
+    private static Method registryAccessRegistryOrThrow;
+    private static Method idMapById;
+    private static Field localPlayerConnectionField;
+    private static Method packetListenerSend;
+    private static Constructor<?> renameItemPacketCtor;
+    private static Object enchantmentResourceKey;
     private static Class<?> anvilMenuClass;
     private static Method anvilSetItemName;
     private static Class<?> enchantmentMenuClass;
@@ -363,6 +371,7 @@ public final class BridgeHooks {
 
     /** Called at the start of the mapped client tick method with the Minecraft client instance. */
     public static void onClientTick(Object client) {
+        activeClient = client;
         try {
             tickCount++;
             resolve(client.getClass());
@@ -1145,14 +1154,40 @@ public final class BridgeHooks {
             }
             String text = command.has("text") ? command.get("text").getAsString() : "";
             anvilSetItemName.invoke(menu, text);
+            if (renameItemPacketCtor != null && localPlayerConnectionField != null && packetListenerSend != null) {
+                Object connection = localPlayerConnectionField.get(player);
+                if (connection != null) {
+                    Object packet = renameItemPacketCtor.newInstance(text);
+                    packetListenerSend.invoke(connection, packet);
+                }
+            }
             JsonObject delta = new JsonObject();
             delta.addProperty("text", text);
             sendActionResult(command, "anvil_rename", "COMPLETED", 0,
-                    "anvil rename applied to client menu (untested)", "", delta);
+                    "anvil rename applied and packet sent", "", delta);
         } catch (Throwable failure) {
             sendActionResult(command, "anvil_rename", "FAILED", 0,
                     String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
             log("MC_AI_AGENT_ANVIL_ERROR " + failure);
+        }
+    }
+
+    private static String enchantmentIdForId(int id) {
+        if (id < 0 || activeClient == null || levelRegistryAccess == null
+                || registryAccessRegistryOrThrow == null || idMapById == null
+                || enchantmentResourceKey == null || registryGetKey == null) {
+            return "";
+        }
+        try {
+            Object level = levelField.get(activeClient);
+            if (level == null) return "";
+            Object access = levelRegistryAccess.invoke(level);
+            Object registry = registryAccessRegistryOrThrow.invoke(access, enchantmentResourceKey);
+            Object enchantment = idMapById.invoke(registry, id);
+            if (enchantment == null) return "";
+            return String.valueOf(registryGetKey.invoke(registry, enchantment));
+        } catch (Throwable failure) {
+            return "";
         }
     }
 
@@ -1172,7 +1207,7 @@ public final class BridgeHooks {
                 JsonObject option = new JsonObject();
                 option.addProperty("slot", i);
                 option.addProperty("levelCost", Math.max(0, costs[i]));
-                option.addProperty("enchantmentId", "");
+                option.addProperty("enchantmentId", clues == null ? "" : enchantmentIdForId(clues[i]));
                 option.addProperty("level", levels == null ? 0 : Math.max(0, levels[i]));
                 options.add(option);
             }
@@ -2142,6 +2177,33 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("anvilmenu.class") != null && MAPPING.getProperty("anvilmenu.setItemName") != null) {
             anvilMenuClass = Class.forName(required("anvilmenu.class"), false, loader);
             anvilSetItemName = anvilMenuClass.getMethod(required("anvilmenu.setItemName"), String.class);
+            if (MAPPING.getProperty("serverboundrenameitempacket.class") != null
+                    && MAPPING.getProperty("localplayer.connection") != null
+                    && MAPPING.getProperty("packetlistener.send") != null) {
+                Class<?> renameClass = Class.forName(required("serverboundrenameitempacket.class"), false, loader);
+                renameItemPacketCtor = renameClass.getConstructor(String.class);
+                Class<?> lpClass = Class.forName(required("localplayer.class"), false, loader);
+                localPlayerConnectionField = fieldAny(lpClass, required("localplayer.connection"));
+                Class<?> plClass = Class.forName(required("packetlistener.class"), false, loader);
+                Class<?> packetClass = Class.forName(required("packet.class"), false, loader);
+                packetListenerSend = plClass.getMethod(required("packetlistener.send"), packetClass);
+            }
+        }
+        if (MAPPING.getProperty("level.registryAccess") != null
+                && MAPPING.getProperty("registryaccess.class") != null
+                && MAPPING.getProperty("registryaccess.registryOrThrow") != null
+                && MAPPING.getProperty("idmap.class") != null
+                && MAPPING.getProperty("idmap.byId") != null
+                && MAPPING.getProperty("registries.ENCHANTMENT") != null) {
+            Class<?> survivalLevelClass = Class.forName(required("worldlevel.class"), false, loader);
+            levelRegistryAccess = survivalLevelClass.getMethod(required("level.registryAccess"));
+            Class<?> raClass = Class.forName(required("registryaccess.class"), false, loader);
+            Class<?> rkClass = Class.forName(required("resourcekey.class"), false, loader);
+            registryAccessRegistryOrThrow = raClass.getMethod(required("registryaccess.registryOrThrow"), rkClass);
+            Class<?> idMapClass = Class.forName(required("idmap.class"), false, loader);
+            idMapById = idMapClass.getMethod(required("idmap.byId"), int.class);
+            Class<?> registriesClass = Class.forName(required("registries.class"), false, loader);
+            enchantmentResourceKey = registriesClass.getField(required("registries.ENCHANTMENT")).get(null);
         }
         if (MAPPING.getProperty("enchantmentmenu.class") != null) {
             enchantmentMenuClass = Class.forName(required("enchantmentmenu.class"), false, loader);

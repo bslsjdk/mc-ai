@@ -1,5 +1,6 @@
 package io.mcai.geopath;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.mcai.bridge.protocol.BridgeClient;
 import io.mcai.bridge.protocol.BridgeEndpoint;
@@ -1292,6 +1293,152 @@ public final class GeoPathOpsProbe {
             }
             System.out.println("GEO_OPS_PROBE_FISH_OK");
 
+            // 19) enchanting table: real enchantOptions + click_menu_button + enchantments component.
+            int enchantX = bx - 2;
+            int enchantY = by;
+            int enchantZ = bz - 6;
+            System.out.println("GEO_OPS_PROBE_ENCHANT_READY x=" + enchantX + " y=" + enchantY + " z=" + enchantZ);
+            drainTicks(client, source, 25, deadline);
+            requestBlocks(client, source, "ops-enchant-block", enchantX, enchantY, enchantZ, enchantX, enchantY, enchantZ, deadline);
+            if (!"minecraft:enchanting_table".equals(source.blockIdAt(enchantX, enchantY, enchantZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED enchanting table missing: " + source.blockIdAt(enchantX, enchantY, enchantZ));
+                return 1;
+            }
+            JsonObject enchantMenu = openBlockScreen(client, source, enchantX, enchantY, enchantZ, 38, deadline);
+            if (enchantMenu == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED enchanting screen did not open");
+                return 1;
+            }
+            JsonObject enchantItems = awaitContainerItem(client, source, "ops-enchant-items", "minecraft:diamond_sword", deadline);
+            if (enchantItems == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED diamond_sword/lapis not supplied for enchanting");
+                return 1;
+            }
+            int swordSlot = findContainerSlot(enchantItems, "minecraft:diamond_sword");
+            int lapisSlot = findContainerSlot(enchantItems, "minecraft:lapis_lazuli");
+            if (swordSlot < 0 || lapisSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED enchanting inputs missing");
+                return 1;
+            }
+            moveSlot(client, swordSlot, 0);
+            drainTicks(client, source, 6, deadline);
+            JsonObject enchantAfterSword = requestContainer(client, source, "ops-enchant-sword", deadline);
+            int lapisSlot2 = findContainerSlot(enchantAfterSword, "minecraft:lapis_lazuli");
+            moveSlot(client, lapisSlot2, 1);
+            drainTicks(client, source, 8, deadline);
+            JsonObject enchantLoaded = requestContainer(client, source, "ops-enchant-loaded", deadline);
+            JsonArray enchantOptions = enchantLoaded != null && enchantLoaded.has("enchantOptions")
+                    ? enchantLoaded.getAsJsonArray("enchantOptions") : null;
+            boolean hasOptions = enchantOptions != null && enchantOptions.size() > 0;
+            int optionButton = -1;
+            String optionId = "";
+            for (int i = 0; enchantOptions != null && i < enchantOptions.size(); i++) {
+                JsonObject opt = enchantOptions.get(i).getAsJsonObject();
+                String id = opt.has("enchantmentId") ? opt.get("enchantmentId").getAsString() : "";
+                if (opt.get("levelCost").getAsInt() > 0 && !id.isEmpty()) {
+                    optionButton = opt.get("slot").getAsInt();
+                    optionId = id;
+                    break;
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_ENCHANT_OPTIONS count=" + (enchantOptions == null ? 0 : enchantOptions.size())
+                    + " button=" + optionButton + " enchantment=" + optionId + " ok=" + (hasOptions && optionButton >= 0));
+            if (!hasOptions || optionButton < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED enchantOptions missing/empty enchantmentId");
+                return 1;
+            }
+            JsonObject enchantClick = BridgeClient.message("click_menu_button");
+            enchantClick.addProperty("requestId", "ops-enchant-click");
+            enchantClick.addProperty("buttonId", optionButton);
+            client.send(enchantClick);
+            JsonObject enchantClickResult = awaitTerminalAction(client, source, "ops-enchant-click", deadline);
+            drainTicks(client, source, 10, deadline);
+            JsonObject enchantDone = requestContainer(client, source, "ops-enchant-done", deadline);
+            JsonObject swordComponents = containerSlotComponents(enchantDone, 0);
+            JsonObject enchMap = swordComponents != null && swordComponents.has("enchantments")
+                    ? swordComponents.getAsJsonObject("enchantments") : null;
+            boolean enchantOk = enchantClickResult != null
+                    && "COMPLETED".equals(enchantClickResult.get("status").getAsString())
+                    && enchMap != null && enchMap.size() > 0;
+            System.out.println("GEO_OPS_PROBE_ENCHANT_RESULT status="
+                    + (enchantClickResult == null ? "null" : enchantClickResult.get("status").getAsString())
+                    + " enchanted=" + (enchMap == null ? 0 : enchMap.size()) + " ok=" + enchantOk);
+            if (!enchantOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED enchanting did not apply enchantment");
+                return 1;
+            }
+            client.send(BridgeClient.message("close_screen"));
+            drainTicks(client, source, 8, deadline);
+            System.out.println("GEO_OPS_PROBE_ENCHANT_OK");
+
+            // 20) anvil: anvil_rename packet + output customName component.
+            int anvilX = bx - 2;
+            int anvilY = by;
+            int anvilZ = bz - 8;
+            System.out.println("GEO_OPS_PROBE_ANVIL_READY x=" + anvilX + " y=" + anvilY + " z=" + anvilZ);
+            drainTicks(client, source, 25, deadline);
+            requestBlocks(client, source, "ops-anvil-block", anvilX, anvilY, anvilZ, anvilX, anvilY, anvilZ, deadline);
+            if (!"minecraft:anvil".equals(source.blockIdAt(anvilX, anvilY, anvilZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED anvil missing: " + source.blockIdAt(anvilX, anvilY, anvilZ));
+                return 1;
+            }
+            JsonObject anvilMenu = openBlockScreen(client, source, anvilX, anvilY, anvilZ, 39, deadline);
+            if (anvilMenu == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED anvil screen did not open");
+                return 1;
+            }
+            JsonObject anvilItems = awaitContainerItem(client, source, "ops-anvil-items", "minecraft:diamond_sword", deadline);
+            if (anvilItems == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED sword not supplied for anvil");
+                return 1;
+            }
+            int anvilSwordSlot = findContainerSlot(anvilItems, "minecraft:diamond_sword");
+            moveSlot(client, anvilSwordSlot, 0);
+            drainTicks(client, source, 6, deadline);
+            JsonObject anvilRename = BridgeClient.message("anvil_rename");
+            anvilRename.addProperty("requestId", "ops-anvil-rename");
+            anvilRename.addProperty("text", "McAiBlade");
+            client.send(anvilRename);
+            JsonObject anvilRenameResult = awaitTerminalAction(client, source, "ops-anvil-rename", deadline);
+            drainTicks(client, source, 10, deadline);
+            JsonObject anvilOutputMenu = requestContainer(client, source, "ops-anvil-output", deadline);
+            String outputItem = containerSlotItem(anvilOutputMenu, 2);
+            int outputCount = containerSlotCount(anvilOutputMenu, 2);
+            boolean anvilResultOk = anvilRenameResult != null
+                    && "COMPLETED".equals(anvilRenameResult.get("status").getAsString())
+                    && outputCount > 0 && "minecraft:diamond_sword".equals(outputItem);
+            if (!anvilResultOk) {
+                System.out.println("GEO_OPS_PROBE_ANVIL_RESULT status="
+                        + (anvilRenameResult == null ? "null" : anvilRenameResult.get("status").getAsString())
+                        + " output=" + outputItem + " count=" + outputCount + " ok=false");
+                System.err.println("GEO_OPS_PROBE_FAILED anvil rename output missing");
+                return 1;
+            }
+            clickSlot(client, 2, 0, "QUICK_MOVE");
+            drainTicks(client, source, 10, deadline);
+            JsonObject anvilAfterTake = requestContainer(client, source, "ops-anvil-taken", deadline);
+            boolean customNameOk = false;
+            for (var element : anvilAfterTake.getAsJsonArray("slots")) {
+                JsonObject slot = element.getAsJsonObject();
+                JsonObject comps = slot.has("components") && slot.get("components").isJsonObject()
+                        ? slot.getAsJsonObject("components") : null;
+                if ("minecraft:diamond_sword".equals(slot.get("itemId").getAsString())
+                        && comps != null && comps.has("customName")
+                        && "McAiBlade".equals(comps.get("customName").getAsString())) {
+                    customNameOk = true;
+                }
+            }
+            System.out.println("GEO_OPS_PROBE_ANVIL_RESULT status="
+                    + anvilRenameResult.get("status").getAsString() + " customName=" + customNameOk
+                    + " ok=" + customNameOk);
+            if (!customNameOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED anvil customName not observed");
+                return 1;
+            }
+            client.send(BridgeClient.message("close_screen"));
+            drainTicks(client, source, 8, deadline);
+            System.out.println("GEO_OPS_PROBE_ANVIL_OK");
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
@@ -1386,6 +1533,18 @@ public final class GeoPathOpsProbe {
         message.addProperty("fromSlot", fromSlot);
         message.addProperty("toSlot", toSlot);
         client.send(message);
+    }
+
+    private static JsonObject containerSlotComponents(JsonObject snapshot, int slotId) {
+        if (snapshot == null) return null;
+        for (var element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (slot.get("slot").getAsInt() == slotId && slot.has("components")
+                    && slot.get("components").isJsonObject()) {
+                return slot.getAsJsonObject("components");
+            }
+        }
+        return null;
     }
 
     private static int containerSlotCount(JsonObject snapshot, int slotId) {
