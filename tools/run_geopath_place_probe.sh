@@ -23,7 +23,7 @@ echo "== start dedicated superflat server"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=normal\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
 ( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
@@ -106,6 +106,10 @@ GIVEN_BREED=0
 GIVEN_REDSTONE=0
 GIVEN_VEHICLE=0
 GIVEN_BOAT=0
+GIVEN_SURVIVAL=0
+GIVEN_HUNGRY=0
+GIVEN_AIR_ON=0
+GIVEN_AIR_OFF=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -199,6 +203,35 @@ for _ in $(seq 1 420); do
         echo "setblock $VX $((VY+1)) $VZ minecraft:rail" >&3
         echo "give Tester minecraft:minecart 1" >&3
         GIVEN_VEHICLE=1
+      fi
+    fi
+    if [ "$GIVEN_SURVIVAL" = 0 ] && grep -q '^GEO_OPS_PROBE_SURVIVAL_READY ' "$WORK/ops.out"; then
+      echo "damage Tester 5" >&3
+      echo "effect give Tester minecraft:speed 20 1" >&3
+      echo "effect give Tester minecraft:hunger 6 255" >&3
+      echo "give Tester minecraft:cooked_beef 2" >&3
+      GIVEN_SURVIVAL=1
+    fi
+    if [ "$GIVEN_HUNGRY" = 0 ] && grep -q '^GEO_OPS_PROBE_SURVIVAL_HUNGRY$' "$WORK/ops.out"; then
+      echo "effect clear Tester minecraft:hunger" >&3
+      GIVEN_HUNGRY=1
+    fi
+    if [ "$GIVEN_AIR_ON" = 0 ] && grep -q '^GEO_OPS_PROBE_SURVIVAL_AIR_READY ' "$WORK/ops.out"; then
+      AXYZ=$(read_marker_xyz GEO_OPS_PROBE_SURVIVAL_AIR_READY)
+      AX=$(echo "$AXYZ" | awk '{print $1}'); AY=$(echo "$AXYZ" | awk '{print $2}'); AZ=$(echo "$AXYZ" | awk '{print $3}')
+      if [ -n "$AX" ] && [ -n "$AZ" ]; then
+        echo "setblock $AX $AY $AZ minecraft:water" >&3
+        echo "setblock $AX $((AY+1)) $AZ minecraft:water" >&3
+        GIVEN_AIR_ON=1
+      fi
+    fi
+    if [ "$GIVEN_AIR_OFF" = 0 ] && grep -q '^GEO_OPS_PROBE_SURVIVAL_AIR_OFF ' "$WORK/ops.out"; then
+      AXYZ=$(read_marker_xyz GEO_OPS_PROBE_SURVIVAL_AIR_OFF)
+      AX=$(echo "$AXYZ" | awk '{print $1}'); AY=$(echo "$AXYZ" | awk '{print $2}'); AZ=$(echo "$AXYZ" | awk '{print $3}')
+      if [ -n "$AX" ] && [ -n "$AZ" ]; then
+        echo "setblock $AX $AY $AZ minecraft:air" >&3
+        echo "setblock $AX $((AY+1)) $AZ minecraft:air" >&3
+        GIVEN_AIR_OFF=1
       fi
     fi
     if [ "$GIVEN_BOAT" = 0 ] && grep -q '^GEO_OPS_PROBE_BOAT_READY ' "$WORK/ops.out"; then
