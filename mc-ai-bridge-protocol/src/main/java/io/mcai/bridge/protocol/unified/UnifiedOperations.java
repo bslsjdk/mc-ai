@@ -37,6 +37,13 @@ public final class UnifiedOperations {
     public static final String ITEM_USE = "item.use";
     public static final String CLICK_MENU_BUTTON = "click_menu_button";
     public static final String ANVIL_RENAME = "anvil_rename";
+    public static final String PLAYER_EXPERIENCE = "player.experience";
+    public static final String PLAYER_RESPAWN = "player.respawn";
+    public static final String RESPAWN_PLAYER = "respawn_player";
+    public static final String SHIELD = "shield";
+    public static final String SHIELD_BLOCK = "shield_block";
+    public static final String GAME_MODE = "game.mode";
+    public static final String SET_GAME_MODE = "set_game_mode";
     public static final String INVENTORY_MOVE_COMMAND = "inventory_move";
     public static final String INVENTORY_EQUIP_COMMAND = "inventory_equip";
     public static final String EXECUTION_RESULTS = "execution.results";

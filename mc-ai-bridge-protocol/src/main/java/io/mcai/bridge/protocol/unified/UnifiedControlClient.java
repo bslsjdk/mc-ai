@@ -251,6 +251,18 @@ public final class UnifiedControlClient implements Closeable {
             throws IOException {
         if (operation == null || operation.isBlank()) throw new IllegalArgumentException("operation required");
         JsonObject args = arguments == null ? new JsonObject() : arguments.deepCopy();
+        if (UnifiedOperations.PLAYER_EXPERIENCE.equals(operation)) {
+            if (lastPlayerMessage == null) awaitPlayerState(p -> true, timeoutMs);
+            PlayerExperience experience = playerExperience();
+            if (experience == null) {
+                return operationFailure(operation, ExecutionState.UNSUPPORTED,
+                        "experience fields absent from player_state",
+                        new ApiError("NOT_VERIFIED", "player_state has no experience fields", false,
+                                ErrorReason.NOT_VERIFIED));
+            }
+            return new OperationResult(operation, operation, ExecutionState.VERIFIED, true,
+                    "experience fields observed in player_state", null, experience.toJson(), latestTick);
+        }
         if (isActionOperation(operation) || UnifiedOperations.PLAYER_STATE.equals(operation)
                 || UnifiedOperations.INVENTORY.equals(operation)
                 || UnifiedOperations.CONTAINER.equals(operation)
@@ -402,7 +414,8 @@ public final class UnifiedControlClient implements Closeable {
                     UnifiedOperations.BLOCK_PLACE, UnifiedOperations.ITEM_DROP,
                     UnifiedOperations.ENTITY_ATTACK, UnifiedOperations.ENTITY_INTERACT,
                     UnifiedOperations.INVENTORY_MOVE, UnifiedOperations.INVENTORY_EQUIP,
-                    UnifiedOperations.HOTBAR_EQUIP -> true;
+                    UnifiedOperations.HOTBAR_EQUIP, UnifiedOperations.PLAYER_RESPAWN,
+                    UnifiedOperations.SHIELD_BLOCK, UnifiedOperations.GAME_MODE -> true;
             default -> false;
         };
     }
@@ -435,6 +448,23 @@ public final class UnifiedControlClient implements Closeable {
         JsonObject args = new JsonObject();
         args.addProperty("text", text == null ? "" : text);
         return executeAction(UnifiedOperations.ANVIL_RENAME, args, timeoutMs);
+    }
+
+    public OperationResult respawnPlayer(long timeoutMs) throws IOException {
+        return executeOperation(UnifiedOperations.PLAYER_RESPAWN, new JsonObject(), timeoutMs);
+    }
+
+    public OperationResult shieldBlock(int ticks, String hand, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("ticks", ticks);
+        if (hand != null) args.addProperty("hand", hand);
+        return executeOperation(UnifiedOperations.SHIELD_BLOCK, args, timeoutMs);
+    }
+
+    public OperationResult setGameMode(String mode, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("mode", mode == null ? "" : mode);
+        return executeOperation(UnifiedOperations.GAME_MODE, args, timeoutMs);
     }
 
     public ActionResult actionAttack(int entityId, long timeoutMs) throws IOException {

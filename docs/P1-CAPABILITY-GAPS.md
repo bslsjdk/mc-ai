@@ -14,4 +14,4 @@
 ## 协调建议
 1. B 先修长稳残留 nav `REPLAN_RETRY_EXHAUSTED`（8 个失败轮证据已发），实现 26.3/26.4.1 10min 多轮 0 fail 后再加新能力。
 2. P0：补 26.3 `entity.attack` 探针/回归；boat/矿车动力按原版机制另设独立夹具，失败不阻塞 place/ops。
-3. P1：优先盾牌、弩、游戏模式、`player.experience` operation、载具；每项先落能力 ID + 协议/控制侧映射 + 真实探针再升级矩阵。
+3. P1：优先盾牌、弩、游戏模式、`player.experience` operation、载具；每项先落能力 ID + 协议/控制侧映射 + 真实探针再升级矩阵。当前已落协议/控制侧 + agent 实现（PR #141 合并后 26.3/26.4.1 矩阵按 place 证据 AVAILABLE；1.21.1 同 run place 也通过）：`player.experience` 观察（控制侧从 player_state 解析，place 阶段 23 实测 level 28→33）、`player.respawn`（wire respawn_player；阶段 26 实测死亡屏→重生 controllable/health>0）、`shield.block`（wire shield_block；阶段 25 实测 blockingSeen=true/after=false）、`game.mode`（wire set_game_mode；阶段 24 实测 creative→survival）；控制侧方法 `UnifiedControlClient.playerExperience()/respawnPlayer()/shieldBlock()/setGameMode()`。1.21.1 ReceivingLevelScreen(fob) 在 render-skip 下依赖 hasRenderedAllChunks 卡住，仅 pending respawn+health>0 时主动清屏。

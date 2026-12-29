@@ -39,3 +39,14 @@
 - 评估过但暂不默认：跳字体/纹理/模型（26.x CompletableFuture 资源加载需 future-aware 注入，风险高）、GLFW/窗口隐藏/无 GL 真无头（需重写启动路径）、`-XX:+UseSerialGC`/降低 `-Xms`（需显式 opt-in A/B 长稳，先不改默认）。
 - **长稳下一验收标准**：26.3 与 26.4.1 各 rendered+headless 10min，连续 2 轮（每轮 40+ probe 轮次）**0 个 probe 失败**（按 `fail_class` 统计；任何 `REPLAN_RETRY_EXHAUSTED`/DeathScreen/player_not_controllable 均算失败）；RSS/heap 10min 无持续增长（首末差在运行波动内）；失败轮日志 `failure-round-*.txt`/client-stdout/server.log 必须可复现；未达到前只报实测失败率，不报“长稳通过”。
 - 实测残留失败：8/187（4.3%）全部 nav `REPLAN_RETRY_EXHAUSTED`，失败轮已发 B（artifact `18144884784`/`18145556606`，所有 fail 在 tick≈235 第一次 replan 即 3/3 耗尽）。
+
+## 5. render-skip 与游戏逻辑的真实边界（ReceivingLevelScreen）
+
+- 1.21.1 重生/切维度时客户端进入 `ReceivingLevelScreen`（映射类 fob）；其 `tick()` 每 tick 检查构造传入的 `BooleanSupplier`（1.21.1 依赖 `LevelRenderer.hasRenderedAllChunks()`）或 30 秒 fallback 才 `close()`。`-Dmcai.agent.headless=true` 的 render-skip 使 `hasRenderedAllChunks()` 永不成立，因此该屏在 headless 下会卡住直到 30s fallback，早于 pending respawn 超时。
+- 修复（B `f8fa4fc`）：仅当 pending respawn、screen 为 `ReceivingLevelScreen` 且 `health>0` 时 agent 主动 `setScreen(null)`（打 `MC_AI_AGENT_RESPAWN_DISMISS_RECEIVING_SCREEN`），其他界面不碰、判据未放宽。
+- 结论/边界：render-skip 不是“纯渲染无关”，原版存在把渲染就绪状态（`LevelRenderer.hasRenderedAllChunks`/加载遮罩/区块淡入等）当作逻辑门控的路径；任何更彻底的资源/渲染跳过都必须审计这类逻辑依赖，逐个补显式且带健康/状态前提的收口，否则会出现“画面跳过导致游戏流程卡住”。这也是不把 render-skip 称作真无头的另一条实测理由。
+
+
+## 6. 2 轮 10min 长稳验收记录（PR #141 run 52541278857，含 f8fa4fc/93873ef）
+
+- 三版 place（含 XP/game.mode/shield/respawn）全部 success；26.3/26.4.1 长稳 job success，但内部仍有 nav 残留（未达 0 失败验收）：zero-length recovery 返回 ARRIVED 后 session 仍 RUNNING/controller FAILED（`session phase is RUNNING, not ARRIVED`）；26.4.1 另有 `ARRIVED ... horizontal distance 0.615/0.683/0.738 exceeds 0.60`。待 B 修状态同步/到达收尾后重跑；当前仍不把长稳标稳定。
