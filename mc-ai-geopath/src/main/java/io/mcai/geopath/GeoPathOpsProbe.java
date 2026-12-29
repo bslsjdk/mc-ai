@@ -1322,7 +1322,7 @@ public final class GeoPathOpsProbe {
                             }
                         }
                     }
-                    if (!biteSeen) drainTicks(client, source, 10, biteDeadline);
+                    if (!biteSeen) drainTicks(client, source, 4, biteDeadline);
                 }
                 long waited = System.currentTimeMillis() - biteStart;
                 System.out.println("GEO_OPS_PROBE_FISH_BITE biting=" + biteSeen + " openWater="

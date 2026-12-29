@@ -38,6 +38,9 @@ final class EntitySampler {
     private Field fishingTimeUntilHooked;
     private Method fishingIsOpenWater;
     private Method fishingGetHookedIn;
+    private Field fishingBitingAccessor;
+    private Method entityGetEntityData;
+    private Method synchedDataGet;
 
     EntitySampler(Properties mapping) {
         this.mapping = mapping;
@@ -138,7 +141,23 @@ final class EntitySampler {
         object.addProperty("finite", finite);
         if (String.valueOf(key).endsWith("fishing_bobber")) {
             try {
-                if (fishingBiting != null) object.addProperty("bobberBiting", fishingBiting.getBoolean(entity));
+                boolean biting = false;
+                boolean bitingKnown = false;
+                if (fishingBitingAccessor != null && entityGetEntityData != null && synchedDataGet != null) {
+                    try {
+                        Object entityData = entityGetEntityData.invoke(entity);
+                        Object accessor = fishingBitingAccessor.get(null);
+                        biting = (Boolean) synchedDataGet.invoke(entityData, accessor);
+                        bitingKnown = true;
+                    } catch (Throwable ignored) {
+                        bitingKnown = false;
+                    }
+                }
+                if (!bitingKnown && fishingBiting != null) {
+                    biting = fishingBiting.getBoolean(entity);
+                    bitingKnown = true;
+                }
+                if (bitingKnown) object.addProperty("bobberBiting", biting);
                 if (fishingNibble != null) object.addProperty("bobberNibble", fishingNibble.getInt(entity));
                 if (fishingTimeUntilHooked != null) {
                     object.addProperty("bobberTimeUntilHooked", fishingTimeUntilHooked.getInt(entity));
@@ -182,6 +201,17 @@ final class EntitySampler {
             fishingBiting = optionalField(fhClass, "fishinghook.biting");
             fishingNibble = optionalField(fhClass, "fishinghook.nibble");
             fishingTimeUntilHooked = optionalField(fhClass, "fishinghook.timeUntilHooked");
+            if (mapping.getProperty("fishinghook.DATA_BITING") != null) {
+                fishingBitingAccessor = optionalField(fhClass, "fishinghook.DATA_BITING");
+                if (mapping.getProperty("entity.getEntityData") != null) {
+                    entityGetEntityData = entityClass.getMethod(required("entity.getEntityData"));
+                }
+                if (mapping.getProperty("synchedentitydata.get") != null) {
+                    Class<?> sedClass = Class.forName(required("synchedentitydata.class"),
+                            false, loader);
+                    synchedDataGet = sedClass.getMethod(required("synchedentitydata.get"), Object.class);
+                }
+            }
             if (mapping.getProperty("fishinghook.isOpenWaterFishing") != null) {
                 fishingIsOpenWater = fhClass.getMethod(required("fishinghook.isOpenWaterFishing"));
             }
