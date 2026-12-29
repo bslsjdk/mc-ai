@@ -76,7 +76,14 @@ for _ in $(seq 1 600); do
       if [ -n "$BX" ] && [ -n "$BY" ] && [ -n "$BZ" ]; then
         echo "give Tester minecraft:stone 16" >&3
         echo "give Tester minecraft:oak_log 2" >&3
+        echo "give Tester minecraft:diamond_sword 1" >&3
+        echo "give Tester minecraft:lapis_lazuli 3" >&3
+        echo "experience add Tester 30 levels" >&3
+        echo "damage Tester 2" >&3
+        echo "effect give Tester minecraft:speed 600 1" >&3
         echo "setblock $((BX + 2)) $BY $BZ minecraft:crafting_table" >&3
+        echo "setblock $((BX + 2)) $BY $((BZ + 2)) minecraft:enchanting_table" >&3
+        echo "setblock $((BX + 2)) $BY $((BZ - 2)) minecraft:anvil" >&3
         GIVEN=1
       fi
     fi
