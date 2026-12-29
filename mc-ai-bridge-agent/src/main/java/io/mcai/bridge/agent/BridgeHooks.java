@@ -66,6 +66,8 @@ public final class BridgeHooks {
     private static Object containerInputPickup;
     private static final java.util.Map<String, Object> CONTAINER_INPUTS = new java.util.HashMap<>();
     private static Method gameModeInteract;
+    private static int interactArity = 3;
+    private static Constructor<?> entityHitResultCtor;
     private static Method localPlayerStartUsing;
     private static Method startUseItem;
     private static Method gameModeIsDestroying;
@@ -1386,7 +1388,13 @@ public final class BridgeHooks {
                         }
                         String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
                         Object hand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
-                        Object result = gameModeInteract.invoke(gameModeField.get(client), player, entity, hand);
+                        Object result;
+                        if (interactArity == 4) {
+                            Object entityHit = entityHitResultCtor.newInstance(entity);
+                            result = gameModeInteract.invoke(gameModeField.get(client), player, entity, entityHit, hand);
+                        } else {
+                            result = gameModeInteract.invoke(gameModeField.get(client), player, entity, hand);
+                        }
                         JsonObject delta = new JsonObject();
                         delta.addProperty("entityId", command.get("entityId").getAsInt());
                         delta.addProperty("hand", handName);
@@ -1906,8 +1914,18 @@ public final class BridgeHooks {
                     int.class, int.class, int.class, clickTypeClass, playerClass2);
         }
         if (MAPPING.getProperty("gamemode.interact") != null) {
-            gameModeInteract = gameModeClass.getMethod(required("gamemode.interact"),
-                    playerClass2, Class.forName(required("entity.class"), false, loader), handClass);
+            Class<?> interactEntityClass = Class.forName(required("entity.class"), false, loader);
+            interactArity = MAPPING.getProperty("gamemode.interact.arity") == null ? 3
+                    : Integer.parseInt(MAPPING.getProperty("gamemode.interact.arity"));
+            if (interactArity == 4) {
+                Class<?> entityHitResultClass = Class.forName(required("entityhitresult.class"), false, loader);
+                entityHitResultCtor = entityHitResultClass.getConstructor(interactEntityClass);
+                gameModeInteract = gameModeClass.getMethod(required("gamemode.interact"),
+                        playerClass2, interactEntityClass, entityHitResultClass, handClass);
+            } else {
+                gameModeInteract = gameModeClass.getMethod(required("gamemode.interact"),
+                        playerClass2, interactEntityClass, handClass);
+            }
         }
         getInventory = playerClass2.getMethod(required("player.getInventory"));
         Class<?> inventoryClass = Class.forName(required("inventory.class"), false, loader);

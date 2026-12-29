@@ -21,7 +21,7 @@ ALTERNATE_KEYS = {
     "localplayer.drop", "localplayer.startUsingItem", "gamemode.dropItem", "minecraft.startUseItem",
     "localplayer.isHandsBusy", "localplayer.isUsingItem", "localplayer.getUseItemRemainingTicks",
     "minecraft.hitResultField", "gamemode.isDestroying", "gamemode.ensureHasSentCarriedItem",
-    "gamemode.carriedIndexField", "minecraft.optionsField", "options.keyUse", "keymapping.class",
+    "gamemode.carriedIndexField", "gamemode.interact.arity", "entityhitresult.class", "minecraft.optionsField", "options.keyUse", "keymapping.class",
     "keymapping.setDown", "keymapping.isDown", "gamemode.interact", "gamemode.click",
     "containerinput.class", "containerinput.PICKUP", "containerinput.QUICK_MOVE",
     "containerinput.SWAP", "containerinput.CLONE", "containerinput.THROW",

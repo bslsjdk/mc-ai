@@ -220,8 +220,17 @@ def main():
                 put("containerinput." + click_name_key, click_type["fields"][click_name_key])
     interact_name = try_pick(gm,
             "net.minecraft.world.InteractionResult interact(net.minecraft.world.entity.player.Player,net.minecraft.world.entity.Entity,net.minecraft.world.InteractionHand)")
+    interact_arity = 3
+    if interact_name is None:
+        interact_name = try_pick(gm,
+                "net.minecraft.world.InteractionResult interact(net.minecraft.world.entity.player.Player,net.minecraft.world.entity.Entity,net.minecraft.world.phys.EntityHitResult,net.minecraft.world.InteractionHand)")
+        interact_arity = 4
     if interact_name is not None:
         put("gamemode.interact", interact_name)
+        put("gamemode.interact.arity", str(interact_arity))
+        if interact_arity == 4:
+            ehr = need(classes, "net.minecraft.world.phys.EntityHitResult")
+            put("entityhitresult.class", ehr["obf"])
     put("gamemode.startDestroyBlock", pick_args(gm, "startDestroyBlock"))
     put("gamemode.continueDestroyBlock", pick_args(gm, "continueDestroyBlock"))
     put("gamemode.stopDestroyBlock", pick_method(gm, "stopDestroyBlock"))
