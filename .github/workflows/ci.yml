@@ -588,6 +588,47 @@ jobs:
             ${{ runner.temp }}/mcai-external-probe-263/server/server.log
           if-no-files-found: ignore
 
+  launcher-asset-multi-263:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher distribution
+        run: ./gradlew :mc-ai-launcher:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL, SDL and EGL native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Run 3 rounds minimal vs full 26.3 launcher asset metrics
+        run: |
+          tools/run_launcher_asset_multi.sh \
+            "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+            "$RUNNER_TEMP/mcai-asset-multi-263" 26.3 25 3 | tee "$RUNNER_TEMP/mcai-asset-multi-output.log"
+
+      - name: Upload multi-round asset metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-asset-multi-263
+          path: |
+            ${{ runner.temp }}/mcai-asset-multi-output.log
+            ${{ runner.temp }}/mcai-asset-multi-263/all-metrics.txt
+            ${{ runner.temp }}/mcai-asset-multi-263/run-*.log
+          if-no-files-found: ignore
+
   geopath-nav-probe:
     needs: build
     runs-on: ubuntu-latest

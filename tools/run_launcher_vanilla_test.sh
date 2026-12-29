@@ -88,15 +88,21 @@ LAUNCH_START_MS=0
 JOINED=0
 ATTEMPT=0
 LAST_ATTEMPT=""
-for ATTEMPT in 1 2 3 4; do
-  case "$ATTEMPT" in
-    1) LAST_ATTEMPT="xvfb-gl45"; ATTEMPT_LOG="$WORK/client-xvfb-gl45.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-gl45.json"
+if [ "${MCAI_SDL_FIRST:-0}" = 1 ]; then
+  ATTEMPT_ORDER="sdl-offscreen xvfb-gl45 xvfb-gl46 xvfb-egl"
+else
+  ATTEMPT_ORDER="xvfb-gl45 xvfb-gl46 xvfb-egl sdl-offscreen"
+fi
+for LAST_ATTEMPT in $ATTEMPT_ORDER; do
+  ATTEMPT=$((ATTEMPT + 1))
+  case "$LAST_ATTEMPT" in
+    xvfb-gl45) ATTEMPT_LOG="$WORK/client-xvfb-gl45.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-gl45.json"
        ATTEMPT_OUT="$WORK/launcher-xvfb-gl45.out"; ATTEMPT_ENV=(MESA_GL_VERSION_OVERRIDE=4.5); USE_XVFB=1; XVFB_SCREEN="1280x720x24" ;;
-    2) LAST_ATTEMPT="xvfb-gl46"; ATTEMPT_LOG="$WORK/client-xvfb-gl46.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-gl46.json"
+    xvfb-gl46) ATTEMPT_LOG="$WORK/client-xvfb-gl46.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-gl46.json"
        ATTEMPT_OUT="$WORK/launcher-xvfb-gl46.out"; ATTEMPT_ENV=(MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460); USE_XVFB=1; XVFB_SCREEN="1280x720x24" ;;
-    3) LAST_ATTEMPT="xvfb-egl"; ATTEMPT_LOG="$WORK/client-xvfb-egl.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-egl.json"
+    xvfb-egl) ATTEMPT_LOG="$WORK/client-xvfb-egl.log"; ATTEMPT_SESSION="$GAME/mcai-session-xvfb-egl.json"
        ATTEMPT_OUT="$WORK/launcher-xvfb-egl.out"; ATTEMPT_ENV=(SDL_VIDEO_X11_FORCE_EGL=1 SDL_OPENGL_FORCE_EGL=1 MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460); USE_XVFB=1; XVFB_SCREEN="1280x720x24" ;;
-    4) LAST_ATTEMPT="sdl-offscreen"; ATTEMPT_LOG="$WORK/client-sdl-offscreen.log"; ATTEMPT_SESSION="$GAME/mcai-session-sdl-offscreen.json"
+    sdl-offscreen) ATTEMPT_LOG="$WORK/client-sdl-offscreen.log"; ATTEMPT_SESSION="$GAME/mcai-session-sdl-offscreen.json"
        ATTEMPT_OUT="$WORK/launcher-sdl-offscreen.out"; ATTEMPT_ENV=(SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460); USE_XVFB=0; XVFB_SCREEN="1280x720x24" ;;
   esac
   rm -f "$ATTEMPT_LOG"
