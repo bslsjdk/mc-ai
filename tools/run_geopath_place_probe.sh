@@ -69,10 +69,10 @@ fi
 
 echo "== run the place probe (give stone once the player has arrived at the stand)"
 set +e
-"$GEO_PROBE_BIN" --place "$ENDPOINT" 150 > "$WORK/probe.out" 2>&1 &
+"$GEO_PROBE_BIN" --place "$ENDPOINT" "${MCAI_PLACE_TIMEOUT:-240}" > "$WORK/probe.out" 2>&1 &
 PROBE_PID=$!
 GIVEN=0
-for _ in $(seq 1 200); do
+for _ in $(seq 1 520); do
   if [ "$GIVEN" = 0 ] && [ -f "$WORK/probe.out" ] && grep -q 'GEO_PLACE_PROBE_ARRIVED' "$WORK/probe.out"; then
     echo "give Tester minecraft:stone 16" >&3
     GIVEN=1
@@ -127,10 +127,11 @@ GIVEN_SHIELD=0
 GIVEN_RESPAWN=0
 GIVEN_VILLAGER=0
 GIVEN_CART_CHECK=0
+GIVEN_MOUNT=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
-for LOOP in $(seq 1 420); do
+for LOOP in $(seq 1 600); do
   if [ -f "$WORK/ops.out" ]; then
     if [ $((LOOP % 10)) -eq 0 ]; then
       echo "kill @e[type=minecraft:slime]" >&3
@@ -222,8 +223,11 @@ for LOOP in $(seq 1 420); do
         echo "clear Tester minecraft:diamond_hoe" >&3
         echo "setblock $VX $((VY+1)) $VZ minecraft:powered_rail" >&3
         echo "setblock $VX $((VY+1)) $((VZ-1)) minecraft:rail" >&3
-        echo "setblock $VX $((VY+1)) $((VZ+1)) minecraft:rail" >&3
-        echo "setblock $VX $((VY+1)) $((VZ+2)) minecraft:rail" >&3
+        echo "setblock $VX $((VY+1)) $((VZ-2)) minecraft:rail" >&3
+        # 26.x new minecart behavior launches a stationary cart only when a redstone
+        # conductor sits next to the powered rail along the rail axis; put redstone_block
+        # on the south side so the cart launches north along the two rails above.
+        echo "setblock $VX $((VY+1)) $((VZ+1)) minecraft:redstone_block" >&3
         echo "setblock $((VX-1)) $((VY+1)) $VZ minecraft:lever[face=floor,facing=east]" >&3
         echo "setblock $((VX+1)) $((VY+1)) $VZ minecraft:redstone_block" >&3
         echo "give Tester minecraft:minecart 1" >&3
@@ -284,6 +288,14 @@ for LOOP in $(seq 1 420); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_MOUNT" = 0 ] && grep -q '^GEO_OPS_PROBE_MOUNT_READY ' "$WORK/ops.out"; then
+      MXYZ=$(read_marker_xyz GEO_OPS_PROBE_MOUNT_READY)
+      MX=$(echo "$MXYZ" | awk '{print $1}'); MY=$(echo "$MXYZ" | awk '{print $2}'); MZ=$(echo "$MXYZ" | awk '{print $3}')
+      if [ -n "$MX" ] && [ -n "$MZ" ]; then
+        echo "summon minecraft:horse $(awk -v x="$MX" 'BEGIN{printf "%.2f", x+1.5}') $MY $(awk -v z="$MZ" 'BEGIN{printf "%.2f", z+0.5}') {PersistenceRequired:1b}" >&3
+        GIVEN_MOUNT=1
+      fi
     fi
     if [ "$GIVEN_VILLAGER" = 0 ] && grep -q '^GEO_OPS_PROBE_VILLAGER_READY ' "$WORK/ops.out"; then
       VXYZ=$(read_marker_xyz GEO_OPS_PROBE_VILLAGER_READY)
