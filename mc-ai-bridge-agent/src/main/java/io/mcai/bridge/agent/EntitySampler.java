@@ -75,7 +75,12 @@ final class EntitySampler {
                     continue;
                 }
                 int id = ((Number) getId.invoke(entity)).intValue();
-                list.add(entityJson(entity, id));
+                try {
+                    list.add(entityJson(entity, id));
+                } catch (Throwable failure) {
+                    // One malformed/unsupported entity must never break the whole snapshot.
+                    continue;
+                }
                 count++;
                 if (id == playerId) {
                     playerSeen = true;
@@ -196,6 +201,7 @@ final class EntitySampler {
         registryGetKey = registryClass.getMethod(required("registry.getKey"), Object.class);
         Class<?> builtinClass = Class.forName(required("builtinregistries.class"), false, loader);
         entityTypeRegistry = builtinClass.getField(required("builtinregistries.ENTITY_TYPE")).get(null);
+        try {
         if (mapping.getProperty("fishinghook.class") != null) {
             Class<?> fhClass = Class.forName(required("fishinghook.class"), false, loader);
             fishingBiting = optionalField(fhClass, "fishinghook.biting");
@@ -209,7 +215,7 @@ final class EntitySampler {
                 if (mapping.getProperty("synchedentitydata.get") != null) {
                     Class<?> sedClass = Class.forName(required("synchedentitydata.class"),
                             false, loader);
-                    synchedDataGet = sedClass.getMethod(required("synchedentitydata.get"), Object.class);
+                    synchedDataGet = resolveSingleArgMethod(sedClass, required("synchedentitydata.get"));
                 }
             }
             if (mapping.getProperty("fishinghook.isOpenWaterFishing") != null) {
@@ -219,11 +225,31 @@ final class EntitySampler {
                 fishingGetHookedIn = fhClass.getMethod(required("fishinghook.getHookedIn"));
             }
         }
+        } catch (Throwable failure) {
+            // Fishing diagnostics are optional additive fields; never let them break entity sampling.
+            fishingBiting = null;
+            fishingNibble = null;
+            fishingTimeUntilHooked = null;
+            fishingBitingAccessor = null;
+            fishingIsOpenWater = null;
+            fishingGetHookedIn = null;
+            entityGetEntityData = null;
+            synchedDataGet = null;
+        }
         Class<?> vecClass = Class.forName(required("vec3.class"), false, loader);
         vecX = vecClass.getField(required("vec3.x"));
         vecY = vecClass.getField(required("vec3.y"));
         vecZ = vecClass.getField(required("vec3.z"));
         resolved = true;
+    }
+
+    static Method resolveSingleArgMethod(Class<?> cls, String name) {
+        for (Method candidate : cls.getMethods()) {
+            if (candidate.getName().equals(name) && candidate.getParameterCount() == 1) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private String required(String key) {
