@@ -231,7 +231,7 @@ class LauncherUnitTest {
         assertEquals(25, target.javaMajor());
         assertEquals("34", target.assetsIndex());
         assertTrue(target.realEvidence());
-        assertTrue(catalog.warnings().isEmpty());
+        assertTrue(catalog.warnings().stream().anyMatch(w -> w.contains("26.4.1")));
         var report = catalog.detectCapabilities(target, true, true);
         assertTrue(report.callable(io.mcai.version.CapabilityId.CLIENT_WORLD_JOIN));
         assertTrue(report.callable(io.mcai.version.CapabilityId.PLAYER_STATE));

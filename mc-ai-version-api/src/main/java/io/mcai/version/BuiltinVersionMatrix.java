@@ -57,14 +57,17 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.BLOCK_BREAK, CapabilityId.BLOCK_PLACE, CapabilityId.ITEM_USE,
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.EXECUTION_RESULTS,
-                CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.PLAYER_STATE);
+                CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.PLAYER_STATE, CapabilityId.PLAYER_SURVIVAL,
+                CapabilityId.FISHING);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
                 CapabilityId.HOTBAR_EQUIP, CapabilityId.INVENTORY_MOVE, CapabilityId.INVENTORY_EQUIP,
                 CapabilityId.BLOCK_BREAK, CapabilityId.BLOCK_PLACE, CapabilityId.ITEM_USE,
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
-                CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK)) {
+                CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK,
+                CapabilityId.PLAYER_SURVIVAL, CapabilityId.FISHING, CapabilityId.ENCHANTING,
+                CapabilityId.ANVIL)) {
             boolean verified = (stateVerified && stateCaps.contains(capability))
                     || (placeVerified && placeCaps.contains(capability));
             if (verified) {
@@ -103,8 +106,58 @@ public final class BuiltinVersionMatrix {
                         "software rendering; gameplay/logic remains vanilla")), "");
     }
 
+    /** 26.4.1 next release (EXPERIMENTAL role; evidence-gated capabilities mirror 26.3). */
+    public static VersionDescriptor target2641(VersionEvidence launcherEvidence,
+                                              VersionEvidence stateEvidence,
+                                              VersionEvidence placeEvidence) {
+        Map<CapabilityId, CapabilityDeclaration> capabilities = new LinkedHashMap<>();
+        List<VersionEvidence> evidenceList = new ArrayList<>();
+        if (launcherEvidence != null) evidenceList.add(launcherEvidence);
+        if (stateEvidence != null) evidenceList.add(stateEvidence);
+        if (placeEvidence != null) evidenceList.add(placeEvidence);
+        boolean observed = launcherEvidence != null || stateEvidence != null || placeEvidence != null;
+        for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
+                CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
+                CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
+                CapabilityId.HOTBAR_EQUIP, CapabilityId.INVENTORY_MOVE, CapabilityId.INVENTORY_EQUIP,
+                CapabilityId.BLOCK_BREAK, CapabilityId.BLOCK_PLACE, CapabilityId.ITEM_USE,
+                CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
+                CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK,
+                CapabilityId.PLAYER_SURVIVAL, CapabilityId.FISHING, CapabilityId.ENCHANTING,
+                CapabilityId.ANVIL)) {
+            capabilities.put(capability, new CapabilityDeclaration(capability,
+                    CapabilityAvailability.UNAVAILABLE, "mcai.vanilla.26.4.1",
+                    "26.4.1 capability awaiting real-client CI evidence",
+                    List.of(), evidenceList, new CapabilityError("NOT_VERIFIED",
+                    "26.4.1 capability awaiting real-client CI evidence", false,
+                    MissingReason.NOT_VERIFIED)));
+        }
+        capabilities.put(CapabilityId.CLIENT_WORLD_JOIN, new CapabilityDeclaration(
+                CapabilityId.CLIENT_WORLD_JOIN,
+                observed && launcherEvidence != null ? CapabilityAvailability.AVAILABLE
+                        : CapabilityAvailability.EXPERIMENTAL,
+                "mcai.vanilla.26.4.1",
+                launcherEvidence == null ? "26.4.1 launcher/client support awaiting real-client CI evidence"
+                        : "26.4.1 vanilla launcher installs and enters a singleplayer world under real client CI",
+                List.of(new Degradation(CapabilityId.CLIENT_WORLD_JOIN, "sdl-offscreen-software-egl",
+                        "CI has no hardware GPU; SDL offscreen + Mesa EGL software context is used for renderpearl",
+                        "window is offscreen/software rendered; client logic and world join stay vanilla")),
+                evidenceList,
+                launcherEvidence == null ? new CapabilityError("NOT_VERIFIED",
+                        "26.4.1 has no real-client CI evidence yet", false, MissingReason.NOT_VERIFIED) : null));
+        return new VersionDescriptor("26.4.1", "mcai.vanilla.26.4.1", "vanilla-modern-arguments",
+                VersionRole.EXPERIMENTAL, launcherEvidence != null && stateEvidence != null
+                        ? SupportLevel.SUPPORTED : SupportLevel.EXPERIMENTAL,
+                "vanilla", 25, "36",
+                Map.of("argumentsFormat", "arguments", "quickPlaySingleplayer", "true"),
+                evidenceList, List.copyOf(capabilities.values()),
+                List.of(new Degradation(CapabilityId.CLIENT_WORLD_JOIN, "sdl-offscreen-software-egl",
+                        "CI has no hardware GPU; renderpearl GLX sRGB visual fails under Xvfb/Mesa; SDL offscreen EGL is used",
+                        "software rendering; gameplay/logic remains vanilla")), "");
+    }
+
     public static List<VersionDescriptor> defaults() {
-        return List.of(baseline1211(), target263(null, null));
+        return List.of(baseline1211(), target263(null, null), target2641(null, null, null));
     }
 
     private static CapabilityDeclaration available(CapabilityId id, String adapter, String detail) {

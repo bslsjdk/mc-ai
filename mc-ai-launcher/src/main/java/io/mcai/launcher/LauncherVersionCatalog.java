@@ -43,6 +43,7 @@ public final class LauncherVersionCatalog {
     public LauncherVersionCatalog() {
         register(BuiltinVersionMatrix.baseline1211());
         register(BuiltinVersionMatrix.target263(TARGET_263_EVIDENCE, TARGET_263_STATE_EVIDENCE, TARGET_263_PLACE_EVIDENCE));
+        register(BuiltinVersionMatrix.target2641(null, null, null));
     }
 
     private void register(VersionDescriptor descriptor) {

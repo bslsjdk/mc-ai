@@ -27,6 +27,10 @@ public record CapabilityId(String id) implements Comparable<CapabilityId> {
     public static final CapabilityId EXECUTION_RESULTS = of("execution.results");
     public static final CapabilityId CAPABILITY_DISCOVERY = of("capability.discovery");
     public static final CapabilityId CLIENT_WORLD_JOIN = of("client.world_join");
+    public static final CapabilityId PLAYER_SURVIVAL = of("player.survival");
+    public static final CapabilityId FISHING = of("fishing");
+    public static final CapabilityId ENCHANTING = of("enchanting");
+    public static final CapabilityId ANVIL = of("anvil");
 
     public CapabilityId {
         if (id == null || !PATTERN.matcher(id).matches()) {
