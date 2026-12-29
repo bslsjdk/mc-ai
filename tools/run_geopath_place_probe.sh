@@ -38,6 +38,11 @@ done
 if [ "$READY" != 1 ]; then
   echo "server did not start"; tail -80 "$SERVER_DIR/server.log" || true; exit 1
 fi
+# Slimes can still spawn in superflat worlds even with spawn-monsters=false on 26.x and kill
+# the probe player mid-run (observed DeathScreen "slain by Slime"). Disable all natural
+# spawning and clear any slimes that already spawned before probes start.
+echo "gamerule doMobSpawning false" >&3
+echo "kill @e[type=minecraft:slime]" >&3
 
 printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
 
@@ -249,12 +254,14 @@ for _ in $(seq 1 420); do
       fi
     fi
     if [ "$GIVEN_BOW" = 0 ] && grep -q '^GEO_OPS_PROBE_BOW_READY ' "$WORK/ops.out"; then
+      echo "kill @e[type=minecraft:slime]" >&3
       echo "clear Tester" >&3
       echo "give Tester minecraft:bow 1" >&3
       echo "give Tester minecraft:arrow 5" >&3
       GIVEN_BOW=1
     fi
     if [ "$GIVEN_APPLE" = 0 ] && grep -q '^GEO_OPS_PROBE_APPLE_READY ' "$WORK/ops.out"; then
+      echo "kill @e[type=minecraft:slime]" >&3
       echo "clear Tester" >&3
       echo "give Tester minecraft:golden_apple 1" >&3
       GIVEN_APPLE=1
