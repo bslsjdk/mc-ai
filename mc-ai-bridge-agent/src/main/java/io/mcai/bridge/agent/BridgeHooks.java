@@ -2288,14 +2288,18 @@ public final class BridgeHooks {
             Class<?> compClass = Class.forName(required("component.class"), false, loader);
             componentGetString = compClass.getMethod(required("component.getString"));
         }
+        String componentGetMethodKey = MAPPING.getProperty("datacomponentmap.get") != null
+                ? "datacomponentmap.get" : "datacomponentgetter.get";
+        String componentGetClassKey = MAPPING.getProperty("datacomponentmap.get") != null
+                ? "datacomponentmap.class" : "datacomponentgetter.class";
         if (MAPPING.getProperty("itemstack.getComponents") != null
-                && MAPPING.getProperty("datacomponentmap.get") != null
+                && MAPPING.getProperty(componentGetMethodKey) != null
                 && MAPPING.getProperty("datacomponents.CUSTOM_NAME") != null
                 && MAPPING.getProperty("component.getString") != null) {
             itemStackGetComponents = itemStackClass.getMethod(required("itemstack.getComponents"));
-            Class<?> dcmClass = Class.forName(required("datacomponentmap.class"), false, loader);
+            Class<?> dcmClass = Class.forName(required(componentGetClassKey), false, loader);
             Class<?> dctClass = Class.forName(required("datacomponenttype.class"), false, loader);
-            dataComponentMapGet = dcmClass.getMethod(required("datacomponentmap.get"), dctClass);
+            dataComponentMapGet = dcmClass.getMethod(required(componentGetMethodKey), dctClass);
             Class<?> dcClass = Class.forName(required("datacomponents.class"), false, loader);
             customNameComponentType = dcClass.getField(required("datacomponents.CUSTOM_NAME")).get(null);
             if (componentGetString == null) {

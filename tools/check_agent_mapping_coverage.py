@@ -24,7 +24,7 @@ ALTERNATE_KEYS = {
     "gamemode.carriedIndexField", "gamemode.interact.arity", "entityhitresult.class",
     "player.experienceLevel", "player.experienceProgress", "player.totalExperience",
     "itemstack.getDamageValue", "itemstack.getMaxDamage", "itemstack.getEnchantments",
-    "itemstack.getComponents", "datacomponentmap.get", "component.getString",
+    "itemstack.getComponents", "datacomponentmap.get", "datacomponentgetter.class", "datacomponentgetter.get", "component.getString",
     "itemenchantments.entrySet", "itemenchantments.class", "enchantment.description",
     "datacomponents.class", "datacomponents.CUSTOM_NAME", "builtinregistries.ENCHANTMENT",
     "registry.byId", "level.registryAccess", "registryaccess.class", "registryaccess.registryOrThrow",

@@ -385,6 +385,12 @@ def main():
         picked = try_pick(dcm, "java.lang.Object get(net.minecraft.core.component.DataComponentType)")
         if picked is not None:
             put("datacomponentmap.get", picked)
+    if has_class(classes, "net.minecraft.core.component.DataComponentGetter"):
+        dcg = need(classes, "net.minecraft.core.component.DataComponentGetter")
+        picked = try_pick(dcg, "java.lang.Object get(net.minecraft.core.component.DataComponentType)")
+        if picked is not None:
+            put("datacomponentgetter.class", dcg["obf"])
+            put("datacomponentgetter.get", picked)
     if has_class(classes, "net.minecraft.core.component.DataComponents"):
         dcomp = need(classes, "net.minecraft.core.component.DataComponents")
         put("datacomponents.class", dcomp["obf"])
