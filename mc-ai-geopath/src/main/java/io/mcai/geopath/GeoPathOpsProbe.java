@@ -1948,7 +1948,8 @@ public final class GeoPathOpsProbe {
                 drainTicks(client, source, 14, deadline);
                 client.send(BridgeClient.message("release_input"));
                 boolean horseDismounted = awaitPassenger(client, source, false, deadline);
-                System.out.println("GEO_OPS_PROBE_MOUNT_DISMOUNT passenger=" + horseDismounted + " ok=" + horseDismounted);
+                System.out.println("GEO_OPS_PROBE_MOUNT_DISMOUNT dismounted=" + horseDismounted
+                    + " ok=" + horseDismounted);
                 if (!horseDismounted) {
                     System.err.println("GEO_OPS_PROBE_FAILED horse dismount did not clear passenger");
                     return 1;
