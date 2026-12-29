@@ -2189,9 +2189,11 @@ public final class BridgeHooks {
                 packetListenerSend = plClass.getMethod(required("packetlistener.send"), packetClass);
             }
         }
+        String registryAccessMethod = MAPPING.getProperty("registryaccess.registryOrThrow");
+        if (registryAccessMethod == null) registryAccessMethod = MAPPING.getProperty("registryaccess.lookupOrThrow");
         if (MAPPING.getProperty("level.registryAccess") != null
                 && MAPPING.getProperty("registryaccess.class") != null
-                && MAPPING.getProperty("registryaccess.registryOrThrow") != null
+                && registryAccessMethod != null
                 && MAPPING.getProperty("idmap.class") != null
                 && MAPPING.getProperty("idmap.byId") != null
                 && MAPPING.getProperty("registries.ENCHANTMENT") != null) {
@@ -2199,7 +2201,7 @@ public final class BridgeHooks {
             levelRegistryAccess = survivalLevelClass.getMethod(required("level.registryAccess"));
             Class<?> raClass = Class.forName(required("registryaccess.class"), false, loader);
             Class<?> rkClass = Class.forName(required("resourcekey.class"), false, loader);
-            registryAccessRegistryOrThrow = raClass.getMethod(required("registryaccess.registryOrThrow"), rkClass);
+            registryAccessRegistryOrThrow = raClass.getMethod(registryAccessMethod, rkClass);
             Class<?> idMapClass = Class.forName(required("idmap.class"), false, loader);
             idMapById = idMapClass.getMethod(required("idmap.byId"), int.class);
             Class<?> registriesClass = Class.forName(required("registries.class"), false, loader);
