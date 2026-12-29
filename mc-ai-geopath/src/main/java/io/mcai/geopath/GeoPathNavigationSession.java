@@ -104,6 +104,7 @@ public final class GeoPathNavigationSession {
     private boolean planned;
     private boolean failed;
     private boolean terminal;
+    private int approachAttempts;
     private String detail = "";
     private String pendingGate = "";
 
@@ -577,6 +578,7 @@ public final class GeoPathNavigationSession {
                 detail = "mode plan schedule rejected: " + verdict.reason();
                 return false;
             }
+            approachAttempts = 0;
             controller = newController();
             controller.start(new NavigationExecutionController.ExecutionHandle(0L, executable, worldToken,
                     dimension, scoped, coverage));
@@ -624,6 +626,7 @@ public final class GeoPathNavigationSession {
             detail = "plan path chunks missing from snapshot version";
             return false;
         }
+        approachAttempts = 0;
         controller = newController();
         controller.start(new NavigationExecutionController.ExecutionHandle(accepted.requestId(),
                 executable, worldToken, dimension, scoped, coverage));
@@ -672,6 +675,38 @@ public final class GeoPathNavigationSession {
         }
         switch (controller.state()) {
             case ARRIVED -> {
+                // A controller can legally ARRIVE within its waypoint radius while the path's
+                // final grid waypoint is still 0.6-0.7 blocks from the resolved goal (action/
+                // mode paths are not repinned). Before declaring arrival, close that residual
+                // distance with a real short controller path to pendingGoal; never fake ARRIVED
+                // and never change the caller's verifier tolerance.
+                Vector3 targetGoal = pendingGoal;
+                double goalDistance = targetGoal == null ? 0
+                        : Math.hypot(player.x() - targetGoal.x(), player.z() - targetGoal.z());
+                if (targetGoal != null && goalDistance > 0.45 && approachAttempts < 2
+                        && goalPinSafe(source, player, player.feet(), targetGoal)) {
+                    try {
+                        Path approach = Path.of(List.of(player.feet(), targetGoal),
+                                controller.handle().path().movementProfile(),
+                                controller.handle().path().environmentRevision())
+                                .withValidationStatus(Path.ValidationStatus.VALID, List.of());
+                        var approachKeys = RegionVersion.pathChunkKeys(approach.waypoints(), PATH_CHUNK_MARGIN);
+                        RegionVersion approachVersion = RegionVersion.captureForChunks(
+                                source, worldToken, dimension, approachKeys);
+                        if (approachVersion.chunkCount() == approachKeys.size()) {
+                            long reqId = controller.handle().requestId();
+                            approachAttempts++;
+                            controller = newController();
+                            controller.start(new NavigationExecutionController.ExecutionHandle(reqId,
+                                    approach, worldToken, dimension, approachVersion, coverage));
+                            detail = "arrived at waypoint, approaching goal dist="
+                                    + String.format(java.util.Locale.ROOT, "%.3f", goalDistance);
+                            return new Step(Phase.RUNNING, null, detail);
+                        }
+                    } catch (Throwable failure) {
+                        detail = "approach setup failed: " + failure;
+                    }
+                }
                 terminal = true;
                 detail = "arrived";
                 return new Step(Phase.ARRIVED, output, detail);
