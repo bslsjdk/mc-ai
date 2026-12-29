@@ -126,7 +126,7 @@ public final class UnifiedControlClient implements Closeable {
     }
 
     public PlayerState awaitControllablePlayerState(long timeoutMs) throws IOException {
-        return awaitPlayerState(p -> p.onGround(), timeoutMs);
+        return awaitPlayerState(p -> p.onGround() && p.controllable(), timeoutMs);
     }
 
     public JsonObject sendRaw(JsonObject message) throws IOException {

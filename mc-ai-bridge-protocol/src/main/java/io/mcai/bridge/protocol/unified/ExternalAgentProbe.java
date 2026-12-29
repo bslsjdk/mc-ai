@@ -25,6 +25,9 @@ public final class ExternalAgentProbe {
         }
         try (UnifiedControlClient client = UnifiedControlClient.connect(BridgeEndpoint.read(Path.of(args[0])))) {
             int results = 0;
+            PlayerState initialState = client.awaitControllablePlayerState(60000);
+            require(initialState != null, "player never became controllable before external probe");
+            System.out.println("EXT_PROBE_HELLO controllable=true tick=" + initialState.tick());
 
             OperationResult caps = client.executeOperation(UnifiedOperations.CAPABILITY_DISCOVERY,
                     new JsonObject(), 10000);
