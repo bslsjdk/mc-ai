@@ -803,6 +803,9 @@ public final class GeoPathOpsProbe {
                     }
                 }
             }
+            System.out.println("GEO_OPS_PROBE_MINECART_POWER_READY x=" + vehicleGroundX
+                    + " y=" + vehicleGroundY + " z=" + vehicleGroundZ);
+            drainTicks(client, source, 12, deadline);
             int powerLeverX = vehicleGroundX - 1;
             int powerLeverY = vehicleGroundY + 1;
             int powerLeverZ = vehicleGroundZ;

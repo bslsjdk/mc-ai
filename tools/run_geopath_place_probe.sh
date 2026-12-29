@@ -108,6 +108,7 @@ GIVEN_VEHICLE=0
 GIVEN_BOAT=0
 GIVEN_SURVIVAL=0
 GIVEN_FISH=0
+GIVEN_CART_POWER=0
 GIVEN_HUNGRY=0
 GIVEN_AIR_ON=0
 GIVEN_AIR_OFF=0
@@ -236,6 +237,14 @@ for _ in $(seq 1 420); do
         echo "setblock $AX $((AY+1)) $AZ minecraft:air" >&3
         echo "setblock $AX $((AY+2)) $AZ minecraft:air" >&3
         GIVEN_AIR_OFF=1
+      fi
+    fi
+    if [ "$GIVEN_CART_POWER" = 0 ] && grep -q '^GEO_OPS_PROBE_MINECART_POWER_READY ' "$WORK/ops.out"; then
+      PXYZ=$(read_marker_xyz GEO_OPS_PROBE_MINECART_POWER_READY)
+      PX=$(echo "$PXYZ" | awk '{print $1}'); PY=$(echo "$PXYZ" | awk '{print $2}'); PZ=$(echo "$PXYZ" | awk '{print $3}')
+      if [ -n "$PX" ] && [ -n "$PZ" ]; then
+        echo "tp Tester $((PX+2)) $((PY+1)) $PZ" >&3
+        GIVEN_CART_POWER=1
       fi
     fi
     if [ "$GIVEN_FISH" = 0 ] && grep -q '^GEO_OPS_PROBE_FISH_READY ' "$WORK/ops.out"; then
