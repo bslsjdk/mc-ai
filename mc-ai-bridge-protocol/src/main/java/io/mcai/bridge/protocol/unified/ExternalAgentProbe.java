@@ -205,6 +205,135 @@ public final class ExternalAgentProbe {
             client.sendRaw(BridgeClient.message("close_screen"));
             sleep(300);
 
+            // Survival state via the unified player.state operation: health/food/air/effects.
+            OperationResult survival = client.executeOperation(UnifiedOperations.PLAYER_STATE,
+                    new JsonObject(), 10000);
+            PlayerVitals vitals = PlayerVitals.from(survival.observation());
+            boolean survivalOk = survival.verified() && vitals != null
+                    && vitals.health() < vitals.maxHealth() && !vitals.effects().isEmpty()
+                    && vitals.foodLevel() >= 0 && vitals.airSupply() > 0;
+            System.out.println("EXT_PROBE_SURVIVAL state=" + survival.state() + " health="
+                    + (vitals == null ? "null" : vitals.health() + "/" + vitals.maxHealth())
+                    + " food=" + (vitals == null ? "null" : vitals.foodLevel())
+                    + " air=" + (vitals == null ? "null" : vitals.airSupply())
+                    + " effects=" + (vitals == null ? "null" : vitals.effects().size())
+                    + " ok=" + survivalOk);
+            require(survivalOk, "player survival fields not observed via player.state");
+
+            // Enchanting table: enchantOptions -> click_menu_button -> enchantments component.
+            int enchantX = blockX + 2;
+            int enchantY = blockY;
+            int enchantZ = blockZ + 2;
+            OperationResult openEnchant = client.executeOperation(UnifiedOperations.ITEM_USE,
+                    JsonParser.parseString("{\"x\":" + enchantX + ",\"y\":" + enchantY + ",\"z\":"
+                            + enchantZ + ",\"face\":\"up\"}").getAsJsonObject(), 15000);
+            require(openEnchant.verified(), "enchanting table did not open: " + openEnchant.detail());
+            JsonObject enchantMenu = awaitContainer(client, 38, 10000);
+            require(enchantMenu != null, "enchanting container snapshot not observed");
+            int enchantSword = slotOf(enchantMenu, ":diamond_sword");
+            int enchantLapis = slotOf(enchantMenu, ":lapis_lazuli");
+            require(enchantSword >= 0 && enchantLapis >= 0,
+                    "enchanting inputs missing: sword=" + enchantSword + " lapis=" + enchantLapis);
+            require(client.executeOperation(UnifiedOperations.INVENTORY_MOVE,
+                    JsonParser.parseString("{\"fromSlot\":" + enchantSword + ",\"toSlot\":0,\"button\":0}")
+                            .getAsJsonObject(), 10000).verified(), "moving sword to enchant slot 0 failed");
+            sleep(250);
+            JsonObject afterSword = awaitContainer(client, 38, 10000);
+            int lapisNow = afterSword == null ? -1 : slotOf(afterSword, ":lapis_lazuli");
+            require(lapisNow >= 0 && client.executeOperation(UnifiedOperations.INVENTORY_MOVE,
+                    JsonParser.parseString("{\"fromSlot\":" + lapisNow + ",\"toSlot\":1,\"button\":0}")
+                            .getAsJsonObject(), 10000).verified(), "moving lapis to enchant slot 1 failed");
+            sleep(250);
+            EnchantOption chosen = null;
+            for (int attempt = 0; attempt < 30 && chosen == null; attempt++) {
+                JsonObject snap = awaitContainer(client, 38, 5000);
+                if (snap != null) {
+                    for (EnchantOption option : client.enchantOptions(snap)) {
+                        if (option.levelCost() > 0 && !option.enchantmentId().isEmpty()) {
+                            chosen = option;
+                            break;
+                        }
+                    }
+                }
+                if (chosen == null) sleep(200);
+            }
+            require(chosen != null, "enchantOptions with levelCost/enchantmentId not observed");
+            OperationResult enchantClick = client.executeOperation(UnifiedOperations.CLICK_MENU_BUTTON,
+                    JsonParser.parseString("{\"buttonId\":" + chosen.slot() + "}").getAsJsonObject(), 10000);
+            require(enchantClick.verified(), "click_menu_button failed: " + enchantClick.detail());
+            boolean enchanted = false;
+            String enchantId = "";
+            for (int attempt = 0; attempt < 30 && !enchanted; attempt++) {
+                JsonObject snap = awaitContainer(client, 38, 5000);
+                if (snap != null) {
+                    JsonObject slot0 = slotObject(snap, 0);
+                    SlotComponents comps = SlotComponents.fromSlot(slot0);
+                    if (comps != null && !comps.enchantments().isEmpty()) {
+                        enchanted = true;
+                        enchantId = comps.enchantments().keySet().iterator().next();
+                    }
+                }
+                if (!enchanted) sleep(200);
+            }
+            System.out.println("EXT_PROBE_ENCHANT optionCost=" + chosen.levelCost() + " optionEnchant="
+                    + chosen.enchantmentId() + " enchantment=" + enchantId + " ok=" + enchanted);
+            require(enchanted, "enchantment component not observed after click_menu_button");
+            client.sendRaw(BridgeClient.message("close_screen"));
+            sleep(300);
+
+            // Anvil rename: anvil_rename -> output item -> customName component.
+            int anvilX = blockX + 2;
+            int anvilY = blockY;
+            int anvilZ = blockZ - 2;
+            OperationResult openAnvil = client.executeOperation(UnifiedOperations.ITEM_USE,
+                    JsonParser.parseString("{\"x\":" + anvilX + ",\"y\":" + anvilY + ",\"z\":" + anvilZ
+                            + ",\"face\":\"up\"}").getAsJsonObject(), 15000);
+            require(openAnvil.verified(), "anvil did not open: " + openAnvil.detail());
+            JsonObject anvilMenu = awaitContainer(client, 39, 10000);
+            require(anvilMenu != null, "anvil container snapshot not observed");
+            int anvilSword = slotOf(anvilMenu, ":diamond_sword");
+            require(anvilSword >= 0, "diamond_sword missing in anvil menu");
+            require(client.executeOperation(UnifiedOperations.INVENTORY_MOVE,
+                    JsonParser.parseString("{\"fromSlot\":" + anvilSword + ",\"toSlot\":0,\"button\":0}")
+                            .getAsJsonObject(), 10000).verified(), "moving sword to anvil input failed");
+            sleep(250);
+            OperationResult rename = client.executeOperation(UnifiedOperations.ANVIL_RENAME,
+                    JsonParser.parseString("{\"text\":\"McAiBlade\"}").getAsJsonObject(), 10000);
+            require(rename.verified(), "anvil_rename failed: " + rename.detail());
+            String outputItem = null;
+            for (int attempt = 0; attempt < 30; attempt++) {
+                JsonObject snap = awaitContainer(client, 39, 5000);
+                if (snap != null) {
+                    outputItem = slotItem(snap, 2);
+                    if (outputItem != null && outputItem.endsWith(":diamond_sword")) break;
+                }
+                sleep(200);
+            }
+            require(outputItem != null && outputItem.endsWith(":diamond_sword"),
+                    "anvil output missing after rename: " + outputItem);
+            OperationResult takeSword = client.executeOperation(UnifiedOperations.CLICK_CONTAINER_SLOT,
+                    JsonParser.parseString("{\"slot\":2,\"button\":0,\"clickType\":\"QUICK_MOVE\"}")
+                            .getAsJsonObject(), 10000);
+            require(takeSword.verified(), "taking anvil output failed: " + takeSword.detail());
+            boolean customNameOk = false;
+            for (int attempt = 0; attempt < 30 && !customNameOk; attempt++) {
+                JsonObject snap = awaitContainer(client, 39, 5000);
+                if (snap != null) {
+                    for (JsonElement element : snap.getAsJsonArray("slots")) {
+                        JsonObject slot = element.getAsJsonObject();
+                        if (slot.has("itemId") && slot.get("itemId").getAsString().endsWith(":diamond_sword")) {
+                            SlotComponents comps = SlotComponents.fromSlot(slot);
+                            if (comps != null && "McAiBlade".equals(comps.customName())) customNameOk = true;
+                        }
+                    }
+                }
+                if (!customNameOk) sleep(200);
+            }
+            System.out.println("EXT_PROBE_ANVIL output=" + outputItem + " customName=McAiBlade ok=" + customNameOk);
+            require(customNameOk, "anvil customName component not observed");
+            client.sendRaw(BridgeClient.message("close_screen"));
+            sleep(300);
+
             // Deliberate unsupported/invalid error path for external agents.
             OperationResult bad = client.executeOperation("unsupported.probe.op", new JsonObject(), 500);
             boolean errorOk = bad.state() == ExecutionState.UNSUPPORTED && !bad.verified()
@@ -289,6 +418,32 @@ public final class ExternalAgentProbe {
             }
         }
         return 0;
+    }
+
+    private static JsonObject awaitContainer(UnifiedControlClient client, int expectedSize, long timeoutMs)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            OperationResult r = client.executeOperation(UnifiedOperations.CONTAINER, new JsonObject(), 5000);
+            if (r.verified()) {
+                JsonObject snapshot = r.observation();
+                if (snapshot.has("containerId") && snapshot.get("containerId").getAsInt() != 0
+                        && snapshot.has("size") && snapshot.get("size").getAsInt() == expectedSize) {
+                    return snapshot;
+                }
+            }
+            sleep(150);
+        }
+        return null;
+    }
+
+    private static JsonObject slotObject(JsonObject snapshot, int slotId) {
+        if (snapshot == null || !snapshot.has("slots")) return null;
+        for (JsonElement element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            if (slot.has("slot") && slot.get("slot").getAsInt() == slotId) return slot;
+        }
+        return null;
     }
 
     private static String nonEmptySlots(JsonObject snapshot) {
