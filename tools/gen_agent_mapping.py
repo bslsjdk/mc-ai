@@ -553,6 +553,11 @@ def main():
             put("clipcontextfluid.ANY", fl["fields"]["ANY"])
     blk = need(classes, "net.minecraft.world.level.block.Block")
     req = try_pick(blk, "net.minecraft.world.flag.FeatureFlagSet requiredFeatures")
+    if has_class(classes, "net.minecraft.world.flag.FeatureElement"):
+        fe = need(classes, "net.minecraft.world.flag.FeatureElement")
+        put("featureelement.class", fe["obf"])
+        if req is None:
+            req = try_pick_method(fe, "requiredFeatures")
     if req is not None:
         put("block.requiredFeatures", req)
 

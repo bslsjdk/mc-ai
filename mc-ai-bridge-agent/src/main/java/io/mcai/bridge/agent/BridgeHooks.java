@@ -2819,8 +2819,13 @@ public final class BridgeHooks {
                     .getMethod(required("packetlistener.isFeatureEnabled"), ffCls);
         }
         if (MAPPING.getProperty("block.requiredFeatures") != null) {
-            blockRequiredFeatures = Class.forName(required("block.class"), false, loader)
-                    .getMethod(required("block.requiredFeatures"));
+            try {
+                blockRequiredFeatures = Class.forName(required("block.class"), false, loader)
+                        .getMethod(required("block.requiredFeatures"));
+            } catch (NoSuchMethodException missingOnBlock) {
+                blockRequiredFeatures = Class.forName(required("featureelement.class"), false, loader)
+                        .getMethod(required("block.requiredFeatures"));
+            }
         }
         if (MAPPING.getProperty("localplayer.hasPermissions") != null) {
             Class<?> lpCls = Class.forName(required("localplayer.class"), false, loader);
