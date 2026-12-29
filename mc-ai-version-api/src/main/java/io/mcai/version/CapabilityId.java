@@ -31,6 +31,8 @@ public record CapabilityId(String id) implements Comparable<CapabilityId> {
     public static final CapabilityId FISHING = of("fishing");
     public static final CapabilityId ENCHANTING = of("enchanting");
     public static final CapabilityId ANVIL = of("anvil");
+    public static final CapabilityId BOW = of("bow");
+    public static final CapabilityId GOLDEN_APPLE = of("golden_apple");
 
     public CapabilityId {
         if (id == null || !PATTERN.matcher(id).matches()) {

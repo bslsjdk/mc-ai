@@ -58,7 +58,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.PLAYER_STATE, CapabilityId.PLAYER_SURVIVAL,
-                CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL);
+                CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL,
+                CapabilityId.BOW, CapabilityId.GOLDEN_APPLE);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -67,7 +68,7 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK,
                 CapabilityId.PLAYER_SURVIVAL, CapabilityId.FISHING, CapabilityId.ENCHANTING,
-                CapabilityId.ANVIL)) {
+                CapabilityId.ANVIL, CapabilityId.BOW, CapabilityId.GOLDEN_APPLE)) {
             boolean verified = (stateVerified && stateCaps.contains(capability))
                     || (placeVerified && placeCaps.contains(capability));
             if (verified) {
@@ -124,7 +125,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.PLAYER_STATE, CapabilityId.PLAYER_SURVIVAL,
-                CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL);
+                CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL,
+                CapabilityId.BOW, CapabilityId.GOLDEN_APPLE);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -133,7 +135,7 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK,
                 CapabilityId.PLAYER_SURVIVAL, CapabilityId.FISHING, CapabilityId.ENCHANTING,
-                CapabilityId.ANVIL)) {
+                CapabilityId.ANVIL, CapabilityId.BOW, CapabilityId.GOLDEN_APPLE)) {
             boolean verified = (stateEvidence != null && stateCaps.contains(capability))
                     || (placeEvidence != null && placeCaps.contains(capability));
             if (verified) {
