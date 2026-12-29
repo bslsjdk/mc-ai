@@ -33,3 +33,11 @@
   calls/using stateDelta），是否纳入正式 schema 请 A 确认。
 - operation_request 在界面已打开时也已接入 `releaseWhileScreenOpen`（容器点击/移动/观察）。
 - 附魔台/铁砧/钓鱼排下一轮；先拿到本节字段/命令后再做真机验收，不提前宣称支持。
+
+
+## 4. 进展（2026-12-29）
+- A PR #131 已落 `PlayerExperience`/`SlotComponents` DTO 并决定可选增量；B `4604153` 已发射
+  `player_state.experienceLevel/experienceProgress/totalExperience`，以及
+  inventory_snapshot/container_snapshot 槽位的 `components{damage,maxDamage}`。
+- 尚未发射 `components.enchantments`/`customName`；`click_menu_button{buttonId}`、`anvil_rename{text}`、
+  `enchantOptions` 尚未实现；附魔台/铁砧真机仍在下一轮，等这些字段后接。

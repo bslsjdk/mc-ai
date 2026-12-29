@@ -193,3 +193,16 @@
 - 待 A 用 `d590975`/`a5fde3d` 重跑 26.3 place/ops/crafting/furnace：预期
   `MC_AI_AGENT_PACKET_HOOKS_INSTALLED ... count=4` 和 block_delta 出现；拿到真机证据前 26.3 仍
   EXPERIMENTAL（state/headless 已成功）。
+
+
+## 8. 26.3 真机 ops 全套（除 boat，2026-12-29）
+
+- A PR #132 run `52420669124` job `geopath-place-probe-263` `162156196885` success（主线 `aedc1af`）：
+  place/select/break/drop/recovery/use(milk 2→1)/pickup/equip/interact/craft/furnace/farm/breed/
+  redstone/minecart 全 ok；`CAPABILITIES`/`OPERATION`/`HOLD_RESULT`/`OPERATION_BLOCKS`/
+  `OPERATION_ENTITIES`/`OPERATION_SCREEN` 全 ok；`BOAT_SKIPPED reason=unresolved_BoatItem_prediction_collision`
+  如实跳过（1.21.1 boat 也未解，不宣称）。
+- 26.3 已有真机证据：launcher、state、headless render-skip、place/ops/crafting/furnace/farm/breed/
+  redstone/minecart/operation 包装；仍 EXPERIMENTAL（boat、钓鱼、附魔台/铁砧、矿车动力未验证），
+  不提前写 supported。packet hook 根因修复 `220b7b0`/`d590975`（点分名/描述符归一化）、interact
+  4 参修复 `6cb0547`。

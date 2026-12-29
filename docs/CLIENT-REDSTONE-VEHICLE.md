@@ -19,3 +19,13 @@
   `REDSTONE_OFF state=14 ok=true`、`REDSTONE_OK`、
   `VEHICLE_MINECART placed=true ok=true`、`VEHICLE_OK`、`GEO_OPS_PROBE_OK`。
 - 未覆盖：上/下车（mount/riding）、船（需水域）、矿车移动/红石动力；后续按能力清单补。
+
+
+## 16. 2026-12-29 第六轮补充
+- 矿车上下车真机通过（run `52420240773` job `162156387829`）：`MINECART_MOUNT passenger=true ok=true`、
+  `MINECART_DISMOUNT`（sneak 输入 + release_input 后 passenger=false）。
+- 船（boat）**未解**：1.21.1 `action_use` 无坐标客户端预测返回 `FAIL`（BoatItem 唯一 FAIL 点为
+  `noCollision` 放置碰撞）；水面移到脚部空气层/离玩家 2~4 格仍 FAIL，具体碰撞实体未定位。探针默认
+  输出 `BOAT_SKIPPED reason=unresolved_BoatItem_prediction_collision`，`MCAI_OPS_BOAT=1` 可复现；
+  不把 skipped 当通过；26.3 同样跳过（其余 26.3 ops 全通过，见交接 §15）。
+- 矿车移动/红石动力、船上下/乘船未做。
