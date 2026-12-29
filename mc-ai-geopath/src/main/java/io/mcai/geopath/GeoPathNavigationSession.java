@@ -726,6 +726,16 @@ public final class GeoPathNavigationSession {
             }
             boolean synthesized = executable != out.readyPath();
             TimedPath gateTimed = out.timedPath();
+            if (gateTimed == null && out.readyPath().waypoints().size() <= 1) {
+                // CompactTemporalActionPlanner returns a zero-length (goal-at-start) schedule
+                // with timedPath == null (the path is just the current feet point). Recovery
+                // near the goal lands here; treating it as a schedule rejection caused 3/3
+                // REPLAN_RETRY_EXHAUSTED. The player is already at the recovery goal, so
+                // finish normally and let the caller's arrival verifier check the real distance.
+                recovering = false;
+                detail = "arrived (zero-length recovery path)";
+                return new Step(Phase.ARRIVED, null, detail);
+            }
             if (synthesized && gateTimed != null) {
                 gateTimed = TimedPath.of(executable, gateTimed.planStartTick(), gateTimed.arrivalTick(),
                         gateTimed.dynamicRevision());
