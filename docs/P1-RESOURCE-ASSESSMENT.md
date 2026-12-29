@@ -31,3 +31,11 @@
 
 - CI：`launcher-vanilla-263-test`、`launcher-vanilla-2641-test`、`launcher-asset-multi-263`、`headless-visual-skip-ab`、`client-memory-longrun-versions (26.3/26.4.1)`、`external-agent-probe-263/2641`。
 - 工具：`tools/run_launcher_vanilla_test.sh`、`tools/run_launcher_asset_multi.sh`、`tools/run_visual_skip_ab.sh`、`tools/run_client_memory_longrun.sh`、`tools/run_external_agent_probe.sh`。
+
+## 4. 内存大头分析与下一步验收（2026-12-29 更新）
+
+- 10min 长稳（peaceful + recovery 修复，run `52516605557`）：RSS 26.3 rendered 均 1622.6MB / headless 1487.1MB，26.4.1 rendered 1371.3MB / headless 1311.3MB；heap max 约 460-481MB；线程 39-54。**RSS 中约 0.9-1.1GB 是 JVM 堆外部分**：GL/纹理/模型/字体/native LWJGL、线程栈、GC/代码缓存等；heap 仅占约 1/3。说明继续调 `-Xmx`/GC 参数最多影响约 500MB 堆部分，对总 RSS 收益有限，且 `--memory` 已可调、降 `-Xmx` 有 OOM/GC 抖动风险（当前 heap max ~481MB 贴近 512MB 上限）——**默认不改 JVM/GC 参数，无 A/B 证据不宣称收益**。
+- 已做的低风险项：minimal 资产（26.3 21MB/50 objects、26.4.1 11MB/35 objects，跳过声音/非英文语言）、headless 默认 `-Dmcai.agent.headless=true`（render-skip+音频库跳过）、VisualSkip 拆分 opt-in（1.21.1 5 模式 join 全过、资源差异在噪声内，无明确收益）。
+- 评估过但暂不默认：跳字体/纹理/模型（26.x CompletableFuture 资源加载需 future-aware 注入，风险高）、GLFW/窗口隐藏/无 GL 真无头（需重写启动路径）、`-XX:+UseSerialGC`/降低 `-Xms`（需显式 opt-in A/B 长稳，先不改默认）。
+- **长稳下一验收标准**：26.3 与 26.4.1 各 rendered+headless 10min，连续 2 轮（每轮 40+ probe 轮次）**0 个 probe 失败**（按 `fail_class` 统计；任何 `REPLAN_RETRY_EXHAUSTED`/DeathScreen/player_not_controllable 均算失败）；RSS/heap 10min 无持续增长（首末差在运行波动内）；失败轮日志 `failure-round-*.txt`/client-stdout/server.log 必须可复现；未达到前只报实测失败率，不报“长稳通过”。
+- 实测残留失败：8/187（4.3%）全部 nav `REPLAN_RETRY_EXHAUSTED`，失败轮已发 B（artifact `18144884784`/`18145556606`，所有 fail 在 tick≈235 第一次 replan 即 3/3 耗尽）。

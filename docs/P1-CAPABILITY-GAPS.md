@@ -1,0 +1,17 @@
+# P1 · 原版能力缺口与优先级（26.3 / 26.4.1 / 1.21.1）
+
+日期：2026-12-29 · 状态按真实客户端探针证据；未验不标 supported。
+
+## 已真机验证（26.3/26.4.1）
+`client.world_join`、`player.state`、`inventory`、`inventory.hotbar_equip`、`inventory.move`、`inventory.equip`、`world.blocks`、`world.entities`、`player.movement`、`player.look`、`block.break`、`block.place`、`item.use`、`item.drop`、`item.pickup`、`container`、`crafting`、`entity.interact`、`execution.results`、`capability.discovery`、`player.survival`、`fishing`、`enchanting`、`anvil`、`bow`、`golden_apple`。
+
+## 未验证 / 缺口（按优先级）
+- **P0（已存在探针/实现但未验）**：`entity.attack`（26.3 无真机证据；1.21.1/其它版本需统一回归）、矿车动力（`MINECART_POWER_SKIPPED`，`MCAI_OPS_MINECART_POWER=1` 才启用）、`boat`（`BOAT_SKIPPED`，BoatItem 放置预测碰撞未解）。
+- **P1（原版常用但无 operation/探针）**：盾牌（使用/举盾格挡与耐久/击退）、弩（上弦/装填/射击）、三叉戟（投掷/召回）、鞘翅滑翔、载具（船/矿车动力与转向）、游戏模式切换（creative/spectator/adventure，需权限校验）、玩家经验/等级 operation（`player_state` 已有 experienceLevel/Progress/totalExperience 字段，但无独立 `player.experience` 能力/操作）、死亡/重生/睡眠（床边交互）。
+- **P2（容器/交互细分）**：村民交易、铁砧/附魔台以外的专用菜单（织布机/切石机/制图台/锻造台）、马/羊驼等坐骑、钓鱼咬钩状态与收杆事件（当前 cast/bobber 真实实体已验证，咬钩时序未验）、红石/命令方块等管理操作（超出生存 Agent 范围）。
+- 已有能力缺口：`world.blocks`/`world.entities` operation 输出已验证；`container_snapshot.components`（damage/maxDamage/enchantments/customName）三版已验证；`enchantOptions` 已验证；`action_result/operation_result` 统一外层已验证。
+
+## 协调建议
+1. B 先修长稳残留 nav `REPLAN_RETRY_EXHAUSTED`（8 个失败轮证据已发），实现 26.3/26.4.1 10min 多轮 0 fail 后再加新能力。
+2. P0：补 26.3 `entity.attack` 探针/回归；boat/矿车动力按原版机制另设独立夹具，失败不阻塞 place/ops。
+3. P1：优先盾牌、弩、游戏模式、`player.experience` operation、载具；每项先落能力 ID + 协议/控制侧映射 + 真实探针再升级矩阵。
