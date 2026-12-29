@@ -254,7 +254,7 @@ for _ in $(seq 1 420); do
       fi
     fi
     if [ "$GIVEN_BOW" = 0 ] && grep -q '^GEO_OPS_PROBE_BOW_READY ' "$WORK/ops.out"; then
-      echo "kill @e[type=minecraft:slime]" >&3
+      echo "kill @e[type=!player]" >&3
       echo "clear Tester" >&3
       echo "give Tester minecraft:bow 1" >&3
       echo "give Tester minecraft:arrow 5" >&3

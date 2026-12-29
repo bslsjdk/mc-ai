@@ -1501,17 +1501,22 @@ public final class GeoPathOpsProbe {
             bowHold.addProperty("requestId", "ops-bow-hold");
             client.send(bowHold);
             JsonObject bowHoldResult = awaitTerminalAction(client, source, "ops-bow-hold", deadline);
-            drainTicks(client, source, 4, deadline);
             boolean arrowSeen = false;
             long arrowId = -1;
-            JsonObject bowEntities = requestEntities(client, source, "ops-bow-arrows", 32, deadline);
-            if (bowEntities != null) {
-                for (var element : bowEntities.getAsJsonArray("entities")) {
-                    JsonObject entity = element.getAsJsonObject();
-                    if ("minecraft:arrow".equals(entity.get("type").getAsString())) {
-                        arrowSeen = true;
-                        arrowId = entity.get("entityId").getAsLong();
-                        break;
+            // The arrow can hit a nearby entity/block and despawn before a single post-drain
+            // snapshot; poll immediately and repeatedly over a wider radius (64) so 26.3
+            // does not miss a real arrow entity because of sampling/timing.
+            for (int attempt = 0; attempt < 10 && !arrowSeen; attempt++) {
+                if (attempt > 0) drainTicks(client, source, 2, deadline);
+                JsonObject bowEntities = requestEntities(client, source, "ops-bow-arrows-" + attempt, 64, deadline);
+                if (bowEntities != null) {
+                    for (var element : bowEntities.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:arrow".equals(entity.get("type").getAsString())) {
+                            arrowSeen = true;
+                            arrowId = entity.get("entityId").getAsLong();
+                            break;
+                        }
                     }
                 }
             }
