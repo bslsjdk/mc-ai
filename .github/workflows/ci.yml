@@ -900,7 +900,7 @@ jobs:
           python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings.txt" "$RUNNER_TEMP/agent-mapping.properties"
           wc -l "$RUNNER_TEMP/mappings.txt" "$RUNNER_TEMP/agent-mapping.properties"
 
-      - name: Run rendered 5-minute longrun
+      - name: Run rendered 10-minute longrun
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
@@ -912,10 +912,10 @@ jobs:
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
               "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
               "$RUNNER_TEMP/agent-mapping.properties" \
-              "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-rendered" 5 rendered \
+              "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-rendered" 10 rendered \
             | tee "$RUNNER_TEMP/longrun-${{ matrix.version }}-rendered.out"
 
-      - name: Run headless 5-minute longrun
+      - name: Run headless 10-minute longrun
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
@@ -927,7 +927,7 @@ jobs:
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
               "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
               "$RUNNER_TEMP/agent-mapping.properties" \
-              "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-headless" 5 headless \
+              "$RUNNER_TEMP/mcai-longrun-${{ matrix.version }}-headless" 10 headless \
             | tee "$RUNNER_TEMP/longrun-${{ matrix.version }}-headless.out"
 
       - name: Upload longrun artifacts
