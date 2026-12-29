@@ -79,8 +79,16 @@ public final class BridgeAgent {
                 System.out.println("MC_AI_AGENT_VISUAL_SKIP_CONFIG enabled=" + visualSkip);
                 System.out.flush();
                 if (visualSkip) {
-                    addVisualSkip(instrumentation, "levelrenderer", "allChanged");
-                    addVisualSkip(instrumentation, "levelrenderer", "tick");
+                    // LevelRenderer allChanged/tick are opt-in only: CI showed skipping them
+                    // leaves the 1.21.1 client stuck before world join (player=null).
+                    boolean levelRendererSkip = Boolean.parseBoolean(
+                            System.getProperty("mcai.agent.visualSkip.levelRenderer", "false"));
+                    System.out.println("MC_AI_AGENT_VISUAL_SKIP_LEVEL_RENDERER enabled=" + levelRendererSkip);
+                    System.out.flush();
+                    if (levelRendererSkip) {
+                        addVisualSkip(instrumentation, "levelrenderer", "allChanged");
+                        addVisualSkip(instrumentation, "levelrenderer", "tick");
+                    }
                     addVisualSkip(instrumentation, "particleengine", "tick");
                 }
             }
