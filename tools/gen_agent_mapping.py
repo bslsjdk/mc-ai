@@ -220,6 +220,8 @@ def main():
     player_mode = try_pick_method(gm, "getPlayerMode")
     if player_mode is not None:
         put("gamemode.getPlayerMode", player_mode)
+    if has_class(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen"):
+        put("receivingscreen.class", need(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen")["obf"])
     if has_class(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket"):
         cc = need(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket")
         put("clientcommand.class", cc["obf"])
