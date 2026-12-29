@@ -71,6 +71,11 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
   - `shield.block`（动作，wire `shield_block`）：args `{ticks, hand?}`，Agent 持盾举盾 ticks 个客户端 tick，需验证 blocking/耐久/击退或 stateDelta；控制侧 `shieldBlock(ticks,hand,timeout)`；未实现前 UNSUPPORTED。
   - `game.mode`（动作，wire `set_game_mode`）：args `{mode}`（survival/creative/adventure/spectator），Agent 仅在服务端允许/有权限时执行，并用玩家能力/state 变化验证；无权限/不支持回 REJECTED/UNSUPPORTED；控制侧 `setGameMode(mode,timeout)`；未实现前 UNSUPPORTED。
   - 上述能力已在 `CapabilityId` 声明（`player.experience`/`player.respawn`/`shield`/`game.mode`），26.3/26.4.1 矩阵在 B 真机探针通过前一律 UNAVAILABLE/NOT_VERIFIED。
+- P2 协议/控制侧（先 schema，B 真机未过前矩阵 NOT_VERIFIED）：
+  - `fishing.state`（观察，控制侧已实现 bobber 存在性）：`executeOperation("fishing.state")` 基于 `world.entities` 返回 `{bobberPresent,bobberCount,biteObserved:false}`；咬钩事件需 B 在 agent 侧观察 bobber `hooked`/state 后补 `biteObserved/biteTick`，控制侧 `fishingState(timeout)` 已提供；未真机前不加 `fishing.bite` 能力。
+  - `villager.trades`（观察，待 B 实现 agent）：`operation_request{operation:"villager.trades"}` 返回 `observation={offers:[{index,itemCostA:{itemId,count},itemCostB:{itemId,count},result:{itemId,count},uses,maxUses,tradeable}],villagerLevel,xp,emeraldBalance?}`；控制侧 `villagerTrades(timeout)`；无交易菜单回 NOT_APPLICABLE/UNSUPPORTED。
+  - `trade.select`（动作，wire `trade_select`）：args `{offerIndex}`，agent 在交易菜单选择 offer 并（按 schema）QuickMove 结果槽；`operation_result`/`action_result` 带 `stateDelta{offerIndex,resultItem,resultCount,tradesUsed}`；控制侧 `selectTrade(offerIndex,timeout)`；权限/无菜单 REJECTED/NOT_APPLICABLE。
+  - 专用菜单（织布机/切石机/制图台/锻造台）复用 `container`/`click_container_slot`；载具控制（`vehicle.board`/`vehicle.control`）仅在 boat/minecart 基线证据后定义；均先不标 supported。
 - 握手版本兼容策略：协议仍为 **1.0**（Agents 握手只接受 1.0）；本次新增的 `action_result`、`action_use_hold`、`action_use/action_attack` 的 requestId 字段、`operation_request/result` 均为**可选增量能力**，不改变旧消息字段/语义，旧 Agent 对未知命令回 `REJECTED/UNSUPPORTED` 或不响应（控制侧超时给 TIMEOUT 错误，不当成功）；新 Agent 对旧无 requestId 命令保持旧行为。能力差异通过 `capabilities_snapshot`/版本矩阵报告；未来不兼容协议改动必须升 MAJOR 并通过握手拒绝旧版本，不静默降级。
 
 通用规则：

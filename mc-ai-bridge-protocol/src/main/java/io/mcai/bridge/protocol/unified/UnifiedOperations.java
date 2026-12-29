@@ -44,6 +44,10 @@ public final class UnifiedOperations {
     public static final String SHIELD_BLOCK = "shield_block";
     public static final String GAME_MODE = "game.mode";
     public static final String SET_GAME_MODE = "set_game_mode";
+    public static final String FISHING_STATE = "fishing.state";
+    public static final String VILLAGER_TRADES = "villager.trades";
+    public static final String TRADE_SELECT = "trade.select";
+    public static final String TRADE_SELECT_COMMAND = "trade_select";
     public static final String INVENTORY_MOVE_COMMAND = "inventory_move";
     public static final String INVENTORY_EQUIP_COMMAND = "inventory_equip";
     public static final String EXECUTION_RESULTS = "execution.results";
