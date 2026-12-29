@@ -128,6 +128,7 @@ GIVEN_RESPAWN=0
 GIVEN_VILLAGER=0
 GIVEN_CART_CHECK=0
 GIVEN_MOUNT=0
+GIVEN_GRINDSTONE=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -288,6 +289,15 @@ for LOOP in $(seq 1 600); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_GRINDSTONE" = 0 ] && grep -q '^GEO_OPS_PROBE_GRINDSTONE_READY ' "$WORK/ops.out"; then
+      GXYZ=$(read_marker_xyz GEO_OPS_PROBE_GRINDSTONE_READY)
+      GX=$(echo "$GXYZ" | awk '{print $1}'); GY=$(echo "$GXYZ" | awk '{print $2}'); GZ=$(echo "$GXYZ" | awk '{print $3}')
+      if [ -n "$GX" ] && [ -n "$GZ" ]; then
+        echo "setblock $GX $GY $GZ minecraft:grindstone" >&3
+        echo "give Tester minecraft:iron_sword 2" >&3
+        GIVEN_GRINDSTONE=1
+      fi
     fi
     if [ "$GIVEN_MOUNT" = 0 ] && grep -q '^GEO_OPS_PROBE_MOUNT_READY ' "$WORK/ops.out"; then
       MXYZ=$(read_marker_xyz GEO_OPS_PROBE_MOUNT_READY)
