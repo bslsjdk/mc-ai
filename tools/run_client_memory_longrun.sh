@@ -10,6 +10,9 @@ AGENT_JAR="$2"
 GEO_PROBE_BIN="$3"
 MAPPING="$4"
 WORK="$5"
+VERSION="${MCAI_MC_VERSION:-1.21.1}"
+JAVA_BIN="${MCAI_JAVA:-java}"
+LAUNCHER_ARGS=(${MCAI_LAUNCHER_ARGS:-})
 MINUTES="${6:-20}"
 MODE="${7:-${MCAI_MEMORY_MODE:-rendered}}"
 ROOT="$WORK/root"
@@ -20,16 +23,16 @@ if [ "$MODE" != "rendered" ] && [ "$MODE" != "headless" ]; then
   echo "unknown memory long-run mode: $MODE (expected rendered|headless)"; exit 1
 fi
 
-echo "== install vanilla 1.21.1"
-"$LAUNCHER" install --root "$ROOT" --version 1.21.1 --server
+echo "== install vanilla $VERSION"
+"$LAUNCHER" install --root "$ROOT" --version "$VERSION" --server
 
 echo "== start dedicated superflat server"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\ndifficulty=easy\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\n' > "$SERVER_DIR/server.properties"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\ndifficulty=easy\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\nwhite-list=false\nenforce-whitelist=false\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
-( cd "$SERVER_DIR" && java -Xmx1G -jar "$ROOT/versions/1.21.1/server.jar" nogui \
+( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
 SERVER_PID=$!
 exec 3>"$SERVER_DIR/stdin.fifo"
@@ -51,19 +54,26 @@ SESSION="$GAME/mcai-session.json"
 ENDPOINT="$WORK/endpoint.json"
 export LIBGL_ALWAYS_SOFTWARE=1
 export MESA_GL_VERSION_OVERRIDE=4.5
+if [ "$VERSION" != "1.21.1" ]; then
+  export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-offscreen}"
+  export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-dummy}"
+fi
 EXTRA_AGENT_ARGS=()
 RENDERED_ARGS=()
 if [ "$MODE" = "headless" ]; then
   # Agent-side render skip: after world join the client tick hook skips the render calls,
   # measuring the no-frame RSS of the same real client + bridge + GeoPath3D chain.
   EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.headless=true")
+  EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.visualSkip=${MCAI_AGENT_VISUAL_SKIP:-true}")
+  EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.visualSkip.levelRendererTick=${MCAI_AGENT_VISUAL_SKIP_TICK:-false}")
+  EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.visualSkip.levelRendererAllChanged=${MCAI_AGENT_VISUAL_SKIP_ALLCHANGED:-false}")
 elif "$LAUNCHER" --help 2>&1 | grep -q -- '--rendered'; then
   # Newer launcher defaults to headless; rendered baseline must opt in explicitly.
   RENDERED_ARGS+=("--rendered")
 fi
 xvfb-run -a -s "-screen 0 1280x720x24" \
-  "$LAUNCHER" launch --root "$ROOT" --version 1.21.1 --game-dir "$GAME" --name Tester --offline \
-  "${RENDERED_ARGS[@]}" \
+  "$LAUNCHER" launch --root "$ROOT" --version "$VERSION" --game-dir "$GAME" --name Tester --offline \
+  "${RENDERED_ARGS[@]}" "${LAUNCHER_ARGS[@]}" \
   --memory 512 --server 127.0.0.1:25565 --log "$CLIENT_LOG" --session "$SESSION" \
   --jvm-arg "-javaagent:$AGENT_JAR" --jvm-arg "-Dmcai.agent.mapping=$MAPPING" \
   --jvm-arg "-Dmcai.agent.endpointFile=$ENDPOINT" \
