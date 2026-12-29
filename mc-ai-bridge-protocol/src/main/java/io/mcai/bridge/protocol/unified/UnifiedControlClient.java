@@ -467,15 +467,23 @@ public final class UnifiedControlClient implements Closeable {
         OperationResult entities = executeOperation(UnifiedOperations.ENTITIES, new JsonObject(), timeoutMs);
         JsonObject observation = new JsonObject();
         int count = 0;
+        boolean biting = false;
         if (entities.verified() && entities.observation().has("entities")) {
             for (JsonElement element : entities.observation().getAsJsonArray("entities")) {
                 JsonObject entity = element.getAsJsonObject();
-                if (entity.has("type") && entity.get("type").getAsString().endsWith(":fishing_bobber")) count++;
+                if (entity.has("type") && entity.get("type").getAsString().endsWith(":fishing_bobber")) {
+                    count++;
+                    if (entity.has("bobberBiting") && entity.get("bobberBiting").getAsBoolean()) biting = true;
+                    for (String field : new String[] {"bobberBiting", "bobberNibble", "bobberTimeUntilHooked",
+                            "bobberOpenWater", "bobberHooked"}) {
+                        if (entity.has(field)) observation.add(field, entity.get(field));
+                    }
+                }
             }
         }
         observation.addProperty("bobberPresent", count > 0);
         observation.addProperty("bobberCount", count);
-        observation.addProperty("biteObserved", false);
+        observation.addProperty("biteObserved", biting);
         if (!entities.verified()) {
             return new OperationResult(UnifiedOperations.FISHING_STATE, UnifiedOperations.FISHING_STATE,
                     entities.state(), false, entities.detail(), entities.error(), observation, entities.tick());
