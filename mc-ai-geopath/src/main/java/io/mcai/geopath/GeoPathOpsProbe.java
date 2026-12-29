@@ -1974,6 +1974,74 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_MOUNT_OK");
             }
 
+            // 29) opt-in grindstone menu: real menu slots + click_container_slot + result take.
+            if (System.getenv("MCAI_OPS_GRINDSTONE") == null) {
+                System.out.println("GEO_OPS_PROBE_GRINDSTONE_SKIPPED reason=opt_in");
+            } else {
+                JsonObject gState = awaitPlayerStateJson(client, source, deadline);
+                int gx = (int) Math.floor(gState.get("x").getAsDouble()) + 2;
+                int gy = (int) Math.floor(gState.get("y").getAsDouble());
+                int gz = (int) Math.floor(gState.get("z").getAsDouble());
+                System.out.println("GEO_OPS_PROBE_GRINDSTONE_READY x=" + gx + " y=" + gy + " z=" + gz);
+                drainTicks(client, source, 25, deadline);
+                Map<String, Integer> gBefore = requestInventory(client, source, "ops-grind-inv-before", deadline);
+                JsonObject gMenu = openBlockScreen(client, source, gx, gy, gz, 39, deadline);
+                if (gMenu == null) {
+                    System.err.println("GEO_OPS_PROBE_FAILED grindstone menu did not open");
+                    return 1;
+                }
+                for (int inputSlot = 0; inputSlot < 2; inputSlot++) {
+                    JsonObject snap = requestContainer(client, source, "ops-grind-pick-" + inputSlot, deadline);
+                    int from = findContainerSlotInRange(snap, "minecraft:iron_sword", 3, 100);
+                    if (from < 0) {
+                        System.err.println("GEO_OPS_PROBE_FAILED iron sword missing in inventory for grindstone input");
+                        return 1;
+                    }
+                    clickSlot(client, from, 0, "PICKUP");
+                    drainTicks(client, source, 4, deadline);
+                    clickSlot(client, inputSlot, 0, "PICKUP");
+                    drainTicks(client, source, 6, deadline);
+                }
+                JsonObject gSnap = null;
+                boolean gResult = false;
+                long gDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < gDeadline && !gResult) {
+                    gSnap = requestContainer(client, source, "ops-grind-check", gDeadline);
+                    gResult = gSnap != null
+                            && "minecraft:iron_sword".equals(containerSlotItem(gSnap, 0))
+                            && "minecraft:iron_sword".equals(containerSlotItem(gSnap, 1))
+                            && "minecraft:iron_sword".equals(containerSlotItem(gSnap, 2));
+                    if (!gResult) drainTicks(client, source, 6, gDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_GRINDSTONE_MENU input0="
+                        + (gSnap == null ? "null" : containerSlotItem(gSnap, 0))
+                        + " input1=" + (gSnap == null ? "null" : containerSlotItem(gSnap, 1))
+                        + " result=" + (gSnap == null ? "null" : containerSlotItem(gSnap, 2))
+                        + " ok=" + gResult);
+                if (!gResult) {
+                    System.err.println("GEO_OPS_PROBE_FAILED grindstone result slot missing");
+                    return 1;
+                }
+                clickSlot(client, 2, 0, "QUICK_MOVE");
+                drainTicks(client, source, 8, deadline);
+                Map<String, Integer> gAfter = requestInventory(client, source, "ops-grind-inv-after", deadline);
+                int grindBeforeCount = gBefore == null ? -1 : gBefore.getOrDefault("minecraft:iron_sword", 0);
+                int grindAfterCount = gAfter == null ? -1 : gAfter.getOrDefault("minecraft:iron_sword", 0);
+                boolean gTakeOk = grindBeforeCount >= 2 && grindAfterCount == grindBeforeCount - 1;
+                System.out.println("GEO_OPS_PROBE_GRINDSTONE_TAKE before=" + grindBeforeCount + " after="
+                        + grindAfterCount + " ok=" + gTakeOk);
+                if (!gTakeOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED grindstone result was not taken");
+                    return 1;
+                }
+                client.send(BridgeClient.message("close_screen"));
+                if (!waitForScreen(client, source, false, deadline)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED grindstone screen did not close");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_GRINDSTONE_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
