@@ -796,7 +796,7 @@ public final class GeoPathOpsProbe {
             // Distance from the post-dismount player matters: BoatItem refuses placement when the
             // new boat's bounding box overlaps the player (InteractionResult.FAIL). Put the water
             // 2 blocks away from the vehicle so the hit point/side stays clear of the player.
-            int waterX = vehicleGroundX - 2;
+            int waterX = vehicleGroundX - 4;
             int waterY = by;
             int waterZ = vehicleGroundZ;
             System.out.println("GEO_OPS_PROBE_BOAT_READY x=" + waterX + " y=" + waterY + " z=" + waterZ);
