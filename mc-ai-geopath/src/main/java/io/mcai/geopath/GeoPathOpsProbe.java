@@ -1012,6 +1012,96 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED survival fields missing from player_state");
                 return 1;
             }
+            // 17) survival real changes: damage, food drain+eat, potion effect, underwater air.
+            JsonObject st0 = awaitPlayerStateJson(client, source, deadline);
+            if (st0 == null) {
+                System.err.println("GEO_OPS_PROBE_FAILED no player_state for survival scenario");
+                return 1;
+            }
+            int sbx = (int) Math.floor(st0.get("x").getAsDouble());
+            int sby = (int) Math.floor(st0.get("y").getAsDouble());
+            int sbz = (int) Math.floor(st0.get("z").getAsDouble());
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_READY x=" + sbx + " y=" + sby + " z=" + sbz);
+            drainTicks(client, source, 12, deadline);
+            float healthNow = 20f;
+            float foodNow = 20f;
+            boolean speedEffect = false;
+            long survDeadline = Math.min(deadline, System.currentTimeMillis() + 12000L);
+            while (System.currentTimeMillis() < survDeadline) {
+                JsonObject st = awaitPlayerStateJson(client, source, survDeadline);
+                if (st == null) break;
+                healthNow = st.has("health") ? st.get("health").getAsFloat() : healthNow;
+                foodNow = st.has("foodLevel") ? st.get("foodLevel").getAsFloat() : foodNow;
+                speedEffect = false;
+                if (st.has("effects")) {
+                    for (var e : st.getAsJsonArray("effects")) {
+                        if ("minecraft:speed".equals(e.getAsJsonObject().get("effect").getAsString())) {
+                            speedEffect = true;
+                        }
+                    }
+                }
+                if (healthNow < 20f && foodNow < 20f && speedEffect) break;
+                drainTicks(client, source, 4, survDeadline);
+            }
+            boolean damageOk = healthNow < 20f;
+            boolean effectsOk = speedEffect;
+            boolean foodDrainOk = foodNow < 20f;
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_DAMAGE health=" + healthNow + " ok=" + damageOk);
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_EFFECTS speed=" + effectsOk + " ok=" + effectsOk);
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_FOOD_DRAIN food=" + foodNow + " ok=" + foodDrainOk);
+            if (!damageOk || !effectsOk || !foodDrainOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED survival setup did not change health/food/effects");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_HUNGRY");
+            drainTicks(client, source, 8, deadline);
+            int beefSlot = awaitHotbarItem(client, source, "minecraft:cooked_beef", deadline);
+            if (beefSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED cooked_beef missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, beefSlot);
+            drainTicks(client, source, 6, deadline);
+            JsonObject eatBefore = awaitPlayerStateJson(client, source, deadline);
+            float foodBeforeEat = eatBefore.get("foodLevel").getAsFloat();
+            float satBeforeEat = eatBefore.get("saturation").getAsFloat();
+            JsonObject eatReq = BridgeClient.message("action_use_hold");
+            eatReq.addProperty("requestId", "ops-eat");
+            eatReq.addProperty("ticks", 48);
+            eatReq.addProperty("hand", "main");
+            client.send(eatReq);
+            awaitTerminalAction(client, source, "ops-eat", deadline);
+            drainTicks(client, source, 10, deadline);
+            JsonObject eatAfter = awaitPlayerStateJson(client, source, deadline);
+            float foodAfterEat = eatAfter.get("foodLevel").getAsFloat();
+            float satAfterEat = eatAfter.get("saturation").getAsFloat();
+            boolean eatOk = foodAfterEat > foodBeforeEat && satAfterEat > satBeforeEat;
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_EAT food=" + foodBeforeEat + "->" + foodAfterEat
+                    + " saturation=" + satBeforeEat + "->" + satAfterEat + " ok=" + eatOk);
+            if (!eatOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED eating did not raise food/saturation");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_AIR_READY x=" + sbx + " y=" + sby + " z=" + sbz);
+            drainTicks(client, source, 8, deadline);
+            JsonObject airBefore = awaitPlayerStateJson(client, source, deadline);
+            int airBeforeVal = airBefore.get("airSupply").getAsInt();
+            loggerDrain: {
+                for (int i = 0; i < 30; i++) {
+                    drainTicks(client, source, 5, deadline);
+                }
+            }
+            JsonObject airAfter = awaitPlayerStateJson(client, source, deadline);
+            int airAfterVal = airAfter.get("airSupply").getAsInt();
+            boolean airOk = airAfterVal < airBeforeVal && airAfterVal < 300;
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_AIR air=" + airBeforeVal + "->" + airAfterVal
+                    + " ok=" + airOk);
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_AIR_OFF x=" + sbx + " y=" + sby + " z=" + sbz);
+            if (!airOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED underwater airSupply did not decrease");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_SURVIVAL_OK");
 
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
