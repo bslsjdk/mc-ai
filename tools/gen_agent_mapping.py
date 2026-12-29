@@ -485,6 +485,18 @@ def main():
         wb_in = try_pick(wb, "boolean isWithinBounds(net.minecraft.core.BlockPos)")
         if wb_in is not None:
             put("worldborder.isWithinBounds", wb_in)
+    fh_name = "net.minecraft.world.entity.projectile.FishingHook"
+    if has_class(classes, fh_name):
+        fh = need(classes, fh_name)
+        put("fishinghook.class", fh["obf"])
+        for fk in ("biting", "nibble", "timeUntilHooked"):
+            if fk in fh["fields"]:
+                put("fishinghook." + fk, fh["fields"][fk])
+        for mk, mn in (("fishinghook.isOpenWaterFishing", "isOpenWaterFishing"),
+                       ("fishinghook.getHookedIn", "getHookedIn")):
+            picked = try_pick_method(fh, mn)
+            if picked is not None:
+                put(mk, picked)
     blk = need(classes, "net.minecraft.world.level.block.Block")
     req = try_pick(blk, "net.minecraft.world.flag.FeatureFlagSet requiredFeatures")
     if req is not None:
