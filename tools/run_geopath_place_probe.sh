@@ -221,9 +221,9 @@ for LOOP in $(seq 1 600); do
         echo "clear Tester minecraft:bone_meal" >&3
         echo "clear Tester minecraft:wheat_seeds" >&3
         echo "clear Tester minecraft:diamond_hoe" >&3
-        echo "setblock $VX $((VY+1)) $VZ minecraft:powered_rail" >&3
-        echo "setblock $VX $((VY+1)) $((VZ-1)) minecraft:rail" >&3
-        echo "setblock $VX $((VY+1)) $((VZ-2)) minecraft:rail" >&3
+        echo "setblock $VX $((VY+1)) $VZ minecraft:powered_rail[shape=north_south]" >&3
+        echo "setblock $VX $((VY+1)) $((VZ-1)) minecraft:rail[shape=north_south]" >&3
+        echo "setblock $VX $((VY+1)) $((VZ-2)) minecraft:rail[shape=north_south]" >&3
         # 26.x new minecart behavior launches a stationary cart only when a redstone
         # conductor sits next to the powered rail along the rail axis; put redstone_block
         # on the south side so the cart launches north along the two rails above.

@@ -1310,6 +1310,8 @@ public final class GeoPathOpsProbe {
                 long biteDeadline = Math.min(deadline, biteStart + 45000L);
                 boolean biteSeen = false;
                 boolean openWaterSeen = false;
+                boolean inWaterSeen = false;
+                String bobberInfo = "";
                 int lastNibble = -1;
                 int lastTimeUntilHooked = -1;
                 while (System.currentTimeMillis() < biteDeadline && !biteSeen) {
@@ -1324,13 +1326,28 @@ public final class GeoPathOpsProbe {
                             if (e.has("bobberTimeUntilHooked")) {
                                 lastTimeUntilHooked = e.get("bobberTimeUntilHooked").getAsInt();
                             }
+                            if (e.has("bobberInWater")) {
+                                inWaterSeen = e.get("bobberInWater").getAsBoolean();
+                            }
+                            if (bobberInfo.isEmpty() && e.has("x")) {
+                                int bbx = (int) Math.floor(e.get("x").getAsDouble());
+                                int bby = (int) Math.floor(e.get("y").getAsDouble());
+                                int bbz = (int) Math.floor(e.get("z").getAsDouble());
+                                requestBlocks(client, source, "ops-fish-bobber-block", bbx, bby, bbz,
+                                        bbx, bby, bbz, biteDeadline);
+                                bobberInfo = String.format(java.util.Locale.ROOT, "pos=%.3f,%.3f,%.3f",
+                                        e.get("x").getAsDouble(), e.get("y").getAsDouble(),
+                                        e.get("z").getAsDouble()) + " blockAt="
+                                        + source.blockIdAt(bbx, bby, bbz);
+                            }
                         }
                     }
                     if (!biteSeen) drainTicks(client, source, 4, biteDeadline);
                 }
                 long waited = System.currentTimeMillis() - biteStart;
                 System.out.println("GEO_OPS_PROBE_FISH_BITE biting=" + biteSeen + " openWater="
-                        + openWaterSeen + " nibble=" + lastNibble + " timeUntilHooked="
+                        + openWaterSeen + " inWater=" + inWaterSeen + " bobber=" + bobberInfo
+                        + " nibble=" + lastNibble + " timeUntilHooked="
                         + lastTimeUntilHooked + " waitedMs=" + waited + " ok=" + biteSeen);
                 if (!biteSeen) {
                     System.err.println("GEO_OPS_PROBE_FAILED fishing bobber never reported biting");
