@@ -22,7 +22,7 @@ echo "== start dedicated superflat server"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\ndifficulty=easy\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\n' > "$SERVER_DIR/server.properties"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
 ( cd "$SERVER_DIR" && java -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
@@ -37,6 +37,10 @@ done
 if [ "$READY" != 1 ]; then
   echo "server did not start"; tail -80 "$SERVER_DIR/server.log" || true; exit 1
 fi
+# 26.3 renamed/changed the gamerule command and slimes kept spawning on 26.x despite
+# spawn-monsters=false (observed slaying the probe player before it became controllable).
+# Run peaceful and clear slimes; entity probe only summons its own villager.
+echo "kill @e[type=minecraft:slime]" >&3
 
 printf 'skipMultiplayerWarning:true\nonboardAccessibility:false\ntutorialStep:none\nrenderDistance:4\nnarrator:0\nsoundCategory_master:0.0\n' > "$GAME/options.txt"
 
@@ -67,7 +71,12 @@ set +e
 "$GEO_PROBE_BIN" --entity "$ENDPOINT" 150 > "$WORK/probe.out" 2>&1 &
 PROBE_PID=$!
 PLACED=0
+LOOP=0
 for _ in $(seq 1 300); do
+  LOOP=$((LOOP + 1))
+  if [ $((LOOP % 10)) -eq 0 ]; then
+    echo "kill @e[type=minecraft:slime]" >&3
+  fi
   if [ "$PLACED" = 0 ] && [ -f "$WORK/probe.out" ]; then
     if [ "$PLACED" = 0 ] && grep -q '^GEO_ENTITY_PROBE_READY' "$WORK/probe.out"; then
       P=$(grep -m1 '^GEO_ENTITY_PROBE_POS ' "$WORK/probe.out" | awk '{print $2" "$3" "$4}' || true)
