@@ -14,4 +14,4 @@
 ## 协调建议
 1. B 先修长稳残留 nav `REPLAN_RETRY_EXHAUSTED`（8 个失败轮证据已发），实现 26.3/26.4.1 10min 多轮 0 fail 后再加新能力。
 2. P0：补 26.3 `entity.attack` 探针/回归；boat/矿车动力按原版机制另设独立夹具，失败不阻塞 place/ops。
-3. P1：优先盾牌、弩、游戏模式、`player.experience` operation、载具；每项先落能力 ID + 协议/控制侧映射 + 真实探针再升级矩阵。
+3. P1：优先盾牌、弩、游戏模式、`player.experience` operation、载具；每项先落能力 ID + 协议/控制侧映射 + 真实探针再升级矩阵。当前已落协议/控制侧（未真机前矩阵 NOT_VERIFIED）：`player.experience` 观察（控制侧直接从 player_state 解析）、`player.respawn`（wire respawn_player）、`shield.block`（wire shield_block）、`game.mode`（wire set_game_mode）；控制侧方法 `UnifiedControlClient.playerExperience()/respawnPlayer()/shieldBlock()/setGameMode()`；B 需实现 agent 侧 respawn/shield/game mode 真机探针并验证。
