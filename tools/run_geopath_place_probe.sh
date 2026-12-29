@@ -111,6 +111,8 @@ GIVEN_FISH=0
 GIVEN_CART_POWER=0
 GIVEN_ENCHANT=0
 GIVEN_ANVIL=0
+GIVEN_BOW=0
+GIVEN_APPLE=0
 GIVEN_HUNGRY=0
 GIVEN_AIR_ON=0
 GIVEN_AIR_OFF=0
@@ -244,6 +246,17 @@ for _ in $(seq 1 420); do
         echo "setblock $AX $((AY+2)) $AZ minecraft:air" >&3
         GIVEN_AIR_OFF=1
       fi
+    fi
+    if [ "$GIVEN_BOW" = 0 ] && grep -q '^GEO_OPS_PROBE_BOW_READY ' "$WORK/ops.out"; then
+      echo "clear Tester" >&3
+      echo "give Tester minecraft:bow 1" >&3
+      echo "give Tester minecraft:arrow 5" >&3
+      GIVEN_BOW=1
+    fi
+    if [ "$GIVEN_APPLE" = 0 ] && grep -q '^GEO_OPS_PROBE_APPLE_READY ' "$WORK/ops.out"; then
+      echo "clear Tester" >&3
+      echo "give Tester minecraft:golden_apple 1" >&3
+      GIVEN_APPLE=1
     fi
     if [ "$GIVEN_ENCHANT" = 0 ] && grep -q '^GEO_OPS_PROBE_ENCHANT_READY ' "$WORK/ops.out"; then
       EXYZ=$(read_marker_xyz GEO_OPS_PROBE_ENCHANT_READY)

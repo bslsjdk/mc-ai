@@ -157,3 +157,8 @@
 
 - 红石/矿车真机通过（`docs/CLIENT-REDSTONE-VEHICLE.md`）：`REDSTONE_ON 14→16`/`OFF 14`、
   `VEHICLE_MINECART placed=true`；矿车需点击 rail 方块（`MinecartItem.useOn` 要求 BlockTags.RAILS）。
+
+## 2. 武器/消耗品真实操作（2026-12-29，待真机验证）
+- 阶段 21 弓：`BOW_READY` 清背包+给 bow/arrow 5；选弓、瞄准、`action_use_hold ticks=30`（requestId）→ 验证 action_result COMPLETED、`entities_snapshot` 出现 `minecraft:arrow`、arrow 数量减少、弓 `components.damage` >0；`BOW_OK`；判据未放宽。
+- 阶段 22 金苹果：`APPLE_READY` 清背包+给 golden_apple 1；选物品、`action_use_hold ticks=40` → 验证 action_result COMPLETED、`player_state.effects` 含 `minecraft:absorption` 或 `minecraft:regeneration`、金苹果数量归 0；`APPLE_OK`。
+- 能力声明、异常恢复（超时/FAILED/物品缺失）分别由对应阶段明确失败；未真机通过前不登记 capabilities。

@@ -1474,6 +1474,115 @@ public final class GeoPathOpsProbe {
             drainTicks(client, source, 8, deadline);
             System.out.println("GEO_OPS_PROBE_ANVIL_OK");
 
+            // 21) bow: charged action_use_hold -> arrow entity + arrow consumed + bow durability.
+            JsonObject bowAnchor = awaitPlayerStateJson(client, source, deadline);
+            System.out.println("GEO_OPS_PROBE_BOW_READY x=" + bowAnchor.get("x") + " y=" + bowAnchor.get("y")
+                    + " z=" + bowAnchor.get("z"));
+            drainTicks(client, source, 25, deadline);
+            int bowSlot = awaitHotbarItem(client, source, "minecraft:bow", deadline);
+            if (bowSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED bow missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, bowSlot);
+            drainTicks(client, source, 6, deadline);
+            Map<String, Integer> bowBefore = requestInventory(client, source, "ops-bow-before", deadline);
+            client.send(BridgeClient.setLook(0f, -10f));
+            drainTicks(client, source, 6, deadline);
+            JsonObject bowHold = BridgeClient.message("action_use_hold");
+            bowHold.addProperty("hand", "main");
+            bowHold.addProperty("ticks", 30);
+            bowHold.addProperty("requestId", "ops-bow-hold");
+            client.send(bowHold);
+            JsonObject bowHoldResult = awaitTerminalAction(client, source, "ops-bow-hold", deadline);
+            drainTicks(client, source, 4, deadline);
+            boolean arrowSeen = false;
+            long arrowId = -1;
+            JsonObject bowEntities = requestEntities(client, source, "ops-bow-arrows", 32, deadline);
+            if (bowEntities != null) {
+                for (var element : bowEntities.getAsJsonArray("entities")) {
+                    JsonObject entity = element.getAsJsonObject();
+                    if ("minecraft:arrow".equals(entity.get("type").getAsString())) {
+                        arrowSeen = true;
+                        arrowId = entity.get("entityId").getAsLong();
+                        break;
+                    }
+                }
+            }
+            Map<String, Integer> bowAfter = requestInventory(client, source, "ops-bow-after", deadline);
+            int arrowsBefore = bowBefore.getOrDefault("minecraft:arrow", 0);
+            int arrowsAfter = bowAfter.getOrDefault("minecraft:arrow", 0);
+            JsonObject bowInv = requestInventoryMessage(client, source, "ops-bow-components", deadline);
+            int bowDamage = 0;
+            int bowMax = 0;
+            if (bowInv != null) {
+                for (var element : bowInv.getAsJsonArray("slots")) {
+                    JsonObject slot = element.getAsJsonObject();
+                    if ("minecraft:bow".equals(slot.get("itemId").getAsString()) && slot.has("components")) {
+                        JsonObject comps = slot.getAsJsonObject("components");
+                        if (comps.has("damage")) bowDamage = comps.get("damage").getAsInt();
+                        if (comps.has("maxDamage")) bowMax = comps.get("maxDamage").getAsInt();
+                        break;
+                    }
+                }
+            }
+            boolean bowOk = bowHoldResult != null && "COMPLETED".equals(bowHoldResult.get("status").getAsString())
+                    && arrowSeen && arrowsAfter < arrowsBefore && bowDamage > 0;
+            System.out.println("GEO_OPS_PROBE_BOW_RESULT status="
+                    + (bowHoldResult == null ? "null" : bowHoldResult.get("status").getAsString())
+                    + " arrowSeen=" + arrowSeen + " arrowId=" + arrowId
+                    + " arrows=" + arrowsBefore + "->" + arrowsAfter
+                    + " bowDamage=" + bowDamage + "/" + bowMax + " ok=" + bowOk);
+            if (!bowOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED bow shot did not produce real arrow/durability change");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_BOW_OK");
+
+            // 22) golden apple: consumption applies real absorption/regeneration effect.
+            JsonObject appleAnchor = awaitPlayerStateJson(client, source, deadline);
+            System.out.println("GEO_OPS_PROBE_APPLE_READY x=" + appleAnchor.get("x") + " y=" + appleAnchor.get("y")
+                    + " z=" + appleAnchor.get("z"));
+            drainTicks(client, source, 25, deadline);
+            int appleSlot = awaitHotbarItem(client, source, "minecraft:golden_apple", deadline);
+            if (appleSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED golden_apple missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, appleSlot);
+            drainTicks(client, source, 7, deadline);
+            JsonObject appleUse = BridgeClient.message("action_use_hold");
+            appleUse.addProperty("hand", "main");
+            appleUse.addProperty("ticks", 40);
+            appleUse.addProperty("requestId", "ops-apple-use");
+            client.send(appleUse);
+            JsonObject appleResult = awaitTerminalAction(client, source, "ops-apple-use", deadline);
+            drainTicks(client, source, 20, deadline);
+            JsonObject appleState = awaitPlayerStateJson(client, source, deadline);
+            boolean absorption = false;
+            boolean regeneration = false;
+            if (appleState.has("effects")) {
+                for (var element : appleState.getAsJsonArray("effects")) {
+                    JsonObject effect = element.getAsJsonObject();
+                    String id = effect.has("effect") ? effect.get("effect").getAsString() : "";
+                    if ("minecraft:absorption".equals(id)) absorption = true;
+                    if ("minecraft:regeneration".equals(id)) regeneration = true;
+                }
+            }
+            Map<String, Integer> appleAfter = requestInventory(client, source, "ops-apple-after", deadline);
+            boolean appleOk = appleResult != null && "COMPLETED".equals(appleResult.get("status").getAsString())
+                    && (absorption || regeneration)
+                    && appleAfter.getOrDefault("minecraft:golden_apple", 0) == 0;
+            System.out.println("GEO_OPS_PROBE_APPLE_RESULT status="
+                    + (appleResult == null ? "null" : appleResult.get("status").getAsString())
+                    + " absorption=" + absorption + " regeneration=" + regeneration
+                    + " remaining=" + appleAfter.getOrDefault("minecraft:golden_apple", 0) + " ok=" + appleOk);
+            if (!appleOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED golden apple did not apply effect/consume item");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_APPLE_OK");
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
