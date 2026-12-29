@@ -1518,19 +1518,31 @@ public final class GeoPathOpsProbe {
             Map<String, Integer> bowAfter = requestInventory(client, source, "ops-bow-after", deadline);
             int arrowsBefore = bowBefore.getOrDefault("minecraft:arrow", 0);
             int arrowsAfter = bowAfter.getOrDefault("minecraft:arrow", 0);
-            JsonObject bowInv = requestInventoryMessage(client, source, "ops-bow-components", deadline);
+            JsonObject bowInv = null;
             int bowDamage = 0;
             int bowMax = 0;
-            if (bowInv != null) {
-                for (var element : bowInv.getAsJsonArray("slots")) {
-                    JsonObject slot = element.getAsJsonObject();
-                    if ("minecraft:bow".equals(slot.get("itemId").getAsString()) && slot.has("components")) {
-                        JsonObject comps = slot.getAsJsonObject("components");
-                        if (comps.has("damage")) bowDamage = comps.get("damage").getAsInt();
-                        if (comps.has("maxDamage")) bowMax = comps.get("maxDamage").getAsInt();
-                        break;
+            for (int attempt = 0; attempt < 10; attempt++) {
+                if (attempt > 0) drainTicks(client, source, 4, deadline);
+                bowInv = requestInventoryMessage(client, source, "ops-bow-components-" + attempt, deadline);
+                bowDamage = 0;
+                bowMax = 0;
+                if (bowInv != null) {
+                    for (var element : bowInv.getAsJsonArray("slots")) {
+                        JsonObject slot = element.getAsJsonObject();
+                        if ("minecraft:bow".equals(slot.get("itemId").getAsString())) {
+                            if (slot.has("components") && slot.get("components").isJsonObject()) {
+                                JsonObject comps = slot.getAsJsonObject("components");
+                                if (comps.has("damage")) bowDamage = comps.get("damage").getAsInt();
+                                if (comps.has("maxDamage")) bowMax = comps.get("maxDamage").getAsInt();
+                            }
+                            break;
+                        }
                     }
                 }
+                if (bowDamage > 0) break;
+            }
+            if (bowDamage <= 0) {
+                System.out.println("GEO_OPS_PROBE_BOW_INV snapshot=" + (bowInv == null ? "null" : bowInv.toString()));
             }
             boolean bowOk = bowHoldResult != null && "COMPLETED".equals(bowHoldResult.get("status").getAsString())
                     && arrowSeen && arrowsAfter < arrowsBefore && bowDamage > 0;
