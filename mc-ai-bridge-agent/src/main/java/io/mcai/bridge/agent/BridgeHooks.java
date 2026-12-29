@@ -1104,6 +1104,10 @@ public final class BridgeHooks {
                 handleOperationRequest(client, player, command);
             } else if ("click_container_slot".equals(type)) {
                 handleClickContainerSlotCommand(client, player, command);
+            } else if ("click_menu_button".equals(type)) {
+                handleClickMenuButton(client, player, command);
+            } else if ("anvil_rename".equals(type)) {
+                handleAnvilRename(player, command);
             } else if ("move_item".equals(type) || "inventory_move".equals(type)
                     || "inventory_equip".equals(type)) {
                 handleInventoryMoveCommand(client, player, command, type);
