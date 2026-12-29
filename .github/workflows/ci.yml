@@ -1868,6 +1868,22 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-mount-${{ matrix.version }}" || true
 
+      - name: Run grindstone menu opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_GRINDSTONE=1 \
+              MCAI_PLACE_TIMEOUT=300 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-grindstone-${{ matrix.version }}" || true
+
       - name: Upload opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -1894,6 +1910,10 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-mount-${{ matrix.version }}/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-mount-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-mount-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-grindstone-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-grindstone-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-grindstone-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-grindstone-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
 
   geopath-entity-probe:
