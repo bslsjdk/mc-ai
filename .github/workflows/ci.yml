@@ -942,11 +942,13 @@ jobs:
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/client-stdout.log
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/launcher.out
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/server/server.log
+            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered/probe-*.out
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/memory-report.*
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/memory.csv
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/client-stdout.log
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/launcher.out
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/server/server.log
+            ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless/probe-*.out
           if-no-files-found: ignore
 
   geopath-nav-probe:
