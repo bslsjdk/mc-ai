@@ -20,10 +20,16 @@ import java.security.ProtectionDomain;
 public final class MethodSkipTransformer implements ClassFileTransformer {
     private final String targetClass;
     private final String targetMethod;
+    private final String installedLabel;
 
     public MethodSkipTransformer(String targetClass, String targetMethod) {
+        this(targetClass, targetMethod, "MC_AI_AGENT_SOUND_SKIP_INSTALLED");
+    }
+
+    public MethodSkipTransformer(String targetClass, String targetMethod, String installedLabel) {
         this.targetClass = targetClass;
         this.targetMethod = targetMethod;
+        this.installedLabel = installedLabel;
     }
 
     @Override
@@ -58,7 +64,7 @@ public final class MethodSkipTransformer implements ClassFileTransformer {
                 System.out.flush();
                 return null;
             }
-            System.out.println("MC_AI_AGENT_SOUND_SKIP_INSTALLED " + className.replace('/', '.') + "." + targetMethod);
+            System.out.println(installedLabel + " " + className.replace('/', '.') + "." + targetMethod);
             System.out.flush();
             return writer.toByteArray();
         } catch (Throwable failure) {

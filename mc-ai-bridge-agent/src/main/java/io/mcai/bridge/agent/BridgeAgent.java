@@ -7,6 +7,18 @@ public final class BridgeAgent {
     private BridgeAgent() {
     }
 
+    private static void addVisualSkip(Instrumentation instrumentation, String classKey, String methodKey) {
+        String cls = BridgeHooks.mappingProperty(classKey + ".class");
+        String method = BridgeHooks.mappingProperty(classKey + "." + methodKey);
+        if (cls == null || cls.isBlank() || method == null || method.isBlank()) {
+            System.out.println("MC_AI_AGENT_VISUAL_SKIP_ABSENT " + classKey + "." + methodKey);
+            System.out.flush();
+            return;
+        }
+        instrumentation.addTransformer(new MethodSkipTransformer(cls.replace('.', '/'), method,
+                "MC_AI_AGENT_VISUAL_SKIP_INSTALLED"));
+    }
+
     public static void premain(String agentArgs, Instrumentation instrumentation) {
         String mappingPath = System.getProperty("mcai.agent.mapping", "");
         if (mappingPath.isEmpty()) {
@@ -62,6 +74,14 @@ public final class BridgeAgent {
                 } else {
                     System.out.println("MC_AI_AGENT_SOUND_SKIP_SKIPPED mapping keys absent");
                     System.out.flush();
+                }
+                boolean visualSkip = Boolean.parseBoolean(System.getProperty("mcai.agent.visualSkip", "true"));
+                System.out.println("MC_AI_AGENT_VISUAL_SKIP_CONFIG enabled=" + visualSkip);
+                System.out.flush();
+                if (visualSkip) {
+                    addVisualSkip(instrumentation, "levelrenderer", "allChanged");
+                    addVisualSkip(instrumentation, "levelrenderer", "tick");
+                    addVisualSkip(instrumentation, "particleengine", "tick");
                 }
             }
             System.out.println("MC_AI_AGENT_PREMAIN target=" + BridgeHooks.targetClass() + "."

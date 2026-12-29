@@ -56,6 +56,7 @@ EXTRA_AGENT_ARGS=()
 RENDERED_ARGS=()
 if [ "${MCAI_AGENT_HEADLESS:-0}" = "1" ]; then
   EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.headless=true")
+  EXTRA_AGENT_ARGS+=("--jvm-arg" "-Dmcai.agent.visualSkip=${MCAI_AGENT_VISUAL_SKIP:-true}")
 elif "$LAUNCHER" --help 2>&1 | grep -q -- '--rendered'; then
   # Newer launcher defaults to headless; keep this non-headless experiment truly rendered.
   RENDERED_ARGS+=("--rendered")
