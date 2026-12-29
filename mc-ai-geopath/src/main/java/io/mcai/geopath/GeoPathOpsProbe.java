@@ -793,9 +793,10 @@ public final class GeoPathOpsProbe {
             // 15) boat: cast/place oak_boat on a water source and mount/dismount.
             // Player may have been moved by the minecart mount/dismount; place water next to
             // the vehicle position and aim from the current player position.
-            int waterX = vehicleGroundX - 1;
-            // Keep the water block at air/feet level (not inside the ground hole): the boat's
-            // bounding box must be collision-free when BoatItem places it on the water surface.
+            // Distance from the post-dismount player matters: BoatItem refuses placement when the
+            // new boat's bounding box overlaps the player (InteractionResult.FAIL). Put the water
+            // 2 blocks away from the vehicle so the hit point/side stays clear of the player.
+            int waterX = vehicleGroundX - 2;
             int waterY = by;
             int waterZ = vehicleGroundZ;
             System.out.println("GEO_OPS_PROBE_BOAT_READY x=" + waterX + " y=" + waterY + " z=" + waterZ);
