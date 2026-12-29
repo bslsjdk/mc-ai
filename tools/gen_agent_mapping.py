@@ -214,6 +214,9 @@ def main():
     if click_name is not None and has_class(classes, click_type_name):
         click_type = need(classes, click_type_name)
         put("gamemode.click", click_name)
+    click_button = try_pick_args(gm, "handleInventoryButtonClick")
+    if click_button is not None:
+        put("gamemode.clickMenuButton", click_button)
         put("containerinput.class", click_type["obf"])
         for click_name_key in ("PICKUP", "QUICK_MOVE", "SWAP", "CLONE", "THROW", "QUICK_CRAFT", "PICKUP_ALL"):
             if click_name_key in click_type["fields"]:
@@ -320,6 +323,25 @@ def main():
         picked = try_pick_method(stack, method_name)
         if picked is not None:
             put(method_key, picked)
+    if has_class(classes, "net.minecraft.world.inventory.EnchantmentMenu"):
+        enchant_menu = need(classes, "net.minecraft.world.inventory.EnchantmentMenu")
+        put("enchantmentmenu.class", enchant_menu["obf"])
+        for fkey in ("costs", "enchantClue", "levelClue"):
+            if fkey in enchant_menu["fields"]:
+                put("enchantmentmenu." + fkey, enchant_menu["fields"][fkey])
+    if has_class(classes, "net.minecraft.world.inventory.AnvilMenu"):
+        anvil_menu = need(classes, "net.minecraft.world.inventory.AnvilMenu")
+        put("anvilmenu.class", anvil_menu["obf"])
+        anvil_rename = try_pick_args(anvil_menu, "setItemName")
+        if anvil_rename is not None:
+            put("anvilmenu.setItemName", anvil_rename)
+    bir_local = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
+    if "ENCHANTMENT" in bir_local["fields"]:
+        put("builtinregistries.ENCHANTMENT", bir_local["fields"]["ENCHANTMENT"])
+    reg_local = need(classes, "net.minecraft.core.Registry")
+    by_id = try_pick_args(reg_local, "byId")
+    if by_id is not None:
+        put("registry.byId", by_id)
     bir2 = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
     put("builtinregistries.ITEM", bir2["fields"]["ITEM"])
     effects = need(classes, "net.minecraft.world.effect.MobEffects")

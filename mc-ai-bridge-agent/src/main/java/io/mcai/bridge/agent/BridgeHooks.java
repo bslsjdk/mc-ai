@@ -93,6 +93,13 @@ public final class BridgeHooks {
     private static Method mobEffectInstanceGetEffect;
     private static Method mobEffectInstanceGetAmplifier;
     private static Method mobEffectInstanceGetDuration;
+    private static Method gameModeClickButton;
+    private static Class<?> anvilMenuClass;
+    private static Method anvilSetItemName;
+    private static Class<?> enchantmentMenuClass;
+    private static Field enchantCostsField;
+    private static Field enchantClueField;
+    private static Field enchantLevelClueField;
     private static Method holderValue;
     private static Object mobEffectRegistry;
     private static Field optionsField;
@@ -891,6 +898,7 @@ public final class BridgeHooks {
             if (menu != null && containerMenuIdField != null) {
                 snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
             }
+            appendEnchantOptions(snapshot, menu);
             snapshot.add("slots", slots);
             return snapshot;
         } catch (Throwable failure) {
@@ -1055,6 +1063,86 @@ public final class BridgeHooks {
         }
     }
 
+    private static void handleClickMenuButton(Object client, Object player, JsonObject command) {
+        try {
+            if (gameModeClickButton == null || containerMenuField == null || containerMenuIdField == null) {
+                sendActionResult(command, "click_menu_button", "REJECTED", 0,
+                        "menu button click not mapped", "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            Object menu = containerMenuField.get(player);
+            int containerId = containerMenuIdField.getInt(menu);
+            int buttonId = command.has("buttonId") ? command.get("buttonId").getAsInt() : -1;
+            if (buttonId < 0) {
+                sendActionResult(command, "click_menu_button", "REJECTED", 0,
+                        "buttonId required", "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            gameModeClickButton.invoke(gameModeField.get(client), containerId, buttonId);
+            JsonObject delta = new JsonObject();
+            delta.addProperty("containerId", containerId);
+            delta.addProperty("buttonId", buttonId);
+            sendActionResult(command, "click_menu_button", "COMPLETED", 0,
+                    "menu button clicked", "", delta);
+        } catch (Throwable failure) {
+            sendActionResult(command, "click_menu_button", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_MENU_BUTTON_ERROR " + failure);
+        }
+    }
+
+    private static void handleAnvilRename(Object player, JsonObject command) {
+        try {
+            if (anvilMenuClass == null || anvilSetItemName == null || containerMenuField == null) {
+                sendActionResult(command, "anvil_rename", "REJECTED", 0,
+                        "anvil rename not mapped", "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            Object menu = containerMenuField.get(player);
+            if (menu == null || !anvilMenuClass.isInstance(menu)) {
+                sendActionResult(command, "anvil_rename", "REJECTED", 0,
+                        "current menu is not anvil", "NOT_APPLICABLE", new JsonObject());
+                return;
+            }
+            String text = command.has("text") ? command.get("text").getAsString() : "";
+            anvilSetItemName.invoke(menu, text);
+            JsonObject delta = new JsonObject();
+            delta.addProperty("text", text);
+            sendActionResult(command, "anvil_rename", "COMPLETED", 0,
+                    "anvil rename applied to client menu (untested)", "", delta);
+        } catch (Throwable failure) {
+            sendActionResult(command, "anvil_rename", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_ANVIL_ERROR " + failure);
+        }
+    }
+
+    private static void appendEnchantOptions(JsonObject snapshot, Object menu) {
+        if (menu == null || enchantmentMenuClass == null || !enchantmentMenuClass.isInstance(menu)
+                || enchantCostsField == null) {
+            return;
+        }
+        try {
+            int[] costs = (int[]) enchantCostsField.get(menu);
+            int[] clues = enchantClueField == null ? null : (int[]) enchantClueField.get(menu);
+            int[] levels = enchantLevelClueField == null ? null : (int[]) enchantLevelClueField.get(menu);
+            if (costs == null) return;
+            JsonArray options = new JsonArray();
+            for (int i = 0; i < costs.length; i++) {
+                if (costs[i] <= 0 && (clues == null || clues[i] < 0)) continue;
+                JsonObject option = new JsonObject();
+                option.addProperty("slot", i);
+                option.addProperty("levelCost", Math.max(0, costs[i]));
+                option.addProperty("enchantmentId", "");
+                option.addProperty("level", levels == null ? 0 : Math.max(0, levels[i]));
+                options.add(option);
+            }
+            if (options.size() > 0) snapshot.add("enchantOptions", options);
+        } catch (Throwable failure) {
+            // optional additive field
+        }
+    }
+
     private static void handleRequestInventory(Object player, JsonObject command) throws Exception {
         Object inventory = getInventory.invoke(player);
         Object items = inventoryItemsField.get(inventory);
@@ -1180,6 +1268,7 @@ public final class BridgeHooks {
         if (menu != null && containerMenuIdField != null) {
             snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
         }
+        appendEnchantOptions(snapshot, menu);
         snapshot.add("slots", slots);
         server.send(snapshot);
     }
@@ -1470,6 +1559,8 @@ public final class BridgeHooks {
                 case "click_container_slot" ->
                         handleClickContainerSlotCommand(client, player, command);
                 case "close_screen" -> closeScreen(client, player);
+                case "click_menu_button" -> handleClickMenuButton(client, player, command);
+                case "anvil_rename" -> handleAnvilRename(player, command);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
@@ -2005,6 +2096,25 @@ public final class BridgeHooks {
             containerInputPickup = CONTAINER_INPUTS.get("PICKUP");
             gameModeClick = gameModeClass.getMethod(required("gamemode.click"),
                     int.class, int.class, int.class, clickTypeClass, playerClass2);
+        }
+        if (MAPPING.getProperty("gamemode.clickMenuButton") != null) {
+            gameModeClickButton = gameModeClass.getMethod(required("gamemode.clickMenuButton"), int.class, int.class);
+        }
+        if (MAPPING.getProperty("anvilmenu.class") != null && MAPPING.getProperty("anvilmenu.setItemName") != null) {
+            anvilMenuClass = Class.forName(required("anvilmenu.class"), false, loader);
+            anvilSetItemName = anvilMenuClass.getMethod(required("anvilmenu.setItemName"), String.class);
+        }
+        if (MAPPING.getProperty("enchantmentmenu.class") != null) {
+            enchantmentMenuClass = Class.forName(required("enchantmentmenu.class"), false, loader);
+            if (MAPPING.getProperty("enchantmentmenu.costs") != null) {
+                enchantCostsField = fieldAny(enchantmentMenuClass, required("enchantmentmenu.costs"));
+            }
+            if (MAPPING.getProperty("enchantmentmenu.enchantClue") != null) {
+                enchantClueField = fieldAny(enchantmentMenuClass, required("enchantmentmenu.enchantClue"));
+            }
+            if (MAPPING.getProperty("enchantmentmenu.levelClue") != null) {
+                enchantLevelClueField = fieldAny(enchantmentMenuClass, required("enchantmentmenu.levelClue"));
+            }
         }
         if (MAPPING.getProperty("gamemode.interact") != null) {
             Class<?> interactEntityClass = Class.forName(required("entity.class"), false, loader);

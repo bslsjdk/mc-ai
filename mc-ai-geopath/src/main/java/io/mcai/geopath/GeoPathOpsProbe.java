@@ -790,8 +790,7 @@ public final class GeoPathOpsProbe {
                 return 1;
             }
             // Powered rail: lever adjacent to the powered rail should move the dismounted minecart.
-            long beforeEnv = requestEntities(client, source, "ops-cart-before", 8, deadline) == null ? -1 : 0;
-            JsonObject cartBefore = requestEntities(client, source, "ops-cart-before2", 8, deadline);
+            JsonObject cartBefore = requestEntities(client, source, "ops-cart-before2", 32, deadline);
             double cartX0 = 0, cartZ0 = 0;
             if (cartBefore != null) {
                 for (var element : cartBefore.getAsJsonArray("entities")) {
@@ -807,7 +806,7 @@ public final class GeoPathOpsProbe {
             int powerLeverZ = vehicleGroundZ;
             useBlock(client, powerLeverX, powerLeverY, powerLeverZ);
             drainTicks(client, source, 30, deadline);
-            JsonObject cartAfter = requestEntities(client, source, "ops-cart-after", 8, deadline);
+            JsonObject cartAfter = requestEntities(client, source, "ops-cart-after", 32, deadline);
             double cartX1 = cartX0, cartZ1 = cartZ0;
             if (cartAfter != null) {
                 for (var element : cartAfter.getAsJsonArray("entities")) {
