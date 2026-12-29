@@ -38,6 +38,7 @@ public record CapabilityId(String id) implements Comparable<CapabilityId> {
     public static final CapabilityId SHIELD = of("shield");
     public static final CapabilityId GAME_MODE = of("game.mode");
     public static final CapabilityId FISHING_BITE = of("fishing.bite");
+    public static final CapabilityId VEHICLE_MOUNT = of("vehicle.mount");
 
     public CapabilityId {
         if (id == null || !PATTERN.matcher(id).matches()) {
