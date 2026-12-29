@@ -162,7 +162,16 @@ while true; do
   esac
   NOW=$(date +%s); ELAPSED=$((NOW - START))
   sample "$ROUND" "$PROBE" "$ELAPSED"
-  echo "round=$ROUND probe=$PROBE ok=$OK exit=$CODE elapsed=${ELAPSED}s rss=$(rss_mb)MB threads=$(threads) heap=$(heap_used_mb)MB"
+  FAIL_CLASS="ok"
+  if [ "$OK" != 1 ]; then
+    if grep -q 'player never became controllable' "$OUT" 2>/dev/null; then FAIL_CLASS="player_not_controllable"
+    elif grep -q 'NO_PATH' "$OUT" 2>/dev/null; then FAIL_CLASS="NO_PATH"
+    elif grep -q 'ground support' "$OUT" 2>/dev/null; then FAIL_CLASS="ground_support"
+    elif grep -q 'REPLAN_RETRY_EXHAUSTED' "$OUT" 2>/dev/null; then FAIL_CLASS="REPLAN_RETRY_EXHAUSTED"
+    elif grep -q 'DeathScreen' "$OUT" 2>/dev/null; then FAIL_CLASS="DeathScreen"
+    else FAIL_CLASS="other"; fi
+  fi
+  echo "round=$ROUND probe=$PROBE ok=$OK fail=$FAIL_CLASS exit=$CODE elapsed=${ELAPSED}s rss=$(rss_mb)MB threads=$(threads) heap=$(heap_used_mb)MB" | tee -a "$WORK/memory-report.txt"
   if [ "$OK" != 1 ]; then
     echo "--- probe $ROUND ($PROBE) failed (exit $CODE), tail:"
     tail -5 "$OUT" || true
@@ -179,7 +188,9 @@ sleep 1
 echo "FINAL $(heap_info)" | tee -a "$WORK/memory-report.txt"
 sample $((ROUND + 1)) final "$ELAPSED"
 echo "== summary"
-echo "rounds=$ROUND elapsed=${ELAPSED}s"
+FAIL_COUNT=$(grep -c 'round=.* ok=0' "$WORK/memory-report.txt" 2>/dev/null || true)
+echo "rounds=$ROUND elapsed=${ELAPSED}s failures=${FAIL_COUNT:-0}"
+grep -E 'round=.* ok=0' "$WORK/memory-report.txt" 2>/dev/null | sed -E 's/.*probe=([a-z]+) ok=0 fail=([A-Za-z0-9_]+).*/fail_probe=\1 fail_class=\2/' | tee -a "$WORK/memory-report.txt" || true
 tail -1 "$MEM_CSV"
 echo "--- memory.csv tail"
 tail -5 "$MEM_CSV"

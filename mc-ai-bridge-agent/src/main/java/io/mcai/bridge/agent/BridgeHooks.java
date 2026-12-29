@@ -379,6 +379,19 @@ public final class BridgeHooks {
             updateWorld(currentLevel);
             if (server != null && server.connections() != lastConnections) {
                 lastConnections = server.connections();
+                // A probe/client may close its socket immediately after sending release_input;
+                // if that command was not processed, held keys would keep the player walking
+                // between long-running probe rounds. Always release synthetic input on any
+                // connection-count change (disconnect/reconnect).
+                if (inputOn) {
+                    Object connectedPlayer = playerField.get(client);
+                    if (connectedPlayer != null) {
+                        restoreInput(connectedPlayer);
+                    } else {
+                        inputOn = false;
+                        originalInput = null;
+                    }
+                }
                 if (currentLevel != null) {
                     sendWorldState();
                 }
