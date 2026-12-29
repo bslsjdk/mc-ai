@@ -1820,6 +1820,76 @@ public final class GeoPathOpsProbe {
             }
             System.out.println("GEO_OPS_PROBE_RESPAWN_OK");
 
+            // 27) opt-in villager trade: open merchant menu, read offers, select offer 0, real delta.
+            if (System.getenv("MCAI_OPS_VILLAGER") == null) {
+                System.out.println("GEO_OPS_PROBE_VILLAGER_SKIPPED reason=opt_in");
+            } else {
+                JsonObject vState = awaitPlayerStateJson(client, source, deadline);
+                System.out.println("GEO_OPS_PROBE_VILLAGER_READY x=" + vState.get("x") + " y=" + vState.get("y")
+                        + " z=" + vState.get("z"));
+                drainTicks(client, source, 25, deadline);
+                long villagerId = -1;
+                long vDeadline = Math.min(deadline, System.currentTimeMillis() + 8000L);
+                while (System.currentTimeMillis() < vDeadline && villagerId < 0) {
+                    JsonObject ents = requestEntities(client, source, "ops-villager", 8, vDeadline);
+                    if (ents != null) {
+                        for (var element : ents.getAsJsonArray("entities")) {
+                            JsonObject e = element.getAsJsonObject();
+                            if ("minecraft:villager".equals(e.get("type").getAsString())) {
+                                villagerId = e.get("entityId").getAsLong();
+                                break;
+                            }
+                        }
+                    }
+                    if (villagerId < 0) drainTicks(client, source, 8, vDeadline);
+                }
+                if (villagerId < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED villager missing for trading probe");
+                    return 1;
+                }
+                interactEntity(client, source, villagerId, deadline);
+                drainTicks(client, source, 15, deadline);
+                JsonObject vt = BridgeClient.message("operation_request");
+                vt.addProperty("requestId", "ops-villager-trades");
+                vt.addProperty("operation", "villager.trades");
+                vt.add("arguments", new JsonObject());
+                client.send(vt);
+                JsonObject vtResult = awaitMessage(client, source, "operation_result",
+                        "ops-villager-trades", deadline);
+                JsonObject vtObs = vtResult != null && vtResult.has("observation")
+                        && vtResult.get("observation").isJsonObject()
+                        ? vtResult.getAsJsonObject("observation") : null;
+                int offers = vtObs != null && vtObs.has("offers")
+                        ? vtObs.getAsJsonArray("offers").size() : 0;
+                int level = vtObs != null && vtObs.has("villagerLevel")
+                        ? vtObs.get("villagerLevel").getAsInt() : -1;
+                System.out.println("GEO_OPS_PROBE_VILLAGER_TRADES status="
+                        + (vtResult == null ? "null" : vtResult.get("state").getAsString())
+                        + " offers=" + offers + " level=" + level);
+                if (vtResult == null || offers <= 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED villager.trades returned no offers");
+                    return 1;
+                }
+                JsonObject trade = BridgeClient.message("trade.select");
+                trade.addProperty("offerIndex", 0);
+                trade.addProperty("requestId", "ops-trade-select");
+                client.send(trade);
+                JsonObject tradeResult = awaitTerminalAction(client, source, "ops-trade-select", deadline);
+                boolean tradeOk = tradeResult != null
+                        && "COMPLETED".equals(tradeResult.get("status").getAsString());
+                int used = tradeResult != null && tradeResult.has("stateDelta")
+                        && tradeResult.getAsJsonObject("stateDelta").has("tradesUsed")
+                        ? tradeResult.getAsJsonObject("stateDelta").get("tradesUsed").getAsInt() : -1;
+                System.out.println("GEO_OPS_PROBE_VILLAGER_TRADE_RESULT status="
+                        + (tradeResult == null ? "null" : tradeResult.get("status").getAsString())
+                        + " tradesUsed=" + used + " ok=" + tradeOk);
+                if (!tradeOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED trade.select did not complete");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_VILLAGER_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }

@@ -138,6 +138,22 @@ public final class BridgeHooks {
     private static Method worldBorderIsWithinBounds;
     private static Method packetListenerIsFeatureEnabled;
     private static Method blockRequiredFeatures;
+    private static Class<?> merchantMenuClass;
+    private static Method merchantGetOffers;
+    private static Method merchantGetTraderLevel;
+    private static Method merchantGetTraderXp;
+    private static Method merchantCostA;
+    private static Method merchantCostB;
+    private static Method merchantResult;
+    private static Method merchantUses;
+    private static Method merchantMaxUses;
+    private static Method merchantOutOfStock;
+    private static String pendingTradeRequestId = "";
+    private static JsonObject pendingTradeCommand;
+    private static int pendingTradeOffer = -1;
+    private static int pendingTradeStep;
+    private static long pendingTradeStartTick;
+    private static JsonObject pendingTradeOfferBefore;
     private static String pendingRespawnRequestId = "";
     private static JsonObject pendingRespawnCommand;
     private static long respawnStartTick;
@@ -889,6 +905,25 @@ public final class BridgeHooks {
                     lastPlayerStateJson);
             return;
         }
+        if ("villager.trades".equals(operation)) {
+            try {
+                Object menu = containerMenuField == null ? null : containerMenuField.get(activeClientPlayer());
+                if (menu == null || merchantMenuClass == null || !merchantMenuClass.isInstance(menu)) {
+                    sendOperationResult(requestId, operation, "UNSUPPORTED", false,
+                            "no villager trading menu", operationError("NOT_APPLICABLE",
+                                    "no villager trading menu is open"), new JsonObject());
+                    return;
+                }
+                JsonObject observation = buildVillagerTrades(menu, activeClientPlayer());
+                sendOperationResult(requestId, operation, "VERIFIED", true,
+                        "villager offers from open trading menu", null, observation);
+            } catch (Throwable failure) {
+                sendOperationResult(requestId, operation, "UNSUPPORTED", false,
+                        "villager trades unavailable: " + failure,
+                        operationError("NOT_APPLICABLE", String.valueOf(failure)), new JsonObject());
+            }
+            return;
+        }
         if ("player.experience".equals(operation)) {
             JsonObject observation = new JsonObject();
             if (lastPlayerStateJson.has("experienceLevel")) {
@@ -949,7 +984,8 @@ public final class BridgeHooks {
                 && !wire.equals("anvil_rename") && !wire.equals("player.respawn")
                 && !wire.equals("respawn_player") && !wire.equals("shield.block")
                 && !wire.equals("shield_block") && !wire.equals("game.mode")
-                && !wire.equals("set_game_mode")) {
+                && !wire.equals("set_game_mode") && !wire.equals("trade.select")
+                && !wire.equals("trade_select")) {
             sendOperationResult(requestId, operation, "UNSUPPORTED", false,
                     "unknown operation: " + operation, operationError("NOT_IMPLEMENTED", "unknown operation"),
                     new JsonObject());
@@ -1195,10 +1231,206 @@ public final class BridgeHooks {
                 handleShieldBlock(player, command);
             } else if ("game.mode".equals(type) || "set_game_mode".equals(type)) {
                 handleGameMode(client, player, command);
+            } else if ("trade.select".equals(type) || "trade_select".equals(type)) {
+                handleTradeSelect(client, player, command);
             } else if ("move_item".equals(type) || "inventory_move".equals(type)
                     || "inventory_equip".equals(type)) {
                 handleInventoryMoveCommand(client, player, command, type);
             }
+        }
+    }
+
+    private static Object activeClientPlayer() throws Exception {
+        if (activeClient == null || playerField == null) return null;
+        return playerField.get(activeClient);
+    }
+
+    private static JsonObject stackRef(Object stack) throws Exception {
+        JsonObject ref = new JsonObject();
+        if (stack == null || (Boolean) stackIsEmpty.invoke(stack)) {
+            ref.addProperty("itemId", "");
+            ref.addProperty("count", 0);
+            return ref;
+        }
+        Object item = stackGetItem.invoke(stack);
+        ref.addProperty("itemId", String.valueOf(registryGetKey.invoke(itemRegistry, item)));
+        ref.addProperty("count", ((Number) stackGetCount.invoke(stack)).intValue());
+        return ref;
+    }
+
+    private static JsonObject offerJson(Object offer, int index) throws Exception {
+        JsonObject entry = new JsonObject();
+        entry.addProperty("index", index);
+        entry.add("itemCostA", stackRef(merchantCostA.invoke(offer)));
+        entry.add("itemCostB", stackRef(merchantCostB.invoke(offer)));
+        entry.add("result", stackRef(merchantResult.invoke(offer)));
+        entry.addProperty("uses", ((Number) merchantUses.invoke(offer)).intValue());
+        entry.addProperty("maxUses", ((Number) merchantMaxUses.invoke(offer)).intValue());
+        boolean out = (Boolean) merchantOutOfStock.invoke(offer);
+        entry.addProperty("tradeable", !out);
+        return entry;
+    }
+
+    private static int countInventoryItem(Object player, String itemId) {
+        try {
+            Object inventory = getInventory.invoke(player);
+            Object items = inventoryItemsField.get(inventory);
+            int total = 0;
+            for (Object stack : (Iterable<?>) items) {
+                if (stack == null || (Boolean) stackIsEmpty.invoke(stack)) continue;
+                Object item = stackGetItem.invoke(stack);
+                if (itemId.equals(String.valueOf(registryGetKey.invoke(itemRegistry, item)))) {
+                    total += ((Number) stackGetCount.invoke(stack)).intValue();
+                }
+            }
+            return total;
+        } catch (Throwable failure) {
+            return -1;
+        }
+    }
+
+    private static JsonObject buildVillagerTrades(Object menu, Object player) throws Exception {
+        JsonObject observation = new JsonObject();
+        com.google.gson.JsonArray offers = new com.google.gson.JsonArray();
+        Object list = merchantGetOffers.invoke(menu);
+        int index = 0;
+        if (list != null) {
+            for (Object offer : (Iterable<?>) list) {
+                if (offer == null) continue;
+                offers.add(offerJson(offer, index++));
+            }
+        }
+        observation.add("offers", offers);
+        observation.addProperty("villagerLevel", ((Number) merchantGetTraderLevel.invoke(menu)).intValue());
+        observation.addProperty("xp", ((Number) merchantGetTraderXp.invoke(menu)).intValue());
+        int emeralds = player == null ? -1 : countInventoryItem(player, "minecraft:emerald");
+        if (emeralds >= 0) observation.addProperty("emeraldBalance", emeralds);
+        return observation;
+    }
+
+    private static void handleTradeSelect(Object client, Object player, JsonObject command) {
+        try {
+            if (merchantMenuClass == null || gameModeClickButton == null || containerMenuField == null
+                    || containerMenuIdField == null || gameModeClick == null || containerMenuSlotsField == null) {
+                sendActionResult(command, "trade.select", "REJECTED", 0,
+                        "merchant trading mapping missing", "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            Object menu = containerMenuField.get(player);
+            if (menu == null || !merchantMenuClass.isInstance(menu)) {
+                sendActionResult(command, "trade.select", "REJECTED", 0,
+                        "no villager trading menu", "NOT_APPLICABLE", new JsonObject());
+                return;
+            }
+            int offerIndex = command.has("offerIndex") ? command.get("offerIndex").getAsInt() : -1;
+            Object list = merchantGetOffers.invoke(menu);
+            java.util.List<Object> offers = new java.util.ArrayList<>();
+            if (list != null) for (Object offer : (Iterable<?>) list) offers.add(offer);
+            if (offerIndex < 0 || offerIndex >= offers.size()) {
+                sendActionResult(command, "trade.select", "REJECTED", 0,
+                        "offerIndex out of range: " + offerIndex, "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            if (!pendingTradeRequestId.isEmpty()) {
+                sendActionResult(command, "trade.select", "REJECTED", 0,
+                        "another trade selection is pending", "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            Object offer = offers.get(offerIndex);
+            pendingTradeOfferBefore = offerJson(offer, offerIndex);
+            int containerId = containerMenuIdField.getInt(menu);
+            gameModeClickButton.invoke(gameModeField.get(client), containerId, offerIndex);
+            pendingTradeRequestId = command.has("requestId") ? command.get("requestId").getAsString() : "";
+            pendingTradeCommand = command;
+            pendingTradeOffer = offerIndex;
+            pendingTradeStep = 0;
+            pendingTradeStartTick = tickCount;
+            if (!pendingTradeRequestId.isEmpty()) {
+                JsonObject started = new JsonObject();
+                started.addProperty("requestId", pendingTradeRequestId);
+                started.addProperty("offerIndex", offerIndex);
+                sendActionResult(command, "trade.select", "STARTED", 0, "offer selected", "", started);
+            }
+            log("MC_AI_AGENT_TRADE_SELECT tick=" + tickCount + " offerIndex=" + offerIndex);
+        } catch (Throwable failure) {
+            sendActionResult(command, "trade.select", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_TRADE_SELECT_ERROR " + failure);
+        }
+    }
+
+    private static void completePendingTrade() {
+        if (pendingTradeRequestId.isEmpty()) return;
+        long elapsed = tickCount - pendingTradeStartTick;
+        if (pendingTradeStep == 0 && elapsed >= 4) {
+            try {
+                Object player = activeClientPlayer();
+                if (player == null) return;
+                Object menu = containerMenuField.get(player);
+                if (menu == null || merchantMenuClass == null || !merchantMenuClass.isInstance(menu)) {
+                    sendActionResult(pendingTradeCommand, "trade.select", "FAILED", 0,
+                            "trading menu closed before taking result", "NOT_APPLICABLE", new JsonObject());
+                    pendingTradeRequestId = "";
+                    return;
+                }
+                Object clickValue = CONTAINER_INPUTS.get("QUICK_MOVE");
+                if (gameModeClick == null || clickValue == null) {
+                    sendActionResult(pendingTradeCommand, "trade.select", "FAILED", 0,
+                            "QUICK_MOVE container input missing", "UNSUPPORTED", new JsonObject());
+                    pendingTradeRequestId = "";
+                    return;
+                }
+                int containerId = containerMenuIdField.getInt(menu);
+                gameModeClick.invoke(gameModeField.get(activeClient), containerId, 2, 0, clickValue, player);
+                pendingTradeStep = 1;
+            } catch (Throwable failure) {
+                sendActionResult(pendingTradeCommand, "trade.select", "FAILED", 0,
+                        String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                pendingTradeRequestId = "";
+            }
+            return;
+        }
+        if (pendingTradeStep == 1 && elapsed >= 10) {
+            try {
+                Object player = activeClientPlayer();
+                Object menu = player == null ? null : containerMenuField.get(player);
+                JsonObject delta = new JsonObject();
+                delta.addProperty("offerIndex", pendingTradeOffer);
+                if (menu != null && merchantMenuClass != null && merchantMenuClass.isInstance(menu)) {
+                    java.util.List<Object> offers = new java.util.ArrayList<>();
+                    Object list = merchantGetOffers.invoke(menu);
+                    if (list != null) for (Object offer : (Iterable<?>) list) offers.add(offer);
+                    if (pendingTradeOffer >= 0 && pendingTradeOffer < offers.size()) {
+                        JsonObject after = offerJson(offers.get(pendingTradeOffer), pendingTradeOffer);
+                        delta.add("resultItem", after.get("result"));
+                        delta.addProperty("resultCount", after.getAsJsonObject("result").get("count").getAsInt());
+                        delta.addProperty("tradesUsed", after.get("uses").getAsInt());
+                        delta.addProperty("usesBefore", pendingTradeOfferBefore.get("uses").getAsInt());
+                    }
+                }
+                if (!delta.has("resultItem")) {
+                    JsonObject resultRef = new JsonObject();
+                    resultRef.addProperty("itemId", "");
+                    resultRef.addProperty("count", 0);
+                    delta.add("resultItem", resultRef);
+                    delta.addProperty("resultCount", 0);
+                    delta.addProperty("tradesUsed", 0);
+                    delta.addProperty("usesBefore", 0);
+                }
+                sendActionResult(pendingTradeCommand, "trade.select", "COMPLETED", 0,
+                        "trade selected and result quick-moved", "", delta);
+                pendingTradeRequestId = "";
+                pendingTradeCommand = null;
+                pendingTradeOffer = -1;
+            } catch (Throwable failure) {
+                sendActionResult(pendingTradeCommand, "trade.select", "FAILED", 0,
+                        String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                pendingTradeRequestId = "";
+            }
+        } else if (elapsed > 80) {
+            sendActionResult(pendingTradeCommand, "trade.select", "FAILED", 0,
+                    "trade selection/result timed out", "TIMEOUT", new JsonObject());
+            pendingTradeRequestId = "";
         }
     }
 
@@ -1952,6 +2184,7 @@ public final class BridgeHooks {
                 case "player.respawn", "respawn_player" -> handleRespawn(player, command);
                 case "shield.block", "shield_block" -> handleShieldBlock(player, command);
                 case "game.mode", "set_game_mode" -> handleGameMode(client, player, command);
+                case "trade.select", "trade_select" -> handleTradeSelect(client, player, command);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
@@ -2263,6 +2496,7 @@ public final class BridgeHooks {
         state.addProperty("dimension", dimension);
         lastPlayerStateJson = state.deepCopy();
         completePendingRespawn(state);
+        completePendingTrade();
         server.send(state);
     }
 
@@ -2523,6 +2757,19 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.isBlocking") != null) {
             Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
             livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("merchantmenu.class") != null) {
+            merchantMenuClass = Class.forName(required("merchantmenu.class"), false, loader);
+            merchantGetOffers = merchantMenuClass.getMethod(required("merchantmenu.getOffers"));
+            merchantGetTraderLevel = merchantMenuClass.getMethod(required("merchantmenu.getTraderLevel"));
+            merchantGetTraderXp = merchantMenuClass.getMethod(required("merchantmenu.getTraderXp"));
+            Class<?> offerClass = Class.forName(required("merchantoffer.class"), false, loader);
+            merchantCostA = offerClass.getMethod(required("merchantoffer.getCostA"));
+            merchantCostB = offerClass.getMethod(required("merchantoffer.getCostB"));
+            merchantResult = offerClass.getMethod(required("merchantoffer.getResult"));
+            merchantUses = offerClass.getMethod(required("merchantoffer.getUses"));
+            merchantMaxUses = offerClass.getMethod(required("merchantoffer.getMaxUses"));
+            merchantOutOfStock = offerClass.getMethod(required("merchantoffer.isOutOfStock"));
         }
         if (MAPPING.getProperty("level.getWorldBorder") != null) {
             levelGetWorldBorder = levelClass.getMethod(required("level.getWorldBorder"));

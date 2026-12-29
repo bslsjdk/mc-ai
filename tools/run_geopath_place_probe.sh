@@ -125,6 +125,7 @@ GIVEN_XP=0
 GIVEN_GAMEMODE=0
 GIVEN_SHIELD=0
 GIVEN_RESPAWN=0
+GIVEN_VILLAGER=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -282,6 +283,16 @@ for LOOP in $(seq 1 420); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_VILLAGER" = 0 ] && grep -q '^GEO_OPS_PROBE_VILLAGER_READY ' "$WORK/ops.out"; then
+      VXYZ=$(read_marker_xyz GEO_OPS_PROBE_VILLAGER_READY)
+      VX=$(echo "$VXYZ" | awk '{print $1}'); VY=$(echo "$VXYZ" | awk '{print $2}'); VZ=$(echo "$VXYZ" | awk '{print $3}')
+      if [ -n "$VX" ] && [ -n "$VZ" ]; then
+        echo "summon minecraft:villager $(awk -v x="$VX" 'BEGIN{printf "%.2f", x+1.5}') $VY $(awk -v z="$VZ" 'BEGIN{printf "%.2f", z+0.5}') {VillagerData:{profession:\"minecraft:farmer\",level:2}}" >&3
+        echo "give Tester minecraft:emerald 64" >&3
+        echo "give Tester minecraft:wheat 64" >&3
+        GIVEN_VILLAGER=1
+      fi
     fi
     if [ "$GIVEN_BOW" = 0 ] && grep -q '^GEO_OPS_PROBE_BOW_READY ' "$WORK/ops.out"; then
       echo "kill @e[type=minecraft:slime]" >&3
