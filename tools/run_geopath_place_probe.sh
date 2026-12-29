@@ -234,7 +234,7 @@ for _ in $(seq 1 420); do
       if [ -n "$AX" ] && [ -n "$AZ" ]; then
         echo "setblock $AX $AY $AZ minecraft:air" >&3
         echo "setblock $AX $((AY+1)) $AZ minecraft:air" >&3
-        echo "setblock $AX $((AY+3)) $AZ minecraft:air" >&3
+        echo "setblock $AX $((AY+2)) $AZ minecraft:air" >&3
         GIVEN_AIR_OFF=1
       fi
     fi
