@@ -341,6 +341,7 @@ def main():
             put(ckey + ".class", need(classes, cname)["obf"])
     if has_class(classes, "net.minecraft.world.level.Level"):
         lvl_cls = need(classes, "net.minecraft.world.level.Level")
+        put("worldlevel.class", lvl_cls["obf"])
         picked = try_pick_method(lvl_cls, "registryAccess")
         if picked is not None:
             put("level.registryAccess", picked)
@@ -350,12 +351,12 @@ def main():
         picked = try_pick(ra, "net.minecraft.core.Registry registryOrThrow(net.minecraft.resources.ResourceKey)")
         if picked is not None:
             put("registryaccess.registryOrThrow", picked)
-    for ckey, cname in (("resourcekey", "net.minecraft.resources.ResourceKey"),
-                        ("packet", "net.minecraft.network.protocol.Packet")):
+    for ckey, cname in (("packet", "net.minecraft.network.protocol.Packet"),):
         if has_class(classes, cname):
             put(ckey + ".class", need(classes, cname)["obf"])
     if has_class(classes, "net.minecraft.core.registries.Registries"):
         regs = need(classes, "net.minecraft.core.registries.Registries")
+        put("registries.class", regs["obf"])
         if "ENCHANTMENT" in regs["fields"]:
             put("registries.ENCHANTMENT", regs["fields"]["ENCHANTMENT"])
     if has_class(classes, "net.minecraft.core.IdMap"):
