@@ -175,3 +175,21 @@
   `ensureHasSentCarriedItem`、`startUseItem`、`startUsingItem` 等）；26.3 state probe 已通过，
   但尚需用最新 mapping 重跑并补 26.3 的 place/ops/crafting/furnace/container 与 headless 证据。
 - 26.3 操作/容器/无画面未验证前仍按 A 的版本分层（EXPERIMENTAL）记录，不宣称全能力 supported。
+
+
+## 7. 26.3 packet hook 安装根因（本轮定位，A 协作）
+
+- 26.3 place-probe 无 block_delta 且 client log 无 `PACKET_HOOKS_INSTALLED`；根因有两层，均为
+  identity mapping 点分名 vs JVM 内部斜杠名：
+  1. `packetlistener.class=net.minecraft.client.multiplayer.ClientPacketListener`（点分）直接传给
+     `PacketHookTransformer`，transform 收到的 `className` 是 `net/minecraft/.../ClientPacketListener`
+     永远不匹配 → 类虽加载但 transformer 不处理（state/headless 不需要 packet hook 所以没暴露）。
+  2. 修 target 归一化后 `PACKET_HOOKS_INSTALLED` 命中但 `count=0`：`packetlistener.*.desc` 的
+     descriptor 也是点分 `(Lnet.minecraft...Packet;)V`，JVM 方法描述符是斜杠
+     `(Lnet/minecraft/...Packet;)V` → `hooksByMethodKey.get(name+desc)` 永远 miss。
+- 修复（`220b7b0`/`d590975`）：`BridgeAgent` 对 target 和 desc 做 `.`→`/`，`PacketHookTransformer`
+  构造器也统一归一化 target 和 hook key；加 `PACKET_SETUP`/`PACKET_TRANSFORMER_ADDED`/`SKIPPED`/
+  `PACKET_TARGET_MISMATCH` 诊断日志。
+- 待 A 用 `d590975`/`a5fde3d` 重跑 26.3 place/ops/crafting/furnace：预期
+  `MC_AI_AGENT_PACKET_HOOKS_INSTALLED ... count=4` 和 block_delta 出现；拿到真机证据前 26.3 仍
+  EXPERIMENTAL（state/headless 已成功）。

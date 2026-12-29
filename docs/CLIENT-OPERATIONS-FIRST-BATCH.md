@@ -154,3 +154,6 @@
   放在地面后验证 `entities_snapshot` 出现 `minecraft:minecart`（真机证据待 CI 结果；不胜提前宣称）。
 - 26.3 packet hook 根因：identity mapping 点分 class 名 vs ClassFileTransformer 斜杠名；已在
   `BridgeAgent` + `PacketHookTransformer` 归一化（`220b7b0`），加 `PACKET_SETUP` 诊断日志。
+
+- 红石/矿车真机通过（`docs/CLIENT-REDSTONE-VEHICLE.md`）：`REDSTONE_ON 14→16`/`OFF 14`、
+  `VEHICLE_MINECART placed=true`；矿车需点击 rail 方块（`MinecartItem.useOn` 要求 BlockTags.RAILS）。
