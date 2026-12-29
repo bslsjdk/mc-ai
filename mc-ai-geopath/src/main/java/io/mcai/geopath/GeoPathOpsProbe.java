@@ -752,25 +752,111 @@ public final class GeoPathOpsProbe {
             useBlock(client, railX, railY, railZ);
             drainTicks(client, source, 12, deadline);
             long cartDeadline = System.currentTimeMillis() + 8000L;
-            boolean cartSeen = false;
-            while (System.currentTimeMillis() < cartDeadline && !cartSeen) {
+            long cartId = -1;
+            while (System.currentTimeMillis() < cartDeadline && cartId < 0) {
                 JsonObject entities = requestEntities(client, source, "ops-vehicle", 8, cartDeadline);
                 if (entities != null) {
                     for (var element : entities.getAsJsonArray("entities")) {
-                        if ("minecraft:minecart".equals(element.getAsJsonObject().get("type").getAsString())) {
-                            cartSeen = true;
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:minecart".equals(entity.get("type").getAsString())) {
+                            cartId = entity.get("entityId").getAsLong();
                             break;
                         }
                     }
                 }
-                if (!cartSeen) drainTicks(client, source, 8, cartDeadline);
+                if (cartId < 0) drainTicks(client, source, 8, cartDeadline);
             }
-            System.out.println("GEO_OPS_PROBE_VEHICLE_MINECART placed=" + cartSeen + " ok=" + cartSeen);
-            if (!cartSeen) {
+            System.out.println("GEO_OPS_PROBE_VEHICLE_MINECART placed=" + (cartId >= 0) + " ok=" + (cartId >= 0));
+            if (cartId < 0) {
                 System.err.println("GEO_OPS_PROBE_FAILED minecart entity was not observed");
                 return 1;
             }
+            // Minecart mount/dismount: interact mounts; sneak input dismounts.
+            interactEntity(client, source, cartId, deadline);
+            boolean mounted = awaitPassenger(client, source, true, deadline);
+            System.out.println("GEO_OPS_PROBE_MINECART_MOUNT passenger=" + mounted + " ok=" + mounted);
+            if (!mounted) {
+                System.err.println("GEO_OPS_PROBE_FAILED minecart mount did not set passenger");
+                return 1;
+            }
+            sendInput(client, 0f, 0f, false, true, false);
+            drainTicks(client, source, 14, deadline);
+            client.send(BridgeClient.message("release_input"));
+            boolean dismounted = awaitPassenger(client, source, false, deadline);
+            System.out.println("GEO_OPS_PROBE_MINECART_DISMOUNT passenger=" + dismounted + " ok=" + dismounted);
+            if (!dismounted) {
+                System.err.println("GEO_OPS_PROBE_FAILED minecart dismount did not clear passenger");
+                return 1;
+            }
             System.out.println("GEO_OPS_PROBE_VEHICLE_OK");
+
+            // 15) boat: cast/place oak_boat on a water source and mount/dismount.
+            int waterX = bx;
+            int waterY = by - 1;
+            int waterZ = bz - 2;
+            System.out.println("GEO_OPS_PROBE_BOAT_READY x=" + waterX + " y=" + waterY + " z=" + waterZ);
+            drainTicks(client, source, 20, deadline);
+            requestBlocks(client, source, "ops-boat-water", waterX, waterY, waterZ, waterX, waterY, waterZ, deadline);
+            if (!"minecraft:water".equals(source.blockIdAt(waterX, waterY, waterZ))) {
+                System.err.println("GEO_OPS_PROBE_FAILED water block missing for boat: "
+                        + source.blockIdAt(waterX, waterY, waterZ));
+                return 1;
+            }
+            int boatSlot = awaitHotbarItem(client, source, "minecraft:oak_boat", deadline);
+            if (boatSlot < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED oak_boat missing from hotbar");
+                return 1;
+            }
+            selectSlot(client, boatSlot);
+            drainTicks(client, source, 6, deadline);
+            double bdx = waterX + 0.5 - start.x();
+            double bdy = waterY + 0.5 - (start.y() + 1.62);
+            double bdz = waterZ + 0.5 - start.z();
+            float boatYaw = (float) (Math.toDegrees(Math.atan2(bdz, bdx)) - 90.0);
+            float boatPitch = (float) (-Math.toDegrees(Math.atan2(bdy, Math.hypot(bdx, bdz))));
+            client.send(BridgeClient.setLook(boatYaw, boatPitch));
+            drainTicks(client, source, 14, deadline);
+            JsonObject boatUse = BridgeClient.message("action_use");
+            boatUse.addProperty("hand", "main");
+            client.send(boatUse);
+            drainTicks(client, source, 14, deadline);
+            long boatDeadline = System.currentTimeMillis() + 8000L;
+            long boatId = -1;
+            while (System.currentTimeMillis() < boatDeadline && boatId < 0) {
+                JsonObject entities = requestEntities(client, source, "ops-boat", 8, boatDeadline);
+                if (entities != null) {
+                    for (var element : entities.getAsJsonArray("entities")) {
+                        JsonObject entity = element.getAsJsonObject();
+                        if ("minecraft:oak_boat".equals(entity.get("type").getAsString())) {
+                            boatId = entity.get("entityId").getAsLong();
+                            break;
+                        }
+                    }
+                }
+                if (boatId < 0) drainTicks(client, source, 8, boatDeadline);
+            }
+            System.out.println("GEO_OPS_PROBE_BOAT_PLACED placed=" + (boatId >= 0) + " ok=" + (boatId >= 0));
+            if (boatId < 0) {
+                System.err.println("GEO_OPS_PROBE_FAILED oak_boat entity was not observed");
+                return 1;
+            }
+            interactEntity(client, source, boatId, deadline);
+            boolean boatMounted = awaitPassenger(client, source, true, deadline);
+            System.out.println("GEO_OPS_PROBE_BOAT_MOUNT passenger=" + boatMounted + " ok=" + boatMounted);
+            if (!boatMounted) {
+                System.err.println("GEO_OPS_PROBE_FAILED boat mount did not set passenger");
+                return 1;
+            }
+            sendInput(client, 0f, 0f, false, true, false);
+            drainTicks(client, source, 14, deadline);
+            client.send(BridgeClient.message("release_input"));
+            boolean boatDismounted = awaitPassenger(client, source, false, deadline);
+            System.out.println("GEO_OPS_PROBE_BOAT_DISMOUNT passenger=" + boatDismounted + " ok=" + boatDismounted);
+            if (!boatDismounted) {
+                System.err.println("GEO_OPS_PROBE_FAILED boat dismount did not clear passenger");
+                return 1;
+            }
+            System.out.println("GEO_OPS_PROBE_BOAT_OK");
 
             // 15) protocol alignment: capability snapshot + operation_request/action_result/operation_result.
             JsonObject capRequest = BridgeClient.message("request_capabilities");
@@ -849,6 +935,45 @@ public final class GeoPathOpsProbe {
                     + " ok=" + blocksOpOk);
             if (!blocksOpOk) {
                 System.err.println("GEO_OPS_PROBE_FAILED world.blocks operation wrapper not VERIFIED");
+                return 1;
+            }
+            JsonObject entitiesOp = BridgeClient.message("operation_request");
+            entitiesOp.addProperty("requestId", "ops-op-entities");
+            entitiesOp.addProperty("operation", "world.entities");
+            JsonObject entityArgs = new JsonObject();
+            entityArgs.addProperty("radius", 8);
+            entitiesOp.add("arguments", entityArgs);
+            client.send(entitiesOp);
+            JsonObject entitiesOpResult = awaitMessage(client, source, "operation_result", "ops-op-entities", deadline);
+            boolean entitiesOpOk = entitiesOpResult != null
+                    && "VERIFIED".equals(entitiesOpResult.get("state").getAsString())
+                    && entitiesOpResult.has("observation")
+                    && entitiesOpResult.getAsJsonObject("observation").has("entities");
+            System.out.println("GEO_OPS_PROBE_OPERATION_ENTITIES state="
+                    + (entitiesOpResult == null ? "null" : entitiesOpResult.get("state").getAsString())
+                    + " ok=" + entitiesOpOk);
+            if (!entitiesOpOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED world.entities operation wrapper not VERIFIED");
+                return 1;
+            }
+            // Operation wrapper while a screen is open (inventory observation).
+            client.send(BridgeClient.message("open_inventory"));
+            drainTicks(client, source, 8, deadline);
+            JsonObject screenOp = BridgeClient.message("operation_request");
+            screenOp.addProperty("requestId", "ops-op-screen");
+            screenOp.addProperty("operation", "inventory");
+            client.send(screenOp);
+            JsonObject screenOpResult = awaitMessage(client, source, "operation_result", "ops-op-screen", deadline);
+            boolean screenOpOk = screenOpResult != null && "VERIFIED".equals(screenOpResult.get("state").getAsString())
+                    && screenOpResult.has("observation")
+                    && screenOpResult.getAsJsonObject("observation").has("slots");
+            System.out.println("GEO_OPS_PROBE_OPERATION_SCREEN state="
+                    + (screenOpResult == null ? "null" : screenOpResult.get("state").getAsString())
+                    + " ok=" + screenOpOk);
+            client.send(BridgeClient.message("close_screen"));
+            drainTicks(client, source, 8, deadline);
+            if (!screenOpOk) {
+                System.err.println("GEO_OPS_PROBE_FAILED operation wrapper while screen open not VERIFIED");
                 return 1;
             }
 
@@ -1087,6 +1212,32 @@ public final class GeoPathOpsProbe {
             }
         }
         return null;
+    }
+
+    private static void sendInput(BridgeClient client, float forward, float sideways, boolean jump,
+                                  boolean sneak, boolean sprint) throws Exception {
+        JsonObject input = BridgeClient.message("set_input");
+        input.addProperty("forward", forward);
+        input.addProperty("sideways", sideways);
+        input.addProperty("jump", jump);
+        input.addProperty("sneak", sneak);
+        input.addProperty("sprint", sprint);
+        client.send(input);
+    }
+
+    private static boolean awaitPassenger(BridgeClient client, BridgeWorldStateSource source, boolean expected,
+                                          long deadline) throws Exception {
+        long limit = Math.min(deadline, System.currentTimeMillis() + 8000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for passenger state");
+            source.apply(message);
+            if ("player_state".equals(message.get("type").getAsString())) {
+                boolean passenger = message.has("passenger") && message.get("passenger").getAsBoolean();
+                if (passenger == expected) return true;
+            }
+        }
+        return false;
     }
 
     private static JsonObject awaitMessage(BridgeClient client, BridgeWorldStateSource source, String type,

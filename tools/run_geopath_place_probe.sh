@@ -105,6 +105,7 @@ GIVEN_FARM=0
 GIVEN_BREED=0
 GIVEN_REDSTONE=0
 GIVEN_VEHICLE=0
+GIVEN_BOAT=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -198,6 +199,15 @@ for _ in $(seq 1 420); do
         echo "setblock $VX $((VY+1)) $VZ minecraft:rail" >&3
         echo "give Tester minecraft:minecart 1" >&3
         GIVEN_VEHICLE=1
+      fi
+    fi
+    if [ "$GIVEN_BOAT" = 0 ] && grep -q '^GEO_OPS_PROBE_BOAT_READY ' "$WORK/ops.out"; then
+      WXYZ=$(read_marker_xyz GEO_OPS_PROBE_BOAT_READY)
+      WX=$(echo "$WXYZ" | awk '{print $1}'); WY=$(echo "$WXYZ" | awk '{print $2}'); WZ=$(echo "$WXYZ" | awk '{print $3}')
+      if [ -n "$WX" ] && [ -n "$WZ" ]; then
+        echo "setblock $WX $WY $WZ minecraft:water" >&3
+        echo "give Tester minecraft:oak_boat 1" >&3
+        GIVEN_BOAT=1
       fi
     fi
   fi
