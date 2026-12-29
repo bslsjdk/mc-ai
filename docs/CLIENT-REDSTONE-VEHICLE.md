@@ -29,3 +29,9 @@
   输出 `BOAT_SKIPPED reason=unresolved_BoatItem_prediction_collision`，`MCAI_OPS_BOAT=1` 可复现；
   不把 skipped 当通过；26.3 同样跳过（其余 26.3 ops 全通过，见交接 §15）。
 - 矿车移动/红石动力、船上下/乘船未做。
+
+
+## 17. 矿车动力场景（2026-12-29 修复）
+- 1.21.1/26.3 真机均观察到：空矿车停在**单格** powered_rail 上、玩家已离开、lever 切换且 rail stateId 变为 powered，但矿车位置完全不动；空车静止时单格 powered rail 不足以启动（更接近原版需要轨道/乘员或已有速度）。
+- 探针改为**3 格直线轨道（默认 north_south）**：中心 powered_rail，前后 `rail` + `rail`，旁边 lever 供能；玩家上下车后 tp 到旁 2 格，再拉杆验证 `MINECART_MOVE` 位移；不满足仍 fail，判据未放宽；骑乘重试 fallback 保留。
+- 待真机验证；未过前不宣称。
