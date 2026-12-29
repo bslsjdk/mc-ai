@@ -252,11 +252,22 @@ public final class GeoPathPlaceProbe {
             requestAndWait(client, source, "place-target-before", gx, by, gz, gx, by, gz, actionDeadline);
             requestAndWait(client, source, "place-clicked-before", clickedX, clickedY, clickedZ,
                     clickedX, clickedY, clickedZ, actionDeadline);
+            JsonObject invSel = requestInventoryMessage(client, source, "place-inv-sel", actionDeadline);
+            int selectedNow = invSel != null && invSel.has("selectedSlot") ? invSel.get("selectedSlot").getAsInt() : -1;
+            String selectedItem = "";
+            if (invSel != null) {
+                for (var element : invSel.getAsJsonArray("slots")) {
+                    JsonObject slot = element.getAsJsonObject();
+                    if (slot.get("slot").getAsInt() == selectedNow) {
+                        selectedItem = slot.get("itemId").getAsString() + "x" + slot.get("count").getAsInt();
+                    }
+                }
+            }
             System.out.println("GEO_PLACE_PROBE_TARGET_BEFORE block=" + source.blockIdAt(gx, by, gz)
                     + " state=" + source.stateIdAt(gx, by, gz)
                     + " clickedBlock=" + source.blockIdAt(clickedX, clickedY, clickedZ)
                     + " clickedState=" + source.stateIdAt(clickedX, clickedY, clickedZ)
-                    + " selectedSlot=" + stoneHotbar);
+                    + " selectedSlot=" + selectedNow + " selectedItem=" + selectedItem);
 
             Integer stateBefore = source.stateIdAt(gx, by, gz);
             // 4) action_use on the clicked block's UP face
@@ -383,6 +394,24 @@ public final class GeoPathPlaceProbe {
             if (dy <= tolerance && Math.abs(curPitch - pitch) <= tolerance) return true;
         }
         return false;
+    }
+
+    private static JsonObject requestInventoryMessage(BridgeClient client, BridgeWorldStateSource source,
+                                                      String id, long deadline) throws Exception {
+        JsonObject request = BridgeClient.message("request_inventory");
+        request.addProperty("requestId", id);
+        client.send(request);
+        long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for inventory");
+            source.apply(message);
+            if ("inventory_snapshot".equals(message.get("type").getAsString())
+                    && id.equals(message.get("requestId").getAsString())) {
+                return message;
+            }
+        }
+        return null;
     }
 
     private static Map<String, Integer> requestInventory(BridgeClient client, BridgeWorldStateSource source,
