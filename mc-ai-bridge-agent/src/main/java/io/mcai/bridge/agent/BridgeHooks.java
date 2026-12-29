@@ -138,6 +138,8 @@ public final class BridgeHooks {
     private static Method worldBorderIsWithinBounds;
     private static Method packetListenerIsFeatureEnabled;
     private static Method blockRequiredFeatures;
+    private static Method itemGetPlayerPovHitResult;
+    private static Object clipFluidAny;
     private static Class<?> merchantMenuClass;
     private static Method merchantGetOffers;
     private static Method merchantGetTraderLevel;
@@ -1979,10 +1981,26 @@ public final class BridgeHooks {
                         sendActionResult(command, "action_use", "COMPLETED", 0,
                                 "useItemOn result=" + result, "", new JsonObject());
                     } else {
+                        String ray = "unavailable";
+                        try {
+                            if (itemGetPlayerPovHitResult != null && clipFluidAny != null) {
+                                Object level = levelField.get(client);
+                                Object hit = itemGetPlayerPovHitResult.invoke(null, level, player, clipFluidAny);
+                                ray = String.valueOf(hit);
+                            }
+                        } catch (Throwable failure) {
+                            ray = "error=" + failure;
+                        }
                         Object result = gameModeUseItem.invoke(gameMode, player, hand);
-                        log("MC_AI_AGENT_USE_ITEM_NO_COORD result=" + result + " tick=" + tickCount);
+                        log("MC_AI_AGENT_USE_ITEM_NO_COORD result=" + result + " tick=" + tickCount
+                                + " gameMode=" + (lastPlayerStateJson.has("gameMode")
+                                ? lastPlayerStateJson.get("gameMode").getAsString() : "?")
+                                + " pos=" + (lastPlayerStateJson.has("x") ? lastPlayerStateJson.get("x") : "?")
+                                + "," + (lastPlayerStateJson.has("y") ? lastPlayerStateJson.get("y") : "?")
+                                + "," + (lastPlayerStateJson.has("z") ? lastPlayerStateJson.get("z") : "?")
+                                + " ray=" + ray);
                         sendActionResult(command, "action_use", "COMPLETED", 0,
-                                "useItem result=" + result, "", new JsonObject());
+                                "useItem result=" + result + " ray=" + ray, "", new JsonObject());
                     }
                 }
                 case "action_attack" -> {
@@ -2757,6 +2775,22 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.isBlocking") != null) {
             Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
             livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("item.getPlayerPOVHitResult") != null
+                && MAPPING.getProperty("clipcontextfluid.class") != null
+                && MAPPING.getProperty("clipcontextfluid.ANY") != null) {
+            try {
+                Class<?> itemCls = Class.forName(required("item.class"), false, loader);
+                Class<?> levelCls = Class.forName(required("level.class"), false, loader);
+                Class<?> playerCls = Class.forName(required("localplayer.class"), false, loader);
+                Class<?> fluidCls = Class.forName(required("clipcontextfluid.class"), false, loader);
+                itemGetPlayerPovHitResult = itemCls.getMethod(required("item.getPlayerPOVHitResult"),
+                        levelCls, playerCls, fluidCls);
+                clipFluidAny = fluidCls.getField(required("clipcontextfluid.ANY")).get(null);
+            } catch (Throwable ignored) {
+                itemGetPlayerPovHitResult = null;
+                clipFluidAny = null;
+            }
         }
         if (MAPPING.getProperty("merchantmenu.class") != null) {
             merchantMenuClass = Class.forName(required("merchantmenu.class"), false, loader);
