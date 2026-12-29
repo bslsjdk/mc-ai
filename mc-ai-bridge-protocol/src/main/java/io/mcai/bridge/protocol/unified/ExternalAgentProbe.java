@@ -167,6 +167,7 @@ public final class ExternalAgentProbe {
                 sleep(200);
             }
             require(container != null && logSlot >= 0, "crafting table screen/inventory not observed: slot=" + logSlot);
+            System.out.println("EXT_PROBE_CONTAINER_BEFORE " + nonEmptySlots(container));
             OperationResult moveLog = client.executeOperation(UnifiedOperations.INVENTORY_MOVE,
                     JsonParser.parseString("{\"fromSlot\":" + logSlot + ",\"toSlot\":1,\"button\":0}")
                             .getAsJsonObject(), 10000);
@@ -181,6 +182,7 @@ public final class ExternalAgentProbe {
                 }
                 sleep(200);
             }
+            System.out.println("EXT_PROBE_CONTAINER_AFTER " + nonEmptySlots(craftSnap));
             String resultItem = craftSnap == null ? "null" : slotItem(craftSnap, 0);
             int resultCount = craftSnap == null ? 0 : slotCount(craftSnap, 0);
             boolean craftOk = resultItem != null && resultItem.endsWith(":oak_planks") && resultCount >= 4;
@@ -282,6 +284,20 @@ public final class ExternalAgentProbe {
             }
         }
         return 0;
+    }
+
+    private static String nonEmptySlots(JsonObject snapshot) {
+        if (snapshot == null || !snapshot.has("slots")) return "none";
+        StringBuilder text = new StringBuilder();
+        for (JsonElement element : snapshot.getAsJsonArray("slots")) {
+            JsonObject slot = element.getAsJsonObject();
+            String item = slot.has("itemId") ? slot.get("itemId").getAsString() : "";
+            if (item.isEmpty()) continue;
+            if (text.length() > 0) text.append(',');
+            text.append(slot.get("slot").getAsInt()).append('=').append(item).append('x')
+                    .append(slot.has("count") ? slot.get("count").getAsInt() : 1);
+        }
+        return text.length() == 0 ? "none" : text.toString();
     }
 
     private static String suffixOf(String itemId) {
