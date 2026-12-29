@@ -319,10 +319,45 @@ def main():
     put("itemstack.getCount", pick_method(stack, "getCount"))
     put("itemstack.isEmpty", pick_method(stack, "isEmpty"))
     for method_key, method_name in (("itemstack.getDamageValue", "getDamageValue"),
-                                    ("itemstack.getMaxDamage", "getMaxDamage")):
+                                    ("itemstack.getMaxDamage", "getMaxDamage"),
+                                    ("itemstack.getEnchantments", "getEnchantments"),
+                                    ("itemstack.getComponents", "getComponents")):
         picked = try_pick_method(stack, method_name)
         if picked is not None:
             put(method_key, picked)
+    for key_name, cls_name, meth_name in (
+            ("component.getString", "net.minecraft.network.chat.Component", "getString"),
+            ("itemenchantments.entrySet", "net.minecraft.world.item.enchantment.ItemEnchantments", "entrySet"),
+            ("enchantment.description", "net.minecraft.world.item.enchantment.Enchantment", "description")):
+        if has_class(classes, cls_name):
+            picked = try_pick_method(need(classes, cls_name), meth_name)
+            if picked is not None:
+                put(key_name, picked)
+    for ckey, cname in (("component", "net.minecraft.network.chat.Component"),
+                        ("datacomponenttype", "net.minecraft.core.component.DataComponentType"),
+                        ("datacomponentmap", "net.minecraft.core.component.DataComponentMap"),
+                        ("enchantment", "net.minecraft.world.item.enchantment.Enchantment")):
+        if has_class(classes, cname):
+            put(ckey + ".class", need(classes, cname)["obf"])
+    if has_class(classes, "net.minecraft.core.component.DataComponentMap"):
+        dcm = need(classes, "net.minecraft.core.component.DataComponentMap")
+        picked = try_pick(dcm, "java.lang.Object get(net.minecraft.core.component.DataComponentType)")
+        if picked is not None:
+            put("datacomponentmap.get", picked)
+    if has_class(classes, "net.minecraft.core.component.DataComponents"):
+        dcomp = need(classes, "net.minecraft.core.component.DataComponents")
+        put("datacomponents.class", dcomp["obf"])
+        if "CUSTOM_NAME" in dcomp["fields"]:
+            put("datacomponents.CUSTOM_NAME", dcomp["fields"]["CUSTOM_NAME"])
+    if has_class(classes, "net.minecraft.world.item.enchantment.ItemEnchantments"):
+        put("itemenchantments.class", need(classes, "net.minecraft.world.item.enchantment.ItemEnchantments")["obf"])
+    bir_local = need(classes, "net.minecraft.core.registries.BuiltInRegistries")
+    if "ENCHANTMENT" in bir_local["fields"]:
+        put("builtinregistries.ENCHANTMENT", bir_local["fields"]["ENCHANTMENT"])
+    reg_local = need(classes, "net.minecraft.core.Registry")
+    by_id = try_pick(reg_local, "java.lang.Object byId(int)")
+    if by_id is not None:
+        put("registry.byId", by_id)
     if has_class(classes, "net.minecraft.world.inventory.EnchantmentMenu"):
         enchant_menu = need(classes, "net.minecraft.world.inventory.EnchantmentMenu")
         put("enchantmentmenu.class", enchant_menu["obf"])
