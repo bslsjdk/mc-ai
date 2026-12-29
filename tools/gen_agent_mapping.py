@@ -474,6 +474,21 @@ def main():
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
     put("level.getEntity", pick_args(level, "getEntity"))
+    wb_get = try_pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.border.WorldBorder getWorldBorder")
+    if wb_get is None:
+        wb_get = try_pick(level, "net.minecraft.world.level.border.WorldBorder getWorldBorder")
+    if wb_get is not None:
+        put("level.getWorldBorder", wb_get)
+    if has_class(classes, "net.minecraft.world.level.border.WorldBorder"):
+        wb = need(classes, "net.minecraft.world.level.border.WorldBorder")
+        put("worldborder.class", wb["obf"])
+        wb_in = try_pick(wb, "boolean isWithinBounds(net.minecraft.core.BlockPos)")
+        if wb_in is not None:
+            put("worldborder.isWithinBounds", wb_in)
+    blk = need(classes, "net.minecraft.world.level.block.Block")
+    req = try_pick(blk, "net.minecraft.world.flag.FeatureFlagSet requiredFeatures")
+    if req is not None:
+        put("block.requiredFeatures", req)
 
     bp = need(classes, "net.minecraft.core.BlockPos")
     put("blockpos.class", bp["obf"])
@@ -560,6 +575,9 @@ def main():
 
     pl = need(classes, "net.minecraft.client.multiplayer.ClientPacketListener")
     put("packetlistener.class", pl["obf"])
+    is_feat = try_pick(pl, "boolean isFeatureEnabled(net.minecraft.world.flag.FeatureFlagSet)")
+    if is_feat is not None:
+        put("packetlistener.isFeatureEnabled", is_feat)
     for handler, packet in (("handleBlockUpdate", "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket"),
                             ("handleChunkBlocksUpdate", "net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket"),
                             ("handleLevelChunkWithLight", "net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket"),

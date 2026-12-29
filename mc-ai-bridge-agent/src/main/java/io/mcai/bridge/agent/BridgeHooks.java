@@ -134,6 +134,10 @@ public final class BridgeHooks {
     private static Method gameModeGetPlayerMode;
     private static Method livingIsBlocking;
     private static Method localHasPermissions;
+    private static Method levelGetWorldBorder;
+    private static Method worldBorderIsWithinBounds;
+    private static Method packetListenerIsFeatureEnabled;
+    private static Method blockRequiredFeatures;
     private static String pendingRespawnRequestId = "";
     private static JsonObject pendingRespawnCommand;
     private static long respawnStartTick;
@@ -1704,6 +1708,28 @@ public final class BridgeHooks {
                         Object pos = blockPosCtor.newInstance(bx, by, bz);
                         Object hitVec = vec3Ctor.newInstance(hx, hy, hz);
                         Object hit = blockHitResultCtor.newInstance(hitVec, face, pos, false);
+                        String precheck = "worldBorder=? featureEnabled=?";
+                        try {
+                            Object level = levelField.get(client);
+                            boolean inBorder = true;
+                            if (levelGetWorldBorder != null && worldBorderIsWithinBounds != null) {
+                                Object wb = levelGetWorldBorder.invoke(level);
+                                inBorder = (Boolean) worldBorderIsWithinBounds.invoke(wb, pos);
+                            }
+                            boolean featureEnabled = true;
+                            if (blockRequiredFeatures != null && packetListenerIsFeatureEnabled != null
+                                    && level != null && blockStateGetBlock != null) {
+                                Object clickedState = getBlockState.invoke(level, pos);
+                                Object block = blockStateGetBlock.invoke(clickedState);
+                                Object flags = blockRequiredFeatures.invoke(block);
+                                Object conn = localPlayerConnectionField.get(player);
+                                featureEnabled = (Boolean) packetListenerIsFeatureEnabled.invoke(conn, flags);
+                            }
+                            precheck = "worldBorder=" + inBorder + " featureEnabled=" + featureEnabled;
+                        } catch (Throwable failure) {
+                            precheck = "precheckError=" + failure;
+                        }
+                        log("MC_AI_AGENT_USE_PRECHECK tick=" + tickCount + " " + precheck);
                         Object result = gameModeUseItemOn.invoke(gameMode, player, hand, hit);
                         String clickedId = "";
                         try {
@@ -2497,6 +2523,23 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.isBlocking") != null) {
             Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
             livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("level.getWorldBorder") != null) {
+            levelGetWorldBorder = levelClass.getMethod(required("level.getWorldBorder"));
+        }
+        if (MAPPING.getProperty("worldborder.class") != null && MAPPING.getProperty("worldborder.isWithinBounds") != null) {
+            Class<?> wbCls = Class.forName(required("worldborder.class"), false, loader);
+            Class<?> bpCls = Class.forName(required("blockpos.class"), false, loader);
+            worldBorderIsWithinBounds = wbCls.getMethod(required("worldborder.isWithinBounds"), bpCls);
+        }
+        if (MAPPING.getProperty("packetlistener.isFeatureEnabled") != null) {
+            Class<?> ffCls = Class.forName("net.minecraft.world.flag.FeatureFlagSet", false, loader);
+            packetListenerIsFeatureEnabled = Class.forName(required("packetlistener.class"), false, loader)
+                    .getMethod(required("packetlistener.isFeatureEnabled"), ffCls);
+        }
+        if (MAPPING.getProperty("block.requiredFeatures") != null) {
+            blockRequiredFeatures = Class.forName(required("block.class"), false, loader)
+                    .getMethod(required("block.requiredFeatures"));
         }
         if (MAPPING.getProperty("localplayer.hasPermissions") != null) {
             Class<?> lpCls = Class.forName(required("localplayer.class"), false, loader);
