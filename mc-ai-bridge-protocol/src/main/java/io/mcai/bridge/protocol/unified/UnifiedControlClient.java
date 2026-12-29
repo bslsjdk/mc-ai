@@ -26,6 +26,7 @@ public final class UnifiedControlClient implements Closeable {
     private final BridgeClient bridge;
     private final AtomicLong sequence = new AtomicLong();
     private final Map<String, ActionResult> results = new LinkedHashMap<>();
+    private final Map<Integer, String> shapeBlockIds = new LinkedHashMap<>();
     private final List<ActionResult> history = new ArrayList<>();
     private PlayerState latestPlayer;
     private JsonObject lastPlayerMessage;
@@ -58,6 +59,16 @@ public final class UnifiedControlClient implements Closeable {
         return PlayerExperience.from(lastPlayerMessage);
     }
 
+    /** Optional additive survival fields from the latest player_state, or null if absent. */
+    public PlayerVitals playerVitals() {
+        return PlayerVitals.from(lastPlayerMessage);
+    }
+
+    /** Optional enchanting options from a container_snapshot; empty when absent. */
+    public List<EnchantOption> enchantOptions(JsonObject containerSnapshot) {
+        return EnchantOption.listFrom(containerSnapshot);
+    }
+
     /** Optional additive components of one slot in an inventory/container snapshot; null if absent. */
     public SlotComponents slotComponents(JsonObject snapshot, int slotId) {
         if (snapshot == null || !snapshot.has("slots")) return null;
@@ -69,6 +80,24 @@ public final class UnifiedControlClient implements Closeable {
     }
     public long latestTick() { return latestTick; }
     public JsonObject lastBlockDelta() { return lastBlockDelta; }
+
+    /** Resolve a blocks_snapshot position through shape_entry block ids seen on the stream. */
+    public String blockIdAt(JsonObject blocksSnapshot, int x, int y, int z) {
+        if (blocksSnapshot == null || !blocksSnapshot.has("states")) return null;
+        int minX = blocksSnapshot.get("minX").getAsInt();
+        int minY = blocksSnapshot.get("minY").getAsInt();
+        int minZ = blocksSnapshot.get("minZ").getAsInt();
+        int sizeX = blocksSnapshot.get("sizeX").getAsInt();
+        int sizeY = blocksSnapshot.get("sizeY").getAsInt();
+        int sizeZ = blocksSnapshot.get("sizeZ").getAsInt();
+        if (x < minX || y < minY || z < minZ || x >= minX + sizeX || y >= minY + sizeY
+                || z >= minZ + sizeZ) return null;
+        int index = (((y - minY) * sizeZ + (z - minZ)) * sizeX + (x - minX));
+        var states = blocksSnapshot.getAsJsonArray("states");
+        if (index >= states.size()) return null;
+        int stateId = states.get(index).getAsInt();
+        return shapeBlockIds.get(stateId);
+    }
     public CapabilitySnapshot capabilities() { return capabilities; }
     public ActionResult lastAction() { return lastAction; }
     public List<ActionResult> actionHistory() { return List.copyOf(history); }
@@ -97,7 +126,7 @@ public final class UnifiedControlClient implements Closeable {
     }
 
     public PlayerState awaitControllablePlayerState(long timeoutMs) throws IOException {
-        return awaitPlayerState(p -> p.onGround(), timeoutMs);
+        return awaitPlayerState(p -> p.onGround() && p.controllable(), timeoutMs);
     }
 
     public JsonObject sendRaw(JsonObject message) throws IOException {
@@ -368,7 +397,12 @@ public final class UnifiedControlClient implements Closeable {
                     UnifiedOperations.ACTION_INTERACT, UnifiedOperations.ACTION_USE,
                     UnifiedOperations.ACTION_ATTACK, UnifiedOperations.ACTION_USE_HOLD,
                     UnifiedOperations.INVENTORY_MOVE_COMMAND, UnifiedOperations.INVENTORY_EQUIP_COMMAND,
-                    UnifiedOperations.ITEM_USE -> true;
+                    UnifiedOperations.ITEM_USE, UnifiedOperations.CLICK_MENU_BUTTON,
+                    UnifiedOperations.ANVIL_RENAME, UnifiedOperations.BLOCK_BREAK,
+                    UnifiedOperations.BLOCK_PLACE, UnifiedOperations.ITEM_DROP,
+                    UnifiedOperations.ENTITY_ATTACK, UnifiedOperations.ENTITY_INTERACT,
+                    UnifiedOperations.INVENTORY_MOVE, UnifiedOperations.INVENTORY_EQUIP,
+                    UnifiedOperations.HOTBAR_EQUIP -> true;
             default -> false;
         };
     }
@@ -389,6 +423,18 @@ public final class UnifiedControlClient implements Closeable {
         if (hand != null) args.addProperty("hand", hand);
         args.addProperty("ticks", ticks);
         return executeAction(UnifiedOperations.ACTION_USE_HOLD, args, timeoutMs);
+    }
+
+    public ActionResult clickMenuButton(int buttonId, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("buttonId", buttonId);
+        return executeAction(UnifiedOperations.CLICK_MENU_BUTTON, args, timeoutMs);
+    }
+
+    public ActionResult anvilRename(String text, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("text", text == null ? "" : text);
+        return executeAction(UnifiedOperations.ANVIL_RENAME, args, timeoutMs);
     }
 
     public ActionResult actionAttack(int entityId, long timeoutMs) throws IOException {
@@ -524,6 +570,9 @@ public final class UnifiedControlClient implements Closeable {
         }
         if ("block_delta".equals(type)) {
             lastBlockDelta = message.deepCopy();
+        }
+        if ("shape_entry".equals(type) && message.has("stateId") && message.has("blockId")) {
+            shapeBlockIds.put(message.get("stateId").getAsInt(), message.get("blockId").getAsString());
         }
     }
 

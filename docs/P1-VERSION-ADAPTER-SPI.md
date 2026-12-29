@@ -8,7 +8,7 @@
 
 | 版本 | 角色 | 支持级别 | Java | 证据/说明 |
 |---|---|---|---|---|
-| 26.3 | PRIMARY_TARGET | SUPPORTED（launcher 真实进世界 + agent state probe 真实客户端证据） | 25 | 用户指定优先适配；run 52367346480 / job 161974787848（launcher）、run 52385359944 / job 162036891705（agent state probe：Minecraft.tick hook + bridge agent + GeoPath3D WorldStateSource 通过）；能力表 `client.world_join`、`player.state`、`world.blocks` AVAILABLE，其余 gameplay 操作仍 UNAVAILABLE/NOT_VERIFIED 直到对应 26.3 ops/nav 探针；见 `docs/P1-26.3-LAUNCHER.md` |
+| 26.3 | PRIMARY_TARGET | SUPPORTED（launcher + agent state + place/ops/crafting/furnace 真实客户端证据；能力按项验证） | 25 | 用户指定优先适配；launcher run 52367346480/job 161974787848、state run 52385359944/job 162036891705、place/ops run 52420669124/job 162156196885（`GEO_PLACE_PROBE_OK`、CRAFT/FURNACE/FARM/BREED/REDSTONE/MINECART/operation wrappers 通过；boat gated `BOAT_SKIPPED`，钓鱼/附魔/铁砧/矿车动力未验）；可用能力：`client.world_join`、`player.state`、`inventory`、`inventory.hotbar_equip`、`inventory.move`、`inventory.equip`、`world.blocks`、`world.entities`、`player.movement`、`player.look`、`block.break`、`block.place`、`item.use`、`item.drop`、`item.pickup`、`container`、`crafting`、`entity.interact`、`execution.results`、`capability.discovery`；`entity.attack` 等未验证保持 NOT_VERIFIED；见 `docs/P1-26.3-LAUNCHER.md` |
 | 1.21.1 | REGRESSION_BASELINE | SUPPORTED | 21 | 既有真实客户端 launcher/bridge/geopath 证据（run 52352301733 等）只作回归基线，不是主要目标 |
 | 26.4.1 及后续新版本 | 后续跟进 | UNVERIFIED/EXPERIMENTAL（按需注册描述） | 以 version json 为准 | 26.4.1 已核对 manifest（Java 25、assets 36），待 26.3 验收后跟进，不宣称 supported |
 | 旧版本（1.20.1/1.18.2/1.16.5/1.12.2/1.8.9 等） | UNSUPPORTED | 明确不做 | - | 用户明确“旧版本没人玩，别做旧版本适配”；旧格式兼容不投入 |

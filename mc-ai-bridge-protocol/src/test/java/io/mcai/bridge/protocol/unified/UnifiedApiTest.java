@@ -1,5 +1,6 @@
 package io.mcai.bridge.protocol.unified;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 
@@ -114,6 +115,45 @@ class UnifiedApiTest {
         slot.add("components", components);
         assertEquals("Blade", SlotComponents.fromSlot(slot).customName());
         assertNull(SlotComponents.fromSlot(new JsonObject()));
+    }
+
+    @Test
+    void optionalVitalsEnchantOptionsAndPlannedCommands() {
+        JsonObject state = new JsonObject();
+        state.addProperty("health", 14.5f);
+        state.addProperty("maxHealth", 20.0f);
+        state.addProperty("foodLevel", 17);
+        state.addProperty("saturation", 2.5f);
+        state.addProperty("airSupply", 250);
+        JsonArray effects = new JsonArray();
+        JsonObject effect = new JsonObject();
+        effect.addProperty("effect", "speed");
+        effect.addProperty("amplifier", 1);
+        effect.addProperty("duration", 200);
+        effects.add(effect);
+        state.add("effects", effects);
+        PlayerVitals vitals = PlayerVitals.from(state);
+        assertEquals(14.5f, vitals.health());
+        assertEquals(17, vitals.foodLevel());
+        assertEquals(1, vitals.effects().size());
+        assertEquals("speed", vitals.effects().get(0).effect());
+        assertNull(PlayerVitals.from(new JsonObject()));
+
+        JsonObject snapshot = new JsonObject();
+        JsonArray options = new JsonArray();
+        JsonObject option = new JsonObject();
+        option.addProperty("slot", 0);
+        option.addProperty("levelCost", 5);
+        option.addProperty("enchantmentId", "sharpness");
+        option.addProperty("level", 2);
+        options.add(option);
+        snapshot.add("enchantOptions", options);
+        var parsed = EnchantOption.listFrom(snapshot);
+        assertEquals(1, parsed.size());
+        assertEquals(5, parsed.get(0).levelCost());
+        assertEquals("sharpness", parsed.get(0).enchantmentId());
+        assertTrue(UnifiedOperations.CLICK_MENU_BUTTON.equals("click_menu_button"));
+        assertTrue(UnifiedOperations.ANVIL_RENAME.equals("anvil_rename"));
     }
 
 }

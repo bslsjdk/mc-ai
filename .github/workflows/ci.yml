@@ -359,6 +359,55 @@ jobs:
             ${{ runner.temp }}/mcai-headless/server/server.log
           if-no-files-found: ignore
 
+  headless-visual-skip-ab:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher, agent jar and protocol probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libegl1 libegl-mesa0
+
+      - name: Generate agent mapping properties from official client mappings
+        run: |
+          python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+
+      - name: Run 3 rounds visual-skip=0 vs 1 headless resource metrics
+        run: |
+          tools/run_visual_skip_ab.sh \
+            "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+            "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+            "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol/bin/mc-ai-bridge-protocol" \
+            "$RUNNER_TEMP/agent-mapping.properties" \
+            "$RUNNER_TEMP/mcai-visual-skip-ab" 3 | tee "$RUNNER_TEMP/mcai-visual-skip-ab.out"
+
+      - name: Upload visual skip A/B metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: headless-visual-skip-ab
+          path: |
+            ${{ runner.temp }}/mcai-visual-skip-ab.out
+            ${{ runner.temp }}/mcai-visual-skip-ab/resource-metrics.txt
+            ${{ runner.temp }}/mcai-visual-skip-ab/visual-*-round-*.log
+          if-no-files-found: ignore
+
   bridge-ipc-experiment:
     needs: build
     runs-on: ubuntu-latest
@@ -525,6 +574,108 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-26.3/probe.out
             ${{ runner.temp }}/mcai-geopath-26.3/launcher.out
             ${{ runner.temp }}/mcai-geopath-26.3/server/server.log
+          if-no-files-found: ignore
+
+  external-agent-probe-263:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher, agent jar and protocol control client
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Install Java 25 and generate 26.3 identity agent mappings
+        run: |
+          LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+          JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+          echo "$JAVA25_LINE"
+          JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+          echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+          "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-263" --version 26.3
+          python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-263/versions/26.3/26.3.jar" "$RUNNER_TEMP/mappings-26.3.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-26.3.txt" "$RUNNER_TEMP/agent-mapping-26.3.properties"
+          wc -l "$RUNNER_TEMP/mappings-26.3.txt" "$RUNNER_TEMP/agent-mapping-26.3.properties"
+
+      - name: Run external-agent deterministic E2E probe on real 26.3 client
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION=26.3 MCAI_JAVA="$JAVA25" MCAI_LAUNCHER_ARGS="--rendered" \
+            tools/run_external_agent_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol" \
+              "$RUNNER_TEMP/agent-mapping-26.3.properties" \
+              "$RUNNER_TEMP/mcai-external-probe-263"
+
+      - name: Upload external-agent probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: external-agent-probe-263
+          path: |
+            ${{ runner.temp }}/mcai-external-probe-263/probe.out
+            ${{ runner.temp }}/mcai-external-probe-263/client-stdout.log
+            ${{ runner.temp }}/mcai-external-probe-263/launcher.out
+            ${{ runner.temp }}/mcai-external-probe-263/server/server.log
+          if-no-files-found: ignore
+
+  launcher-asset-multi-263:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build launcher distribution
+        run: ./gradlew :mc-ai-launcher:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL, SDL and EGL native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Run 3 rounds minimal vs full 26.3 launcher asset metrics
+        run: |
+          tools/run_launcher_asset_multi.sh \
+            "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+            "$RUNNER_TEMP/mcai-asset-multi-263" 26.3 25 3 | tee "$RUNNER_TEMP/mcai-asset-multi-output.log"
+
+      - name: Upload multi-round asset metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-asset-multi-263
+          path: |
+            ${{ runner.temp }}/mcai-asset-multi-output.log
+            ${{ runner.temp }}/mcai-asset-multi-263/all-metrics.txt
+            ${{ runner.temp }}/mcai-asset-multi-263/run-*.log
           if-no-files-found: ignore
 
   geopath-nav-probe:
