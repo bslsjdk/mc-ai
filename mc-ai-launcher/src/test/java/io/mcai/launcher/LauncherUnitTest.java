@@ -231,7 +231,16 @@ class LauncherUnitTest {
         assertEquals(25, target.javaMajor());
         assertEquals("34", target.assetsIndex());
         assertTrue(target.realEvidence());
-        assertTrue(catalog.warnings().stream().anyMatch(w -> w.contains("26.4.1")));
+        assertTrue(catalog.warnings().isEmpty());
+        var target2641 = catalog.descriptor("26.4.1").orElseThrow();
+        assertEquals(io.mcai.version.SupportLevel.SUPPORTED, target2641.supportLevel());
+        assertEquals("36", target2641.assetsIndex());
+        var report2641 = catalog.detectCapabilities(target2641, true, true);
+        assertTrue(report2641.callable(io.mcai.version.CapabilityId.CLIENT_WORLD_JOIN));
+        assertTrue(report2641.callable(io.mcai.version.CapabilityId.ENCHANTING));
+        assertTrue(report2641.callable(io.mcai.version.CapabilityId.ANVIL));
+        assertTrue(report2641.callable(io.mcai.version.CapabilityId.FISHING));
+        assertFalse(report2641.callable(io.mcai.version.CapabilityId.ENTITY_ATTACK));
         var report = catalog.detectCapabilities(target, true, true);
         assertTrue(report.callable(io.mcai.version.CapabilityId.CLIENT_WORLD_JOIN));
         assertTrue(report.callable(io.mcai.version.CapabilityId.PLAYER_STATE));

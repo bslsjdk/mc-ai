@@ -58,7 +58,7 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.PLAYER_STATE, CapabilityId.PLAYER_SURVIVAL,
-                CapabilityId.FISHING);
+                CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -116,6 +116,15 @@ public final class BuiltinVersionMatrix {
         if (stateEvidence != null) evidenceList.add(stateEvidence);
         if (placeEvidence != null) evidenceList.add(placeEvidence);
         boolean observed = launcherEvidence != null || stateEvidence != null || placeEvidence != null;
+        List<CapabilityId> stateCaps = List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS);
+        List<CapabilityId> placeCaps = List.of(CapabilityId.WORLD_BLOCKS, CapabilityId.ENTITIES,
+                CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
+                CapabilityId.HOTBAR_EQUIP, CapabilityId.INVENTORY_MOVE, CapabilityId.INVENTORY_EQUIP,
+                CapabilityId.BLOCK_BREAK, CapabilityId.BLOCK_PLACE, CapabilityId.ITEM_USE,
+                CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
+                CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.EXECUTION_RESULTS,
+                CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.PLAYER_STATE, CapabilityId.PLAYER_SURVIVAL,
+                CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -125,12 +134,21 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK,
                 CapabilityId.PLAYER_SURVIVAL, CapabilityId.FISHING, CapabilityId.ENCHANTING,
                 CapabilityId.ANVIL)) {
-            capabilities.put(capability, new CapabilityDeclaration(capability,
-                    CapabilityAvailability.UNAVAILABLE, "mcai.vanilla.26.4.1",
-                    "26.4.1 capability awaiting real-client CI evidence",
-                    List.of(), evidenceList, new CapabilityError("NOT_VERIFIED",
-                    "26.4.1 capability awaiting real-client CI evidence", false,
-                    MissingReason.NOT_VERIFIED)));
+            boolean verified = (stateEvidence != null && stateCaps.contains(capability))
+                    || (placeEvidence != null && placeCaps.contains(capability));
+            if (verified) {
+                capabilities.put(capability, new CapabilityDeclaration(capability,
+                        CapabilityAvailability.AVAILABLE, "mcai.vanilla.26.4.1",
+                        "26.4.1 real-client probe verified " + capability.id(),
+                        List.of(), evidenceList, null));
+            } else {
+                capabilities.put(capability, new CapabilityDeclaration(capability,
+                        CapabilityAvailability.UNAVAILABLE, "mcai.vanilla.26.4.1",
+                        "26.4.1 capability awaiting real-client CI evidence",
+                        List.of(), evidenceList, new CapabilityError("NOT_VERIFIED",
+                        "26.4.1 capability awaiting real-client CI evidence", false,
+                        MissingReason.NOT_VERIFIED)));
+            }
         }
         capabilities.put(CapabilityId.CLIENT_WORLD_JOIN, new CapabilityDeclaration(
                 CapabilityId.CLIENT_WORLD_JOIN,
