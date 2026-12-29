@@ -6,14 +6,16 @@
 
 ## 1. 统一消息
 
-- `operation_request{requestId, operation, arguments:{...}, deadlineTick?}`（下行）→ 先回 `operation_accepted{requestId, deadlineTick}`（可并入 result 前的事件），最终必须回 `operation_result`。
+- `operation_request{requestId, operation, arguments:{...}, deadlineTick?}`（下行，**外层统一入口**）→ 先回 `operation_accepted{requestId, deadlineTick}`（可并入 result 前的事件），最终必须回 `operation_result`。
+  - **当前实现对齐（B p4 `ae7ac67` 已补齐）**：控制侧 `UnifiedControlClient.executeOperation(operation, arguments, timeoutMs)` 对动作 op 及 `player.state`/`inventory`/`container`/`capability.discovery`/`world.blocks`/`world.entities` 均发送原生 `operation_request`，等待匹配 requestId 的 `operation_result` 并解析为 `OperationResult`（中间 `action_result` 仍入 history）；超时返回 TIMEOUT + error{code=TIMEOUT, reason=TIMEOUT}，不把静默当成功。`world.blocks`/`world.entities` 的 arguments 分别为 minX/minY/minZ/maxX/maxY/maxZ 和 radius，Agent 转 request_blocks/request_entities 并包装 observation=snapshot。`item.pickup` 由控制侧轮询 inventory 验证（Agent 返回 UNSUPPORTED 表示非一等命令）；`executeAction` 直接命令+action_result 保留给兼容/进度场景。
+  - Agent 侧 `request_capabilities` 已返回 `capabilities_snapshot`；当前 Agent 快照把 `crafting`/`item.pickup` 标 UNAVAILABLE（两者为控制侧组合/等待验证语义，非一等 agent 命令；真实工作台/熔炉/拾取证据在 place 探针；不宣称一等能力）；`action_use_hold` requestId→action_result/operation_result 已由 B 补齐（`88ccb8e`/`ae7ac67`），控制侧 `actionUseHold` 可等待。
 - `operation_result{requestId, operation, state, verified, detail, error?, observation?, tick}`：
   - `state`：REQUESTED/ACCEPTED/RUNNING/VERIFIED/FAILED/UNSUPPORTED/TIMEOUT/CANCELLED。
   - `verified=true` 只在真实游戏状态变化/观测验证通过后出现；不把“API 调用没抛异常”当成功。
   - `error{code, message, retryable, reason}`，reason 枚举：NOT_IMPLEMENTED/VERSION_UNSUPPORTED/LOADER_UNSUPPORTED/ENVIRONMENT_MISSING/NOT_VERIFIED/DISABLED_BY_CONFIGURATION/PROTOCOL_UNSUPPORTED/INTERNAL_ERROR。
 - `request_capabilities{}` → `capabilities_snapshot{version, adapterId, loader, capabilities:[{id, availability, detail, degradations, error?}]}`；availability 与 `CapabilityAvailability` 同义。
 - `api_error{requestId?, operation?, error}` 用于协议级错误；未知能力/版本不匹配必须给缺失原因。
-- `action_result{requestId, action, status, ticks, reason?, errorCode?, stateDelta?}`（稳定动作结果）：
+- `action_result{requestId, action, status, ticks, reason?, errorCode?, stateDelta?}`（稳定动作结果；由带 requestId 的动作命令产生）：
   - `action` 为动作命令名（如 `action_break`、`select_slot`、`action_drop`、`click_container_slot`、`action_interact`、`inventory_move`、`inventory_equip`、`action_use`、`action_attack`）；
   - `status`：ACCEPTED / STARTED / COMPLETED / FAILED / REJECTED；`ticks` 为动作开始后经过的客户端 tick；
   - `reason`/`errorCode`：FAILED/REJECTED 必须带 errorCode（可附人类可读 reason）；不支持能力用 REJECTED + `UNSUPPORTED`/`NOT_IMPLEMENTED`，超时用 FAILED + `TIMEOUT`；
@@ -54,7 +56,12 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 - `click_container_slot{requestId, slot, button, clickType?}` → 按原版 `ContainerInput`/`AbstractContainerMenu.clicked` 槽位语义（button 0/1/2、clickType 如 PICKUP/QUICK_MOVE/SWAP/THROW/QUICK_CRAFT/PICKUP_ALL；客户端需映射枚举）；`stateDelta` 含容器/背包变化与 `screen`。
 - `action_interact{requestId, entityId?, hand?, x?, y?, z?, face?}` → 非攻击交互（实体用 `interact`/`useItemOn` 真实结果，`stateDelta` 实体/方块/界面变化）。
 - `inventory_move{requestId, fromSlot, toSlot}`、`inventory_equip{requestId, slot, armorSlot}` → `stateDelta` 槽位物品变化；能力缺失返回 REJECTED/UNSUPPORTED。
-- `action_use`/`action_attack` 旧消息保留；新增 `requestId` 版本可选返回 `action_result`。
+- `action_use`/`action_attack` 新增 **requestId** 支持：带 requestId 时 Agent 必须回 `action_result`（action=命令名，COMPLETED 带真实物品/方块/界面 stateDelta，FAILED/REJECTED 带错误码），旧无 requestId 行为保持。
+- `action_use_hold{requestId?, hand?, ticks}`：**正式命令**（不再只是探针专用）；按住使用物品 ticks 个客户端 tick（1..200），终态回 `action_result`（COMPLETED 需物品消耗/状态变化 stateDelta，TIMEOUT/FAILED 给原因）；`UnifiedControlClient.actionUseHold` 已支持；B 的 1.21.1 真实客户端 milk 验证通过，requestId→action_result 待 B 补。
+- `item.pickup`：归属**观察/等待校验操作**（不是客户端主动命令；原版自动拾取由客户端逻辑完成）；`UnifiedControlClient.executeOperation("item.pickup",{itemId,timeoutMs})` 轮询 `inventory_snapshot` 验证物品数量增加后返回 VERIFIED + 前后差值，未观察到返回 TIMEOUT；Agent 无需实现拾取动作。
+- `click_container_slot` 的 `clickType`：使用 `ContainerClickType` 枚举（PICKUP/QUICK_MOVE/SWAP/CLONE/THROW/QUICK_CRAFT/PICKUP_ALL）；B p3 已在 1.21.1 完成全部映射并通过真实客户端工作台/熔炉探针（run `52398560041` / place job `162081390581`：CRAFT/QUICK_MOVE/SWAP/THROW/RIGHT_CLICK/FURNACE），26.3 clickType 支持仍待 26.3 探针验证；不支持的类型必须返回 REJECTED/UNSUPPORTED，能力声明不得提前宣称。
+- XP/经验字段决定（回应 B 的 `CLIENT-XP-COMPONENT-PROTOCOL-REQUIREMENTS.md`；协议 DTO 已落 `PlayerExperience`/`SlotComponents`，控制侧 `UnifiedControlClient.playerExperience()`/`slotComponents(snapshot,slot)` 解析）：**不加入 `action_result`/`operation_result` 核心字段**（避免动作结果 schema 膨胀）；采用**可选增量扩展**：`player_state` 可增 `experienceLevel`(int)、`experienceProgress`(float 0..1)、`totalExperience`(int)，Agent 未提供时按未知处理；槽位/item 组件作为可选增量对象 `components`（`enchantments`/`damage`/`customName` 等）加在 `inventory_snapshot`/`container_snapshot` 的槽位条目中，旧客户端忽略未知字段；附魔/铁砧/钓鱼的 `click_menu_button{buttonId}`、`anvil_rename{text}` 作为**规划命令常量**（协议 1.0 增量、暂不宣称支持，Agent 未实现时回 UNSUPPORTED/NOT_IMPLEMENTED）；`container_snapshot` 可选增加 `enchantOptions:[{slot,levelCost,enchantmentId,level}]`；`entities_snapshot` 钓鱼浮标可用现有 `type`，可选 `bobber` 状态字段不阻塞；实现并取得真实客户端证据后再在能力矩阵登记，当前 P1 不宣称 XP/附魔/铁砧/钓鱼能力。
+- 握手版本兼容策略：协议仍为 **1.0**（Agents 握手只接受 1.0）；本次新增的 `action_result`、`action_use_hold`、`action_use/action_attack` 的 requestId 字段、`operation_request/result` 均为**可选增量能力**，不改变旧消息字段/语义，旧 Agent 对未知命令回 `REJECTED/UNSUPPORTED` 或不响应（控制侧超时给 TIMEOUT 错误，不当成功）；新 Agent 对旧无 requestId 命令保持旧行为。能力差异通过 `capabilities_snapshot`/版本矩阵报告；未来不兼容协议改动必须升 MAJOR 并通过握手拒绝旧版本，不静默降级。
 
 通用规则：
 - 每个 request 都有唯一 `requestId` 与 deadline；超时返回 `TIMEOUT` 并附带真实观测/未完成原因，客户端侧必须释放输入/关闭临时状态。
@@ -66,6 +73,10 @@ Java DTO（`io.mcai.bridge.protocol.unified`）：`OperationRequest`、`Operatio
 
 - 已存在消息（player_state/inventory/block/entity/container/action_use/action_attack/set_input/set_look）继续可用；`operation_request` 的 action 操作由 Agent 侧映射到原版 `MultiPlayerGameMode`/`Player` 调用，并在后续 tick 用真实观测校验后发 `operation_result`。
 - 版本能力模型（`mc-ai-version-api`）与协议能力 ID 对齐（字符串常量一致；协议侧不依赖版本 API 模块，保持纯协议 DTO）；客户端侧启动/连接后通过 `request_capabilities` 上报当前版本/loader/能力声明。
+- 外层 operation_request 的 agent 侧映射约定（与 B 对齐）：
+  - 收到 `operation_request{requestId, operation, arguments, deadlineTick?}` 时，把 `arguments` 平铺为等价直接命令 `{type: operation, requestId, ...arguments}` 走现有分发；动作 op 同名映射（`action_break/select_slot/action_drop/click_container_slot/action_interact/inventory_move/inventory_equip/action_use/action_attack/action_use_hold`）。
+  - 观察 op 映射：`player.state`→最新 player_state；`inventory`→request_inventory/inventory_snapshot；`world.blocks`（arguments minX/minY/minZ/maxX/maxY/maxZ）→blocks_snapshot；`world.entities`（radius）→entities_snapshot；`container`（x/y/z 可选）→container_snapshot；`capability.discovery`→`request_capabilities{requestId?}` 返回 `capabilities_snapshot`（version 可来自 `mcai.agent.gameVersion` 或 unknown，不可用能力必须带 error/reason）；`item.pickup` 由控制侧轮询 inventory 验证（agent 不处理）。
+  - 终态：动作 op 继续发 `action_result`（进度/细节），终态后补 `operation_result{requestId, operation, state, verified, detail, error?, observation, tick}`；COMPLETED→VERIFIED+observation=stateDelta；FAILED→FAILED+error{code,message,retryable,reason}；REJECTED 且 errorCode=UNSUPPORTED/NOT_IMPLEMENTED→UNSUPPORTED，否则 FAILED；超时→TIMEOUT。`error.reason` 支持 NOT_IMPLEMENTED/INVALID_ARGUMENT/TIMEOUT/ACTION_FAILED/NOT_VERIFIED/ENVIRONMENT_MISSING/VERSION_UNSUPPORTED/LOADER_UNSUPPORTED/DISABLED_BY_CONFIGURATION/PROTOCOL_UNSUPPORTED/INTERNAL_ERROR。
 - 控制侧可调用实现：`mc-ai-bridge-protocol` 的 `io.mcai.bridge.protocol.unified.UnifiedControlClient`（单线程控制侧 facade）：
   - `connect(endpoint)`、`hello()`、`drain()`、`awaitControllablePlayerState(timeoutMs)` 观察玩家状态；
   - `requestInventory/requestBlocks/requestEntities/requestContainer/requestCapabilities` 按 requestId 等对应 snapshot；

@@ -18,7 +18,6 @@ public final class UnifiedOperations {
     public static final String LOOK = "player.look";
     public static final String BLOCK_BREAK = "block.break";
     public static final String BLOCK_PLACE = "block.place";
-    public static final String ITEM_USE = "item.use";
     public static final String ITEM_DROP = "item.drop";
     public static final String ITEM_PICKUP = "item.pickup";
     public static final String CONTAINER = "container";
@@ -32,6 +31,12 @@ public final class UnifiedOperations {
     public static final String ACTION_DROP = "action_drop";
     public static final String CLICK_CONTAINER_SLOT = "click_container_slot";
     public static final String ACTION_INTERACT = "action_interact";
+    public static final String ACTION_USE_HOLD = "action_use_hold";
+    public static final String ACTION_USE = "action_use";
+    public static final String ACTION_ATTACK = "action_attack";
+    public static final String ITEM_USE = "item.use";
+    public static final String CLICK_MENU_BUTTON = "click_menu_button";
+    public static final String ANVIL_RENAME = "anvil_rename";
     public static final String INVENTORY_MOVE_COMMAND = "inventory_move";
     public static final String INVENTORY_EQUIP_COMMAND = "inventory_equip";
     public static final String EXECUTION_RESULTS = "execution.results";
