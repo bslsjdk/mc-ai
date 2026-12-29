@@ -527,10 +527,13 @@ public final class GeoPathOpsProbe {
             System.out.println("GEO_OPS_PROBE_FURNACE_OK");
 
             // 11) farming: hoe dirt -> farmland, plant wheat seeds, bone meal growth, harvest.
-            int farmX = bx - 2;
-            int farmGroundY = by - 1;
-            int farmCropY = by;
-            int farmZ = bz;
+            // Use current player position as anchor (26.3 stand/previous ops can shift the player
+            // far enough from spawn that the old bx-2/bz target is out of reach).
+            JsonObject farmAnchor = awaitPlayerStateJson(client, source, deadline);
+            int farmX = (int) Math.floor(farmAnchor.get("x").getAsDouble()) - 2;
+            int farmGroundY = (int) Math.floor(farmAnchor.get("y").getAsDouble()) - 1;
+            int farmCropY = (int) Math.floor(farmAnchor.get("y").getAsDouble());
+            int farmZ = (int) Math.floor(farmAnchor.get("z").getAsDouble());
             System.out.println("GEO_OPS_PROBE_FARM_READY x=" + farmX + " y=" + farmGroundY + " z=" + farmZ);
             drainTicks(client, source, 20, deadline);
             if (!requestBlocks(client, source, "ops-farm-block", farmX - 1, farmGroundY - 1, farmZ - 1,
