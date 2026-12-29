@@ -535,6 +535,19 @@ def main():
             picked = try_pick_method(mo, name)
             if picked is not None:
                 put(key, picked)
+    item_name = "net.minecraft.world.item.Item"
+    if has_class(classes, item_name):
+        item_cls = need(classes, item_name)
+        put("item.class", item_cls["obf"])
+        pov = try_pick(item_cls, "net.minecraft.world.phys.BlockHitResult getPlayerPOVHitResult(net.minecraft.world.level.Level,net.minecraft.world.entity.player.Player,net.minecraft.world.level.ClipContext$Fluid)")
+        if pov is not None:
+            put("item.getPlayerPOVHitResult", pov)
+    fluid_name = "net.minecraft.world.level.ClipContext$Fluid"
+    if has_class(classes, fluid_name):
+        fl = need(classes, fluid_name)
+        put("clipcontextfluid.class", fl["obf"])
+        if "ANY" in fl["fields"]:
+            put("clipcontextfluid.ANY", fl["fields"]["ANY"])
     blk = need(classes, "net.minecraft.world.level.block.Block")
     req = try_pick(blk, "net.minecraft.world.flag.FeatureFlagSet requiredFeatures")
     if req is not None:
