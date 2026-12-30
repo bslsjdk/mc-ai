@@ -1736,7 +1736,7 @@ jobs:
   geopath-optin-probe-1211:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -1771,7 +1771,7 @@ jobs:
       - name: Run 1.21.1 boat opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_BOAT=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_BOAT=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1782,7 +1782,7 @@ jobs:
       - name: Run 1.21.1 minecart opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_MINECART_POWER=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_MINECART_POWER=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1793,7 +1793,7 @@ jobs:
       - name: Run 1.21.1 fishbite opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_FISH_BITE=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_FISH_BITE=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1804,7 +1804,7 @@ jobs:
       - name: Run 1.21.1 villager opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1815,7 +1815,7 @@ jobs:
       - name: Run 1.21.1 mount opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_MOUNT=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_MOUNT=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1826,7 +1826,7 @@ jobs:
       - name: Run 1.21.1 grindstone opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_GRINDSTONE=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_GRINDSTONE=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1837,7 +1837,7 @@ jobs:
       - name: Run 1.21.1 stonecutter opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_STONECUTTER=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_STONECUTTER=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1848,7 +1848,7 @@ jobs:
       - name: Run 1.21.1 loom opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_LOOM=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_LOOM=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1859,7 +1859,7 @@ jobs:
       - name: Run 1.21.1 smithing opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_SMITHING=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_SMITHING=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1870,7 +1870,7 @@ jobs:
       - name: Run 1.21.1 cartography opt-in place probe (logs only)
         continue-on-error: true
         run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_CARTOGRAPHY=1 MCAI_PLACE_TIMEOUT=300 \
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_CARTOGRAPHY=1 MCAI_PLACE_TIMEOUT=480 \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
