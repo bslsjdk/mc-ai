@@ -1899,7 +1899,7 @@ public final class GeoPathOpsProbe {
                 long vDeadline = System.currentTimeMillis() + 15000L;
                 int vScan = 0;
                 while (System.currentTimeMillis() < vDeadline && villagerId < 0) {
-                    JsonObject ents = requestEntities(client, source, "ops-villager", 16, vDeadline);
+                    JsonObject ents = requestEntities(client, source, "ops-villager", 32, vDeadline);
                     if (ents != null) {
                         StringBuilder types = new StringBuilder();
                         for (var element : ents.getAsJsonArray("entities")) {
