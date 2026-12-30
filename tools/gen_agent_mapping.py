@@ -220,6 +220,13 @@ def main():
     player_mode = try_pick_method(gm, "getPlayerMode")
     if player_mode is not None:
         put("gamemode.getPlayerMode", player_mode)
+    mm_model_name = "net.minecraft.client.resources.model.ModelManager"
+    if has_class(classes, mm_model_name):
+        mm_model = need(classes, mm_model_name)
+        put("modelmanager.class", mm_model["obf"])
+        lbm = try_pick(mm_model, "java.util.concurrent.CompletableFuture loadBlockModels(net.minecraft.server.packs.resources.ResourceManager,java.util.concurrent.Executor)")
+        if lbm is not None:
+            put("modelmanager.loadBlockModels", lbm)
     bpc_name = "net.minecraft.world.item.context.BlockPlaceContext"
     if has_class(classes, bpc_name):
         bpc = need(classes, bpc_name)
