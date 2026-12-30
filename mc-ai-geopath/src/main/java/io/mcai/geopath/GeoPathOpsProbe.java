@@ -2209,6 +2209,86 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_LOOM_OK");
             }
 
+            // 32) opt-in smithing table: netherite upgrade template + sword + ingot -> netherite sword.
+            if (System.getenv("MCAI_OPS_SMITHING") == null) {
+                System.out.println("GEO_OPS_PROBE_SMITHING_SKIPPED reason=opt_in");
+            } else {
+                JsonObject smState = awaitPlayerStateJson(client, source, deadline);
+                int smx = (int) Math.floor(smState.get("x").getAsDouble()) - 2;
+                int smy = (int) Math.floor(smState.get("y").getAsDouble());
+                int smz = (int) Math.floor(smState.get("z").getAsDouble()) + 2;
+                System.out.println("GEO_OPS_PROBE_SMITHING_READY x=" + smx + " y=" + smy + " z=" + smz);
+                drainTicks(client, source, 25, deadline);
+                Map<String, Integer> smBefore = requestInventory(client, source, "ops-smith-before", deadline);
+                JsonObject smMenu = openBlockScreen(client, source, smx, smy, smz, 40, deadline);
+                if (smMenu == null) {
+                    System.err.println("GEO_OPS_PROBE_FAILED smithing menu did not open");
+                    return 1;
+                }
+                String[] smInputs = {"minecraft:netherite_upgrade_smithing_template",
+                        "minecraft:diamond_sword", "minecraft:netherite_ingot"};
+                for (int inputSlot = 0; inputSlot < 3; inputSlot++) {
+                    JsonObject snap = requestContainer(client, source, "ops-smith-pick-" + inputSlot, deadline);
+                    int from = findContainerSlotInRange(snap, smInputs[inputSlot], 4, 100);
+                    if (from < 0) {
+                        System.err.println("GEO_OPS_PROBE_FAILED smithing input missing: " + smInputs[inputSlot]);
+                        return 1;
+                    }
+                    clickSlot(client, from, 0, "PICKUP");
+                    drainTicks(client, source, 4, deadline);
+                    clickSlot(client, inputSlot, 0, "PICKUP");
+                    drainTicks(client, source, 6, deadline);
+                }
+                JsonObject smSnap = null;
+                boolean smResult = false;
+                long smDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < smDeadline && !smResult) {
+                    smSnap = requestContainer(client, source, "ops-smith-check", smDeadline);
+                    smResult = smSnap != null
+                            && "minecraft:netherite_upgrade_smithing_template".equals(containerSlotItem(smSnap, 0))
+                            && "minecraft:diamond_sword".equals(containerSlotItem(smSnap, 1))
+                            && "minecraft:netherite_ingot".equals(containerSlotItem(smSnap, 2))
+                            && "minecraft:netherite_sword".equals(containerSlotItem(smSnap, 3));
+                    if (!smResult) drainTicks(client, source, 6, smDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_SMITHING_MENU template="
+                        + (smSnap == null ? "null" : containerSlotItem(smSnap, 0))
+                        + " base=" + (smSnap == null ? "null" : containerSlotItem(smSnap, 1))
+                        + " addition=" + (smSnap == null ? "null" : containerSlotItem(smSnap, 2))
+                        + " result=" + (smSnap == null ? "null" : containerSlotItem(smSnap, 3))
+                        + " ok=" + smResult);
+                if (!smResult) {
+                    System.err.println("GEO_OPS_PROBE_FAILED smithing result slot missing netherite_sword");
+                    return 1;
+                }
+                clickSlot(client, 3, 0, "QUICK_MOVE");
+                drainTicks(client, source, 8, deadline);
+                Map<String, Integer> smAfter = requestInventory(client, source, "ops-smith-after", deadline);
+                int beforeNetherite = smBefore == null ? -1
+                        : smBefore.getOrDefault("minecraft:netherite_sword", 0);
+                int afterNetherite = smAfter == null ? -1
+                        : smAfter.getOrDefault("minecraft:netherite_sword", 0);
+                int beforeDiamond = smBefore == null ? -1
+                        : smBefore.getOrDefault("minecraft:diamond_sword", 0);
+                int afterDiamond = smAfter == null ? -1
+                        : smAfter.getOrDefault("minecraft:diamond_sword", 0);
+                boolean smTakeOk = beforeNetherite >= 0 && afterNetherite > beforeNetherite
+                        && beforeDiamond > afterDiamond;
+                System.out.println("GEO_OPS_PROBE_SMITHING_TAKE netherite=" + beforeNetherite + "->"
+                        + afterNetherite + " diamond=" + beforeDiamond + "->" + afterDiamond
+                        + " ok=" + smTakeOk);
+                if (!smTakeOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED smithing result was not taken");
+                    return 1;
+                }
+                client.send(BridgeClient.message("close_screen"));
+                if (!waitForScreen(client, source, false, deadline)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED smithing screen did not close");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_SMITHING_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
