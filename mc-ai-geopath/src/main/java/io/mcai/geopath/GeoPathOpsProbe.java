@@ -2424,6 +2424,67 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_CARTOGRAPHY_OK");
             }
 
+            // 34) opt-in beacon: real pyramid + payment slot + click_menu_button + player effect.
+            if (System.getenv("MCAI_OPS_BEACON") == null) {
+                System.out.println("GEO_OPS_PROBE_BEACON_SKIPPED reason=opt_in");
+            } else {
+                JsonObject bcState = awaitPlayerStateJson(client, source, deadline);
+                int bcx = (int) Math.floor(bcState.get("x").getAsDouble()) + 2;
+                int bcy = (int) Math.floor(bcState.get("y").getAsDouble());
+                int bcz = (int) Math.floor(bcState.get("z").getAsDouble()) - 2;
+                System.out.println("GEO_OPS_PROBE_BEACON_READY x=" + bcx + " y=" + bcy + " z=" + bcz);
+                drainTicks(client, source, 25, deadline);
+                JsonObject bcMenu = openBlockScreen(client, source, bcx, bcy, bcz, 37, deadline);
+                if (bcMenu == null) {
+                    System.err.println("GEO_OPS_PROBE_FAILED beacon menu did not open");
+                    return 1;
+                }
+                JsonObject bcSnap = requestContainer(client, source, "ops-beacon-pick", deadline);
+                int ingotFrom = findContainerSlotInRange(bcSnap, "minecraft:iron_ingot", 1, 100);
+                if (ingotFrom < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED iron_ingot missing for beacon payment");
+                    return 1;
+                }
+                clickSlot(client, ingotFrom, 0, "PICKUP");
+                drainTicks(client, source, 4, deadline);
+                clickSlot(client, 0, 0, "PICKUP");
+                drainTicks(client, source, 8, deadline);
+                JsonObject bcClick = BridgeClient.message("click_menu_button");
+                bcClick.addProperty("buttonId", 0);
+                client.send(bcClick);
+                drainTicks(client, source, 12, deadline);
+                boolean bcEffect = false;
+                String bcEffects = "";
+                long bcDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < bcDeadline && !bcEffect) {
+                    JsonObject st = awaitPlayerStateJson(client, source, bcDeadline);
+                    if (st.has("effects") && st.get("effects").isJsonArray()) {
+                        bcEffects = st.get("effects").toString();
+                        for (var element : st.getAsJsonArray("effects")) {
+                            if (element.isJsonObject()) {
+                                JsonObject ef = element.getAsJsonObject();
+                                String id = ef.has("effect") ? ef.get("effect").getAsString()
+                                        : (ef.has("id") ? ef.get("id").getAsString() : "");
+                                if (id.toLowerCase(java.util.Locale.ROOT).contains("speed")) bcEffect = true;
+                            }
+                        }
+                    }
+                    if (!bcEffect) drainTicks(client, source, 6, bcDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_BEACON_EFFECT speed=" + bcEffect
+                        + " effects=" + bcEffects + " ok=" + bcEffect);
+                if (!bcEffect) {
+                    System.err.println("GEO_OPS_PROBE_FAILED beacon did not apply speed effect");
+                    return 1;
+                }
+                client.send(BridgeClient.message("close_screen"));
+                if (!waitForScreen(client, source, false, deadline)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED beacon screen did not close");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_BEACON_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
