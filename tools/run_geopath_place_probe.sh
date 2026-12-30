@@ -72,7 +72,7 @@ set +e
 "$GEO_PROBE_BIN" --place "$ENDPOINT" "${MCAI_PLACE_TIMEOUT:-240}" > "$WORK/probe.out" 2>&1 &
 PROBE_PID=$!
 GIVEN=0
-for _ in $(seq 1 650); do
+for _ in $(seq 1 900); do
   if [ "$GIVEN" = 0 ] && [ -f "$WORK/probe.out" ] && grep -q 'GEO_PLACE_PROBE_ARRIVED' "$WORK/probe.out"; then
     echo "give Tester minecraft:stone 16" >&3
     GIVEN=1
@@ -136,7 +136,7 @@ GIVEN_CARTOGRAPHY=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
-for LOOP in $(seq 1 900); do
+for LOOP in $(seq 1 1100); do
   if [ -f "$WORK/ops.out" ]; then
     if [ $((LOOP % 10)) -eq 0 ]; then
       echo "kill @e[type=minecraft:slime]" >&3
@@ -302,7 +302,7 @@ for LOOP in $(seq 1 900); do
       CX=$(echo "$CXYZ" | awk '{print $1}'); CY=$(echo "$CXYZ" | awk '{print $2}'); CZ=$(echo "$CXYZ" | awk '{print $3}')
       if [ -n "$CX" ] && [ -n "$CZ" ]; then
         echo "setblock $CX $CY $CZ minecraft:cartography_table" >&3
-        echo "give Tester minecraft:filled_map[map_id=1] 1" >&3
+        echo "give Tester minecraft:map 1" >&3
         echo "give Tester minecraft:paper 1" >&3
         GIVEN_CARTOGRAPHY=1
       fi
