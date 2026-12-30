@@ -139,6 +139,7 @@ public final class BridgeHooks {
     private static Method packetListenerIsFeatureEnabled;
     private static Method blockRequiredFeatures;
     private static Method itemGetPlayerPovHitResult;
+    private static Method levelIsInValidBounds;
     private static Object clipFluidAny;
     private static Class<?> merchantMenuClass;
     private static Method merchantGetOffers;
@@ -1974,10 +1975,50 @@ public final class BridgeHooks {
                         } catch (Throwable ignored) {
                             clickedId = "?";
                         }
+                        String detail = "";
+                        try {
+                            Object level = levelField.get(client);
+                            int tx = bx, ty = by, tz = bz;
+                            if (face == directionUp) ty++;
+                            else if (face == directionDown) ty--;
+                            else if (face == directionNorth) tz--;
+                            else if (face == directionSouth) tz++;
+                            else if (face == directionWest) tx--;
+                            else if (face == directionEast) tx++;
+                            Object tpos = blockPosCtor.newInstance(tx, ty, tz);
+                            String targetId = blockId(getBlockState.invoke(level, tpos));
+                            boolean border = true;
+                            if (levelGetWorldBorder != null && worldBorderIsWithinBounds != null) {
+                                border = (Boolean) worldBorderIsWithinBounds.invoke(
+                                        levelGetWorldBorder.invoke(level), tpos);
+                            }
+                            boolean bounds = true;
+                            if (levelIsInValidBounds != null) {
+                                bounds = (Boolean) levelIsInValidBounds.invoke(level, tpos);
+                            }
+                            String selectedItem = "?";
+                            try {
+                                Object inventory = getInventory.invoke(player);
+                                Object items = inventoryItemsField.get(inventory);
+                                int idx = inventorySelectedField.getInt(inventory);
+                                Object stack = ((java.util.List<?>) items).get(idx);
+                                if (stack != null && !(Boolean) stackIsEmpty.invoke(stack)) {
+                                    Object item = stackGetItem.invoke(stack);
+                                    selectedItem = String.valueOf(registryGetKey.invoke(itemRegistry, item))
+                                            + "x" + stackGetCount.invoke(stack);
+                                } else {
+                                    selectedItem = "";
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            detail = " target=" + tx + "," + ty + "," + tz + " targetId=" + targetId
+                                    + " targetBorder=" + border + " targetBounds=" + bounds
+                                    + " selectedItem=" + selectedItem;
+                        } catch (Throwable failure) {
+                            detail = " detailError=" + failure;
+                        }
                         log("MC_AI_AGENT_USE_BLOCK tick=" + tickCount + " clicked=" + bx + "," + by + "," + bz
-                                + " clickedId=" + clickedId + " face=" + face + " result=" + result
-                                + " selected=" + (lastPlayerStateJson.has("selectedSlot")
-                                ? lastPlayerStateJson.get("selectedSlot").getAsString() : "?"));
+                                + " clickedId=" + clickedId + " face=" + face + " result=" + result + detail);
                         sendActionResult(command, "action_use", "COMPLETED", 0,
                                 "useItemOn result=" + result, "", new JsonObject());
                     } else {
@@ -2775,6 +2816,10 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.isBlocking") != null) {
             Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
             livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("level.isInValidBounds") != null) {
+            levelIsInValidBounds = levelClass.getMethod(required("level.isInValidBounds"),
+                    Class.forName(required("blockpos.class"), false, loader));
         }
         if (MAPPING.getProperty("item.getPlayerPOVHitResult") != null
                 && MAPPING.getProperty("clipcontextfluid.class") != null
