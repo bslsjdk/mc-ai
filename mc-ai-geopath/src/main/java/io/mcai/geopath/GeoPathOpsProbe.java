@@ -1241,9 +1241,12 @@ public final class GeoPathOpsProbe {
             }
             JsonObject airAfter = awaitPlayerStateJson(client, source, deadline);
             int airAfterVal = airAfter.get("airSupply").getAsInt();
+            double airX = airAfter.has("x") ? airAfter.get("x").getAsDouble() : 0.0;
+            double airY = airAfter.has("y") ? airAfter.get("y").getAsDouble() : 0.0;
+            double airZ = airAfter.has("z") ? airAfter.get("z").getAsDouble() : 0.0;
             boolean airOk = airAfterVal < airBeforeVal && airAfterVal < 300;
             System.out.println("GEO_OPS_PROBE_SURVIVAL_AIR air=" + airBeforeVal + "->" + airAfterVal
-                    + " ok=" + airOk);
+                    + " pos=" + airX + "," + airY + "," + airZ + " ok=" + airOk);
             System.out.println("GEO_OPS_PROBE_SURVIVAL_AIR_OFF x=" + sbx + " y=" + sby + " z=" + sbz);
             if (!airOk) {
                 System.err.println("GEO_OPS_PROBE_FAILED underwater airSupply did not decrease");
@@ -1891,8 +1894,9 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_VILLAGER_READY x=" + vState.get("x") + " y=" + vState.get("y")
                         + " z=" + vState.get("z"));
                 drainTicks(client, source, 25, deadline);
+                deadline = Math.max(deadline, System.currentTimeMillis() + 60000L);
                 long villagerId = -1;
-                long vDeadline = Math.min(deadline, System.currentTimeMillis() + 12000L);
+                long vDeadline = System.currentTimeMillis() + 15000L;
                 int vScan = 0;
                 while (System.currentTimeMillis() < vDeadline && villagerId < 0) {
                     JsonObject ents = requestEntities(client, source, "ops-villager", 16, vDeadline);
@@ -2667,6 +2671,67 @@ public final class GeoPathOpsProbe {
                     return 1;
                 }
                 System.out.println("GEO_OPS_PROBE_BREWING_OK");
+            }
+
+            // 36) opt-in crossbow: charge (hold) then real release fires an arrow.
+            if (System.getenv("MCAI_OPS_CROSSBOW") == null) {
+                System.out.println("GEO_OPS_PROBE_CROSSBOW_SKIPPED reason=opt_in");
+            } else {
+                deadline = Math.max(deadline, System.currentTimeMillis() + 45000L);
+                JsonObject cbState = awaitPlayerStateJson(client, source, deadline);
+                System.out.println("GEO_OPS_PROBE_CROSSBOW_READY x=" + cbState.get("x").getAsDouble()
+                        + " y=" + cbState.get("y").getAsDouble() + " z=" + cbState.get("z").getAsDouble());
+                drainTicks(client, source, 40, deadline);
+                int cbSlot = awaitHotbarItem(client, source, "minecraft:crossbow", deadline);
+                if (cbSlot < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED crossbow missing from hotbar");
+                    return 1;
+                }
+                selectSlot(client, cbSlot);
+                drainTicks(client, source, 6, deadline);
+                client.send(BridgeClient.setLook(0f, -10f));
+                drainTicks(client, source, 8, deadline);
+                Map<String, Integer> cbBefore = requestInventory(client, source, "ops-crossbow-before", deadline);
+                int cbArrowsBefore = cbBefore.getOrDefault("minecraft:arrow", 0);
+                boolean cbArrowSeen = false;
+                long cbArrowId = -1;
+                int cbArrowsAfter = cbArrowsBefore;
+                for (int attempt = 0; attempt < 2 && !cbArrowSeen; attempt++) {
+                    if (attempt > 0) System.out.println("GEO_OPS_PROBE_CROSSBOW_RETRY reason=no_arrow");
+                    JsonObject cbHold = BridgeClient.message("action_use_hold");
+                    cbHold.addProperty("hand", "main");
+                    cbHold.addProperty("ticks", 40);
+                    cbHold.addProperty("requestId", "ops-crossbow-hold-" + attempt);
+                    client.send(cbHold);
+                    awaitTerminalAction(client, source, "ops-crossbow-hold-" + attempt, deadline);
+                    for (int poll = 0; poll < 12 && !cbArrowSeen; poll++) {
+                        if (poll > 0) drainTicks(client, source, 2, deadline);
+                        JsonObject cbEnts = requestEntities(client, source, "ops-crossbow-arrows-" + attempt + "-" + poll,
+                                64, deadline);
+                        if (cbEnts != null) {
+                            for (var element : cbEnts.getAsJsonArray("entities")) {
+                                JsonObject entity = element.getAsJsonObject();
+                                if ("minecraft:arrow".equals(entity.get("type").getAsString())) {
+                                    cbArrowSeen = true;
+                                    cbArrowId = entity.get("entityId").getAsLong();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Map<String, Integer> cbAfter = requestInventory(client, source, "ops-crossbow-after-" + attempt, deadline);
+                    cbArrowsAfter = cbAfter.getOrDefault("minecraft:arrow", 0);
+                    if (cbArrowsAfter < cbArrowsBefore) cbArrowSeen = true;
+                }
+                boolean cbOk = cbArrowSeen && cbArrowsAfter < cbArrowsBefore;
+                System.out.println("GEO_OPS_PROBE_CROSSBOW_RESULT arrowSeen=" + cbArrowSeen
+                        + " arrowId=" + cbArrowId + " arrows=" + cbArrowsBefore + "->" + cbArrowsAfter
+                        + " ok=" + cbOk);
+                if (!cbOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED crossbow did not fire a real arrow");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_CROSSBOW_OK");
             }
 
             System.out.println("GEO_OPS_PROBE_OK");

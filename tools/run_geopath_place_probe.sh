@@ -135,6 +135,7 @@ GIVEN_SMITHING=0
 GIVEN_CARTOGRAPHY=0
 GIVEN_BEACON=0
 GIVEN_BREWING=0
+GIVEN_CROSSBOW=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -272,6 +273,17 @@ for LOOP in $(seq 1 1400); do
         echo "setblock $AX $AY $AZ minecraft:water" >&3
         echo "setblock $AX $((AY+1)) $AZ minecraft:water" >&3
         echo "setblock $AX $((AY+2)) $AZ minecraft:water" >&3
+        # Enclose the column so flowing water does not push the player out of it.
+        for DX in -1 1; do
+          for DY in 0 1 2; do
+            echo "setblock $((AX+DX)) $((AY+DY)) $AZ minecraft:stone" >&3
+          done
+        done
+        for DZ in -1 1; do
+          for DY in 0 1 2; do
+            echo "setblock $AX $((AY+DY)) $((AZ+DZ)) minecraft:stone" >&3
+          done
+        done
         echo "tp Tester $(awk -v x="$AX" 'BEGIN{printf "%.2f", x+0.5}') $AY $(awk -v z="$AZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
         GIVEN_AIR_ON=1
       fi
@@ -302,6 +314,17 @@ for LOOP in $(seq 1 1400); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_CROSSBOW" = 0 ] && grep -q '^GEO_OPS_PROBE_CROSSBOW_READY ' "$WORK/ops.out"; then
+      CROSSXYZ=$(read_marker_xyz GEO_OPS_PROBE_CROSSBOW_READY)
+      CROSSX=$(echo "$CROSSXYZ" | awk '{print $1}'); CROSSY=$(echo "$CROSSXYZ" | awk '{print $2}'); CROSSZ=$(echo "$CROSSXYZ" | awk '{print $3}')
+      if [ -n "$CROSSX" ] && [ -n "$CROSSZ" ]; then
+        echo "kill @e[type=!player]" >&3
+        echo "clear Tester" >&3
+        echo "give Tester minecraft:crossbow 1" >&3
+        echo "give Tester minecraft:arrow 5" >&3
+        GIVEN_CROSSBOW=1
+      fi
     fi
     if [ "$GIVEN_BREWING" = 0 ] && grep -q '^GEO_OPS_PROBE_BREWING_READY ' "$WORK/ops.out"; then
       BWXYZ=$(read_marker_xyz GEO_OPS_PROBE_BREWING_READY)
