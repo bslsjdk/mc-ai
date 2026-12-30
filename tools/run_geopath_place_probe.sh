@@ -190,6 +190,8 @@ for LOOP in $(seq 1 600); do
       AZ=$(read_marker_xyz GEO_OPS_PROBE_FARM_READY | awk '{print $3}')
       if [ -n "$AX" ] && [ -n "$AZ" ]; then
         echo "setblock $AX $AY $AZ minecraft:dirt" >&3
+        # Hydrate the plot: dry farmland with no crop can revert to dirt before seeding.
+        echo "setblock $((AX+1)) $AY $AZ minecraft:water" >&3
         echo "clear Tester minecraft:oak_planks" >&3
         echo "give Tester minecraft:diamond_hoe 1" >&3
         echo "give Tester minecraft:wheat_seeds 1" >&3
