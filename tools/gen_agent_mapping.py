@@ -220,6 +220,27 @@ def main():
     player_mode = try_pick_method(gm, "getPlayerMode")
     if player_mode is not None:
         put("gamemode.getPlayerMode", player_mode)
+    bpc_name = "net.minecraft.world.item.context.BlockPlaceContext"
+    if has_class(classes, bpc_name):
+        bpc = need(classes, bpc_name)
+        put("blockplacecontext.class", bpc["obf"])
+        put("blockplacecontext.ctor", pick_ctor(bpc, "net.minecraft.world.entity.player.Player,net.minecraft.world.InteractionHand,net.minecraft.world.item.ItemStack,net.minecraft.world.phys.BlockHitResult"))
+        bpc_can = try_pick_method(bpc, "canPlace")
+        if bpc_can is not None:
+            put("blockplacecontext.canPlace", bpc_can)
+        bpc_pos = try_pick_method(bpc, "getClickedPos")
+        if bpc_pos is not None:
+            put("blockplacecontext.getClickedPos", bpc_pos)
+    bi_name = "net.minecraft.world.item.BlockItem"
+    if has_class(classes, bi_name) and has_class(classes, bpc_name):
+        bi = need(classes, bi_name)
+        put("blockitem.class", bi["obf"])
+        gps = try_pick(bi, "net.minecraft.world.level.block.state.BlockState getPlacementState(net.minecraft.world.item.context.BlockPlaceContext)")
+        if gps is not None:
+            put("blockitem.getPlacementState", gps)
+        upd = try_pick(bi, "net.minecraft.world.item.context.BlockPlaceContext updatePlacementContext(net.minecraft.world.item.context.BlockPlaceContext)")
+        if upd is not None:
+            put("blockitem.updatePlacementContext", upd)
     if has_class(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen"):
         put("receivingscreen.class", need(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen")["obf"])
     if has_class(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket"):
@@ -477,6 +498,11 @@ def main():
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
     put("level.getEntity", pick_args(level, "getEntity"))
+    enabled_feat = try_pick_method(need(classes, "net.minecraft.world.level.Level"), "enabledFeatures")
+    if enabled_feat is None:
+        enabled_feat = try_pick_method(level, "enabledFeatures")
+    if enabled_feat is not None:
+        put("level.enabledFeatures", enabled_feat)
     inv_bounds = try_pick(need(classes, "net.minecraft.world.level.Level"),
             "boolean isInValidBounds(net.minecraft.core.BlockPos)")
     if inv_bounds is not None:
@@ -560,6 +586,9 @@ def main():
     if has_class(classes, "net.minecraft.world.flag.FeatureElement"):
         fe = need(classes, "net.minecraft.world.flag.FeatureElement")
         put("featureelement.class", fe["obf"])
+        is_en = try_pick(fe, "boolean isEnabled(net.minecraft.world.flag.FeatureFlagSet)")
+        if is_en is not None:
+            put("featureelement.isEnabled", is_en)
         if req is None:
             req = try_pick_method(fe, "requiredFeatures")
     if req is not None:

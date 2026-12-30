@@ -140,6 +140,14 @@ public final class BridgeHooks {
     private static Method blockRequiredFeatures;
     private static Method itemGetPlayerPovHitResult;
     private static Method levelIsInValidBounds;
+    private static Constructor<?> blockPlaceContextCtor;
+    private static Method blockPlaceContextCanPlace;
+    private static Method blockPlaceContextGetClickedPos;
+    private static Class<?> blockItemClass;
+    private static Method blockItemGetPlacementState;
+    private static Method blockItemUpdatePlacementContext;
+    private static Method featureElementIsEnabled;
+    private static Method levelEnabledFeatures;
     private static Object clipFluidAny;
     private static Class<?> merchantMenuClass;
     private static Method merchantGetOffers;
@@ -2006,6 +2014,28 @@ public final class BridgeHooks {
                                     Object item = stackGetItem.invoke(stack);
                                     selectedItem = String.valueOf(registryGetKey.invoke(itemRegistry, item))
                                             + "x" + stackGetCount.invoke(stack);
+                                    if (blockItemClass != null && blockItemClass.isInstance(item)
+                                            && blockPlaceContextCtor != null) {
+                                        Object pctx = blockPlaceContextCtor.newInstance(player, hand, stack, hit);
+                                        boolean canPlace = (Boolean) blockPlaceContextCanPlace.invoke(pctx);
+                                        Object ctxPos = blockPlaceContextGetClickedPos.invoke(pctx);
+                                        Object updated = blockItemUpdatePlacementContext.invoke(item, pctx);
+                                        Object placement = updated == null ? null
+                                                : blockItemGetPlacementState.invoke(item, updated);
+                                        boolean blockEnabled = true;
+                                        if (featureElementIsEnabled != null && levelEnabledFeatures != null) {
+                                            Object block = blockStateGetBlock.invoke(
+                                                    getBlockState.invoke(level, pos));
+                                            blockEnabled = (Boolean) featureElementIsEnabled.invoke(block,
+                                                    levelEnabledFeatures.invoke(level));
+                                        }
+                                        detail += " placeDiagItem=" + item.getClass().getName()
+                                                + " canPlace=" + canPlace + " ctxPos=" + ctxPos
+                                                + " updateNull=" + (updated == null)
+                                                + " placementState=" + (placement == null ? "null"
+                                                : blockId(placement))
+                                                + " blockEnabled=" + blockEnabled;
+                                    }
                                 } else {
                                     selectedItem = "";
                                 }
@@ -2826,6 +2856,37 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.isBlocking") != null) {
             Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
             livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("blockplacecontext.class") != null
+                && MAPPING.getProperty("blockplacecontext.ctor") != null) {
+            try {
+                Class<?> bpcClass = Class.forName(required("blockplacecontext.class"), false, loader);
+                Class<?> handClassB = Class.forName(required("hand.class"), false, loader);
+                Class<?> itemStackClass = Class.forName(required("itemstack.class"), false, loader);
+                Class<?> playerClassB = playerField.getType();
+                blockPlaceContextCtor = bpcClass.getConstructor(playerClassB, handClassB, itemStackClass,
+                        blockHitResultClass);
+                blockPlaceContextCanPlace = bpcClass.getMethod(required("blockplacecontext.canPlace"));
+                blockPlaceContextGetClickedPos = bpcClass.getMethod(required("blockplacecontext.getClickedPos"));
+                if (MAPPING.getProperty("blockitem.class") != null) {
+                    blockItemClass = Class.forName(required("blockitem.class"), false, loader);
+                    Method gps = blockItemClass.getDeclaredMethod(required("blockitem.getPlacementState"), bpcClass);
+                    gps.setAccessible(true);
+                    blockItemGetPlacementState = gps;
+                    blockItemUpdatePlacementContext = blockItemClass.getMethod(
+                            required("blockitem.updatePlacementContext"), bpcClass);
+                }
+                if (MAPPING.getProperty("featureelement.isEnabled") != null) {
+                    featureElementIsEnabled = Class.forName(required("featureelement.class"), false, loader)
+                            .getMethod(required("featureelement.isEnabled"),
+                                    Class.forName(required("featureflagset.class"), false, loader));
+                }
+                if (MAPPING.getProperty("level.enabledFeatures") != null) {
+                    levelEnabledFeatures = levelClass.getMethod(required("level.enabledFeatures"));
+                }
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_PLACE_DIAG_RESOLVE_ERROR " + failure);
+            }
         }
         if (MAPPING.getProperty("level.isInValidBounds") != null) {
             levelIsInValidBounds = levelClass.getMethod(required("level.isInValidBounds"),
