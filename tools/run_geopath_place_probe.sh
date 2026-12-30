@@ -232,7 +232,8 @@ for LOOP in $(seq 1 600); do
         # on the south side so the cart launches north along the two rails above.
         echo "setblock $VX $((VY+1)) $((VZ+1)) minecraft:stone" >&3
         echo "setblock $((VX-1)) $((VY+1)) $VZ minecraft:lever[face=floor,facing=east]" >&3
-        echo "setblock $((VX+1)) $((VY+1)) $VZ minecraft:redstone_block" >&3
+        # Leave the rail unpowered while mounting: with the south conductor present, a redstone
+        # block here would launch the cart immediately under 26.x new minecart behavior.
         echo "give Tester minecraft:minecart 1" >&3
         GIVEN_VEHICLE=1
       fi
@@ -385,6 +386,7 @@ for LOOP in $(seq 1 600); do
         # Keep exactly one cart on the powered rail for the power test: the mounted cart may
         # have moved/overlap another summoned cart and block launch.
         echo "kill @e[type=minecraft:minecart]" >&3
+        echo "setblock $((PX+1)) $((PY+1)) $PZ minecraft:redstone_block" >&3
         echo "summon minecraft:minecart $(awk -v x="$PX" 'BEGIN{printf "%.2f", x+0.5}') $((PY+1)) $(awk -v z="$PZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
         GIVEN_CART_POWER=1
       fi
