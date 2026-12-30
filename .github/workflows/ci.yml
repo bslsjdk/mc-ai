@@ -853,6 +853,71 @@ jobs:
             ${{ runner.temp }}/mcai-asset-multi-263/run-*.log
           if-no-files-found: ignore
 
+  resource-skip-textures-ab:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent, protocol probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Generate 1.21.1 agent mapping
+        run: |
+          python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+
+      - name: Run headless texture reload skip A/B (3 rounds each, logs only)
+        continue-on-error: true
+        run: |
+          for MODE in off on; do
+            VAL=0
+            if [ "$MODE" = "on" ]; then VAL=1; fi
+            for ROUND in 1 2 3; do
+              LOG="$RUNNER_TEMP/resource-skip-textures-$MODE-round-$ROUND.log"
+              env MCAI_AGENT_HEADLESS=1 MCAI_AGENT_RESOURCE_SKIP_TEXTURES="$VAL" \
+                tools/run_bridge_ipc_experiment.sh \
+                  "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+                  "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+                  "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol/bin/mc-ai-bridge-protocol" \
+                  "$RUNNER_TEMP/agent-mapping.properties" \
+                  "$RUNNER_TEMP/resource-skip-textures-$MODE-$ROUND" > "$LOG" 2>&1 || true
+              echo "RESOURCE_SKIP_TEXTURES_RESULT mode=$MODE round=$ROUND"
+              grep -m1 '^RESOURCE_METRICS ' "$LOG" || true
+              grep -m1 'RESOURCE_SKIP_CONFIG\|FUTURE_SKIP_TEXTURES' "$LOG" || true
+              grep -c 'BRIDGE_PROBE_OK' "$LOG" || true
+            done
+          done
+
+      - name: Upload texture-skip A/B logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resource-skip-textures-ab
+          path: ${{ runner.temp }}/resource-skip-textures-*.log
+          if-no-files-found: ignore
+
   resource-skip-model-ab:
     needs: build
     runs-on: ubuntu-latest
