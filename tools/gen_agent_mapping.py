@@ -235,17 +235,17 @@ def main():
         speed_field = me["fields"].get("SPEED", me["fields"].get("MOVEMENT_SPEED"))
         if speed_field is not None:
             put("mobeffects.speed", speed_field)
-    mm_model_name = "net.minecraft.client.resources.model.ModelManager"
-    if has_class(classes, mm_model_name):
-        mm_model = need(classes, mm_model_name)
-        tm_name = "net.minecraft.client.renderer.texture.TextureManager"
+    tm_name = "net.minecraft.client.renderer.texture.TextureManager"
     if has_class(classes, tm_name):
         tm = need(classes, tm_name)
         tm_reload = try_pick_args(tm, "reload")
         if tm_reload is not None:
             put("texturemanager.class", tm["obf"])
             put("texturemanager.reload", tm_reload)
-    put("modelmanager.class", mm_model["obf"])
+    mm_model_name = "net.minecraft.client.resources.model.ModelManager"
+    if has_class(classes, mm_model_name):
+        mm_model = need(classes, mm_model_name)
+        put("modelmanager.class", mm_model["obf"])
         lbm = try_pick(mm_model, "java.util.concurrent.CompletableFuture loadBlockModels(net.minecraft.server.packs.resources.ResourceManager,java.util.concurrent.Executor)")
         if lbm is not None:
             put("modelmanager.loadBlockModels", lbm)
