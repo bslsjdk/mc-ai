@@ -1312,6 +1312,8 @@ public final class GeoPathOpsProbe {
                 boolean openWaterSeen = false;
                 boolean inWaterSeen = false;
                 String bobberInfo = "";
+                double lastBobberX = Double.NaN, lastBobberY = Double.NaN, lastBobberZ = Double.NaN;
+                boolean haveBobberPos = false;
                 int lastNibble = -1;
                 int lastTimeUntilHooked = -1;
                 while (System.currentTimeMillis() < biteDeadline && !biteSeen) {
@@ -1329,20 +1331,24 @@ public final class GeoPathOpsProbe {
                             if (e.has("bobberInWater")) {
                                 inWaterSeen = e.get("bobberInWater").getAsBoolean();
                             }
-                            if (bobberInfo.isEmpty() && e.has("x")) {
-                                int bbx = (int) Math.floor(e.get("x").getAsDouble());
-                                int bby = (int) Math.floor(e.get("y").getAsDouble());
-                                int bbz = (int) Math.floor(e.get("z").getAsDouble());
-                                requestBlocks(client, source, "ops-fish-bobber-block", bbx, bby, bbz,
-                                        bbx, bby, bbz, biteDeadline);
-                                bobberInfo = String.format(java.util.Locale.ROOT, "pos=%.3f,%.3f,%.3f",
-                                        e.get("x").getAsDouble(), e.get("y").getAsDouble(),
-                                        e.get("z").getAsDouble()) + " blockAt="
-                                        + source.blockIdAt(bbx, bby, bbz);
+                            if (e.has("x")) {
+                                lastBobberX = e.get("x").getAsDouble();
+                                lastBobberY = e.get("y").getAsDouble();
+                                lastBobberZ = e.get("z").getAsDouble();
+                                haveBobberPos = true;
                             }
                         }
                     }
                     if (!biteSeen) drainTicks(client, source, 4, biteDeadline);
+                }
+                if (haveBobberPos) {
+                    int bbx = (int) Math.floor(lastBobberX);
+                    int bby = (int) Math.floor(lastBobberY);
+                    int bbz = (int) Math.floor(lastBobberZ);
+                    requestBlocks(client, source, "ops-fish-bobber-final", bbx, bby, bbz,
+                            bbx, bby, bbz, deadline);
+                    bobberInfo = String.format(java.util.Locale.ROOT, "pos=%.3f,%.3f,%.3f",
+                            lastBobberX, lastBobberY, lastBobberZ) + " blockAt=" + source.blockIdAt(bbx, bby, bbz);
                 }
                 long waited = System.currentTimeMillis() - biteStart;
                 System.out.println("GEO_OPS_PROBE_FISH_BITE biting=" + biteSeen + " openWater="

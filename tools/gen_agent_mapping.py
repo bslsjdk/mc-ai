@@ -477,6 +477,10 @@ def main():
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
     put("level.getEntity", pick_args(level, "getEntity"))
+    inv_bounds = try_pick(need(classes, "net.minecraft.world.level.Level"),
+            "boolean isInValidBounds(net.minecraft.core.BlockPos)")
+    if inv_bounds is not None:
+        put("level.isInValidBounds", inv_bounds)
     wb_get = try_pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.border.WorldBorder getWorldBorder")
     if wb_get is None:
         wb_get = try_pick(level, "net.minecraft.world.level.border.WorldBorder getWorldBorder")
