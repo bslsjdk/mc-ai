@@ -41,6 +41,7 @@ public record CapabilityId(String id) implements Comparable<CapabilityId> {
     public static final CapabilityId VEHICLE_MOUNT = of("vehicle.mount");
     public static final CapabilityId GRINDSTONE = of("grindstone");
     public static final CapabilityId STONECUTTER = of("stonecutter");
+    public static final CapabilityId LOOM = of("loom");
 
     public CapabilityId {
         if (id == null || !PATTERN.matcher(id).matches()) {

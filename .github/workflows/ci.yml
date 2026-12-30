@@ -853,6 +853,71 @@ jobs:
             ${{ runner.temp }}/mcai-asset-multi-263/run-*.log
           if-no-files-found: ignore
 
+  resource-skip-model-ab:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent, protocol probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Generate 1.21.1 agent mapping
+        run: |
+          python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+
+      - name: Run headless model-block-model skip A/B (3 rounds each, logs only)
+        continue-on-error: true
+        run: |
+          for MODE in off on; do
+            VAL=0
+            if [ "$MODE" = "on" ]; then VAL=1; fi
+            for ROUND in 1 2 3; do
+              LOG="$RUNNER_TEMP/resource-skip-$MODE-round-$ROUND.log"
+              env MCAI_AGENT_HEADLESS=1 MCAI_AGENT_RESOURCE_SKIP_MODEL_BLOCKMODELS="$VAL" \
+                tools/run_bridge_ipc_experiment.sh \
+                  "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+                  "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+                  "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol/bin/mc-ai-bridge-protocol" \
+                  "$RUNNER_TEMP/agent-mapping.properties" \
+                  "$RUNNER_TEMP/resource-skip-$MODE-$ROUND" > "$LOG" 2>&1 || true
+              echo "RESOURCE_SKIP_MODEL_RESULT mode=$MODE round=$ROUND exit=$?"
+              grep -m1 '^RESOURCE_METRICS ' "$LOG" || true
+              grep -m1 'RESOURCE_SKIP_CONFIG\|FUTURE_SKIP_' "$LOG" || true
+              grep -c 'BRIDGE_PROBE_OK' "$LOG" || true
+            done
+          done
+
+      - name: Upload resource-skip A/B logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resource-skip-model-ab
+          path: ${{ runner.temp }}/resource-skip-*.log
+          if-no-files-found: ignore
+
   client-memory-longrun-versions:
     needs: build
     strategy:
@@ -1900,6 +1965,22 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-stonecutter-${{ matrix.version }}" || true
 
+      - name: Run loom menu opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_LOOM=1 \
+              MCAI_PLACE_TIMEOUT=300 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-loom-${{ matrix.version }}" || true
+
       - name: Upload opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -1934,6 +2015,10 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-stonecutter-${{ matrix.version }}/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-stonecutter-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-stonecutter-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-loom-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-loom-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-loom-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-loom-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
 
   geopath-entity-probe:
