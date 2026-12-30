@@ -1878,6 +1878,17 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-cartography" || true
 
+      - name: Run 1.21.1 beacon opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_BEACON=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-beacon" || true
+
       - name: Upload 1.21.1 opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -1924,6 +1935,10 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-1211-cartography/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-cartography/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-cartography/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/server/server.log
           if-no-files-found: ignore
 
   geopath-entity-probe-versions:
@@ -2206,6 +2221,22 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-cartography-${{ matrix.version }}" || true
 
+      - name: Run beacon opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_BEACON=1 \
+              MCAI_PLACE_TIMEOUT=300 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-beacon-${{ matrix.version }}" || true
+
       - name: Upload opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -2252,6 +2283,10 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-cartography-${{ matrix.version }}/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-cartography-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-cartography-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
 
   geopath-entity-probe:
