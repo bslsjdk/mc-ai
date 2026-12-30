@@ -20,11 +20,18 @@ public final class FutureSkipTransformer implements ClassFileTransformer {
     private final String targetClass;
     private final String targetMethod;
     private final String installedLabel;
+    private final boolean nullResult;
 
     public FutureSkipTransformer(String targetClass, String targetMethod, String installedLabel) {
+        this(targetClass, targetMethod, installedLabel, false);
+    }
+
+    public FutureSkipTransformer(String targetClass, String targetMethod, String installedLabel,
+                                 boolean nullResult) {
         this.targetClass = targetClass;
         this.targetMethod = targetMethod;
         this.installedLabel = installedLabel;
+        this.nullResult = nullResult;
     }
 
     @Override
@@ -44,8 +51,12 @@ public final class FutureSkipTransformer implements ClassFileTransformer {
                         replaced[0] = true;
                         MethodVisitor mv = super.visitMethod(access, name, descriptor, signature, exceptions);
                         mv.visitCode();
-                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/Collections",
-                                "emptyMap", "()Ljava/util/Map;", false);
+                        if (nullResult) {
+                            mv.visitInsn(Opcodes.ACONST_NULL);
+                        } else {
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/Collections",
+                                    "emptyMap", "()Ljava/util/Map;", false);
+                        }
                         mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/concurrent/CompletableFuture",
                                 "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;", false);
                         mv.visitInsn(Opcodes.ARETURN);
