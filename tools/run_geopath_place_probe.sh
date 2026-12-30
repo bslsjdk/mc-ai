@@ -230,7 +230,7 @@ for LOOP in $(seq 1 600); do
         # 26.x new minecart behavior launches a stationary cart only when a redstone
         # conductor sits next to the powered rail along the rail axis; put redstone_block
         # on the south side so the cart launches north along the two rails above.
-        echo "setblock $VX $((VY+1)) $((VZ+1)) minecraft:redstone_block" >&3
+        echo "setblock $VX $((VY+1)) $((VZ+1)) minecraft:stone" >&3
         echo "setblock $((VX-1)) $((VY+1)) $VZ minecraft:lever[face=floor,facing=east]" >&3
         echo "setblock $((VX+1)) $((VY+1)) $VZ minecraft:redstone_block" >&3
         echo "give Tester minecraft:minecart 1" >&3
@@ -397,7 +397,7 @@ for LOOP in $(seq 1 600); do
         echo "execute if block $CX $CY $CZ minecraft:powered_rail[powered=false] run say MC_RAIL_POWERED_FALSE" >&3
         echo "execute if block $CX $CY $CZ minecraft:powered_rail[shape=north_south,powered=true] run say MC_RAIL_SHAPE_NS" >&3
         echo "execute if block $CX $CY $CZ minecraft:powered_rail[shape=east_west,powered=true] run say MC_RAIL_SHAPE_EW" >&3
-        echo "execute if block $CX $((CY)) $((CZ+1)) minecraft:redstone_block run say MC_RAIL_SOUTH_REDSTONE" >&3
+        echo "execute if block $CX $((CY)) $((CZ+1)) minecraft:stone run say MC_RAIL_SOUTH_STONE" >&3
         GIVEN_CART_CHECK=1
       fi
     fi
@@ -405,9 +405,13 @@ for LOOP in $(seq 1 600); do
       FISHXYZ=$(read_marker_xyz GEO_OPS_PROBE_FISH_READY)
       FX=$(echo "$FISHXYZ" | awk '{print $1}'); FY=$(echo "$FISHXYZ" | awk '{print $2}'); FZ=$(echo "$FISHXYZ" | awk '{print $3}')
       if [ -n "$FX" ] && [ -n "$FZ" ]; then
-        echo "setblock $FX $FY $FZ minecraft:water" >&3
-        echo "setblock $FX $((FY-1)) $FZ minecraft:water" >&3
-        echo "setblock $FX $((FY+1)) $FZ minecraft:water" >&3
+        for DX in -1 0 1; do
+          for DZ in -1 0 1; do
+            echo "setblock $((FX+DX)) $FY $((FZ+DZ)) minecraft:water" >&3
+            echo "setblock $((FX+DX)) $((FY-1)) $((FZ+DZ)) minecraft:water" >&3
+            echo "setblock $((FX+DX)) $((FY+1)) $((FZ+DZ)) minecraft:water" >&3
+          done
+        done
         echo "give Tester minecraft:fishing_rod 1" >&3
         GIVEN_FISH=1
       fi
