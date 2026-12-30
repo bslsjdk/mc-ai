@@ -2436,8 +2436,37 @@ public final class GeoPathOpsProbe {
                 int bcx = (int) Math.floor(bcState.get("x").getAsDouble()) + 2;
                 int bcy = (int) Math.floor(bcState.get("y").getAsDouble());
                 int bcz = (int) Math.floor(bcState.get("z").getAsDouble()) - 2;
+                deadline = Math.max(deadline, System.currentTimeMillis() + 30000L);
                 System.out.println("GEO_OPS_PROBE_BEACON_READY x=" + bcx + " y=" + bcy + " z=" + bcz);
                 drainTicks(client, source, 25, deadline);
+                // Wait until the server script actually placed the beacon + 3x3 iron pyramid,
+                // then give BeaconBlockEntity time to recompute its pyramid level (it updates
+                // periodically); opening the menu while levels=0 makes the server reject the
+                // effect packet with "tried to set invalid beacon effects".
+                boolean bcBlocks = false;
+                long bcBlockDeadline = Math.min(deadline, System.currentTimeMillis() + 10000L);
+                while (System.currentTimeMillis() < bcBlockDeadline && !bcBlocks) {
+                    if (requestBlocks(client, source, "ops-beacon-blocks", bcx - 1, bcy - 1, bcz - 1,
+                            bcx + 1, bcy, bcz + 1, bcBlockDeadline)) {
+                        boolean ok = "minecraft:beacon".equals(source.blockIdAt(bcx, bcy, bcz));
+                        for (int dx = -1; dx <= 1 && ok; dx++) {
+                            for (int dzz = -1; dzz <= 1; dzz++) {
+                                if (!"minecraft:iron_block".equals(source.blockIdAt(bcx + dx, bcy - 1, bcz + dzz))) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        bcBlocks = ok;
+                    }
+                    if (!bcBlocks) drainTicks(client, source, 8, bcBlockDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_BEACON_BLOCKS ready=" + bcBlocks);
+                if (!bcBlocks) {
+                    System.err.println("GEO_OPS_PROBE_FAILED beacon pyramid blocks not present");
+                    return 1;
+                }
+                drainTicks(client, source, 100, deadline);
                 JsonObject bcMenu = openBlockScreen(client, source, bcx, bcy, bcz, 37, deadline);
                 if (bcMenu == null) {
                     System.err.println("GEO_OPS_PROBE_FAILED beacon menu did not open");
@@ -2501,6 +2530,7 @@ public final class GeoPathOpsProbe {
                 int bwx = (int) Math.floor(bwState.get("x").getAsDouble()) + 2;
                 int bwy = (int) Math.floor(bwState.get("y").getAsDouble());
                 int bwz = (int) Math.floor(bwState.get("z").getAsDouble()) - 2;
+                deadline = Math.max(deadline, System.currentTimeMillis() + 45000L);
                 System.out.println("GEO_OPS_PROBE_BREWING_READY x=" + bwx + " y=" + bwy + " z=" + bwz);
                 drainTicks(client, source, 25, deadline);
                 JsonObject bwMenu = openBlockScreen(client, source, bwx, bwy, bwz, 41, deadline);
