@@ -1,5 +1,6 @@
 package io.mcai.bridge.protocol.unified;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.mcai.bridge.protocol.BridgeClient;
 import io.mcai.bridge.protocol.BridgeEndpoint;
@@ -415,7 +416,8 @@ public final class UnifiedControlClient implements Closeable {
                     UnifiedOperations.ENTITY_ATTACK, UnifiedOperations.ENTITY_INTERACT,
                     UnifiedOperations.INVENTORY_MOVE, UnifiedOperations.INVENTORY_EQUIP,
                     UnifiedOperations.HOTBAR_EQUIP, UnifiedOperations.PLAYER_RESPAWN,
-                    UnifiedOperations.SHIELD_BLOCK, UnifiedOperations.GAME_MODE -> true;
+                    UnifiedOperations.SHIELD_BLOCK, UnifiedOperations.GAME_MODE,
+                    UnifiedOperations.TRADE_SELECT -> true;
             default -> false;
         };
     }
@@ -459,6 +461,46 @@ public final class UnifiedControlClient implements Closeable {
         args.addProperty("ticks", ticks);
         if (hand != null) args.addProperty("hand", hand);
         return executeOperation(UnifiedOperations.SHIELD_BLOCK, args, timeoutMs);
+    }
+
+    public OperationResult fishingState(long timeoutMs) throws IOException {
+        OperationResult entities = executeOperation(UnifiedOperations.ENTITIES, new JsonObject(), timeoutMs);
+        JsonObject observation = new JsonObject();
+        int count = 0;
+        boolean biting = false;
+        if (entities.verified() && entities.observation().has("entities")) {
+            for (JsonElement element : entities.observation().getAsJsonArray("entities")) {
+                JsonObject entity = element.getAsJsonObject();
+                if (entity.has("type") && entity.get("type").getAsString().endsWith(":fishing_bobber")) {
+                    count++;
+                    if (entity.has("bobberBiting") && entity.get("bobberBiting").getAsBoolean()) biting = true;
+                    for (String field : new String[] {"bobberBiting", "bobberNibble", "bobberTimeUntilHooked",
+                            "bobberOpenWater", "bobberHooked"}) {
+                        if (entity.has(field)) observation.add(field, entity.get(field));
+                    }
+                }
+            }
+        }
+        observation.addProperty("bobberPresent", count > 0);
+        observation.addProperty("bobberCount", count);
+        observation.addProperty("biteObserved", biting);
+        if (!entities.verified()) {
+            return new OperationResult(UnifiedOperations.FISHING_STATE, UnifiedOperations.FISHING_STATE,
+                    entities.state(), false, entities.detail(), entities.error(), observation, entities.tick());
+        }
+        return new OperationResult(UnifiedOperations.FISHING_STATE, UnifiedOperations.FISHING_STATE,
+                ExecutionState.VERIFIED, true, "fishing bobber presence observed via world.entities",
+                null, observation, entities.tick());
+    }
+
+    public OperationResult villagerTrades(long timeoutMs) throws IOException {
+        return executeOperation(UnifiedOperations.VILLAGER_TRADES, new JsonObject(), timeoutMs);
+    }
+
+    public OperationResult selectTrade(int offerIndex, long timeoutMs) throws IOException {
+        JsonObject args = new JsonObject();
+        args.addProperty("offerIndex", offerIndex);
+        return executeOperation(UnifiedOperations.TRADE_SELECT, args, timeoutMs);
     }
 
     public OperationResult setGameMode(String mode, long timeoutMs) throws IOException {
