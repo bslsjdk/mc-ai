@@ -286,28 +286,27 @@ public final class GeoPathPlaceProbe {
 
             // 5) wait for block_delta at the target cell, then refresh and verify by blockId
             boolean deltaSeen = false;
-            boolean useRetried = false;
+            int useRetries = 0;
             long deltaDeadline = Math.min(actionDeadline, System.currentTimeMillis() + 15000L);
             while (System.currentTimeMillis() < deltaDeadline) {
                 JsonObject message = client.read();
                 if (message == null) throw new java.io.IOException("bridge closed while waiting for delta");
                 source.apply(message);
                 if ("action_result".equals(message.get("type").getAsString())
-                        && ("place-use".equals(message.get("requestId").getAsString())
-                        || "place-use-2".equals(message.get("requestId").getAsString()))) {
+                        && (message.get("requestId").getAsString().equals("place-use")
+                        || message.get("requestId").getAsString().startsWith("place-use-retry-"))) {
                     String reason = message.has("reason") ? message.get("reason").getAsString() : "";
                     System.out.println("GEO_PLACE_PROBE_USE_RESULT id=" + message.get("requestId").getAsString()
                             + " status=" + message.get("status").getAsString()
                             + " reason=" + reason
                             + " delta=" + (message.has("stateDelta") ? message.get("stateDelta").toString() : ""));
-                    if (!useRetried && "place-use".equals(message.get("requestId").getAsString())
-                            && reason.contains("Fail")) {
+                    if (useRetries < 3 && reason.contains("Fail")) {
                         // 26.x MultiPlayerGameMode.performUseItemOn can locally return FAIL before the
-                        // prediction packet when world-border/feature-flag/client state is not ready
-                        // yet (1.21.1 never does). Retry the same real action once after a few ticks;
+                        // prediction packet when the target chunk/client state is not ready yet
+                        // (1.21.1 never does). Retry the same real action with fresh request ids;
                         // the placement is still verified by block_delta + block snapshot below.
-                        useRetried = true;
-                        Thread.sleep(250L);
+                        useRetries++;
+                        Thread.sleep(500L);
                         JsonObject retry = BridgeClient.message("action_use");
                         retry.addProperty("hand", "main");
                         retry.addProperty("x", clickedX);
@@ -316,9 +315,10 @@ public final class GeoPathPlaceProbe {
                         retry.addProperty("face", "up");
                         retry.addProperty("u", 0.5);
                         retry.addProperty("v", 0.5);
-                        retry.addProperty("requestId", "place-use-2");
+                        retry.addProperty("requestId", "place-use-retry-" + useRetries);
                         client.send(retry);
-                        System.out.println("GEO_PLACE_PROBE_USE_RETRY id=place-use-2 reason=local_Fail");
+                        System.out.println("GEO_PLACE_PROBE_USE_RETRY id=place-use-retry-" + useRetries
+                                + " reason=local_Fail");
                     }
                 }
                 if ("block_delta".equals(message.get("type").getAsString())) {

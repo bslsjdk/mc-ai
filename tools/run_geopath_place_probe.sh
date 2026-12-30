@@ -373,6 +373,9 @@ for LOOP in $(seq 1 600); do
       if [ -n "$CX" ] && [ -n "$CZ" ]; then
         echo "execute if block $CX $CY $CZ minecraft:powered_rail[powered=true] run say MC_RAIL_POWERED_TRUE" >&3
         echo "execute if block $CX $CY $CZ minecraft:powered_rail[powered=false] run say MC_RAIL_POWERED_FALSE" >&3
+        echo "execute if block $CX $CY $CZ minecraft:powered_rail[shape=north_south,powered=true] run say MC_RAIL_SHAPE_NS" >&3
+        echo "execute if block $CX $CY $CZ minecraft:powered_rail[shape=east_west,powered=true] run say MC_RAIL_SHAPE_EW" >&3
+        echo "execute if block $CX $((CY)) $((CZ+1)) minecraft:redstone_block run say MC_RAIL_SOUTH_REDSTONE" >&3
         GIVEN_CART_CHECK=1
       fi
     fi
@@ -382,6 +385,7 @@ for LOOP in $(seq 1 600); do
       if [ -n "$FX" ] && [ -n "$FZ" ]; then
         echo "setblock $FX $FY $FZ minecraft:water" >&3
         echo "setblock $FX $((FY-1)) $FZ minecraft:water" >&3
+        echo "setblock $FX $((FY+1)) $FZ minecraft:water" >&3
         echo "give Tester minecraft:fishing_rod 1" >&3
         GIVEN_FISH=1
       fi
