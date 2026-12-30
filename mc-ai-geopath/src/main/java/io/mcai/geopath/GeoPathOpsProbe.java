@@ -2302,6 +2302,25 @@ public final class GeoPathOpsProbe {
                 int ctz = (int) Math.floor(ctState.get("z").getAsDouble()) - 2;
                 System.out.println("GEO_OPS_PROBE_CARTOGRAPHY_READY x=" + ctx + " y=" + cty + " z=" + ctz);
                 drainTicks(client, source, 25, deadline);
+                // Cartography result setup needs real MapItemSavedData; an empty map given by
+                // command has none. Use the empty map once (real useItem) to create a filled map.
+                int emptyMapSlot = awaitHotbarItem(client, source, "minecraft:map", deadline);
+                if (emptyMapSlot >= 0) {
+                    selectSlot(client, emptyMapSlot);
+                    drainTicks(client, source, 6, deadline);
+                    JsonObject mapUse = BridgeClient.message("action_use");
+                    mapUse.addProperty("hand", "main");
+                    mapUse.addProperty("requestId", "ops-carto-map-use");
+                    client.send(mapUse);
+                    awaitTerminalAction(client, source, "ops-carto-map-use", deadline);
+                    drainTicks(client, source, 15, deadline);
+                }
+                Map<String, Integer> ctMapCheck = requestInventory(client, source,
+                        "ops-carto-map-check", deadline);
+                if (ctMapCheck == null || !ctMapCheck.containsKey("minecraft:filled_map")) {
+                    System.err.println("GEO_OPS_PROBE_FAILED cartography could not obtain filled_map from empty map");
+                    return 1;
+                }
                 Map<String, Integer> ctBefore = requestInventory(client, source, "ops-carto-before", deadline);
                 JsonObject ctMenu = openBlockScreen(client, source, ctx, cty, ctz, 39, deadline);
                 if (ctMenu == null) {
