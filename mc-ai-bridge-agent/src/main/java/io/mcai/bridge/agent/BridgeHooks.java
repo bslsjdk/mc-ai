@@ -2044,8 +2044,11 @@ public final class BridgeHooks {
                                 } else {
                                     selectedItem = "";
                                 }
-                            } catch (Throwable ignored) {
+                            } catch (Throwable failure) {
+                                detail += " diagError=" + failure;
                             }
+                            detail += " diagBlockItemClass=" + (blockItemClass != null)
+                                    + " diagCtor=" + (blockPlaceContextCtor != null);
                             boolean targetChunkLoaded = true;
                             try {
                                 if (getChunkSource != null && getChunk != null && chunkStatusFull != null) {
@@ -2892,7 +2895,7 @@ public final class BridgeHooks {
                 && MAPPING.getProperty("blockplacecontext.ctor") != null) {
             try {
                 Class<?> bpcClass = Class.forName(required("blockplacecontext.class"), false, loader);
-                Class<?> handClassB = Class.forName(required("hand.class"), false, loader);
+                Class<?> handClassB = Class.forName(required("interactionhand.class"), false, loader);
                 Class<?> itemStackClass = Class.forName(required("itemstack.class"), false, loader);
                 Class<?> playerClassB = playerField.getType();
                 for (Constructor<?> candidate : bpcClass.getConstructors()) {
