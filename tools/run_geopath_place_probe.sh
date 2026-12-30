@@ -72,7 +72,7 @@ set +e
 "$GEO_PROBE_BIN" --place "$ENDPOINT" "${MCAI_PLACE_TIMEOUT:-240}" > "$WORK/probe.out" 2>&1 &
 PROBE_PID=$!
 GIVEN=0
-for _ in $(seq 1 520); do
+for _ in $(seq 1 650); do
   if [ "$GIVEN" = 0 ] && [ -f "$WORK/probe.out" ] && grep -q 'GEO_PLACE_PROBE_ARRIVED' "$WORK/probe.out"; then
     echo "give Tester minecraft:stone 16" >&3
     GIVEN=1
@@ -136,7 +136,7 @@ GIVEN_CARTOGRAPHY=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
-for LOOP in $(seq 1 600); do
+for LOOP in $(seq 1 900); do
   if [ -f "$WORK/ops.out" ]; then
     if [ $((LOOP % 10)) -eq 0 ]; then
       echo "kill @e[type=minecraft:slime]" >&3
@@ -359,7 +359,7 @@ for LOOP in $(seq 1 600); do
       VXYZ=$(read_marker_xyz GEO_OPS_PROBE_VILLAGER_READY)
       VX=$(echo "$VXYZ" | awk '{print $1}'); VY=$(echo "$VXYZ" | awk '{print $2}'); VZ=$(echo "$VXYZ" | awk '{print $3}')
       if [ -n "$VX" ] && [ -n "$VZ" ]; then
-        echo "summon minecraft:villager $(awk -v x="$VX" 'BEGIN{printf "%.2f", x+1.5}') $VY $(awk -v z="$VZ" 'BEGIN{printf "%.2f", z+0.5}') {VillagerData:{profession:\"minecraft:farmer\",level:2}}" >&3
+        echo "summon minecraft:villager $(awk -v x="$VX" 'BEGIN{printf "%.2f", x+1.5}') $VY $(awk -v z="$VZ" 'BEGIN{printf "%.2f", z+0.5}') {VillagerData:{profession:\"minecraft:farmer\",level:2},PersistenceRequired:1b}" >&3
         echo "give Tester minecraft:emerald 64" >&3
         echo "give Tester minecraft:wheat 64" >&3
         GIVEN_VILLAGER=1
