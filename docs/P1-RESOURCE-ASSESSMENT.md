@@ -50,3 +50,10 @@
 ## 6. 2 轮 10min 长稳验收记录（PR #141 run 52541278857，含 f8fa4fc/93873ef）
 
 - 三版 place（含 XP/game.mode/shield/respawn）全部 success；26.3/26.4.1 长稳 job success，但内部仍有 nav 残留（未达 0 失败验收）：zero-length recovery 返回 ARRIVED 后 session 仍 RUNNING/controller FAILED（`session phase is RUNNING, not ARRIVED`）；26.4.1 另有 `ARRIVED ... horizontal distance 0.615/0.683/0.738 exceeds 0.60`。待 B 修状态同步/到达收尾后重跑；当前仍不把长稳标稳定。
+
+
+## 7. modelBlockModels future-skip A/B（1.21.1，默认关）
+
+- 开关：`-Dmcai.agent.headless=true -Dmcai.agent.resourceSkip.modelBlockModels=true`（或 env `MCAI_AGENT_RESOURCE_SKIP_MODEL_BLOCKMODELS=1`）；仅显式开启，默认 false。
+- CI job `resource-skip-model-ab`（run 52654048267，job 162946560707）：off/on 各 3 轮 join + 旧 BridgeProbe 全部 exit=0/probeOk；client RSS peak off 均 1057.1MB（1040.9-1087.7）、on 均 1046.4MB（1037.7-1054.9）；client CPU delta off 均 37053ms、on 均 38033ms。
+- 结论：join/旧 ops 不破坏，但 RSS/CPU 差异在噪声内、无明确收益；**默认保持关、不宣称收益**，开关保留可回退（真无头/资源跳过未来实验）。
