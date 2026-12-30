@@ -98,6 +98,24 @@ public final class BridgeAgent {
                     }
                     addVisualSkip(instrumentation, "particleengine", "tick");
                 }
+                boolean resourceSkip = Boolean.parseBoolean(System.getProperty(
+                        "mcai.agent.resourceSkip.modelBlockModels",
+                        System.getenv().getOrDefault("MCAI_AGENT_RESOURCE_SKIP_MODEL_BLOCKMODELS", "false")));
+                System.out.println("MC_AI_AGENT_RESOURCE_SKIP_CONFIG modelBlockModels=" + resourceSkip);
+                System.out.flush();
+                if (resourceSkip) {
+                    String modelManagerClass = BridgeHooks.mappingProperty("modelmanager.class");
+                    String loadBlockModels = BridgeHooks.mappingProperty("modelmanager.loadBlockModels");
+                    if (modelManagerClass != null && !modelManagerClass.isBlank()
+                            && loadBlockModels != null && !loadBlockModels.isBlank()) {
+                        instrumentation.addTransformer(new FutureSkipTransformer(
+                                modelManagerClass.replace('.', '/'), loadBlockModels,
+                                "MC_AI_AGENT_FUTURE_SKIP_INSTALLED"));
+                    } else {
+                        System.out.println("MC_AI_AGENT_RESOURCE_SKIP_SKIPPED mapping keys absent");
+                        System.out.flush();
+                    }
+                }
             }
             System.out.println("MC_AI_AGENT_PREMAIN target=" + BridgeHooks.targetClass() + "."
                     + BridgeHooks.targetMethod() + " mapping=" + mappingPath);

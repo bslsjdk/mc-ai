@@ -2125,6 +2125,86 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_STONECUTTER_OK");
             }
 
+            // 31) opt-in loom menu: banner + dye + pattern input, click_menu_button, result take.
+            if (System.getenv("MCAI_OPS_LOOM") == null) {
+                System.out.println("GEO_OPS_PROBE_LOOM_SKIPPED reason=opt_in");
+            } else {
+                JsonObject lState = awaitPlayerStateJson(client, source, deadline);
+                int lx = (int) Math.floor(lState.get("x").getAsDouble()) + 2;
+                int ly = (int) Math.floor(lState.get("y").getAsDouble());
+                int lz = (int) Math.floor(lState.get("z").getAsDouble()) + 2;
+                System.out.println("GEO_OPS_PROBE_LOOM_READY x=" + lx + " y=" + ly + " z=" + lz);
+                drainTicks(client, source, 25, deadline);
+                Map<String, Integer> loomBefore = requestInventory(client, source, "ops-loom-before", deadline);
+                JsonObject loomMenu = openBlockScreen(client, source, lx, ly, lz, 40, deadline);
+                if (loomMenu == null) {
+                    System.err.println("GEO_OPS_PROBE_FAILED loom menu did not open");
+                    return 1;
+                }
+                String[] loomInputs = {"minecraft:white_banner", "minecraft:white_dye",
+                        "minecraft:flower_banner_pattern"};
+                for (int inputSlot = 0; inputSlot < 3; inputSlot++) {
+                    JsonObject snap = requestContainer(client, source, "ops-loom-pick-" + inputSlot, deadline);
+                    int from = findContainerSlotInRange(snap, loomInputs[inputSlot], 4, 100);
+                    if (from < 0) {
+                        System.err.println("GEO_OPS_PROBE_FAILED loom input missing: " + loomInputs[inputSlot]);
+                        return 1;
+                    }
+                    clickSlot(client, from, 0, "PICKUP");
+                    drainTicks(client, source, 4, deadline);
+                    clickSlot(client, inputSlot, 0, "PICKUP");
+                    drainTicks(client, source, 6, deadline);
+                }
+                JsonObject loomButton = BridgeClient.message("click_menu_button");
+                loomButton.addProperty("buttonId", 0);
+                client.send(loomButton);
+                drainTicks(client, source, 10, deadline);
+                JsonObject loomSnap = null;
+                boolean loomResult = false;
+                long loomDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < loomDeadline && !loomResult) {
+                    loomSnap = requestContainer(client, source, "ops-loom-check", loomDeadline);
+                    String out = loomSnap == null ? "" : containerSlotItem(loomSnap, 3);
+                    loomResult = "minecraft:white_banner".equals(containerSlotItem(loomSnap, 0))
+                            && "minecraft:white_dye".equals(containerSlotItem(loomSnap, 1))
+                            && "minecraft:flower_banner_pattern".equals(containerSlotItem(loomSnap, 2))
+                            && out != null && !out.isEmpty() && !"minecraft:air".equals(out);
+                    if (!loomResult) drainTicks(client, source, 6, loomDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_LOOM_MENU banner="
+                        + (loomSnap == null ? "null" : containerSlotItem(loomSnap, 0))
+                        + " dye=" + (loomSnap == null ? "null" : containerSlotItem(loomSnap, 1))
+                        + " pattern=" + (loomSnap == null ? "null" : containerSlotItem(loomSnap, 2))
+                        + " result=" + (loomSnap == null ? "null" : containerSlotItem(loomSnap, 3))
+                        + " ok=" + loomResult);
+                if (!loomResult) {
+                    System.err.println("GEO_OPS_PROBE_FAILED loom result slot missing");
+                    return 1;
+                }
+                clickSlot(client, 3, 0, "QUICK_MOVE");
+                drainTicks(client, source, 8, deadline);
+                JsonObject loomAfter = requestContainer(client, source, "ops-loom-after", deadline);
+                Map<String, Integer> loomInv = requestInventory(client, source, "ops-loom-inv", deadline);
+                boolean loomTaken = loomAfter != null
+                        && "".equals(containerSlotItem(loomAfter, 0))
+                        && "".equals(containerSlotItem(loomAfter, 1))
+                        && "".equals(containerSlotItem(loomAfter, 2))
+                        && loomInv != null && loomInv.getOrDefault("minecraft:white_banner", 0) >= 1;
+                System.out.println("GEO_OPS_PROBE_LOOM_TAKE inputsEmpty=" + loomTaken
+                        + " bannerCount=" + (loomInv == null ? -1
+                        : loomInv.getOrDefault("minecraft:white_banner", 0)) + " ok=" + loomTaken);
+                if (!loomTaken) {
+                    System.err.println("GEO_OPS_PROBE_FAILED loom result was not taken");
+                    return 1;
+                }
+                client.send(BridgeClient.message("close_screen"));
+                if (!waitForScreen(client, source, false, deadline)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED loom screen did not close");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_LOOM_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }

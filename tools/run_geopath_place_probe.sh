@@ -130,6 +130,7 @@ GIVEN_CART_CHECK=0
 GIVEN_MOUNT=0
 GIVEN_GRINDSTONE=0
 GIVEN_STONECUTTER=0
+GIVEN_LOOM=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -290,6 +291,17 @@ for LOOP in $(seq 1 600); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_LOOM" = 0 ] && grep -q '^GEO_OPS_PROBE_LOOM_READY ' "$WORK/ops.out"; then
+      LXYZ=$(read_marker_xyz GEO_OPS_PROBE_LOOM_READY)
+      LX=$(echo "$LXYZ" | awk '{print $1}'); LY=$(echo "$LXYZ" | awk '{print $2}'); LZ=$(echo "$LXYZ" | awk '{print $3}')
+      if [ -n "$LX" ] && [ -n "$LZ" ]; then
+        echo "setblock $LX $LY $LZ minecraft:loom" >&3
+        echo "give Tester minecraft:white_banner 1" >&3
+        echo "give Tester minecraft:white_dye 1" >&3
+        echo "give Tester minecraft:flower_banner_pattern 1" >&3
+        GIVEN_LOOM=1
+      fi
     fi
     if [ "$GIVEN_STONECUTTER" = 0 ] && grep -q '^GEO_OPS_PROBE_STONECUTTER_READY ' "$WORK/ops.out"; then
       SXYZ=$(read_marker_xyz GEO_OPS_PROBE_STONECUTTER_READY)
