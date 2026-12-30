@@ -2737,6 +2737,67 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_CROSSBOW_OK");
             }
 
+            // 37) opt-in trident: charge (hold) + real release throws a trident entity.
+            if (System.getenv("MCAI_OPS_TRIDENT") == null) {
+                System.out.println("GEO_OPS_PROBE_TRIDENT_SKIPPED reason=opt_in");
+            } else {
+                deadline = Math.max(deadline, System.currentTimeMillis() + 45000L);
+                JsonObject trState = awaitPlayerStateJson(client, source, deadline);
+                System.out.println("GEO_OPS_PROBE_TRIDENT_READY x=" + trState.get("x").getAsDouble()
+                        + " y=" + trState.get("y").getAsDouble() + " z=" + trState.get("z").getAsDouble());
+                drainTicks(client, source, 40, deadline);
+                int trSlot = awaitHotbarItem(client, source, "minecraft:trident", deadline);
+                if (trSlot < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED trident missing from hotbar");
+                    return 1;
+                }
+                selectSlot(client, trSlot);
+                drainTicks(client, source, 6, deadline);
+                client.send(BridgeClient.setLook(0f, -10f));
+                drainTicks(client, source, 8, deadline);
+                Map<String, Integer> trBefore = requestInventory(client, source, "ops-trident-before", deadline);
+                int trCountBefore = trBefore.getOrDefault("minecraft:trident", 0);
+                boolean trEntitySeen = false;
+                long trEntityId = -1;
+                int trCountAfter = trCountBefore;
+                for (int attempt = 0; attempt < 2 && !trEntitySeen; attempt++) {
+                    if (attempt > 0) System.out.println("GEO_OPS_PROBE_TRIDENT_RETRY reason=no_entity");
+                    JsonObject trHold = BridgeClient.message("action_use_hold");
+                    trHold.addProperty("hand", "main");
+                    trHold.addProperty("ticks", 25);
+                    trHold.addProperty("requestId", "ops-trident-hold-" + attempt);
+                    client.send(trHold);
+                    awaitTerminalAction(client, source, "ops-trident-hold-" + attempt, deadline);
+                    for (int poll = 0; poll < 12 && !trEntitySeen; poll++) {
+                        if (poll > 0) drainTicks(client, source, 2, deadline);
+                        JsonObject trEnts = requestEntities(client, source, "ops-trident-entities-" + attempt + "-" + poll,
+                                64, deadline);
+                        if (trEnts != null) {
+                            for (var element : trEnts.getAsJsonArray("entities")) {
+                                JsonObject entity = element.getAsJsonObject();
+                                if ("minecraft:trident".equals(entity.get("type").getAsString())) {
+                                    trEntitySeen = true;
+                                    trEntityId = entity.get("entityId").getAsLong();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Map<String, Integer> trAfter = requestInventory(client, source, "ops-trident-after-" + attempt, deadline);
+                    trCountAfter = trAfter.getOrDefault("minecraft:trident", 0);
+                    if (trCountAfter < trCountBefore) trEntitySeen = true;
+                }
+                boolean trOk = trEntitySeen && trCountAfter < trCountBefore;
+                System.out.println("GEO_OPS_PROBE_TRIDENT_RESULT entitySeen=" + trEntitySeen
+                        + " entityId=" + trEntityId + " count=" + trCountBefore + "->" + trCountAfter
+                        + " ok=" + trOk);
+                if (!trOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED trident did not throw a real entity");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_TRIDENT_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }

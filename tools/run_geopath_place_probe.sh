@@ -136,6 +136,7 @@ GIVEN_CARTOGRAPHY=0
 GIVEN_BEACON=0
 GIVEN_BREWING=0
 GIVEN_CROSSBOW=0
+GIVEN_TRIDENT=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -314,6 +315,16 @@ for LOOP in $(seq 1 1400); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_TRIDENT" = 0 ] && grep -q '^GEO_OPS_PROBE_TRIDENT_READY ' "$WORK/ops.out"; then
+      TRXYZ=$(read_marker_xyz GEO_OPS_PROBE_TRIDENT_READY)
+      TRX=$(echo "$TRXYZ" | awk '{print $1}'); TRY=$(echo "$TRXYZ" | awk '{print $2}'); TRZ=$(echo "$TRXYZ" | awk '{print $3}')
+      if [ -n "$TRX" ] && [ -n "$TRZ" ]; then
+        echo "kill @e[type=!player]" >&3
+        echo "clear Tester" >&3
+        echo "give Tester minecraft:trident 1" >&3
+        GIVEN_TRIDENT=1
+      fi
     fi
     if [ "$GIVEN_CROSSBOW" = 0 ] && grep -q '^GEO_OPS_PROBE_CROSSBOW_READY ' "$WORK/ops.out"; then
       CROSSXYZ=$(read_marker_xyz GEO_OPS_PROBE_CROSSBOW_READY)

@@ -18,6 +18,7 @@ final class EntitySampler {
     private final Properties mapping;
     private boolean resolved;
     private Method entitiesForRendering;
+    private Method levelGetEntity;
     private Method getId;
     private Method getType;
     private Method getX;
@@ -59,6 +60,23 @@ final class EntitySampler {
         boolean playerSeen = false;
         int count = 0;
         boolean debug = command.has("debug") && command.get("debug").getAsBoolean();
+        if (debug && levelGetEntity != null) {
+            for (int probeId = 0; probeId <= 1024; probeId++) {
+                try {
+                    Object byId = levelGetEntity.invoke(level, probeId);
+                    if (byId != null) {
+                        System.out.println("MC_AI_AGENT_ENTITY_BY_ID id=" + probeId
+                                + " class=" + byId.getClass().getName()
+                                + " x=" + getX.invoke(byId) + " y=" + getY.invoke(byId)
+                                + " z=" + getZ.invoke(byId) + " removed=" + isRemoved.invoke(byId)
+                                + " alive=" + isAlive.invoke(byId));
+                        System.out.flush();
+                    }
+                } catch (Throwable failure) {
+                    // best effort diagnostic only
+                }
+            }
+        }
         @SuppressWarnings("unchecked")
         Iterable<Object> entities = (Iterable<Object>) entitiesForRendering.invoke(level);
         if (entities != null) {
@@ -207,6 +225,13 @@ final class EntitySampler {
         }
         Class<?> levelClass = Class.forName(required("level.class"), false, loader);
         entitiesForRendering = levelClass.getMethod(required("level.entitiesForRendering"));
+        if (mapping.getProperty("level.getEntity") != null) {
+            try {
+                levelGetEntity = levelClass.getMethod(required("level.getEntity"), int.class);
+            } catch (Throwable ignored) {
+                levelGetEntity = null;
+            }
+        }
         Class<?> entityClass = Class.forName(required("entity.class"), false, loader);
         getId = entityClass.getMethod(required("entity.getId"));
         getType = entityClass.getMethod(required("entity.getType"));
