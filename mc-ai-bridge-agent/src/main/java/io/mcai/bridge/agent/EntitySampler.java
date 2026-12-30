@@ -58,12 +58,26 @@ final class EntitySampler {
         JsonArray list = new JsonArray();
         boolean playerSeen = false;
         int count = 0;
+        boolean debug = command.has("debug") && command.get("debug").getAsBoolean();
         @SuppressWarnings("unchecked")
         Iterable<Object> entities = (Iterable<Object>) entitiesForRendering.invoke(level);
         if (entities != null) {
             for (Object entity : entities) {
                 if (entity == null || count >= MAX_ENTITIES) {
                     continue;
+                }
+                if (debug) {
+                    try {
+                        System.out.println("MC_AI_AGENT_ENTITY_RAW class=" + entity.getClass().getName()
+                                + " id=" + getId.invoke(entity) + " type=" + getType.invoke(entity)
+                                + " x=" + getX.invoke(entity) + " z=" + getZ.invoke(entity)
+                                + " removed=" + isRemoved.invoke(entity) + " alive=" + isAlive.invoke(entity));
+                        System.out.flush();
+                    } catch (Throwable failure) {
+                        System.out.println("MC_AI_AGENT_ENTITY_RAW_ERROR class=" + entity.getClass().getName()
+                                + " error=" + failure);
+                        System.out.flush();
+                    }
                 }
                 if ((Boolean) isRemoved.invoke(entity) || !(Boolean) isAlive.invoke(entity)) {
                     continue;
@@ -80,6 +94,9 @@ final class EntitySampler {
                     list.add(entityJson(entity, id));
                 } catch (Throwable failure) {
                     // One malformed/unsupported entity must never break the whole snapshot.
+                    System.out.println("MC_AI_AGENT_ENTITY_SKIP class=" + entity.getClass().getName()
+                            + " id=" + id + " error=" + failure);
+                    System.out.flush();
                     continue;
                 }
                 count++;
