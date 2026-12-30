@@ -122,11 +122,17 @@ public final class ExternalAgentProbe {
                     JsonParser.parseString("{\"x\":" + targetX + ",\"y\":" + targetY + ",\"z\":" + targetZ
                             + ",\"face\":\"up\"}").getAsJsonObject(), 15000);
             String brokenId = snapshotBlock(client, targetX, targetY, targetZ);
+            int breakAttempts = 1;
+            while ((brokenId == null || !brokenId.endsWith(":air")) && breakAttempts < 20) {
+                sleep(100);
+                brokenId = snapshotBlock(client, targetX, targetY, targetZ);
+                breakAttempts++;
+            }
             boolean breakOk = breakResult.verified() && brokenId != null && brokenId.endsWith(":air");
             System.out.println("EXT_PROBE_BREAK state=" + breakResult.state() + " verified="
                     + breakResult.verified() + " target=" + targetX + "," + targetY + "," + targetZ
                     + " blockId=" + brokenId + " deltaKeys=" + breakResult.observation().size()
-                    + " ok=" + breakOk);
+                    + " attempts=" + breakAttempts + " ok=" + breakOk);
             require(breakOk, "action_break failed: " + breakResult.detail() + " blockId=" + brokenId);
 
             // Select the stone hotbar slot, place a block, verify via block snapshot and stateDelta.
@@ -137,9 +143,16 @@ public final class ExternalAgentProbe {
                     JsonParser.parseString("{\"x\":" + targetX + ",\"y\":" + targetY + ",\"z\":" + targetZ
                             + ",\"face\":\"up\"}").getAsJsonObject(), 15000);
             String placedId = snapshotBlock(client, targetX, targetY, targetZ);
+            int placeAttempts = 1;
+            while ((placedId == null || !placedId.endsWith(":stone")) && placeAttempts < 20) {
+                sleep(100);
+                placedId = snapshotBlock(client, targetX, targetY, targetZ);
+                placeAttempts++;
+            }
             boolean placeOk = place.verified() && placedId != null && placedId.endsWith(":stone");
             System.out.println("EXT_PROBE_PLACE state=" + place.state() + " verified=" + place.verified()
-                    + " blockId=" + placedId + " deltaKeys=" + place.observation().size() + " ok=" + placeOk);
+                    + " blockId=" + placedId + " deltaKeys=" + place.observation().size()
+                    + " attempts=" + placeAttempts + " ok=" + placeOk);
             require(placeOk, "block.place failed: " + place.detail() + " blockId=" + placedId);
 
             // Craft oak planks at a real crafting table through container operations.
