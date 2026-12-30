@@ -2305,7 +2305,7 @@ public final class GeoPathOpsProbe {
                     System.err.println("GEO_OPS_PROBE_FAILED cartography menu did not open");
                     return 1;
                 }
-                String[] ctInputs = {"minecraft:map", "minecraft:paper"};
+                String[] ctInputs = {"minecraft:filled_map", "minecraft:paper"};
                 for (int inputSlot = 0; inputSlot < 2; inputSlot++) {
                     JsonObject snap = requestContainer(client, source, "ops-carto-pick-" + inputSlot, deadline);
                     int from = findContainerSlotInRange(snap, ctInputs[inputSlot], 3, 100);
@@ -2325,7 +2325,7 @@ public final class GeoPathOpsProbe {
                 while (System.currentTimeMillis() < ctDeadline && !ctResult) {
                     ctSnap = requestContainer(client, source, "ops-carto-check", ctDeadline);
                     ctResultId = ctSnap == null ? "" : containerSlotItem(ctSnap, 2);
-                    ctResult = ctSnap != null && "minecraft:map".equals(containerSlotItem(ctSnap, 0))
+                    ctResult = ctSnap != null && "minecraft:filled_map".equals(containerSlotItem(ctSnap, 0))
                             && "minecraft:paper".equals(containerSlotItem(ctSnap, 1))
                             && !isEmptySlot(ctResultId);
                     if (!ctResult) drainTicks(client, source, 6, ctDeadline);
