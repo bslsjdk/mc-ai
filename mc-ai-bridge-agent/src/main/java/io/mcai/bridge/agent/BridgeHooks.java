@@ -2864,8 +2864,18 @@ public final class BridgeHooks {
                 Class<?> handClassB = Class.forName(required("hand.class"), false, loader);
                 Class<?> itemStackClass = Class.forName(required("itemstack.class"), false, loader);
                 Class<?> playerClassB = playerField.getType();
-                blockPlaceContextCtor = bpcClass.getConstructor(playerClassB, handClassB, itemStackClass,
-                        blockHitResultClass);
+                for (Constructor<?> candidate : bpcClass.getConstructors()) {
+                    Class<?>[] params = candidate.getParameterTypes();
+                    if (params.length == 4 && params[0].isAssignableFrom(playerClassB)
+                            && params[1] == handClassB && params[2] == itemStackClass
+                            && params[3] == blockHitResultClass) {
+                        blockPlaceContextCtor = candidate;
+                        break;
+                    }
+                }
+                if (blockPlaceContextCtor == null) {
+                    throw new NoSuchMethodException("BlockPlaceContext ctor(Player,Hand,ItemStack,BlockHitResult)");
+                }
                 blockPlaceContextCanPlace = bpcClass.getMethod(required("blockplacecontext.canPlace"));
                 blockPlaceContextGetClickedPos = bpcClass.getMethod(required("blockplacecontext.getClickedPos"));
                 if (MAPPING.getProperty("blockitem.class") != null) {

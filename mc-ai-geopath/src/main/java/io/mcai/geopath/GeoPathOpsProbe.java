@@ -2185,14 +2185,18 @@ public final class GeoPathOpsProbe {
                 drainTicks(client, source, 8, deadline);
                 JsonObject loomAfter = requestContainer(client, source, "ops-loom-after", deadline);
                 Map<String, Integer> loomInv = requestInventory(client, source, "ops-loom-inv", deadline);
-                boolean loomTaken = loomAfter != null
-                        && "".equals(containerSlotItem(loomAfter, 0))
-                        && "".equals(containerSlotItem(loomAfter, 1))
-                        && "".equals(containerSlotItem(loomAfter, 2))
-                        && loomInv != null && loomInv.getOrDefault("minecraft:white_banner", 0) >= 1;
-                System.out.println("GEO_OPS_PROBE_LOOM_TAKE inputsEmpty=" + loomTaken
-                        + " bannerCount=" + (loomInv == null ? -1
-                        : loomInv.getOrDefault("minecraft:white_banner", 0)) + " ok=" + loomTaken);
+                String loomSlot0 = loomAfter == null ? "null" : containerSlotItem(loomAfter, 0);
+                String loomSlot1 = loomAfter == null ? "null" : containerSlotItem(loomAfter, 1);
+                String loomSlot2 = loomAfter == null ? "null" : containerSlotItem(loomAfter, 2);
+                String loomSlot3 = loomAfter == null ? "null" : containerSlotItem(loomAfter, 3);
+                int loomBannerCount = loomInv == null ? -1
+                        : loomInv.getOrDefault("minecraft:white_banner", 0);
+                // Loom consumes banner+dye on take; the banner pattern item is reusable and stays.
+                boolean loomTaken = "".equals(loomSlot0) && "".equals(loomSlot1)
+                        && "".equals(loomSlot3) && loomBannerCount >= 1;
+                System.out.println("GEO_OPS_PROBE_LOOM_TAKE slot0=" + loomSlot0 + " slot1=" + loomSlot1
+                        + " slot2=" + loomSlot2 + " slot3=" + loomSlot3
+                        + " bannerCount=" + loomBannerCount + " ok=" + loomTaken);
                 if (!loomTaken) {
                     System.err.println("GEO_OPS_PROBE_FAILED loom result was not taken");
                     return 1;
