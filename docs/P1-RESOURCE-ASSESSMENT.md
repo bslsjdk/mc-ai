@@ -71,3 +71,8 @@
 ### 9.1 textures reload skip A/B 实测（run 52763962801 job 163312920214，2026-12-30）
 - off/on 各 3 轮，join/旧 BridgeProbe 均有 RESOURCE_METRICS（完成；job success）；client RSS peak off 均 1057.5MB（1085.6/1040.7/1046.3）、on 均 1049.4MB（1056.1/1055.7/1036.4）；client CPU delta off 均 24797ms、on 均 25723ms。
 - 结论：差异在波动内且 on CPU 略高——**无收益**；默认保持关（`resourceSkip.textures=false`），不宣称收益；开关保留可回退。
+
+
+## 10. PR #146 最终确认（run 52777266492）
+- 长稳 2-cycle：26.3 job 163357634471 48/48 rounds 0 失败；26.4.1 job 163357634547 49/49 rounds 0 失败。
+- textures skip A/B（job 163348971428）与 modelBlockModels A/B 均无收益、默认关；资源默认不做 JVM/资产改动。
