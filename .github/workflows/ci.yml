@@ -926,7 +926,7 @@ jobs:
           bad = []
           for mode in ['off','on']:
               for roundno in (1, 2, 3):
-                  path = os.path.join(base, 'resource-skip-textures-' + mode + '-' + str(roundno) + '.log')
+                  path = os.path.join(base, 'resource-skip-textures-' + mode + '-round-' + str(roundno) + '.log')
                   if not os.path.isfile(path):
                       bad.append(path + ': missing'); continue
                   text = open(path, errors='replace').read()
