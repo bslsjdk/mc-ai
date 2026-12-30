@@ -61,7 +61,9 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL,
                 CapabilityId.BOW, CapabilityId.GOLDEN_APPLE, CapabilityId.PLAYER_EXPERIENCE,
                 CapabilityId.PLAYER_RESPAWN, CapabilityId.SHIELD, CapabilityId.GAME_MODE,
-                CapabilityId.ENTITY_ATTACK);
+                CapabilityId.ENTITY_ATTACK, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
+                CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
+                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -130,7 +132,9 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.FISHING, CapabilityId.ENCHANTING, CapabilityId.ANVIL,
                 CapabilityId.BOW, CapabilityId.GOLDEN_APPLE, CapabilityId.PLAYER_EXPERIENCE,
                 CapabilityId.PLAYER_RESPAWN, CapabilityId.SHIELD, CapabilityId.GAME_MODE,
-                CapabilityId.ENTITY_ATTACK);
+                CapabilityId.ENTITY_ATTACK, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
+                CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
+                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,

@@ -57,3 +57,7 @@
 - 开关：`-Dmcai.agent.headless=true -Dmcai.agent.resourceSkip.modelBlockModels=true`（或 env `MCAI_AGENT_RESOURCE_SKIP_MODEL_BLOCKMODELS=1`）；仅显式开启，默认 false。
 - CI job `resource-skip-model-ab`（run 52654048267，job 162946560707）：off/on 各 3 轮 join + 旧 BridgeProbe 全部 exit=0/probeOk；client RSS peak off 均 1057.1MB（1040.9-1087.7）、on 均 1046.4MB（1037.7-1054.9）；client CPU delta off 均 37053ms、on 均 38033ms。
 - 结论：join/旧 ops 不破坏，但 RSS/CPU 差异在噪声内、无明确收益；**默认保持关、不宣称收益**，开关保留可回退（真无头/资源跳过未来实验）。
+
+
+## 8. 最终 PR #142 长稳（run 52671958790）
+- 26.3 job 163005701021：46/46/47/47 rounds，4 cycle 全 0 失败；26.4.1 job 163005701006：46/47/48/48 rounds，4 cycle 全 0 失败；RSS/heap 与此前 10min 区间一致（~1.3-1.6GB / heap ~480MB），10min 平稳。
