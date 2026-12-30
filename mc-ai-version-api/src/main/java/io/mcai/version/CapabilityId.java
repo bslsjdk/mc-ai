@@ -49,6 +49,10 @@ public record CapabilityId(String id) implements Comparable<CapabilityId> {
     public static final CapabilityId BEACON = of("beacon");
     public static final CapabilityId BREWING = of("brewing");
     public static final CapabilityId POTION_EFFECT = of("potion_effect");
+    public static final CapabilityId CROSSBOW = of("crossbow");
+    public static final CapabilityId TRIDENT = of("trident");
+    public static final CapabilityId ELYTRA = of("elytra");
+    public static final CapabilityId BED = of("bed");
 
     public CapabilityId {
         if (id == null || !PATTERN.matcher(id).matches()) {
