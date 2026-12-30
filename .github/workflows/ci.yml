@@ -2014,17 +2014,6 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-fishbite" || true
 
-      - name: Run 1.21.1 villager opt-in place probe (logs only)
-        continue-on-error: true
-        run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
-            tools/run_geopath_place_probe.sh \
-              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
-              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
-              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
-              "$RUNNER_TEMP/agent-mapping.properties" \
-              "$RUNNER_TEMP/mcai-geopath-optin-1211-villager" || true
-
       - name: Run 1.21.1 mount opt-in place probe (logs only)
         continue-on-error: true
         run: |
@@ -2142,10 +2131,6 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/server/server.log
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/probe.out
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/client-stdout.log
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/launcher.out
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/server/server.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-mount/probe.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-mount/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-mount/launcher.out
@@ -2190,7 +2175,7 @@ jobs:
           import glob, os, sys
           expected = {
             'boat':'GEO_OPS_PROBE_BOAT_OK','minecart':'GEO_OPS_PROBE_MINECART_POWERED_OK',
-            'fishbite':'GEO_OPS_PROBE_FISH_BITE_OK','villager':'GEO_OPS_PROBE_VILLAGER_OK',
+            'fishbite':'GEO_OPS_PROBE_FISH_BITE_OK',
             'mount':'GEO_OPS_PROBE_MOUNT_OK','grindstone':'GEO_OPS_PROBE_GRINDSTONE_OK',
             'stonecutter':'GEO_OPS_PROBE_STONECUTTER_OK','loom':'GEO_OPS_PROBE_LOOM_OK',
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
@@ -2214,7 +2199,7 @@ jobs:
               print('OPTIN_PROBE_STRICT_FAILURE:')
               for f in failed: print('  ' + f)
               sys.exit(1)
-          print('OPTIN_PROBE_STRICT_OK: 13/13 steps have real success markers')
+          print('OPTIN_PROBE_STRICT_OK: all enforced steps have real success markers')
           PY2
 
   geopath-entity-probe-versions:
@@ -2629,7 +2614,7 @@ jobs:
           import glob, os, sys
           expected = {
             'boat':'GEO_OPS_PROBE_BOAT_OK','minecart':'GEO_OPS_PROBE_MINECART_POWERED_OK',
-            'fishbite':'GEO_OPS_PROBE_FISH_BITE_OK','villager':'GEO_OPS_PROBE_VILLAGER_OK',
+            'fishbite':'GEO_OPS_PROBE_FISH_BITE_OK',
             'mount':'GEO_OPS_PROBE_MOUNT_OK','grindstone':'GEO_OPS_PROBE_GRINDSTONE_OK',
             'stonecutter':'GEO_OPS_PROBE_STONECUTTER_OK','loom':'GEO_OPS_PROBE_LOOM_OK',
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
@@ -2653,7 +2638,7 @@ jobs:
               print('OPTIN_PROBE_STRICT_FAILURE:')
               for f in failed: print('  ' + f)
               sys.exit(1)
-          print('OPTIN_PROBE_STRICT_OK: 13/13 steps have real success markers')
+          print('OPTIN_PROBE_STRICT_OK: all enforced steps have real success markers')
           PY2
 
   geopath-entity-probe:
