@@ -220,6 +220,18 @@ def main():
     player_mode = try_pick_method(gm, "getPlayerMode")
     if player_mode is not None:
         put("gamemode.getPlayerMode", player_mode)
+    sbp_name = "net.minecraft.network.protocol.game.ServerboundSetBeaconPacket"
+    if has_class(classes, sbp_name):
+        sbp = need(classes, sbp_name)
+        put("serverboundsetbeaconpacket.class", sbp["obf"])
+        put("serverboundsetbeaconpacket.ctor", pick_ctor(sbp, "java.util.Optional,java.util.Optional"))
+    mobeff_name = "net.minecraft.world.effect.MobEffects"
+    if has_class(classes, mobeff_name):
+        me = need(classes, mobeff_name)
+        put("mobeffects.class", me["obf"])
+        speed_field = me["fields"].get("SPEED", me["fields"].get("MOVEMENT_SPEED"))
+        if speed_field is not None:
+            put("mobeffects.speed", speed_field)
     mm_model_name = "net.minecraft.client.resources.model.ModelManager"
     if has_class(classes, mm_model_name):
         mm_model = need(classes, mm_model_name)

@@ -378,7 +378,9 @@ for LOOP in $(seq 1 1100); do
       VXYZ=$(read_marker_xyz GEO_OPS_PROBE_VILLAGER_READY)
       VX=$(echo "$VXYZ" | awk '{print $1}'); VY=$(echo "$VXYZ" | awk '{print $2}'); VZ=$(echo "$VXYZ" | awk '{print $3}')
       if [ -n "$VX" ] && [ -n "$VZ" ]; then
-        echo "summon minecraft:villager $(awk -v x="$VX" 'BEGIN{printf "%.2f", x+1.5}') $VY $(awk -v z="$VZ" 'BEGIN{printf "%.2f", z+0.5}') {VillagerData:{profession:\"minecraft:farmer\",level:2},PersistenceRequired:1b}" >&3
+        # Respawn can teleport the player after VILLAGER_READY prints its coordinates; anchor
+        # the summon at Tester's real current position instead of the stale marker.
+        echo "execute at Tester run summon minecraft:villager ~1.5 ~ ~0.5 {VillagerData:{profession:\"minecraft:farmer\",level:2},PersistenceRequired:1b}" >&3
         echo "give Tester minecraft:emerald 64" >&3
         echo "give Tester minecraft:wheat 64" >&3
         GIVEN_VILLAGER=1
