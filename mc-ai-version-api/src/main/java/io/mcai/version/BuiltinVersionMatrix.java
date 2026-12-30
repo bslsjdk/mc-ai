@@ -83,7 +83,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
                 CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
                 CapabilityId.CARTOGRAPHY, CapabilityId.BEACON, CapabilityId.BREWING,
-                CapabilityId.POTION_EFFECT)) {
+                CapabilityId.POTION_EFFECT, CapabilityId.CROSSBOW, CapabilityId.TRIDENT,
+                CapabilityId.ELYTRA, CapabilityId.BED)) {
             boolean verified = (stateVerified && stateCaps.contains(capability))
                     || (placeVerified && placeCaps.contains(capability));
             if (verified) {
@@ -162,7 +163,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
                 CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
                 CapabilityId.CARTOGRAPHY, CapabilityId.BEACON, CapabilityId.BREWING,
-                CapabilityId.POTION_EFFECT)) {
+                CapabilityId.POTION_EFFECT, CapabilityId.CROSSBOW, CapabilityId.TRIDENT,
+                CapabilityId.ELYTRA, CapabilityId.BED)) {
             boolean verified = (stateEvidence != null && stateCaps.contains(capability))
                     || (placeEvidence != null && placeCaps.contains(capability));
             if (verified) {

@@ -76,3 +76,7 @@
 ## 10. PR #146 最终确认（run 52777266492）
 - 长稳 2-cycle：26.3 job 163357634471 48/48 rounds 0 失败；26.4.1 job 163357634547 49/49 rounds 0 失败。
 - textures skip A/B（job 163348971428）与 modelBlockModels A/B 均无收益、默认关；资源默认不做 JVM/资产改动。
+
+
+## 11. JVM 参数 A/B（1.21.1 headless，默认不改）
+- CI job `resource-jvm-params-ab`：baseline、`-XX:+UseSerialGC`、`-XX:ReservedCodeCacheSize=64m`、`-XX:CompressedClassSpaceSize=64m`、`-XX:ActiveProcessorCount=2`，各 3 轮 join+旧 ops+`RESOURCE_METRICS`（通过 `JAVA_TOOL_OPTIONS` 注入子 JVM）；结果出来后再评估是否值得作为 opt-in 开关，默认不改（当前无证据）。
