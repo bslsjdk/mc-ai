@@ -2289,6 +2289,79 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_SMITHING_OK");
             }
 
+            // 33) opt-in cartography table: map + paper -> result, inputs consumed on take.
+            if (System.getenv("MCAI_OPS_CARTOGRAPHY") == null) {
+                System.out.println("GEO_OPS_PROBE_CARTOGRAPHY_SKIPPED reason=opt_in");
+            } else {
+                JsonObject ctState = awaitPlayerStateJson(client, source, deadline);
+                int ctx = (int) Math.floor(ctState.get("x").getAsDouble()) + 2;
+                int cty = (int) Math.floor(ctState.get("y").getAsDouble());
+                int ctz = (int) Math.floor(ctState.get("z").getAsDouble()) - 2;
+                System.out.println("GEO_OPS_PROBE_CARTOGRAPHY_READY x=" + ctx + " y=" + cty + " z=" + ctz);
+                drainTicks(client, source, 25, deadline);
+                Map<String, Integer> ctBefore = requestInventory(client, source, "ops-carto-before", deadline);
+                JsonObject ctMenu = openBlockScreen(client, source, ctx, cty, ctz, 39, deadline);
+                if (ctMenu == null) {
+                    System.err.println("GEO_OPS_PROBE_FAILED cartography menu did not open");
+                    return 1;
+                }
+                String[] ctInputs = {"minecraft:map", "minecraft:paper"};
+                for (int inputSlot = 0; inputSlot < 2; inputSlot++) {
+                    JsonObject snap = requestContainer(client, source, "ops-carto-pick-" + inputSlot, deadline);
+                    int from = findContainerSlotInRange(snap, ctInputs[inputSlot], 3, 100);
+                    if (from < 0) {
+                        System.err.println("GEO_OPS_PROBE_FAILED cartography input missing: " + ctInputs[inputSlot]);
+                        return 1;
+                    }
+                    clickSlot(client, from, 0, "PICKUP");
+                    drainTicks(client, source, 4, deadline);
+                    clickSlot(client, inputSlot, 0, "PICKUP");
+                    drainTicks(client, source, 6, deadline);
+                }
+                JsonObject ctSnap = null;
+                String ctResultId = "";
+                boolean ctResult = false;
+                long ctDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < ctDeadline && !ctResult) {
+                    ctSnap = requestContainer(client, source, "ops-carto-check", ctDeadline);
+                    ctResultId = ctSnap == null ? "" : containerSlotItem(ctSnap, 2);
+                    ctResult = ctSnap != null && "minecraft:map".equals(containerSlotItem(ctSnap, 0))
+                            && "minecraft:paper".equals(containerSlotItem(ctSnap, 1))
+                            && !isEmptySlot(ctResultId);
+                    if (!ctResult) drainTicks(client, source, 6, ctDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_CARTOGRAPHY_MENU map="
+                        + (ctSnap == null ? "null" : containerSlotItem(ctSnap, 0))
+                        + " paper=" + (ctSnap == null ? "null" : containerSlotItem(ctSnap, 1))
+                        + " result=" + ctResultId + " ok=" + ctResult);
+                if (!ctResult) {
+                    System.err.println("GEO_OPS_PROBE_FAILED cartography result missing for map+paper");
+                    return 1;
+                }
+                clickSlot(client, 2, 0, "QUICK_MOVE");
+                drainTicks(client, source, 8, deadline);
+                JsonObject ctAfter = requestContainer(client, source, "ops-carto-after", deadline);
+                Map<String, Integer> ctInv = requestInventory(client, source, "ops-carto-inv", deadline);
+                int ctPaperBefore = ctBefore == null ? -1 : ctBefore.getOrDefault("minecraft:paper", 0);
+                int ctPaperAfter = ctInv == null ? -1 : ctInv.getOrDefault("minecraft:paper", 0);
+                boolean ctTaken = ctAfter != null && isEmptySlot(containerSlotItem(ctAfter, 0))
+                        && isEmptySlot(containerSlotItem(ctAfter, 1))
+                        && isEmptySlot(containerSlotItem(ctAfter, 2))
+                        && ctPaperAfter < ctPaperBefore;
+                System.out.println("GEO_OPS_PROBE_CARTOGRAPHY_TAKE paper=" + ctPaperBefore + "->"
+                        + ctPaperAfter + " ok=" + ctTaken);
+                if (!ctTaken) {
+                    System.err.println("GEO_OPS_PROBE_FAILED cartography result was not taken");
+                    return 1;
+                }
+                client.send(BridgeClient.message("close_screen"));
+                if (!waitForScreen(client, source, false, deadline)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED cartography screen did not close");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_CARTOGRAPHY_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
