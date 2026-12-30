@@ -80,7 +80,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.GAME_MODE, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
                 CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
-                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON)) {
+                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON, CapabilityId.BREWING,
+                CapabilityId.POTION_EFFECT)) {
             boolean verified = (stateVerified && stateCaps.contains(capability))
                     || (placeVerified && placeCaps.contains(capability));
             if (verified) {
@@ -157,7 +158,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.GAME_MODE, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
                 CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
-                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON)) {
+                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON, CapabilityId.BREWING,
+                CapabilityId.POTION_EFFECT)) {
             boolean verified = (stateEvidence != null && stateCaps.contains(capability))
                     || (placeEvidence != null && placeCaps.contains(capability));
             if (verified) {
