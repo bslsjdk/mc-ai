@@ -80,3 +80,12 @@
 
 ## 11. JVM 参数 A/B（1.21.1 headless，默认不改）
 - CI job `resource-jvm-params-ab`：baseline、`-XX:+UseSerialGC`、`-XX:ReservedCodeCacheSize=64m`、`-XX:CompressedClassSpaceSize=64m`、`-XX:ActiveProcessorCount=2`，各 3 轮 join+旧 ops+`RESOURCE_METRICS`（通过 `JAVA_TOOL_OPTIONS` 注入子 JVM）；结果出来后再评估是否值得作为 opt-in 开关，默认不改（当前无证据）。
+
+
+### 11.1 JVM 参数 A/B 实测（run 52807147388 job 163459943327，1.21.1 headless，3 轮均值）
+- baseline：RSS peak 1054.0MB，CPU 26790ms，startup 1682ms（首轮冷启动拉高均值）。
+- `-XX:+UseSerialGC`：RSS peak **923.0MB**，CPU 21723ms（RSS -131MB / CPU -19%）。
+- `-XX:ReservedCodeCacheSize=64m`：1049.4MB / 24910ms（无收益）。
+- `-XX:CompressedClassSpaceSize=64m`：1045.6MB / 24147ms（无收益）。
+- `-XX:ActiveProcessorCount=2`：**1003.9MB / 18587ms**（RSS -50MB / CPU -31%，3 轮均 join+probe OK）。
+- 结论：serialgc 降 RSS 明显、activecpu2 降 CPU/RSS 明显；但均为单次 3 轮实验，**默认不改/不宣称收益**，仅作为后续默认关的 opt-in 候选；需要更多轮次/真机稳定性复测再决定。
