@@ -101,7 +101,11 @@ public final class BridgeAgent {
                 boolean resourceSkip = Boolean.parseBoolean(System.getProperty(
                         "mcai.agent.resourceSkip.modelBlockModels",
                         System.getenv().getOrDefault("MCAI_AGENT_RESOURCE_SKIP_MODEL_BLOCKMODELS", "false")));
-                System.out.println("MC_AI_AGENT_RESOURCE_SKIP_CONFIG modelBlockModels=" + resourceSkip);
+                boolean textureSkip = Boolean.parseBoolean(System.getProperty(
+                        "mcai.agent.resourceSkip.textures",
+                        System.getenv().getOrDefault("MCAI_AGENT_RESOURCE_SKIP_TEXTURES", "false")));
+                System.out.println("MC_AI_AGENT_RESOURCE_SKIP_CONFIG modelBlockModels=" + resourceSkip
+                        + " textures=" + textureSkip);
                 System.out.flush();
                 if (resourceSkip) {
                     String modelManagerClass = BridgeHooks.mappingProperty("modelmanager.class");
@@ -113,6 +117,19 @@ public final class BridgeAgent {
                                 "MC_AI_AGENT_FUTURE_SKIP_INSTALLED"));
                     } else {
                         System.out.println("MC_AI_AGENT_RESOURCE_SKIP_SKIPPED mapping keys absent");
+                        System.out.flush();
+                    }
+                }
+                if (textureSkip) {
+                    String textureManagerClass = BridgeHooks.mappingProperty("texturemanager.class");
+                    String textureReload = BridgeHooks.mappingProperty("texturemanager.reload");
+                    if (textureManagerClass != null && !textureManagerClass.isBlank()
+                            && textureReload != null && !textureReload.isBlank()) {
+                        instrumentation.addTransformer(new FutureSkipTransformer(
+                                textureManagerClass.replace('.', '/'), textureReload,
+                                "MC_AI_AGENT_FUTURE_SKIP_TEXTURES_INSTALLED", true));
+                    } else {
+                        System.out.println("MC_AI_AGENT_RESOURCE_SKIP_TEXTURES_SKIPPED mapping keys absent");
                         System.out.flush();
                     }
                 }

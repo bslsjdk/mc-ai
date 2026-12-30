@@ -62,6 +62,7 @@ public final class BridgeHooks {
     private static java.lang.reflect.Constructor<?> inputStateCtor;
     private static java.lang.reflect.Constructor<?> vec2Ctor;
     private static Method gameModeDropItem;
+    private static Method gameModeReleaseUsing;
     private static Method gameModeClick;
     private static Object containerInputPickup;
     private static final java.util.Map<String, Object> CONTAINER_INPUTS = new java.util.HashMap<>();
@@ -524,6 +525,18 @@ public final class BridgeHooks {
                     holdUseTicks--;
                     if (holdUseTicks == 0) {
                         setHoldKey(client, false);
+                        try {
+                            Object gmRelease = gameModeField.get(client);
+                            if (gameModeReleaseUsing != null && gmRelease != null) {
+                                // Directly send the vanilla release-use packet + local release:
+                                // relying on the key-up poll can be missed under headless/lag,
+                                // leaving bows charged forever with no server arrow.
+                                gameModeReleaseUsing.invoke(gmRelease, player);
+                                log("MC_AI_AGENT_USE_RELEASE tick=" + tickCount + " hand=" + holdUseHand);
+                            }
+                        } catch (Throwable failure) {
+                            log("MC_AI_AGENT_USE_RELEASE_ERROR " + failure);
+                        }
                         log("MC_AI_AGENT_USE_HOLD_DONE tick=" + tickCount + " calls=" + holdUseCount
                                 + " using=" + safeBool(localPlayerIsUsingItem, player)
                                 + " remaining=" + safeInt(localPlayerUseRemaining, player));
@@ -2912,6 +2925,9 @@ public final class BridgeHooks {
             containerInputPickup = CONTAINER_INPUTS.get("PICKUP");
             gameModeClick = gameModeClass.getMethod(required("gamemode.click"),
                     int.class, int.class, int.class, clickTypeClass, playerClass2);
+        }
+        if (MAPPING.getProperty("gamemode.releaseUsingItem") != null) {
+            gameModeReleaseUsing = gameModeClass.getMethod(required("gamemode.releaseUsingItem"), playerClass2);
         }
         if (MAPPING.getProperty("gamemode.clickMenuButton") != null) {
             gameModeClickButton = gameModeClass.getMethod(required("gamemode.clickMenuButton"), int.class, int.class);

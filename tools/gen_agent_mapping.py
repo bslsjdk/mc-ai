@@ -214,6 +214,9 @@ def main():
     if click_name is not None and has_class(classes, click_type_name):
         click_type = need(classes, click_type_name)
         put("gamemode.click", click_name)
+    release_use = try_pick_args(gm, "releaseUsingItem")
+    if release_use is not None:
+        put("gamemode.releaseUsingItem", release_use)
     click_button = try_pick_args(gm, "handleInventoryButtonClick")
     if click_button is not None:
         put("gamemode.clickMenuButton", click_button)
@@ -232,6 +235,13 @@ def main():
         speed_field = me["fields"].get("SPEED", me["fields"].get("MOVEMENT_SPEED"))
         if speed_field is not None:
             put("mobeffects.speed", speed_field)
+    tm_name = "net.minecraft.client.renderer.texture.TextureManager"
+    if has_class(classes, tm_name):
+        tm = need(classes, tm_name)
+        tm_reload = try_pick_args(tm, "reload")
+        if tm_reload is not None:
+            put("texturemanager.class", tm["obf"])
+            put("texturemanager.reload", tm_reload)
     mm_model_name = "net.minecraft.client.resources.model.ModelManager"
     if has_class(classes, mm_model_name):
         mm_model = need(classes, mm_model_name)

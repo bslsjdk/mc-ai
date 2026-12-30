@@ -1724,6 +1724,10 @@ public final class GeoPathOpsProbe {
             }
             System.out.println("GEO_OPS_PROBE_APPLE_OK");
 
+            // Opt-in phases below can start after the base --place budget was mostly consumed
+            // by slower versions (1.21.1); give them a fresh window so waits/summons are not
+            // skipped by an already-expired deadline.
+            deadline = Math.max(deadline, System.currentTimeMillis() + 120000L);
             // 23) player.experience observation: real XP level change + operation_request.
             JsonObject xpBefore = awaitPlayerStateJson(client, source, deadline);
             int levelBefore = xpBefore.has("experienceLevel") ? xpBefore.get("experienceLevel").getAsInt() : -1;
@@ -2487,6 +2491,151 @@ public final class GeoPathOpsProbe {
                     return 1;
                 }
                 System.out.println("GEO_OPS_PROBE_BEACON_OK");
+            }
+
+            // 35) opt-in brewing: water -> awkward -> speed potion, then drink and verify effect.
+            if (System.getenv("MCAI_OPS_BREWING") == null) {
+                System.out.println("GEO_OPS_PROBE_BREWING_SKIPPED reason=opt_in");
+            } else {
+                JsonObject bwState = awaitPlayerStateJson(client, source, deadline);
+                int bwx = (int) Math.floor(bwState.get("x").getAsDouble()) + 2;
+                int bwy = (int) Math.floor(bwState.get("y").getAsDouble());
+                int bwz = (int) Math.floor(bwState.get("z").getAsDouble()) - 2;
+                System.out.println("GEO_OPS_PROBE_BREWING_READY x=" + bwx + " y=" + bwy + " z=" + bwz);
+                drainTicks(client, source, 25, deadline);
+                JsonObject bwMenu = openBlockScreen(client, source, bwx, bwy, bwz, 41, deadline);
+                if (bwMenu == null) {
+                    System.err.println("GEO_OPS_PROBE_FAILED brewing stand menu did not open");
+                    return 1;
+                }
+                for (int potionSlot = 0; potionSlot < 3; potionSlot++) {
+                    JsonObject snap = requestContainer(client, source, "ops-brew-pick-potion-" + potionSlot, deadline);
+                    int from = findContainerSlotInRange(snap, "minecraft:potion", 5, 100);
+                    if (from < 0) {
+                        System.err.println("GEO_OPS_PROBE_FAILED water bottle missing for brewing");
+                        return 1;
+                    }
+                    clickSlot(client, from, 0, "PICKUP");
+                    drainTicks(client, source, 4, deadline);
+                    clickSlot(client, potionSlot, 0, "PICKUP");
+                    drainTicks(client, source, 5, deadline);
+                }
+                // Move ingredient helper (slot 3) + fuel (slot 4).
+                String[][] brewPlan = {{"minecraft:nether_wart", "3"}, {"minecraft:sugar", "3"},
+                        {"minecraft:blaze_powder", "4"}};
+                for (String[] item : brewPlan) {
+                    JsonObject snap = requestContainer(client, source, "ops-brew-pick-" + item[0], deadline);
+                    int from = findContainerSlotInRange(snap, item[0], 5, 100);
+                    if (from < 0) {
+                        System.err.println("GEO_OPS_PROBE_FAILED brewing item missing: " + item[0]);
+                        return 1;
+                    }
+                    clickSlot(client, from, 0, "PICKUP");
+                    drainTicks(client, source, 4, deadline);
+                    clickSlot(client, Integer.parseInt(item[1]), 0, "PICKUP");
+                    drainTicks(client, source, 6, deadline);
+                }
+                long brewDeadline = Math.min(deadline, System.currentTimeMillis() + 20000L);
+                while (System.currentTimeMillis() < brewDeadline) {
+                    JsonObject snap = requestContainer(client, source, "ops-brew-wart", brewDeadline);
+                    if (snap != null && isEmptySlot(containerSlotItem(snap, 3))) break;
+                    drainTicks(client, source, 10, brewDeadline);
+                }
+                JsonObject brewMid = requestContainer(client, source, "ops-brew-mid", deadline);
+                System.out.println("GEO_OPS_PROBE_BREWING_STAGE1 wartConsumed="
+                        + isEmptySlot(brewMid == null ? null : containerSlotItem(brewMid, 3))
+                        + " potion0=" + (brewMid == null ? "null" : containerSlotItem(brewMid, 0)));
+                if (brewMid == null || !isEmptySlot(containerSlotItem(brewMid, 3))) {
+                    System.err.println("GEO_OPS_PROBE_FAILED nether wart was not consumed by brewing");
+                    return 1;
+                }
+                // Put sugar into ingredient slot for awkward -> speed potion.
+                JsonObject sugarSnap = requestContainer(client, source, "ops-brew-pick-sugar2", deadline);
+                int sugarFrom = findContainerSlotInRange(sugarSnap, "minecraft:sugar", 5, 100);
+                if (sugarFrom < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED sugar missing for second brew");
+                    return 1;
+                }
+                clickSlot(client, sugarFrom, 0, "PICKUP");
+                drainTicks(client, source, 4, deadline);
+                clickSlot(client, 3, 0, "PICKUP");
+                drainTicks(client, source, 6, deadline);
+                long brewDeadline2 = Math.min(deadline, System.currentTimeMillis() + 20000L);
+                while (System.currentTimeMillis() < brewDeadline2) {
+                    JsonObject snap = requestContainer(client, source, "ops-brew-sugar-wait", brewDeadline2);
+                    if (snap != null && isEmptySlot(containerSlotItem(snap, 3))) break;
+                    drainTicks(client, source, 10, brewDeadline2);
+                }
+                JsonObject brewDone = requestContainer(client, source, "ops-brew-done", deadline);
+                System.out.println("GEO_OPS_PROBE_BREWING_STAGE2 sugarConsumed="
+                        + isEmptySlot(brewDone == null ? null : containerSlotItem(brewDone, 3))
+                        + " potion0=" + (brewDone == null ? "null" : containerSlotItem(brewDone, 0)));
+                if (brewDone == null || !isEmptySlot(containerSlotItem(brewDone, 3))) {
+                    System.err.println("GEO_OPS_PROBE_FAILED sugar was not consumed by brewing");
+                    return 1;
+                }
+                clickSlot(client, 0, 0, "QUICK_MOVE");
+                drainTicks(client, source, 8, deadline);
+                client.send(BridgeClient.message("close_screen"));
+                if (!waitForScreen(client, source, false, deadline)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED brewing screen did not close");
+                    return 1;
+                }
+                JsonObject bwInv = requestInventoryMessage(client, source, "ops-brew-inv", deadline);
+                int potionInvSlot = -1;
+                int emptyHotbar = -1;
+                if (bwInv != null) {
+                    for (var element : bwInv.getAsJsonArray("slots")) {
+                        JsonObject slot = element.getAsJsonObject();
+                        int si = slot.get("slot").getAsInt();
+                        String id = slot.get("itemId").getAsString();
+                        if (si <= 8 && "".equals(id) && emptyHotbar < 0) emptyHotbar = si;
+                        if ("minecraft:potion".equals(id) && potionInvSlot < 0) potionInvSlot = si;
+                    }
+                }
+                if (potionInvSlot > 8 && emptyHotbar >= 0) {
+                    moveSlot(client, potionInvSlot, emptyHotbar);
+                    drainTicks(client, source, 10, deadline);
+                    potionInvSlot = emptyHotbar;
+                }
+                if (potionInvSlot < 0 || potionInvSlot > 8) {
+                    System.err.println("GEO_OPS_PROBE_FAILED brewed potion not found in hotbar slot=" + potionInvSlot);
+                    return 1;
+                }
+                selectSlot(client, potionInvSlot);
+                drainTicks(client, source, 6, deadline);
+                JsonObject drink = BridgeClient.message("action_use_hold");
+                drink.addProperty("hand", "main");
+                drink.addProperty("ticks", 45);
+                drink.addProperty("requestId", "ops-brew-drink");
+                client.send(drink);
+                awaitTerminalAction(client, source, "ops-brew-drink", deadline);
+                drainTicks(client, source, 15, deadline);
+                boolean brewEffect = false;
+                String brewEffects = "";
+                long effDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < effDeadline && !brewEffect) {
+                    JsonObject st = awaitPlayerStateJson(client, source, effDeadline);
+                    if (st != null && st.has("effects") && st.get("effects").isJsonArray()) {
+                        brewEffects = st.get("effects").toString();
+                        for (var element : st.getAsJsonArray("effects")) {
+                            if (element.isJsonObject()) {
+                                JsonObject ef = element.getAsJsonObject();
+                                String id = ef.has("effect") ? ef.get("effect").getAsString()
+                                        : (ef.has("id") ? ef.get("id").getAsString() : "");
+                                if (id.toLowerCase(java.util.Locale.ROOT).contains("speed")) brewEffect = true;
+                            }
+                        }
+                    }
+                    if (!brewEffect) drainTicks(client, source, 6, effDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_BREWING_EFFECT speed=" + brewEffect
+                        + " effects=" + brewEffects + " ok=" + brewEffect);
+                if (!brewEffect) {
+                    System.err.println("GEO_OPS_PROBE_FAILED brewed potion did not apply speed effect");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_BREWING_OK");
             }
 
             System.out.println("GEO_OPS_PROBE_OK");

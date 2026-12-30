@@ -134,10 +134,11 @@ GIVEN_LOOM=0
 GIVEN_SMITHING=0
 GIVEN_CARTOGRAPHY=0
 GIVEN_BEACON=0
+GIVEN_BREWING=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
-for LOOP in $(seq 1 1100); do
+for LOOP in $(seq 1 1400); do
   if [ -f "$WORK/ops.out" ]; then
     if [ $((LOOP % 10)) -eq 0 ]; then
       echo "kill @e[type=minecraft:slime]" >&3
@@ -301,6 +302,18 @@ for LOOP in $(seq 1 1100); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_BREWING" = 0 ] && grep -q '^GEO_OPS_PROBE_BREWING_READY ' "$WORK/ops.out"; then
+      BWXYZ=$(read_marker_xyz GEO_OPS_PROBE_BREWING_READY)
+      BWX=$(echo "$BWXYZ" | awk '{print $1}'); BWY=$(echo "$BWXYZ" | awk '{print $2}'); BWZ=$(echo "$BWXYZ" | awk '{print $3}')
+      if [ -n "$BWX" ] && [ -n "$BWZ" ]; then
+        echo "setblock $BWX $BWY $BWZ minecraft:brewing_stand" >&3
+        echo "give Tester minecraft:potion[potion_contents={potion:\"minecraft:water\"}] 3" >&3
+        echo "give Tester minecraft:nether_wart 1" >&3
+        echo "give Tester minecraft:sugar 1" >&3
+        echo "give Tester minecraft:blaze_powder 1" >&3
+        GIVEN_BREWING=1
+      fi
     fi
     if [ "$GIVEN_BEACON" = 0 ] && grep -q '^GEO_OPS_PROBE_BEACON_READY ' "$WORK/ops.out"; then
       BXYZ=$(read_marker_xyz GEO_OPS_PROBE_BEACON_READY)
