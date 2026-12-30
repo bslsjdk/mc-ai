@@ -2994,13 +2994,20 @@ public final class BridgeHooks {
                 && MAPPING.getProperty("clipcontextfluid.ANY") != null) {
             try {
                 Class<?> itemCls = Class.forName(required("item.class"), false, loader);
-                Class<?> levelCls = Class.forName(required("level.class"), false, loader);
-                Class<?> playerCls = Class.forName(required("localplayer.class"), false, loader);
                 Class<?> fluidCls = Class.forName(required("clipcontextfluid.class"), false, loader);
-                itemGetPlayerPovHitResult = itemCls.getMethod(required("item.getPlayerPOVHitResult"),
-                        levelCls, playerCls, fluidCls);
+                String povName = required("item.getPlayerPOVHitResult");
+                // getPlayerPOVHitResult(Level, Player, ClipContext.Fluid): resolve by name/arity
+                // instead of ClientLevel/LocalPlayer concrete classes.
+                for (Method candidate : itemCls.getMethods()) {
+                    if (candidate.getName().equals(povName) && candidate.getParameterCount() == 3
+                            && java.lang.reflect.Modifier.isStatic(candidate.getModifiers())) {
+                        itemGetPlayerPovHitResult = candidate;
+                        break;
+                    }
+                }
                 clipFluidAny = fluidCls.getField(required("clipcontextfluid.ANY")).get(null);
-            } catch (Throwable ignored) {
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_POV_RAY_RESOLVE_ERROR " + failure);
                 itemGetPlayerPovHitResult = null;
                 clipFluidAny = null;
             }
