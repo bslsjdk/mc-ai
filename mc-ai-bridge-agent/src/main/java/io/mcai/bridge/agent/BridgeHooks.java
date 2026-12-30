@@ -2011,8 +2011,18 @@ public final class BridgeHooks {
                                 }
                             } catch (Throwable ignored) {
                             }
+                            boolean targetChunkLoaded = true;
+                            try {
+                                if (getChunkSource != null && getChunk != null && chunkStatusFull != null) {
+                                    Object cache = getChunkSource.invoke(level);
+                                    Object chunk = getChunk.invoke(cache, tx >> 4, tz >> 4, chunkStatusFull, false);
+                                    targetChunkLoaded = chunk != null;
+                                }
+                            } catch (Throwable ignored) {
+                            }
                             detail = " target=" + tx + "," + ty + "," + tz + " targetId=" + targetId
                                     + " targetBorder=" + border + " targetBounds=" + bounds
+                                    + " targetChunkLoaded=" + targetChunkLoaded
                                     + " selectedItem=" + selectedItem;
                         } catch (Throwable failure) {
                             detail = " detailError=" + failure;
