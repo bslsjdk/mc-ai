@@ -302,7 +302,7 @@ for LOOP in $(seq 1 600); do
       CX=$(echo "$CXYZ" | awk '{print $1}'); CY=$(echo "$CXYZ" | awk '{print $2}'); CZ=$(echo "$CXYZ" | awk '{print $3}')
       if [ -n "$CX" ] && [ -n "$CZ" ]; then
         echo "setblock $CX $CY $CZ minecraft:cartography_table" >&3
-        echo "give Tester minecraft:map 1" >&3
+        echo "give Tester minecraft:filled_map[map_id=1] 1" >&3
         echo "give Tester minecraft:paper 1" >&3
         GIVEN_CARTOGRAPHY=1
       fi
