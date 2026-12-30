@@ -21,3 +21,11 @@
 - opt-in 双版本全过（26.3 job 163005700984 / 26.4.1 job 163005700942）：boat 放置/上下船；minecart power `moved=1.060`（server `MC_RAIL_POWERED_TRUE`/`MC_RAIL_SHAPE_NS`/`MC_RAIL_SOUTH_STONE`）；fishing bite `biting=true inWater=true blockAt=water`（约 24-26s，5x5 水柱）；villager trades（offers=2/level=2/TRADE_RESULT COMPLETED）；mount（passenger=true/dismounted=true）；grindstone（MENU 3槽/TAKE 2→1）；stonecutter（stone→chiseled_stone_bricks 4→0/产物0→4）；loom（MENU/产物/TAKE 输入清空+bannerCount=1+pattern 保留）。默认仍不启用 boat/minecart power/fishbite/villager/mount/grindstone/stonecutter/loom 的 opt-in 探针（`*_SKIPPED` 默认保持）。
 - 能力 ID：`fishing.bite`、`vehicle.mount`、`grindstone`、`stonecutter`、`loom`、`villager.trades`、`trade.select` 在 26.3/26.4.1 矩阵标 AVAILABLE；**1.21.1 opt-in 未跑，版本矩阵明确未验（不标 supported）**；agent capabilities_snapshot 为全版本同一列表（B 970e775），1.21.1 以版本矩阵为准。
 - 资源实验 `resource-skip-model-ab`（run 52654048267 job 162946560707）：modelBlockModels skip 默认关，off/on 各 3 轮 join+旧 ops 全过、RSS/CPU 差异噪声内无收益，不宣称收益。
+
+
+## 1.21.1 opt-in 真机证据（PR #144 run 52734813451，job 163213861536）
+- 1.21.1 通过：boat（minecraft:boat 实体类型）、minecart power（moved=1.060）、fishbite（biting=true/blockAt=water）、mount、grindstone、stonecutter、loom、smithing（netherite_sword/TAKE 净变化）、cartography（filled_map/paper→filled_map/TAKE/OK）、beacon（BEACON_SELECT COMPLETED → speed 效果 duration217 → BEACON_OK）。
+- 1.21.1 未过：villager trades（VILLAGER_SCAN 仍无 villager；server summon 成功但客户端实体快照未跟踪/坐标异常，待 B 查）；对照 26.3/26.4.1 villager trades 已过。
+- 26.x beacon：仅 BEACON_EFFECT 发送，未拿到 BEACON_OK/speed 效果（26.3/26.4.1 未验，不标 AVAILABLE）；1.21.1 beacon 已验。
+- 基线矩阵：1.21.1 AVAILABLE 加 fishing.bite/vehicle.mount/grindstone/stonecutter/loom/smithing/cartography/beacon；villager.trades/trade.select 1.21.1 未验。
+- external-2641 本轮通过：`EXT_PROBE_BREAK state=VERIFIED verified=true target=-6,-61,0 blockId=minecraft:air deltaKeys=3 attempts=1 ok=true`，无 BREAK_REVERTED；确认 attempt1 偶发是 immediate snapshot 时序竞争（agent BREAK_DONE broken=true 未回滚），ExternalAgentProbe 轮询修复有效。

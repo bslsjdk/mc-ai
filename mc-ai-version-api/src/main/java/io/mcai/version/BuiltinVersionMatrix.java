@@ -19,7 +19,9 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ENTITIES, CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
                 CapabilityId.CONTAINER, CapabilityId.ITEM_USE, CapabilityId.ENTITY_ATTACK,
                 CapabilityId.EXECUTION_RESULTS, CapabilityId.CAPABILITY_DISCOVERY,
-                CapabilityId.CLIENT_WORLD_JOIN)) {
+                CapabilityId.CLIENT_WORLD_JOIN, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
+                CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
+                CapabilityId.SMITHING, CapabilityId.CARTOGRAPHY, CapabilityId.BEACON)) {
             capabilities.put(capability, available(capability, "mcai.vanilla.1.21.1",
                     "existing 1.21.1 real-client bridge/geopath probes (PR #120-#127, run 52352301733)"));
         }
@@ -63,7 +65,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.PLAYER_RESPAWN, CapabilityId.SHIELD, CapabilityId.GAME_MODE,
                 CapabilityId.ENTITY_ATTACK, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
-                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT);
+                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
+                CapabilityId.CARTOGRAPHY);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -72,7 +75,12 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK,
                 CapabilityId.PLAYER_SURVIVAL, CapabilityId.FISHING, CapabilityId.ENCHANTING,
-                CapabilityId.ANVIL, CapabilityId.BOW, CapabilityId.GOLDEN_APPLE)) {
+                CapabilityId.ANVIL, CapabilityId.BOW, CapabilityId.GOLDEN_APPLE,
+                CapabilityId.PLAYER_EXPERIENCE, CapabilityId.PLAYER_RESPAWN, CapabilityId.SHIELD,
+                CapabilityId.GAME_MODE, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
+                CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
+                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
+                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON)) {
             boolean verified = (stateVerified && stateCaps.contains(capability))
                     || (placeVerified && placeCaps.contains(capability));
             if (verified) {
@@ -134,7 +142,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.PLAYER_RESPAWN, CapabilityId.SHIELD, CapabilityId.GAME_MODE,
                 CapabilityId.ENTITY_ATTACK, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
-                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT);
+                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
+                CapabilityId.CARTOGRAPHY);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -143,7 +152,12 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ITEM_DROP, CapabilityId.ITEM_PICKUP, CapabilityId.CONTAINER,
                 CapabilityId.CRAFTING, CapabilityId.ENTITY_INTERACT, CapabilityId.ENTITY_ATTACK,
                 CapabilityId.PLAYER_SURVIVAL, CapabilityId.FISHING, CapabilityId.ENCHANTING,
-                CapabilityId.ANVIL, CapabilityId.BOW, CapabilityId.GOLDEN_APPLE)) {
+                CapabilityId.ANVIL, CapabilityId.BOW, CapabilityId.GOLDEN_APPLE,
+                CapabilityId.PLAYER_EXPERIENCE, CapabilityId.PLAYER_RESPAWN, CapabilityId.SHIELD,
+                CapabilityId.GAME_MODE, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
+                CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
+                CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
+                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON)) {
             boolean verified = (stateEvidence != null && stateCaps.contains(capability))
                     || (placeEvidence != null && placeCaps.contains(capability));
             if (verified) {
