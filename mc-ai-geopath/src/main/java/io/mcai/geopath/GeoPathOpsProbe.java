@@ -1899,21 +1899,24 @@ public final class GeoPathOpsProbe {
                 long vDeadline = System.currentTimeMillis() + 15000L;
                 int vScan = 0;
                 while (System.currentTimeMillis() < vDeadline && villagerId < 0) {
-                    JsonObject ents = requestEntities(client, source, "ops-villager", 32, vDeadline);
+                    JsonObject ents = requestEntities(client, source, "ops-villager", 64, vDeadline);
                     if (ents != null) {
                         StringBuilder types = new StringBuilder();
                         for (var element : ents.getAsJsonArray("entities")) {
                             JsonObject e = element.getAsJsonObject();
                             String et = e.get("type").getAsString();
-                            if (vScan < 2) types.append(et).append('@')
-                                    .append(String.format(java.util.Locale.ROOT, "%.1f,%.1f",
-                                            e.get("x").getAsDouble(), e.get("z").getAsDouble())).append(' ');
+                            if (vScan < 6 && !"minecraft:item".equals(et)
+                                    && !"minecraft:experience_orb".equals(et)) {
+                                types.append(et).append('@')
+                                        .append(String.format(java.util.Locale.ROOT, "%.1f,%.1f",
+                                                e.get("x").getAsDouble(), e.get("z").getAsDouble())).append(' ');
+                            }
                             if (et.endsWith(":villager") || "minecraft:villager".equals(et)) {
                                 villagerId = e.get("entityId").getAsLong();
                                 break;
                             }
                         }
-                        if (vScan < 2) {
+                        if (vScan < 6) {
                             System.out.println("GEO_OPS_PROBE_VILLAGER_SCAN count=" + ents.getAsJsonArray("entities").size()
                                     + " types=" + types);
                             vScan++;
