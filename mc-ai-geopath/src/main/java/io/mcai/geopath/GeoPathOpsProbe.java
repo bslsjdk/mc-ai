@@ -2449,10 +2449,14 @@ public final class GeoPathOpsProbe {
                 drainTicks(client, source, 4, deadline);
                 clickSlot(client, 0, 0, "PICKUP");
                 drainTicks(client, source, 8, deadline);
-                JsonObject bcClick = BridgeClient.message("click_menu_button");
-                bcClick.addProperty("buttonId", 0);
+                JsonObject bcClick = BridgeClient.message("beacon.effect");
+                bcClick.addProperty("primary", "speed");
+                bcClick.addProperty("requestId", "ops-beacon-effect");
                 client.send(bcClick);
-                drainTicks(client, source, 12, deadline);
+                JsonObject bcEffectResult = awaitTerminalAction(client, source, "ops-beacon-effect", deadline);
+                System.out.println("GEO_OPS_PROBE_BEACON_SELECT status="
+                        + (bcEffectResult == null ? "null" : bcEffectResult.get("status").getAsString()));
+                drainTicks(client, source, 15, deadline);
                 boolean bcEffect = false;
                 String bcEffects = "";
                 long bcDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);

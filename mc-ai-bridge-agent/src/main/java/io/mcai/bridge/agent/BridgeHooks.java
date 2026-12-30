@@ -148,6 +148,8 @@ public final class BridgeHooks {
     private static Method blockItemUpdatePlacementContext;
     private static Method featureElementIsEnabled;
     private static Method levelEnabledFeatures;
+    private static Constructor<?> beaconPacketCtor;
+    private static Object beaconSpeedEffect;
     private static Object clipFluidAny;
     private static Class<?> merchantMenuClass;
     private static Method merchantGetOffers;
@@ -1001,7 +1003,8 @@ public final class BridgeHooks {
                 && !wire.equals("respawn_player") && !wire.equals("shield.block")
                 && !wire.equals("shield_block") && !wire.equals("game.mode")
                 && !wire.equals("set_game_mode") && !wire.equals("trade.select")
-                && !wire.equals("trade_select")) {
+                && !wire.equals("trade_select") && !wire.equals("beacon.effect")
+                && !wire.equals("beacon_effect")) {
             sendOperationResult(requestId, operation, "UNSUPPORTED", false,
                     "unknown operation: " + operation, operationError("NOT_IMPLEMENTED", "unknown operation"),
                     new JsonObject());
@@ -1249,6 +1252,8 @@ public final class BridgeHooks {
                 handleGameMode(client, player, command);
             } else if ("trade.select".equals(type) || "trade_select".equals(type)) {
                 handleTradeSelect(client, player, command);
+            } else if ("beacon.effect".equals(type) || "beacon_effect".equals(type)) {
+                handleBeaconEffect(player, command);
             } else if ("move_item".equals(type) || "inventory_move".equals(type)
                     || "inventory_equip".equals(type)) {
                 handleInventoryMoveCommand(client, player, command, type);
@@ -1447,6 +1452,42 @@ public final class BridgeHooks {
             sendActionResult(pendingTradeCommand, "trade.select", "FAILED", 0,
                     "trade selection/result timed out", "TIMEOUT", new JsonObject());
             pendingTradeRequestId = "";
+        }
+    }
+
+    private static void handleBeaconEffect(Object player, JsonObject command) {
+        try {
+            if (beaconPacketCtor == null || beaconSpeedEffect == null || localPlayerConnectionField == null
+                    || packetListenerSend == null) {
+                sendActionResult(command, "beacon.effect", "REJECTED", 0,
+                        "beacon packet mapping missing", "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            String primary = command.has("primary")
+                    ? command.get("primary").getAsString().toLowerCase(Locale.ROOT) : "speed";
+            if (!"speed".equals(primary)) {
+                sendActionResult(command, "beacon.effect", "REJECTED", 0,
+                        "only speed primary is mapped in this probe build", "INVALID_ARGUMENT", new JsonObject());
+                return;
+            }
+            Object connection = localPlayerConnectionField.get(player);
+            if (connection == null) {
+                sendActionResult(command, "beacon.effect", "FAILED", 0,
+                        "no connection", "INTERNAL_ERROR", new JsonObject());
+                return;
+            }
+            Object packet = beaconPacketCtor.newInstance(java.util.Optional.of(beaconSpeedEffect),
+                    java.util.Optional.empty());
+            packetListenerSend.invoke(connection, packet);
+            JsonObject delta = new JsonObject();
+            delta.addProperty("primary", primary);
+            sendActionResult(command, "beacon.effect", "COMPLETED", 0,
+                    "beacon effect packet sent", "", delta);
+            log("MC_AI_AGENT_BEACON_EFFECT_SENT tick=" + tickCount + " primary=" + primary);
+        } catch (Throwable failure) {
+            sendActionResult(command, "beacon.effect", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_BEACON_EFFECT_ERROR " + failure);
         }
     }
 
@@ -2292,6 +2333,7 @@ public final class BridgeHooks {
                 case "shield.block", "shield_block" -> handleShieldBlock(player, command);
                 case "game.mode", "set_game_mode" -> handleGameMode(client, player, command);
                 case "trade.select", "trade_select" -> handleTradeSelect(client, player, command);
+                case "beacon.effect", "beacon_effect" -> handleBeaconEffect(player, command);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
@@ -2890,6 +2932,17 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.isBlocking") != null) {
             Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
             livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("serverboundsetbeaconpacket.class") != null
+                && MAPPING.getProperty("serverboundsetbeaconpacket.ctor") != null) {
+            try {
+                Class<?> pkt = Class.forName(required("serverboundsetbeaconpacket.class"), false, loader);
+                beaconPacketCtor = pkt.getConstructor(java.util.Optional.class, java.util.Optional.class);
+                Class<?> effects = Class.forName(required("mobeffects.class"), false, loader);
+                beaconSpeedEffect = effects.getField(required("mobeffects.speed")).get(null);
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_BEACON_PACKET_RESOLVE_ERROR " + failure);
+            }
         }
         if (MAPPING.getProperty("blockplacecontext.class") != null
                 && MAPPING.getProperty("blockplacecontext.ctor") != null) {
