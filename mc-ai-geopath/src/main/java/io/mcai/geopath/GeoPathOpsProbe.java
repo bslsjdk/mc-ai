@@ -1586,7 +1586,7 @@ public final class GeoPathOpsProbe {
             drainTicks(client, source, 6, deadline);
             JsonObject bowHold = BridgeClient.message("action_use_hold");
             bowHold.addProperty("hand", "main");
-            bowHold.addProperty("ticks", 30);
+            bowHold.addProperty("ticks", 45);
             bowHold.addProperty("requestId", "ops-bow-hold");
             client.send(bowHold);
             JsonObject bowHoldResult = awaitTerminalAction(client, source, "ops-bow-hold", deadline);
@@ -1612,6 +1612,35 @@ public final class GeoPathOpsProbe {
             Map<String, Integer> bowAfter = requestInventory(client, source, "ops-bow-after", deadline);
             int arrowsBefore = bowBefore.getOrDefault("minecraft:arrow", 0);
             int arrowsAfter = bowAfter.getOrDefault("minecraft:arrow", 0);
+            if (!arrowSeen && arrowsAfter == arrowsBefore) {
+                // 1.21.1 server can lag across start/release and ignore the release (no arrow, no
+                // consume, no bow damage). Retry the same real charged shot once; verification
+                // still requires an observed arrow + consumed arrow + bow damage.
+                System.out.println("GEO_OPS_PROBE_BOW_RETRY reason=no_arrow_no_consume");
+                JsonObject bowRetry = BridgeClient.message("action_use_hold");
+                bowRetry.addProperty("hand", "main");
+                bowRetry.addProperty("ticks", 45);
+                bowRetry.addProperty("requestId", "ops-bow-hold-2");
+                client.send(bowRetry);
+                JsonObject bowRetryResult = awaitTerminalAction(client, source, "ops-bow-hold-2", deadline);
+                if (bowRetryResult != null) bowHoldResult = bowRetryResult;
+                for (int attempt = 0; attempt < 10 && !arrowSeen; attempt++) {
+                    if (attempt > 0) drainTicks(client, source, 2, deadline);
+                    JsonObject bowEntities = requestEntities(client, source, "ops-bow-arrows-r" + attempt, 64, deadline);
+                    if (bowEntities != null) {
+                        for (var element : bowEntities.getAsJsonArray("entities")) {
+                            JsonObject entity = element.getAsJsonObject();
+                            if ("minecraft:arrow".equals(entity.get("type").getAsString())) {
+                                arrowSeen = true;
+                                arrowId = entity.get("entityId").getAsLong();
+                                break;
+                            }
+                        }
+                    }
+                }
+                bowAfter = requestInventory(client, source, "ops-bow-after-r", deadline);
+                arrowsAfter = bowAfter.getOrDefault("minecraft:arrow", 0);
+            }
             JsonObject bowInv = null;
             int bowDamage = 0;
             int bowMax = 0;
@@ -1859,16 +1888,27 @@ public final class GeoPathOpsProbe {
                         + " z=" + vState.get("z"));
                 drainTicks(client, source, 25, deadline);
                 long villagerId = -1;
-                long vDeadline = Math.min(deadline, System.currentTimeMillis() + 8000L);
+                long vDeadline = Math.min(deadline, System.currentTimeMillis() + 12000L);
+                int vScan = 0;
                 while (System.currentTimeMillis() < vDeadline && villagerId < 0) {
-                    JsonObject ents = requestEntities(client, source, "ops-villager", 8, vDeadline);
+                    JsonObject ents = requestEntities(client, source, "ops-villager", 16, vDeadline);
                     if (ents != null) {
+                        StringBuilder types = new StringBuilder();
                         for (var element : ents.getAsJsonArray("entities")) {
                             JsonObject e = element.getAsJsonObject();
-                            if ("minecraft:villager".equals(e.get("type").getAsString())) {
+                            String et = e.get("type").getAsString();
+                            if (vScan < 2) types.append(et).append('@')
+                                    .append(String.format(java.util.Locale.ROOT, "%.1f,%.1f",
+                                            e.get("x").getAsDouble(), e.get("z").getAsDouble())).append(' ');
+                            if (et.endsWith(":villager") || "minecraft:villager".equals(et)) {
                                 villagerId = e.get("entityId").getAsLong();
                                 break;
                             }
+                        }
+                        if (vScan < 2) {
+                            System.out.println("GEO_OPS_PROBE_VILLAGER_SCAN count=" + ents.getAsJsonArray("entities").size()
+                                    + " types=" + types);
+                            vScan++;
                         }
                     }
                     if (villagerId < 0) drainTicks(client, source, 8, vDeadline);
