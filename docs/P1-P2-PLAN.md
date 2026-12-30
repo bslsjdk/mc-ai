@@ -16,3 +16,8 @@
 ## 3. 验收与约束
 - 26.3/26.4.1 长稳 2 轮 10min rendered+headless 0 失败是合并前置；当前 26.4.1 已 4 cycle 0 失败，26.3 仅剩 cycle1 `plan rejected: STALE live region version changed during planning` 3 例（等 B 修）。
 - 外部/控制侧默认能力矩阵未验不标 AVAILABLE；资源实验仅做有数据、可回退项（当前无默认 JVM/资产改动，无收益不宣称）。
+
+
+## 4. 收尾状态（2026-12-30）
+- PR #142 已合并：26.x entity/boat/minecart/fishbite/villager/mount/grindstone/stonecutter/loom opt-in + P2 协议 + resource-skip A/B；三版 place/entity/external 绿；26.3/26.4.1 longrun 2-cycle 8 个 10min 运行 0 失败。
+- 1.21.1 opt-in（boat/minecart/fishbite/villager/mount/grindstone/stonecutter/loom）尚未跑，矩阵不标 supported。
