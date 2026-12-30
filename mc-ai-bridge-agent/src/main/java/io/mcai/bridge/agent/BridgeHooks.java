@@ -846,7 +846,9 @@ public final class BridgeHooks {
                 "inventory_equip", "action_interact", "action_use", "action_attack", "action_use_hold",
                 "client.world_join", "capability.discovery", "execution.results",
                 "click_menu_button", "anvil_rename",
-                "player.survival", "fishing", "enchanting", "anvil", "bow", "golden_apple"
+                "player.survival", "fishing", "enchanting", "anvil", "bow", "golden_apple",
+                "fishing.bite", "vehicle.mount", "grindstone", "stonecutter", "loom",
+                "villager.trades", "trade.select"
         };
         for (String id : available) {
             JsonObject cap = new JsonObject();
