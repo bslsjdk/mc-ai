@@ -2113,6 +2113,28 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-crossbow" || true
 
+      - name: Run 1.21.1 trident opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_TRIDENT=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-trident" || true
+
+      - name: Run 1.21.1 villager diagnostic probe (unsupported; logs only, not enforced)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-villager" || true
+
       - name: Upload 1.21.1 opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -2167,6 +2189,14 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-1211-crossbow/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-crossbow/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-crossbow/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/server/server.log
           if-no-files-found: ignore
       - name: Enforce 1.21.1 opt-in probe results
         if: always()
@@ -2180,7 +2210,7 @@ jobs:
             'stonecutter':'GEO_OPS_PROBE_STONECUTTER_OK','loom':'GEO_OPS_PROBE_LOOM_OK',
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
-            'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK',
+            'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
@@ -2546,6 +2576,22 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-crossbow-${{ matrix.version }}" || true
 
+      - name: Run trident opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_TRIDENT=1 \
+              MCAI_PLACE_TIMEOUT=420 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-trident-${{ matrix.version }}" || true
+
       - name: Upload opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -2604,6 +2650,10 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-crossbow-${{ matrix.version }}/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-crossbow-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-crossbow-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
       - name: Enforce 26.x opt-in probe results
         if: always()
@@ -2619,7 +2669,7 @@ jobs:
             'stonecutter':'GEO_OPS_PROBE_STONECUTTER_OK','loom':'GEO_OPS_PROBE_LOOM_OK',
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
-            'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK',
+            'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
