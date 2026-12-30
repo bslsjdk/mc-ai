@@ -2075,21 +2075,25 @@ public final class BridgeHooks {
                                             blockEnabled = (Boolean) featureElementIsEnabled.invoke(block,
                                                     levelEnabledFeatures.invoke(level));
                                         }
-                                        detail += " placeDiagItem=" + item.getClass().getName()
+                                        log("MC_AI_AGENT_PLACE_DIAG tick=" + tickCount
+                                                + " item=" + item.getClass().getSimpleName()
                                                 + " canPlace=" + canPlace + " ctxPos=" + ctxPos
                                                 + " updateNull=" + (updated == null)
-                                                + " placementState=" + (placement == null ? "null"
+                                                + " placement=" + (placement == null ? "null"
                                                 : blockId(placement))
-                                                + " blockEnabled=" + blockEnabled;
+                                                + " enabled=" + blockEnabled);
                                     }
                                 } else {
                                     selectedItem = "";
                                 }
                             } catch (Throwable failure) {
-                                detail += " diagError=" + failure;
+                                log("MC_AI_AGENT_PLACE_DIAG_ERROR tick=" + tickCount + " error=" + failure);
                             }
-                            detail += " diagBlockItemClass=" + (blockItemClass != null)
-                                    + " diagCtor=" + (blockPlaceContextCtor != null);
+                            log("MC_AI_AGENT_PLACE_DIAG_FLAGS tick=" + tickCount
+                                    + " blockItemClass=" + (blockItemClass != null)
+                                    + " ctor=" + (blockPlaceContextCtor != null)
+                                    + " canPlaceMethod=" + (blockPlaceContextCanPlace != null)
+                                    + " gps=" + (blockItemGetPlacementState != null));
                             boolean targetChunkLoaded = true;
                             try {
                                 if (getChunkSource != null && getChunk != null && chunkStatusFull != null) {
@@ -2100,9 +2104,9 @@ public final class BridgeHooks {
                             } catch (Throwable ignored) {
                             }
                             detail = " target=" + tx + "," + ty + "," + tz + " targetId=" + targetId
-                                    + " targetBorder=" + border + " targetBounds=" + bounds
-                                    + " targetChunkLoaded=" + targetChunkLoaded
-                                    + " selectedItem=" + selectedItem + detail;
+                                    + " border=" + border + " bounds=" + bounds
+                                    + " chunkLoaded=" + targetChunkLoaded
+                                    + " selected=" + selectedItem;
                         } catch (Throwable failure) {
                             detail = " detailError=" + failure;
                         }
