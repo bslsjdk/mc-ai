@@ -1899,7 +1899,7 @@ public final class GeoPathOpsProbe {
                 long vDeadline = System.currentTimeMillis() + 15000L;
                 int vScan = 0;
                 while (System.currentTimeMillis() < vDeadline && villagerId < 0) {
-                    JsonObject ents = requestEntities(client, source, "ops-villager", 64, vDeadline);
+                    JsonObject ents = requestEntitiesDebug(client, source, "ops-villager", 64, vDeadline);
                     if (ents != null) {
                         StringBuilder types = new StringBuilder();
                         for (var element : ents.getAsJsonArray("entities")) {
@@ -2798,6 +2798,26 @@ public final class GeoPathOpsProbe {
         JsonObject request = BridgeClient.message("request_entities");
         request.addProperty("requestId", id);
         request.addProperty("radius", radius);
+        client.send(request);
+        long limit = Math.min(deadline, System.currentTimeMillis() + 5000L);
+        while (System.currentTimeMillis() < limit) {
+            JsonObject message = client.read();
+            if (message == null) throw new java.io.IOException("bridge closed while waiting for entities");
+            source.apply(message);
+            if ("entities_snapshot".equals(message.get("type").getAsString())
+                    && id.equals(message.get("requestId").getAsString())) {
+                return message;
+            }
+        }
+        return null;
+    }
+
+    private static JsonObject requestEntitiesDebug(BridgeClient client, BridgeWorldStateSource source,
+                                                   String id, int radius, long deadline) throws Exception {
+        JsonObject request = BridgeClient.message("request_entities");
+        request.addProperty("requestId", id);
+        request.addProperty("radius", radius);
+        request.addProperty("debug", true);
         client.send(request);
         long limit = Math.min(deadline, System.currentTimeMillis() + 5000L);
         while (System.currentTimeMillis() < limit) {
