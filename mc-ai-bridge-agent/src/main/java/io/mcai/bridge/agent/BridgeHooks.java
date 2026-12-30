@@ -267,6 +267,8 @@ public final class BridgeHooks {
     private static Object breakFace;
     private static int breakTicks;
     private static int breakStartTick;
+    private static Object watchBreakPos;
+    private static int watchBreakTicks;
     private static Object directionDown, directionUp, directionNorth, directionSouth, directionWest, directionEast;
     private static Constructor<?> blockHitResultCtor;
     private static Constructor<?> vec3Ctor;
@@ -482,6 +484,7 @@ public final class BridgeHooks {
             if (!screenOpen) {
                 processCommands(client, player);
                 tickBlockBreak(client, currentLevel, player);
+                watchBreakRevert(currentLevel);
                 if (holdUseTicks > 0) {
                     try {
                         Object gameMode = gameModeField.get(client);
@@ -2337,7 +2340,14 @@ public final class BridgeHooks {
                     // best-effort abort
                 }
                 log("MC_AI_AGENT_BREAK_DONE tick=" + tickCount + " ticks=" + breakTicks
-                        + " broken=" + air + " startTick=" + breakStartTick + " pos=" + breakPos);
+                        + " broken=" + air + " startTick=" + breakStartTick + " pos=" + breakPos
+                        + " playerPos=" + (lastPlayerStateJson.has("x") ? lastPlayerStateJson.get("x") : "?")
+                        + "," + (lastPlayerStateJson.has("y") ? lastPlayerStateJson.get("y") : "?")
+                        + "," + (lastPlayerStateJson.has("z") ? lastPlayerStateJson.get("z") : "?"));
+                if (air && breakPos != null) {
+                    watchBreakPos = breakPos;
+                    watchBreakTicks = 0;
+                }
                 if (activeBreakRequestId != null && !activeBreakRequestId.isEmpty()) {
                     JsonObject delta = new JsonObject();
                     String afterId = blockId(state);
@@ -2368,6 +2378,25 @@ public final class BridgeHooks {
             breaking = false;
             breakPos = null;
             breakFace = null;
+        }
+    }
+
+    /** Detects a server block-update reverting a recently completed client-side break. */
+    private static void watchBreakRevert(Object currentLevel) {
+        if (watchBreakPos == null || currentLevel == null) return;
+        try {
+            Object state = getBlockState.invoke(currentLevel, watchBreakPos);
+            boolean air = (Boolean) blockStateIsAir.invoke(state);
+            watchBreakTicks++;
+            if (!air) {
+                log("MC_AI_AGENT_BREAK_REVERTED tick=" + tickCount + " afterTicks=" + watchBreakTicks
+                        + " pos=" + watchBreakPos + " state=" + blockId(state));
+                watchBreakPos = null;
+            } else if (watchBreakTicks >= 20) {
+                watchBreakPos = null;
+            }
+        } catch (Throwable failure) {
+            watchBreakPos = null;
         }
     }
 
