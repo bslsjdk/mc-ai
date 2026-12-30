@@ -974,7 +974,10 @@ public final class GeoPathOpsProbe {
                 if (entities != null) {
                     for (var element : entities.getAsJsonArray("entities")) {
                         JsonObject entity = element.getAsJsonObject();
-                        if ("minecraft:oak_boat".equals(entity.get("type").getAsString())) {
+                        String boatType = entity.get("type").getAsString();
+                        // 1.21.1 uses the single "minecraft:boat" entity type (variant in data);
+                        // 26.x splits boat variants into "minecraft:oak_boat" etc.
+                        if ("minecraft:oak_boat".equals(boatType) || "minecraft:boat".equals(boatType)) {
                             boatId = entity.get("entityId").getAsLong();
                             break;
                         }
