@@ -420,6 +420,8 @@ for LOOP in $(seq 1 1400); do
         echo "summon minecraft:villager $(awk -v x="$VX" 'BEGIN{printf "%.2f", x+1.5}') $VY $(awk -v z="$VZ" 'BEGIN{printf "%.2f", z+0.5}') {VillagerData:{profession:\"minecraft:farmer\",level:2},PersistenceRequired:1b}" >&3
         # Control mob at the same area + server-side position/type diagnostics.
         echo "summon minecraft:sheep $(awk -v x="$VX" 'BEGIN{printf "%.2f", x+2.5}') $VY $(awk -v z="$VZ" 'BEGIN{printf "%.2f", z+0.5}') {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
+        # Plain villager (no NBT) control: tells NBT/tracking vs villager-type-specific.
+        echo "summon minecraft:villager $(awk -v x="$VX" 'BEGIN{printf "%.2f", x+0.5}') $VY $(awk -v z="$VZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
         echo "execute if entity @e[type=minecraft:villager] run say DIAG_VILLAGER_EXISTS" >&3
         echo "execute if entity @e[type=minecraft:sheep] run say DIAG_SHEEP_EXISTS" >&3
         echo "data get entity @e[type=minecraft:villager,limit=1] Pos" >&3
