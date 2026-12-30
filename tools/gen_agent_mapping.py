@@ -214,6 +214,9 @@ def main():
     if click_name is not None and has_class(classes, click_type_name):
         click_type = need(classes, click_type_name)
         put("gamemode.click", click_name)
+    release_use = try_pick_args(gm, "releaseUsingItem")
+    if release_use is not None:
+        put("gamemode.releaseUsingItem", release_use)
     click_button = try_pick_args(gm, "handleInventoryButtonClick")
     if click_button is not None:
         put("gamemode.clickMenuButton", click_button)

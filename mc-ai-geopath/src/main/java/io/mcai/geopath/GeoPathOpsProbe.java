@@ -1724,6 +1724,10 @@ public final class GeoPathOpsProbe {
             }
             System.out.println("GEO_OPS_PROBE_APPLE_OK");
 
+            // Opt-in phases below can start after the base --place budget was mostly consumed
+            // by slower versions (1.21.1); give them a fresh window so waits/summons are not
+            // skipped by an already-expired deadline.
+            deadline = Math.max(deadline, System.currentTimeMillis() + 120000L);
             // 23) player.experience observation: real XP level change + operation_request.
             JsonObject xpBefore = awaitPlayerStateJson(client, source, deadline);
             int levelBefore = xpBefore.has("experienceLevel") ? xpBefore.get("experienceLevel").getAsInt() : -1;

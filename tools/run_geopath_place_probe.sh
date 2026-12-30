@@ -137,7 +137,7 @@ GIVEN_BEACON=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
-for LOOP in $(seq 1 1100); do
+for LOOP in $(seq 1 1400); do
   if [ -f "$WORK/ops.out" ]; then
     if [ $((LOOP % 10)) -eq 0 ]; then
       echo "kill @e[type=minecraft:slime]" >&3
