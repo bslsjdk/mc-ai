@@ -37,3 +37,8 @@
 - 26.3 job 163357635310：villager OK、beacon OK（speed duration217）、brewing OK。
 - 能力矩阵：26.3/26.4.1 `brewing`/`potion_effect`/`beacon` 按证据 AVAILABLE；1.21.1 baseline 加 `brewing`/`potion_effect`（beacon 已有）；1.21.1 `villager.trades`/`trade.select` 仍未验；26.x opt-in 步骤中 survival air 偶发（`underwater airSupply did not decrease`）记录为 fixture 波动，不阻塞 place/能力。
 - textures A/B（job 163348971428）：off/on 各3轮 join 完成，RSS peak off 1057.5/on 1049.4MB、CPU 24797/25723ms，无收益默认关（详见资源评估）。
+
+
+## crossbow 真机证据（PR #148 run 52807147388）
+- 1.21.1/26.3/26.4.1 均 `CROSSBOW_READY` → `CROSSBOW_RESULT arrowSeen=true arrows=5->4 ok=true` → `CROSSBOW_OK`；能力 `crossbow` 三版 AVAILABLE。
+- air 偶发修复：三版 optin 全部 `SURVIVAL_AIR ... pos=... ok=true`（水柱加 stone 围挡后不再浮出）；1.21.1 villager 仍失败（VILLAGER_SCAN 无 villager + step Terminated），保持未验。
