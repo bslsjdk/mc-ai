@@ -128,10 +128,12 @@ public final class GeoPathPlaceProbe {
                     new GoalSpec.WorldPosition(stand.feetPosition()), minX, minY, minZ, maxX, maxY, maxZ, 512);
             boolean inputHeld = false;
             boolean arrived = false;
+            PlayerState lastNavState = null;
             while (System.currentTimeMillis() < deadline) {
                 JsonObject message = readNextState(client, source);
                 if (message == null) throw new java.io.IOException("bridge closed while navigating");
                 PlayerState state = PlayerState.from(message);
+                lastNavState = state;
                 if (!state.controllable()) {
                     client.send(BridgeClient.releaseInput());
                     inputHeld = false;
@@ -167,6 +169,37 @@ public final class GeoPathPlaceProbe {
             }
             System.out.println("GEO_PLACE_PROBE_ARRIVED");
             long actionDeadline = System.currentTimeMillis() + 60000L;
+            // Re-anchor the placement target 2 cells away from the ACTUAL arrived position.
+            // The planned target/stand can be adjacent; with up to 0.3 arrival offset the
+            // player's own bbox may cross into the target cell, making vanilla
+            // Level.isUnobstructed false -> BlockItem.getPlacementState null -> useItemOn Fail.
+            if (lastNavState != null && requestAndWait(client, source, "place-reanchor",
+                    (int) Math.floor(lastNavState.x()) - 4, (int) Math.floor(lastNavState.y()) - 3,
+                    (int) Math.floor(lastNavState.z()) - 4, (int) Math.floor(lastNavState.x()) + 4,
+                    (int) Math.floor(lastNavState.y()) + 3, (int) Math.floor(lastNavState.z()) + 4,
+                    actionDeadline)) {
+                int px = (int) Math.floor(lastNavState.x());
+                int py = (int) Math.floor(lastNavState.y());
+                int pz = (int) Math.floor(lastNavState.z());
+                int[][] dirs = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}};
+                for (int[] dir : dirs) {
+                    int cx = px + dir[0];
+                    int cz = pz + dir[1];
+                    String ground = source.blockIdAt(cx, py - 1, cz);
+                    String targetNow = source.blockIdAt(cx, py, cz);
+                    boolean solidGround = ground != null && !ground.isEmpty()
+                            && !"minecraft:air".equals(ground) && !"minecraft:water".equals(ground)
+                            && !"minecraft:lava".equals(ground);
+                    if (solidGround && "minecraft:air".equals(targetNow)) {
+                        gx = cx; gz = cz; by = py;
+                        clickedX = cx; clickedY = py - 1; clickedZ = cz;
+                        System.out.println("GEO_PLACE_PROBE_TARGET_REANCHOR player=" + px + "," + py + "," + pz
+                                + " target=" + gx + "," + by + "," + gz
+                                + " clicked=" + clickedX + "," + clickedY + "," + clickedZ);
+                        break;
+                    }
+                }
+            }
 
             // 2) aim and wait for the orientation to settle (2 degrees)
             client.send(BridgeClient.setLook(stand.yawDegrees(), stand.pitchDegrees()));
