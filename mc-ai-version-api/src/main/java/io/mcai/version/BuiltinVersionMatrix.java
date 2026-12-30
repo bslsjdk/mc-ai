@@ -21,7 +21,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.EXECUTION_RESULTS, CapabilityId.CAPABILITY_DISCOVERY,
                 CapabilityId.CLIENT_WORLD_JOIN, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
-                CapabilityId.SMITHING, CapabilityId.CARTOGRAPHY, CapabilityId.BEACON)) {
+                CapabilityId.SMITHING, CapabilityId.CARTOGRAPHY, CapabilityId.BEACON,
+                CapabilityId.BREWING, CapabilityId.POTION_EFFECT)) {
             capabilities.put(capability, available(capability, "mcai.vanilla.1.21.1",
                     "existing 1.21.1 real-client bridge/geopath probes (PR #120-#127, run 52352301733)"));
         }
@@ -66,7 +67,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ENTITY_ATTACK, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
                 CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
-                CapabilityId.CARTOGRAPHY);
+                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON, CapabilityId.BREWING,
+                CapabilityId.POTION_EFFECT);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,
@@ -144,7 +146,8 @@ public final class BuiltinVersionMatrix {
                 CapabilityId.ENTITY_ATTACK, CapabilityId.FISHING_BITE, CapabilityId.VEHICLE_MOUNT,
                 CapabilityId.GRINDSTONE, CapabilityId.STONECUTTER, CapabilityId.LOOM,
                 CapabilityId.VILLAGER_TRADES, CapabilityId.TRADE_SELECT, CapabilityId.SMITHING,
-                CapabilityId.CARTOGRAPHY);
+                CapabilityId.CARTOGRAPHY, CapabilityId.BEACON, CapabilityId.BREWING,
+                CapabilityId.POTION_EFFECT);
         for (CapabilityId capability : List.of(CapabilityId.PLAYER_STATE, CapabilityId.WORLD_BLOCKS,
                 CapabilityId.ENTITIES, CapabilityId.CAPABILITY_DISCOVERY, CapabilityId.EXECUTION_RESULTS,
                 CapabilityId.MOVEMENT, CapabilityId.LOOK, CapabilityId.INVENTORY,

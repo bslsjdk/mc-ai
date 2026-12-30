@@ -29,3 +29,11 @@
 - 26.x beacon：仅 BEACON_EFFECT 发送，未拿到 BEACON_OK/speed 效果（26.3/26.4.1 未验，不标 AVAILABLE）；1.21.1 beacon 已验。
 - 基线矩阵：1.21.1 AVAILABLE 加 fishing.bite/vehicle.mount/grindstone/stonecutter/loom/smithing/cartography/beacon；villager.trades/trade.select 1.21.1 未验。
 - external-2641 本轮通过：`EXT_PROBE_BREAK state=VERIFIED verified=true target=-6,-61,0 blockId=minecraft:air deltaKeys=3 attempts=1 ok=true`，无 BREAK_REVERTED；确认 attempt1 偶发是 immediate snapshot 时序竞争（agent BREAK_DONE broken=true 未回滚），ExternalAgentProbe 轮询修复有效。
+
+
+## 26.3/26.4.1/1.21.1 酿造与信标真机证据（PR #146 run 52777266492）
+- 1.21.1 job 163357635297：beacon（BEACON_EFFECT speed=true duration216 → BEACON_OK）；brewing（STAGE1 wartConsumed=true → STAGE2 sugarConsumed=true → BREWING_OK）；villager 仍 FAILED（VILLAGER_SCAN 仍无 villager，1.21.1 未验）。
+- 26.4.1 job 163357635274：villager OK、beacon OK（speed duration218）、brewing OK。
+- 26.3 job 163357635310：villager OK、beacon OK（speed duration217）、brewing OK。
+- 能力矩阵：26.3/26.4.1 `brewing`/`potion_effect`/`beacon` 按证据 AVAILABLE；1.21.1 baseline 加 `brewing`/`potion_effect`（beacon 已有）；1.21.1 `villager.trades`/`trade.select` 仍未验；26.x opt-in 步骤中 survival air 偶发（`underwater airSupply did not decrease`）记录为 fixture 波动，不阻塞 place/能力。
+- textures A/B（job 163348971428）：off/on 各3轮 join 完成，RSS peak off 1057.5/on 1049.4MB、CPU 24797/25723ms，无收益默认关（详见资源评估）。
