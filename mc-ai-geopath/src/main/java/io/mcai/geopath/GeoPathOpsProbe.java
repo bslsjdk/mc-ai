@@ -2192,8 +2192,8 @@ public final class GeoPathOpsProbe {
                 int loomBannerCount = loomInv == null ? -1
                         : loomInv.getOrDefault("minecraft:white_banner", 0);
                 // Loom consumes banner+dye on take; the banner pattern item is reusable and stays.
-                boolean loomTaken = "".equals(loomSlot0) && "".equals(loomSlot1)
-                        && "".equals(loomSlot3) && loomBannerCount >= 1;
+                boolean loomTaken = isEmptySlot(loomSlot0) && isEmptySlot(loomSlot1)
+                        && isEmptySlot(loomSlot3) && loomBannerCount >= 1;
                 System.out.println("GEO_OPS_PROBE_LOOM_TAKE slot0=" + loomSlot0 + " slot1=" + loomSlot1
                         + " slot2=" + loomSlot2 + " slot3=" + loomSlot3
                         + " bannerCount=" + loomBannerCount + " ok=" + loomTaken);
@@ -2250,6 +2250,10 @@ public final class GeoPathOpsProbe {
             if (itemId.equals(slot.get("itemId").getAsString())) return slot.get("slot").getAsInt();
         }
         return -1;
+    }
+
+    private static boolean isEmptySlot(String itemId) {
+        return itemId == null || itemId.isEmpty() || "minecraft:air".equals(itemId);
     }
 
     private static String containerSlotItem(JsonObject snapshot, int slotId) {
