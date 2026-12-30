@@ -409,8 +409,8 @@ for LOOP in $(seq 1 600); do
       FISHXYZ=$(read_marker_xyz GEO_OPS_PROBE_FISH_READY)
       FX=$(echo "$FISHXYZ" | awk '{print $1}'); FY=$(echo "$FISHXYZ" | awk '{print $2}'); FZ=$(echo "$FISHXYZ" | awk '{print $3}')
       if [ -n "$FX" ] && [ -n "$FZ" ]; then
-        for DX in -1 0 1; do
-          for DZ in -1 0 1; do
+        for DX in -2 -1 0 1 2; do
+          for DZ in -2 -1 0 1 2; do
             echo "setblock $((FX+DX)) $FY $((FZ+DZ)) minecraft:water" >&3
             echo "setblock $((FX+DX)) $((FY-1)) $((FZ+DZ)) minecraft:water" >&3
             echo "setblock $((FX+DX)) $((FY+1)) $((FZ+DZ)) minecraft:water" >&3
