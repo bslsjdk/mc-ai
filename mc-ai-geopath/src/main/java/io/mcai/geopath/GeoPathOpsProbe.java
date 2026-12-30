@@ -2520,9 +2520,10 @@ public final class GeoPathOpsProbe {
                     clickSlot(client, potionSlot, 0, "PICKUP");
                     drainTicks(client, source, 5, deadline);
                 }
-                // Move ingredient helper (slot 3) + fuel (slot 4).
-                String[][] brewPlan = {{"minecraft:nether_wart", "3"}, {"minecraft:sugar", "3"},
-                        {"minecraft:blaze_powder", "4"}};
+                // Fuel first (slot 4), then the first ingredient (slot 3). Do NOT put sugar
+                // yet: slot 3 already holds nether wart; a second PICKUP there would swap
+                // with the cursor and lose the ingredient.
+                String[][] brewPlan = {{"minecraft:blaze_powder", "4"}, {"minecraft:nether_wart", "3"}};
                 for (String[] item : brewPlan) {
                     JsonObject snap = requestContainer(client, source, "ops-brew-pick-" + item[0], deadline);
                     int from = findContainerSlotInRange(snap, item[0], 5, 100);
