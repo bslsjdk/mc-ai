@@ -2061,7 +2061,7 @@ public final class BridgeHooks {
                             detail = " target=" + tx + "," + ty + "," + tz + " targetId=" + targetId
                                     + " targetBorder=" + border + " targetBounds=" + bounds
                                     + " targetChunkLoaded=" + targetChunkLoaded
-                                    + " selectedItem=" + selectedItem;
+                                    + " selectedItem=" + selectedItem + detail;
                         } catch (Throwable failure) {
                             detail = " detailError=" + failure;
                         }
