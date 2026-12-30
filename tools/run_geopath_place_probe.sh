@@ -215,6 +215,10 @@ for LOOP in $(seq 1 1100); do
       RXYZ=$(read_marker_xyz GEO_OPS_PROBE_REDSTONE_READY)
       RX=$(echo "$RXYZ" | awk '{print $1}'); RY=$(echo "$RXYZ" | awk '{print $2}'); RZ=$(echo "$RXYZ" | awk '{print $3}')
       if [ -n "$RX" ] && [ -n "$RZ" ]; then
+        # Lever needs a sturdy block below; the redstone anchor can coincide with the farmed
+        # plot (farmland/water) left by the preceding stage, where the lever pops off.
+        echo "setblock $RX $((RY-1)) $RZ minecraft:dirt" >&3
+        echo "setblock $((RX+1)) $((RY-1)) $RZ minecraft:dirt" >&3
         echo "setblock $RX $RY $RZ minecraft:lever[face=floor,facing=east]" >&3
         echo "setblock $((RX+1)) $RY $RZ minecraft:redstone_lamp" >&3
         GIVEN_REDSTONE=1
