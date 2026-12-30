@@ -61,3 +61,13 @@
 
 ## 8. 最终 PR #142 长稳（run 52671958790）
 - 26.3 job 163005701021：46/46/47/47 rounds，4 cycle 全 0 失败；26.4.1 job 163005701006：46/47/48/48 rounds，4 cycle 全 0 失败；RSS/heap 与此前 10min 区间一致（~1.3-1.6GB / heap ~480MB），10min 平稳。
+
+
+## 9. textures reload future-skip A/B（默认关，待跑）
+- B `356aff7` 加 `-Dmcai.agent.resourceSkip.textures=true` / env `MCAI_AGENT_RESOURCE_SKIP_TEXTURES`：`FutureSkipTransformer` nullResult 替换 `TextureManager.reload` 为 completedFuture(null)；默认 false；三版本 mapping 已验证。
+- A 加 CI job `resource-skip-textures-ab`：1.21.1 headless join+旧 ops 3 轮 off/on，记录 `RESOURCE_SKIP_TEXTURES_RESULT`/`RESOURCE_METRICS`/`RESOURCE_SKIP_CONFIG`/`FUTURE_SKIP_TEXTURES`；破坏 join/ops 则保持默认关并记录；收益未测出前不宣称。
+
+
+### 9.1 textures reload skip A/B 实测（run 52763962801 job 163312920214，2026-12-30）
+- off/on 各 3 轮，join/旧 BridgeProbe 均有 RESOURCE_METRICS（完成；job success）；client RSS peak off 均 1057.5MB（1085.6/1040.7/1046.3）、on 均 1049.4MB（1056.1/1055.7/1036.4）；client CPU delta off 均 24797ms、on 均 25723ms。
+- 结论：差异在波动内且 on CPU 略高——**无收益**；默认保持关（`resourceSkip.textures=false`），不宣称收益；开关保留可回退。
