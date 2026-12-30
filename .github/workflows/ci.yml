@@ -1733,6 +1733,214 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-container/server/server.log
           if-no-files-found: ignore
 
+  geopath-optin-probe-1211:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent jar and geopath place probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Generate 1.21.1 agent mapping
+        run: |
+          python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+
+      - name: Run 1.21.1 boat opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_BOAT=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-boat" || true
+
+      - name: Run 1.21.1 minecart opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_MINECART_POWER=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-minecart" || true
+
+      - name: Run 1.21.1 fishbite opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_FISH_BITE=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-fishbite" || true
+
+      - name: Run 1.21.1 villager opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-villager" || true
+
+      - name: Run 1.21.1 mount opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_MOUNT=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-mount" || true
+
+      - name: Run 1.21.1 grindstone opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_GRINDSTONE=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-grindstone" || true
+
+      - name: Run 1.21.1 stonecutter opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_STONECUTTER=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-stonecutter" || true
+
+      - name: Run 1.21.1 loom opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_LOOM=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-loom" || true
+
+      - name: Run 1.21.1 smithing opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_SMITHING=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-smithing" || true
+
+      - name: Run 1.21.1 cartography opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_CARTOGRAPHY=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-cartography" || true
+
+      - name: Run 1.21.1 beacon opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_BEACON=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-beacon" || true
+
+      - name: Upload 1.21.1 opt-in probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: geopath-optin-probe-1211
+          path: |
+            ${{ runner.temp }}/mcai-geopath-optin-1211-boat/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-boat/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-boat/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-boat/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-minecart/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-minecart/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-minecart/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-minecart/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-mount/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-mount/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-mount/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-mount/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-grindstone/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-grindstone/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-grindstone/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-grindstone/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-stonecutter/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-stonecutter/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-stonecutter/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-stonecutter/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-loom/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-loom/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-loom/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-loom/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-smithing/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-smithing/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-smithing/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-smithing/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-cartography/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-cartography/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-cartography/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-cartography/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-beacon/server/server.log
+          if-no-files-found: ignore
+
   geopath-entity-probe-versions:
     needs: build
     strategy:
@@ -1981,6 +2189,54 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-loom-${{ matrix.version }}" || true
 
+      - name: Run smithing table opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_SMITHING=1 \
+              MCAI_PLACE_TIMEOUT=300 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-smithing-${{ matrix.version }}" || true
+
+      - name: Run cartography table opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_CARTOGRAPHY=1 \
+              MCAI_PLACE_TIMEOUT=300 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-cartography-${{ matrix.version }}" || true
+
+      - name: Run beacon opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_BEACON=1 \
+              MCAI_PLACE_TIMEOUT=300 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-beacon-${{ matrix.version }}" || true
+
       - name: Upload opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -2019,6 +2275,18 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-loom-${{ matrix.version }}/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-loom-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-loom-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-smithing-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-smithing-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-smithing-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-smithing-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-cartography-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-cartography-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-cartography-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-cartography-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-beacon-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
 
   geopath-entity-probe:
