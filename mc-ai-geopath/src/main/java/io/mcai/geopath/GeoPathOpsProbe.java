@@ -2048,6 +2048,83 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_GRINDSTONE_OK");
             }
 
+            // 30) opt-in stonecutter menu: real input slot + click_menu_button recipe + result take.
+            if (System.getenv("MCAI_OPS_STONECUTTER") == null) {
+                System.out.println("GEO_OPS_PROBE_STONECUTTER_SKIPPED reason=opt_in");
+            } else {
+                JsonObject sState = awaitPlayerStateJson(client, source, deadline);
+                int sx = (int) Math.floor(sState.get("x").getAsDouble()) - 2;
+                int sy = (int) Math.floor(sState.get("y").getAsDouble());
+                int sz = (int) Math.floor(sState.get("z").getAsDouble());
+                System.out.println("GEO_OPS_PROBE_STONECUTTER_READY x=" + sx + " y=" + sy + " z=" + sz);
+                drainTicks(client, source, 25, deadline);
+                Map<String, Integer> scBefore = requestInventory(client, source, "ops-stonecutter-before", deadline);
+                JsonObject scMenu = openBlockScreen(client, source, sx, sy, sz, 38, deadline);
+                if (scMenu == null) {
+                    System.err.println("GEO_OPS_PROBE_FAILED stonecutter menu did not open");
+                    return 1;
+                }
+                JsonObject scSnap = requestContainer(client, source, "ops-stonecutter-pick", deadline);
+                int stoneFrom = findContainerSlotInRange(scSnap, "minecraft:stone", 2, 100);
+                if (stoneFrom < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED stone missing for stonecutter input");
+                    return 1;
+                }
+                clickSlot(client, stoneFrom, 0, "PICKUP");
+                drainTicks(client, source, 4, deadline);
+                clickSlot(client, 0, 0, "PICKUP");
+                drainTicks(client, source, 6, deadline);
+                JsonObject scButton = BridgeClient.message("click_menu_button");
+                scButton.addProperty("buttonId", 0);
+                client.send(scButton);
+                drainTicks(client, source, 10, deadline);
+                JsonObject scAfter = null;
+                String resultId = "";
+                boolean scResult = false;
+                long scDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < scDeadline && !scResult) {
+                    scAfter = requestContainer(client, source, "ops-stonecutter-check", scDeadline);
+                    if (scAfter != null) {
+                        String slot0 = containerSlotItem(scAfter, 0);
+                        String slot1 = containerSlotItem(scAfter, 1);
+                        scResult = "minecraft:stone".equals(slot0) && slot1 != null
+                                && !slot1.isEmpty() && !"minecraft:air".equals(slot1);
+                        if (scResult) resultId = slot1;
+                    }
+                    if (!scResult) drainTicks(client, source, 6, scDeadline);
+                }
+                System.out.println("GEO_OPS_PROBE_STONECUTTER_MENU input="
+                        + (scAfter == null ? "null" : containerSlotItem(scAfter, 0))
+                        + " result=" + (scAfter == null ? "null" : containerSlotItem(scAfter, 1))
+                        + " ok=" + scResult);
+                if (!scResult) {
+                    System.err.println("GEO_OPS_PROBE_FAILED stonecutter recipe result missing");
+                    return 1;
+                }
+                clickSlot(client, 1, 0, "QUICK_MOVE");
+                drainTicks(client, source, 8, deadline);
+                Map<String, Integer> scTaken = requestInventory(client, source, "ops-stonecutter-after", deadline);
+                int stoneBefore = scBefore == null ? -1 : scBefore.getOrDefault("minecraft:stone", 0);
+                int stoneAfter = scTaken == null ? -1 : scTaken.getOrDefault("minecraft:stone", 0);
+                int resultBefore = scBefore == null ? -1 : scBefore.getOrDefault(resultId, 0);
+                int resultAfter = scTaken == null ? -1 : scTaken.getOrDefault(resultId, 0);
+                boolean scTakeOk = stoneBefore > 0 && stoneAfter < stoneBefore
+                        && resultAfter > resultBefore;
+                System.out.println("GEO_OPS_PROBE_STONECUTTER_TAKE stone=" + stoneBefore + "->" + stoneAfter
+                        + " result=" + resultId + ":" + resultBefore + "->" + resultAfter
+                        + " ok=" + scTakeOk);
+                if (!scTakeOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED stonecutter result was not taken");
+                    return 1;
+                }
+                client.send(BridgeClient.message("close_screen"));
+                if (!waitForScreen(client, source, false, deadline)) {
+                    System.err.println("GEO_OPS_PROBE_FAILED stonecutter screen did not close");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_STONECUTTER_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
