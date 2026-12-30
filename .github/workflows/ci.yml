@@ -1206,7 +1206,7 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY2'
-          import glob, os, sys
+          import glob, os, re, sys
           base = os.environ['RUNNER_TEMP']
           files = sorted(glob.glob(os.path.join(base, 'longrun-*.out')))
           if len(files) < 4:
