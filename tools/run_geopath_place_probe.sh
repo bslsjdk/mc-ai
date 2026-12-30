@@ -133,6 +133,7 @@ GIVEN_STONECUTTER=0
 GIVEN_LOOM=0
 GIVEN_SMITHING=0
 GIVEN_CARTOGRAPHY=0
+GIVEN_BEACON=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -300,6 +301,20 @@ for LOOP in $(seq 1 1100); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_BEACON" = 0 ] && grep -q '^GEO_OPS_PROBE_BEACON_READY ' "$WORK/ops.out"; then
+      BXYZ=$(read_marker_xyz GEO_OPS_PROBE_BEACON_READY)
+      BX=$(echo "$BXYZ" | awk '{print $1}'); BY=$(echo "$BXYZ" | awk '{print $2}'); BZ=$(echo "$BXYZ" | awk '{print $3}')
+      if [ -n "$BX" ] && [ -n "$BZ" ]; then
+        for DX in -1 0 1; do
+          for DZ in -1 0 1; do
+            echo "setblock $((BX+DX)) $((BY-1)) $((BZ+DZ)) minecraft:iron_block" >&3
+          done
+        done
+        echo "setblock $BX $BY $BZ minecraft:beacon" >&3
+        echo "give Tester minecraft:iron_ingot 1" >&3
+        GIVEN_BEACON=1
+      fi
     fi
     if [ "$GIVEN_CARTOGRAPHY" = 0 ] && grep -q '^GEO_OPS_PROBE_CARTOGRAPHY_READY ' "$WORK/ops.out"; then
       CXYZ=$(read_marker_xyz GEO_OPS_PROBE_CARTOGRAPHY_READY)
