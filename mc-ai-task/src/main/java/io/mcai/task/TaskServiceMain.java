@@ -110,6 +110,19 @@ public final class TaskServiceMain {
         DirectTickHost host = new DirectTickHost(client, source, bx - 24, by - 8, bz - 24,
                 bx + 24, by + 8, bz + 24, clientId, sessionId);
         host.applyMessage(firstPlayerMsg);
+        java.util.concurrent.atomic.AtomicLong blockReqSeq = new java.util.concurrent.atomic.AtomicLong();
+        requestBlocks(client, blockReqSeq, bx - 24, by - 8, bz - 24, bx + 24, by + 8, bz + 24);
+        // Wait briefly for the initial blocks_snapshot before exposing the API (MOVE needs world blocks).
+        long snapDeadline = System.currentTimeMillis() + 5000L;
+        boolean snapshotSeen = false;
+        while (!snapshotSeen && System.currentTimeMillis() < snapDeadline) {
+            Object item = incoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
+            if (item == null) continue;
+            if (item == EOF) break;
+            JsonObject msg = (JsonObject) item;
+            host.applyMessage(msg);
+            if ("blocks_snapshot".equals(msg.has("type") ? msg.get("type").getAsString() : "")) snapshotSeen = true;
+        }
         TaskManager manager = new TaskManager(new TaskProgramParser(), host, maxHistory, maxTasks,
                 idemTtl, defaultTimeout, maxStepTicks);
         BlockingQueue<String> testCommands = new LinkedBlockingQueue<>();
@@ -174,12 +187,14 @@ public final class TaskServiceMain {
                             host.setSessionId("session-" + sessionSeq.incrementAndGet());
                             manager.onWorldChanged(now);
                             manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
+                            requestBlocks(client, blockReqSeq, bx - 24, by - 8, bz - 24, bx + 24, by + 8, bz + 24);
                         }
                         if (!Objects.equals(lastDimension, dim)) {
                             lastDimension = dim;
                             host.setSessionId("session-" + sessionSeq.incrementAndGet());
                             manager.onDimensionChanged(now);
                             manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
+                            requestBlocks(client, blockReqSeq, bx - 24, by - 8, bz - 24, bx + 24, by + 8, bz + 24);
                         }
                         if (!ps.controllable() && wasControllable) {
                             manager.onPlayerTakeover(now);
@@ -208,6 +223,23 @@ public final class TaskServiceMain {
         }
         api.close();
         return 0;
+    }
+
+    private static void requestBlocks(BridgeClient client, java.util.concurrent.atomic.AtomicLong seq,
+                                     int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        try {
+            JsonObject request = BridgeClient.message("request_blocks");
+            request.addProperty("requestId", "task-service-blocks-" + seq.incrementAndGet());
+            request.addProperty("minX", minX);
+            request.addProperty("minY", minY);
+            request.addProperty("minZ", minZ);
+            request.addProperty("maxX", maxX);
+            request.addProperty("maxY", maxY);
+            request.addProperty("maxZ", maxZ);
+            client.send(request);
+        } catch (IOException e) {
+            System.err.println("MC_AI_TASK_SERVICE_REQUEST_BLOCKS_FAILED " + e.getMessage());
+        }
     }
 
     private static Map<String, String> parse(String[] args) {
