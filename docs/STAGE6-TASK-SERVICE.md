@@ -87,3 +87,10 @@ AND, OR, NOT, ITERATION_AT_LEAST, VARIABLE_EQUALS, ENTITY_NEAR, VELOCITY_BELOW`�
 `worldIdentity()/worldDimension()/lastState()/note()`；本模块以适配层兼容，
 在 B 接口落地前用 fake host 做单测/集成测试，真实客户端 CI job 由 B 提供
 `tools/run_geopath_task_service_probe.sh` 后接入（job 名协调）。
+
+
+## 6. 线程与背压（PR #157 评审补充）
+- 线程：bridge reader（阻塞 `client.read()`，可靠检测 EOF；不执行任务逻辑）+ 唯一主循环 tick 线程（每次 player_state tick 一次；空闲只 checkTimeouts）+ HTTP 固定 2 线程 executor + shutdown hook 线程；无每任务线程。
+- reader→主循环队列有界 4096（`LinkedBlockingQueue`），满时 reader 阻塞形成背压，不静默丢消息；world source 自身 resync/seq 机制仍可恢复世界状态。
+- 空闲 `checkTimeouts` 不修改 updatedAtMs/feedbackSeq（仅到点超时才终态变化）；仅 player_state tick 或控制操作改变反馈。
+- `client.command` 仅 `/rpc`、token 鉴权、`--allow-test-commands` 开启，白名单 open_inventory/close_screen，入队由主循环发送；未开启 TASK_STATE_INVALID；CI/test-only，不进 MCP tools。

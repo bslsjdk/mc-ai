@@ -53,7 +53,8 @@ public final class TaskServiceMain {
         BridgeEndpoint endpoint = BridgeEndpoint.read(bridgeEndpointFile);
         BridgeClient client = BridgeClient.connect(endpoint);
         BridgeWorldStateSource source = new BridgeWorldStateSource();
-        BlockingQueue<Object> incoming = new LinkedBlockingQueue<>();
+        // Bounded queue: reader blocks when full (backpressure, no silent message drops).
+        BlockingQueue<Object> incoming = new LinkedBlockingQueue<>(4096);
         Thread reader = new Thread(() -> {
             try {
                 while (true) {
@@ -62,9 +63,12 @@ public final class TaskServiceMain {
                         incoming.offer(EOF);
                         return;
                     }
-                    incoming.offer(msg);
+                    incoming.put(msg);
                 }
             } catch (IOException | RuntimeException e) {
+                incoming.offer(EOF);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 incoming.offer(EOF);
             }
         }, "mcai-task-bridge-reader");

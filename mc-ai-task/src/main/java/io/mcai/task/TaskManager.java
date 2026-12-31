@@ -361,7 +361,6 @@ public final class TaskManager {
             timeout(active, nowMs);
             return snapshot(active);
         }
-        active.updatedAtMs = nowMs;
         return snapshot(active);
     }
 
