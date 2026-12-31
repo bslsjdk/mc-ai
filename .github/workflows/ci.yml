@@ -2373,6 +2373,7 @@ jobs:
         continue-on-error: true
         run: |
           env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
+              MCAI_AGENT_DEBUG_ENTITY_PACKETS=true \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
