@@ -2798,6 +2798,86 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_TRIDENT_OK");
             }
 
+            // 38) opt-in elytra: equip in chest slot, drop from height, jump to glide.
+            if (System.getenv("MCAI_OPS_ELYTRA") == null) {
+                System.out.println("GEO_OPS_PROBE_ELYTRA_SKIPPED reason=opt_in");
+            } else {
+                deadline = Math.max(deadline, System.currentTimeMillis() + 45000L);
+                JsonObject elState = awaitPlayerStateJson(client, source, deadline);
+                System.out.println("GEO_OPS_PROBE_ELYTRA_READY x=" + elState.get("x").getAsDouble()
+                        + " y=" + elState.get("y").getAsDouble() + " z=" + elState.get("z").getAsDouble());
+                drainTicks(client, source, 30, deadline);
+                JsonObject elInv = requestInventoryMessage(client, source, "ops-elytra-inv", deadline);
+                int elFrom = findContainerSlotInRange(elInv, "minecraft:elytra", 0, 100);
+                if (elFrom < 0) {
+                    System.err.println("GEO_OPS_PROBE_FAILED elytra missing from inventory");
+                    return 1;
+                }
+                JsonObject elMove = BridgeClient.message("move_item");
+                elMove.addProperty("fromSlot", elFrom);
+                elMove.addProperty("toSlot", 6);
+                elMove.addProperty("button", 0);
+                client.send(elMove);
+                drainTicks(client, source, 12, deadline);
+                JsonObject elEq = requestContainer(client, source, "ops-elytra-equipped", deadline);
+                boolean elEquipped = elEq != null
+                        && "minecraft:elytra".equals(containerSlotItem(elEq, 6))
+                        && isEmptySlot(containerSlotItem(elEq, elFrom));
+                System.out.println("GEO_OPS_PROBE_ELYTRA_EQUIP from=" + elFrom + " chest="
+                        + (elEq == null ? "null" : containerSlotItem(elEq, 6)) + " ok=" + elEquipped);
+                if (!elEquipped) {
+                    System.err.println("GEO_OPS_PROBE_FAILED elytra did not equip in chest slot");
+                    return 1;
+                }
+                // Marker for the server script: teleport the player 10 blocks up so the jump
+                // input can start fall-flying without dying on a failed attempt.
+                System.out.println("GEO_OPS_PROBE_ELYTRA_LAUNCH x=" + elState.get("x").getAsDouble()
+                        + " y=" + elState.get("y").getAsDouble() + " z=" + elState.get("z").getAsDouble());
+                long elWait = Math.min(deadline, System.currentTimeMillis() + 8000L);
+                boolean airborne = false;
+                long elAirStart = 0L;
+                while (System.currentTimeMillis() < elWait) {
+                    JsonObject st = awaitPlayerStateJson(client, source, elWait);
+                    if (st == null) break;
+                    boolean onGround = st.get("onGround").getAsBoolean();
+                    if (!onGround && st.get("y").getAsDouble() < 0.0 && st.get("y").getAsDouble() > -60.5
+                            && !onGround && st.has("vy")) {
+                        // launched high; wait until falling below the launch height
+                    }
+                    if (!onGround) {
+                        airborne = true;
+                        elAirStart = System.currentTimeMillis();
+                        break;
+                    }
+                    drainTicks(client, source, 4, elWait);
+                }
+                System.out.println("GEO_OPS_PROBE_ELYTRA_AIRBORNE ok=" + airborne);
+                if (!airborne) {
+                    System.err.println("GEO_OPS_PROBE_FAILED elytra player never became airborne");
+                    return 1;
+                }
+                client.send(BridgeClient.setInput(0f, 0f, true, false, false));
+                boolean gliding = false;
+                JsonObject elResult = null;
+                long elGlideDeadline = Math.min(deadline, System.currentTimeMillis() + 4000L);
+                while (System.currentTimeMillis() < elGlideDeadline && !gliding) {
+                    JsonObject st = awaitPlayerStateJson(client, source, elGlideDeadline);
+                    if (st == null) break;
+                    elResult = st;
+                    gliding = st.has("flying") && st.get("flying").getAsBoolean();
+                    if (!gliding) drainTicks(client, source, 2, elGlideDeadline);
+                }
+                client.send(BridgeClient.releaseInput());
+                System.out.println("GEO_OPS_PROBE_ELYTRA_RESULT flying=" + gliding
+                        + " onGround=" + (elResult == null ? "null" : elResult.get("onGround"))
+                        + " y=" + (elResult == null ? "null" : elResult.get("y")) + " ok=" + gliding);
+                if (!gliding) {
+                    System.err.println("GEO_OPS_PROBE_FAILED elytra did not enter fall-flying");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_ELYTRA_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }

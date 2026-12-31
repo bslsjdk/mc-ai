@@ -708,6 +708,16 @@ def main():
 
     pl = need(classes, "net.minecraft.client.multiplayer.ClientPacketListener")
     put("packetlistener.class", pl["obf"])
+    add_name = "net.minecraft.network.protocol.game.ClientboundAddEntityPacket"
+    if has_class(classes, add_name):
+        addp = need(classes, add_name)
+        put("addentity.class", addp["obf"])
+        for mk, mn in (("addentity.getId", "getId"), ("addentity.getType", "getType"),
+                       ("addentity.getX", "getX"), ("addentity.getY", "getY"),
+                       ("addentity.getZ", "getZ")):
+            mm = try_pick_args(addp, mn)
+            if mm is not None:
+                put(mk, mm)
     if has_class(classes, "net.minecraft.world.flag.FeatureFlagSet"):
         put("featureflagset.class", need(classes, "net.minecraft.world.flag.FeatureFlagSet")["obf"])
     is_feat = try_pick(pl, "boolean isFeatureEnabled(net.minecraft.world.flag.FeatureFlagSet)")
@@ -720,6 +730,12 @@ def main():
                             ):
         put("packetlistener." + handler, pick_args(pl, handler))
         put("packetlistener." + handler + ".desc", "(" + "L" + need(classes, packet)["obf"] + ";)V")
+    add_handler = "handleAddEntity"
+    add_packet = "net.minecraft.network.protocol.game.ClientboundAddEntityPacket"
+    if has_class(classes, add_packet):
+        put("packetlistener." + add_handler, pick_args(pl, add_handler))
+        put("packetlistener." + add_handler + ".desc",
+            "(" + "L" + need(classes, add_packet)["obf"] + ";)V")
     put("blockupdate.class", need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")["obf"])
     bu = need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")
     put("blockupdate.getPos", pick_method(bu, "getPos"))

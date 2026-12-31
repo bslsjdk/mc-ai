@@ -149,6 +149,12 @@ public final class BridgeHooks {
     private static Method blockItemUpdatePlacementContext;
     private static Method featureElementIsEnabled;
     private static Method levelEnabledFeatures;
+    private static Method addEntityGetId;
+    private static Method addEntityGetType;
+    private static Method addEntityGetX;
+    private static Method addEntityGetY;
+    private static Method addEntityGetZ;
+    private static boolean debugEntityPackets;
     private static Constructor<?> beaconPacketCtor;
     private static Object beaconSpeedEffect;
     private static Object clipFluidAny;
@@ -328,6 +334,24 @@ public final class BridgeHooks {
 
 
 
+
+    public static void onAddEntityPacket(Object packet) {
+        try {
+            if (!debugEntityPackets && addEntityGetType == null) return;
+            Object type = addEntityGetType == null ? null : addEntityGetType.invoke(packet);
+            String typeName = String.valueOf(type);
+            boolean villager = typeName.toLowerCase(Locale.ROOT).contains("villager");
+            if (!debugEntityPackets && !villager) return;
+            System.out.println("MC_AI_AGENT_ADD_ENTITY id=" + (addEntityGetId == null ? "?" : addEntityGetId.invoke(packet))
+                    + " type=" + typeName
+                    + " x=" + (addEntityGetX == null ? "?" : addEntityGetX.invoke(packet))
+                    + " y=" + (addEntityGetY == null ? "?" : addEntityGetY.invoke(packet))
+                    + " z=" + (addEntityGetZ == null ? "?" : addEntityGetZ.invoke(packet)));
+            System.out.flush();
+        } catch (Throwable failure) {
+            hookError("onAddEntityPacket", failure);
+        }
+    }
 
     public static void onBlockUpdatePacket(Object packet) {
         try {
@@ -2823,6 +2847,25 @@ public final class BridgeHooks {
         sneakingSpeedAttribute = attributesClass.getField(required("attributes.SNEAKING_SPEED")).get(null);
         gameModeField = publicField(clientClass, required("minecraft.gameMode"));
         Class<?> gameModeClass = Class.forName(required("gamemode.class"), false, loader);
+        debugEntityPackets = Boolean.parseBoolean(System.getProperty("mcai.agent.debugEntityPackets",
+                System.getenv().getOrDefault("MCAI_AGENT_DEBUG_ENTITY_PACKETS", "false")));
+        if (MAPPING.getProperty("addentity.class") != null) {
+            try {
+                Class<?> addCls = Class.forName(required("addentity.class"), false, loader);
+                if (MAPPING.getProperty("addentity.getId") != null)
+                    addEntityGetId = addCls.getMethod(required("addentity.getId"));
+                if (MAPPING.getProperty("addentity.getType") != null)
+                    addEntityGetType = addCls.getMethod(required("addentity.getType"));
+                if (MAPPING.getProperty("addentity.getX") != null)
+                    addEntityGetX = addCls.getMethod(required("addentity.getX"));
+                if (MAPPING.getProperty("addentity.getY") != null)
+                    addEntityGetY = addCls.getMethod(required("addentity.getY"));
+                if (MAPPING.getProperty("addentity.getZ") != null)
+                    addEntityGetZ = addCls.getMethod(required("addentity.getZ"));
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_ADD_ENTITY_RESOLVE_ERROR " + failure);
+            }
+        }
         Class<?> handClass = Class.forName(required("interactionhand.class"), false, loader);
         Class<?> directionClass = Class.forName(required("direction.class"), false, loader);
         Class<?> blockHitResultClass = Class.forName(required("blockhitresult.class"), false, loader);

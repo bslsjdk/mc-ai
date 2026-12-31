@@ -52,6 +52,15 @@ public final class BridgeAgent {
                 instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), packetHooks));
                 System.out.println("MC_AI_AGENT_PACKET_TRANSFORMER_ADDED " + packetTarget);
                 System.out.flush();
+                String addHook = BridgeHooks.mappingProperty("packetlistener.handleAddEntity");
+                String addDesc = BridgeHooks.mappingProperty("packetlistener.handleAddEntity.desc");
+                if (addHook != null && addDesc != null) {
+                    java.util.Map<String, String> extra = new java.util.LinkedHashMap<>();
+                    extra.put(addHook + addDesc.replace('.', '/'), "onAddEntityPacket");
+                    instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), extra));
+                    System.out.println("MC_AI_AGENT_ADD_ENTITY_PACKET_HOOK_ADDED " + addHook + addDesc);
+                    System.out.flush();
+                }
             } else {
                 System.out.println("MC_AI_AGENT_PACKET_TRANSFORMER_SKIPPED hooks=" + packetHooks.size()
                         + " target=" + packetTarget + " missing=" + java.util.Arrays.stream(
