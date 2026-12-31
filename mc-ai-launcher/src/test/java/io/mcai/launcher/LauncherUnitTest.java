@@ -296,4 +296,14 @@ class LauncherUnitTest {
         org.junit.jupiter.api.Assertions.assertThrows(LauncherException.class,
                 () -> JvmProfiles.normalize("unknown"));
     }
+
+    @Test
+    void parseOptionsSupportsEqualsAndSpace() {
+        var eq = Main.parseOptions(new String[]{"launch", "--jvm-profile=combo", "--rendered"});
+        assertTrue(eq.get("jvm-profile").contains("combo"));
+        assertTrue(eq.get("rendered").contains("true"));
+        var spaced = Main.parseOptions(new String[]{"launch", "--jvm-profile", "combo", "--memory", "512"});
+        assertEquals(java.util.List.of("combo"), spaced.get("jvm-profile"));
+        assertEquals(java.util.List.of("512"), spaced.get("memory"));
+    }
 }

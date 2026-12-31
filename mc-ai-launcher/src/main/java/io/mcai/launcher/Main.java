@@ -228,14 +228,24 @@ public final class Main {
     }
 
     private static Map<String, List<String>> options(String[] args) {
+        return parseOptions(args);
+    }
+
+    static Map<String, List<String>> parseOptions(String[] args) {
         Map<String, List<String>> map = new LinkedHashMap<>();
         for (int i = 1; i < args.length; i++) {
             String arg = args[i];
             if (!arg.startsWith("--")) {
                 throw new LauncherException("INVALID_ARGUMENT", "unexpected argument: " + arg);
             }
-            String key = arg.substring(2);
-            List<String> values = map.computeIfAbsent(key, k -> new ArrayList<>());
+            String body = arg.substring(2);
+            int eq = body.indexOf('=');
+            if (eq > 0) {
+                String key = body.substring(0, eq);
+                map.computeIfAbsent(key, k -> new ArrayList<>()).add(body.substring(eq + 1));
+                continue;
+            }
+            List<String> values = map.computeIfAbsent(body, k -> new ArrayList<>());
             if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
                 values.add(args[++i]);
             } else {
