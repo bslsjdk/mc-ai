@@ -16,6 +16,7 @@ class TaskManagerTest {
     static final class FakeHost implements TaskManager.TaskHost {
         boolean controllable = true;
         boolean released;
+        int releaseCount;
         int moveCalls;
         int arriveAfter = 2;
         boolean failMove;
@@ -31,11 +32,12 @@ class TaskManagerTest {
         @Override public GeoPathTaskSession.MoveStatus move(GoalSpec goal, MovementMode mode, long tick) { return move(goal, tick); }
         @Override public void lookAt(float yaw, float pitch) { }
         @Override public boolean lookSettled(float yaw, float pitch) { return true; }
-        @Override public void releaseInput() { released = true; }
+        @Override public void releaseInput() { released = true; releaseCount++; }
         @Override public ProgramState state() {
             return ProgramState.of(new Vector3(1.5, -60, 2.5), true, 10);
         }
         @Override public PlayerState lastState() { return state; }
+        @Override public boolean controllable() { return controllable; }
         @Override public String clientId() { return "c1"; }
         @Override public String sessionId() { return "s1"; }
         @Override public String worldToken() { return "w1"; }
@@ -236,5 +238,81 @@ class TaskManagerTest {
         mod.addProperty("expectedVersion", 1);
         JsonObject ok = m.modify(bid, mod, 5);
         assertEquals(2, ok.get("programVersion").getAsInt());
+    }
+
+    @Test
+    void pausedTimeoutSemanticsIdleFeedbackAndTtl() {
+        FakeHost host = new FakeHost();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host);
+        JsonObject p = params("r1", "k1", WAIT10);
+        p.addProperty("timeoutMs", 100);
+        String id = m.submit(p, 0).get("taskId").getAsString();
+        m.tick(50);
+        m.pause(id, 50);
+        m.checkTimeouts(500);
+        assertEquals("PAUSED", m.get(id).get("state").getAsString());
+        long seqPaused = m.get(id).get("feedbackSeq").getAsLong();
+        long updPaused = m.get(id).get("updatedAtMs").getAsLong();
+        m.checkTimeouts(900);
+        assertEquals(seqPaused, m.get(id).get("feedbackSeq").getAsLong());
+        assertEquals(updPaused, m.get(id).get("updatedAtMs").getAsLong());
+        m.resume(id, 1000);
+        m.checkTimeouts(1060);
+        assertEquals("TIMEOUT", m.get(id).get("state").getAsString());
+        // TTL expiry: same key after TTL with different payload allowed (new task)
+        TaskManager ttl = new TaskManager(new TaskProgramParser(), new FakeHost(), 8, 8, 100, 1000, 0);
+        JsonObject a = ttl.submit(params("r1", "same", WAIT2), 0);
+        JsonObject b = ttl.submit(params("r2", "same", WAIT10), 200);
+        assertNotEquals(a.get("taskId").getAsString(), b.get("taskId").getAsString());
+    }
+
+    @Test
+    void cancelQueuedTerminalAndInputReleaseCounts() {
+        FakeHost host = new FakeHost();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host);
+        JsonObject a = m.submit(params("r1", "k1", WAIT10), 0);
+        JsonObject b = m.submit(params("r2", "k2", WAIT10), 1);
+        String aid = a.get("taskId").getAsString();
+        String bid = b.get("taskId").getAsString();
+        JsonObject qc = m.cancel(bid, 2);
+        assertEquals("CANCELLED", qc.get("state").getAsString());
+        assertThrows(TaskException.class, () -> m.modify(bid, new JsonObject(), 3), "terminal modify");
+        m.cancel(aid, 4);
+        assertTrue(host.releaseCount >= 1);
+        JsonObject again = m.cancel(aid, 5);
+        assertEquals("CANCELLED", again.get("state").getAsString());
+        TaskException done = assertThrows(TaskException.class, () -> m.modify(aid, new JsonObject(), 6));
+        assertEquals(TaskErrorCode.TASK_ALREADY_TERMINAL, done.code());
+    }
+
+    @Test
+    void takeoverReleasesInputAndAllowsNewTaskAfterScreenCloses() {
+        FakeHost host = new FakeHost();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host);
+        String id = m.submit(params("r1", "k1", WAIT10), 0).get("taskId").getAsString();
+        host.controllable = false;
+        assertThrows(TaskException.class, () -> m.submit(params("r2", "k2", WAIT2), 1));
+        m.onPlayerTakeover(2);
+        assertEquals("PLAYER_TAKEOVER", m.get(id).getAsJsonObject("error").get("code").getAsString());
+        assertTrue(m.get(id).get("needReplan").getAsBoolean());
+        assertTrue(host.releaseCount > 0);
+        host.controllable = true;
+        JsonObject n = m.submit(params("r3", "k3", WAIT2), 3);
+        assertEquals("RUNNING", n.get("state").getAsString());
+    }
+
+    @Test
+    void idleCheckTimeoutsTimeoutDoesNotThrowAndReleasesInput() {
+        FakeHost host = new FakeHost();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host);
+        JsonObject p = params("r1", "k1", WAIT10);
+        p.addProperty("timeoutMs", 900);
+        String id = m.submit(p, 0).get("taskId").getAsString();
+        JsonObject timed = m.checkTimeouts(1000);
+        assertNotNull(timed);
+        assertEquals(id, timed.get("taskId").getAsString());
+        assertEquals("TIMEOUT", timed.get("state").getAsString());
+        assertEquals("TIMEOUT", timed.getAsJsonObject("error").get("code").getAsString());
+        assertTrue(host.releaseCount > 0);
     }
 }

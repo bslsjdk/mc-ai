@@ -60,4 +60,18 @@ class TaskProgramParserTest {
                 "{\"root\":{\"type\":\"WAIT\",\"ticks\":99999999}}")));
         assertEquals(TaskErrorCode.PROGRAM_INVALID, tiny.code());
     }
+
+    @Test
+    void rejectsDepthAndNodeOverflow() {
+        String deep = "{\"type\":\"WAIT\",\"ticks\":1}";
+        for (int i = 0; i < 70; i++) deep = "{\"type\":\"SEQUENCE\",\"steps\":[" + deep + "]}";
+        final String deepJson = "{\"root\":" + deep + "}";
+        TaskException d = assertThrows(TaskException.class, () -> parser.parse(js(deepJson)));
+        assertEquals(TaskErrorCode.PROGRAM_INVALID, d.code());
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 600; i++) { if (i > 0) many.append(','); many.append("{\"type\":\"WAIT\",\"ticks\":1}"); }
+        TaskException n = assertThrows(TaskException.class,
+                () -> parser.parse(js("{\"root\":{\"type\":\"SEQUENCE\",\"steps\":[" + many + "]}}")));
+        assertEquals(TaskErrorCode.PROGRAM_INVALID, n.code());
+    }
 }

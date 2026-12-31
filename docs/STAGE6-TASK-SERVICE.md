@@ -94,3 +94,9 @@ AND, OR, NOT, ITERATION_AT_LEAST, VARIABLE_EQUALS, ENTITY_NEAR, VELOCITY_BELOW`�
 - reader→主循环队列有界 4096（`LinkedBlockingQueue`），满时 reader 阻塞形成背压，不静默丢消息；world source 自身 resync/seq 机制仍可恢复世界状态。
 - 空闲 `checkTimeouts` 不修改 updatedAtMs/feedbackSeq（仅到点超时才终态变化）；仅 player_state tick 或控制操作改变反馈。
 - `client.command` 仅 `/rpc`、token 鉴权、`--allow-test-commands` 开启，白名单 open_inventory/close_screen，入队由主循环发送；未开启 TASK_STATE_INVALID；CI/test-only，不进 MCP tools。
+
+
+## 7. 1.21.1 真机证据与已知限制（head 036ffbc，run 53036612998）
+- E2E 全部 ok=true：auth_required、pause_resume_move（COMPLETED）、mcp_interface、modify_stale_and_apply（STALE_VERSION/version1/COMPLETED）、modify_paused_preserved、cancel（CANCELLED）、timeout（TIMEOUT）、idempotency（同 taskId/IDEMPOTENCY_CONFLICT）、queue_priority（onlyOne/order）、player_takeover（PLAYER_TAKEOVER）、dimension_switch（WORLD_CHANGED）、client_disconnect（CLIENT_DISCONNECTED、serviceAlive=true）；`TASK_E2E_OK`。
+- 资源：service RSS 128.5MB、threads 27、CPU 12.5%（42s e2e 含启动）。
+- 限制：request_blocks 窗口 ±16 x / ±2 y / ±16 z（33×5×33=5445 ≤ BlockSampler 8192）；外部任务 MOVE 目标需在窗口内；takeover 仅检测 `controllable=false`/screen open（手动移动未检测为已知限制）；client.command 为 CI/test-only；26.3/26.4.1 matrix + soak 结果待 workflow_dispatch 完成后补充。

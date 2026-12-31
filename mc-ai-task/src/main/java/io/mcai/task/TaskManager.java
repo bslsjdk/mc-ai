@@ -361,12 +361,13 @@ public final class TaskManager {
     /** Wall-clock deadline check only; never advances the interpreter (called while idle). */
     public synchronized JsonObject checkTimeouts(long nowMs) {
         setNow(nowMs);
-        if (active == null || active.terminal() || active.state != TaskState.RUNNING) return null;
-        if (active.timeoutMs > 0 && activeElapsed(active, nowMs) >= active.timeoutMs) {
-            timeout(active, nowMs);
-            return snapshot(active);
+        Task t = active;
+        if (t == null || t.terminal() || t.state != TaskState.RUNNING) return null;
+        if (t.timeoutMs > 0 && activeElapsed(t, nowMs) >= t.timeoutMs) {
+            timeout(t, nowMs);
+            return snapshot(t);
         }
-        return snapshot(active);
+        return snapshot(t);
     }
 
     /** Advances the single active task by one player_state tick (never call while idle). */

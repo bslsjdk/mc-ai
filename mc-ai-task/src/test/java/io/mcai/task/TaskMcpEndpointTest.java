@@ -133,4 +133,19 @@ class TaskMcpEndpointTest {
         for (Future<String> f : futures) assertEquals(id, f.get());
         pool.shutdownNow();
     }
+
+    @Test
+    void mcpBusinessErrorReturnsIsErrorText() throws Exception {
+        JsonObject call = new JsonObject();
+        call.addProperty("jsonrpc", "2.0"); call.addProperty("id", 9); call.addProperty("method", "tools/call");
+        JsonObject params = new JsonObject();
+        params.addProperty("name", "task.get");
+        params.add("arguments", new JsonObject());
+        call.add("params", params);
+        var resp = post("/mcp", call.toString(), "Bearer " + token);
+        assertEquals(200, resp.statusCode());
+        JsonObject result = JsonParser.parseString(resp.body()).getAsJsonObject().getAsJsonObject("result");
+        assertTrue(result.get("isError").getAsBoolean());
+        assertTrue(result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString().contains("INVALID_ARGUMENT"));
+    }
 }
