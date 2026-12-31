@@ -917,6 +917,25 @@ jobs:
           name: resource-skip-textures-ab
           path: ${{ runner.temp }}/resource-skip-textures-*.log
           if-no-files-found: ignore
+      - name: Enforce resource A/B probe success
+        if: always()
+        run: |
+          python3 - <<'PY2'
+          import os, sys
+          base = os.environ['RUNNER_TEMP']
+          bad = []
+          for mode in ['off','on']:
+              for roundno in (1, 2, 3):
+                  path = os.path.join(base, 'resource-skip-textures-' + mode + '-round-' + str(roundno) + '.log')
+                  if not os.path.isfile(path):
+                      bad.append(path + ': missing'); continue
+                  text = open(path, errors='replace').read()
+                  if 'BRIDGE_PROBE_OK' not in text or 'RESOURCE_METRICS' not in text:
+                      bad.append(os.path.basename(path) + ': missing BRIDGE_PROBE_OK/RESOURCE_METRICS')
+          if bad:
+              print('RESOURCE_AB_STRICT_FAILURE:'); [print('  '+x) for x in bad]; sys.exit(1)
+          print('RESOURCE_AB_STRICT_OK')
+          PY2
 
   resource-jvm-params-ab:
     needs: build
@@ -986,6 +1005,25 @@ jobs:
           name: resource-jvm-params-ab
           path: ${{ runner.temp }}/resource-jvm-*.log
           if-no-files-found: ignore
+      - name: Enforce resource A/B probe success
+        if: always()
+        run: |
+          python3 - <<'PY2'
+          import os, sys
+          base = os.environ['RUNNER_TEMP']
+          bad = []
+          for mode in ['baseline','serialgc','codecache64','classspace64','activecpu2']:
+              for roundno in (1, 2, 3):
+                  path = os.path.join(base, 'resource-jvm-' + mode + '-round-' + str(roundno) + '.log')
+                  if not os.path.isfile(path):
+                      bad.append(path + ': missing'); continue
+                  text = open(path, errors='replace').read()
+                  if 'BRIDGE_PROBE_OK' not in text or 'RESOURCE_METRICS' not in text:
+                      bad.append(os.path.basename(path) + ': missing BRIDGE_PROBE_OK/RESOURCE_METRICS')
+          if bad:
+              print('RESOURCE_AB_STRICT_FAILURE:'); [print('  '+x) for x in bad]; sys.exit(1)
+          print('RESOURCE_AB_STRICT_OK')
+          PY2
 
   resource-skip-model-ab:
     needs: build
@@ -1051,6 +1089,25 @@ jobs:
           name: resource-skip-model-ab
           path: ${{ runner.temp }}/resource-skip-*.log
           if-no-files-found: ignore
+      - name: Enforce resource A/B probe success
+        if: always()
+        run: |
+          python3 - <<'PY2'
+          import os, sys
+          base = os.environ['RUNNER_TEMP']
+          bad = []
+          for mode in ['off','on']:
+              for roundno in (1, 2, 3):
+                  path = os.path.join(base, 'resource-skip-' + mode + '-round-' + str(roundno) + '.log')
+                  if not os.path.isfile(path):
+                      bad.append(path + ': missing'); continue
+                  text = open(path, errors='replace').read()
+                  if 'BRIDGE_PROBE_OK' not in text or 'RESOURCE_METRICS' not in text:
+                      bad.append(os.path.basename(path) + ': missing BRIDGE_PROBE_OK/RESOURCE_METRICS')
+          if bad:
+              print('RESOURCE_AB_STRICT_FAILURE:'); [print('  '+x) for x in bad]; sys.exit(1)
+          print('RESOURCE_AB_STRICT_OK')
+          PY2
 
   client-memory-longrun-versions:
     needs: build
@@ -1101,6 +1158,7 @@ jobs:
 
       - name: Run rendered 10-minute longrun (2 consecutive cycles)
         run: |
+          set -o pipefail
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for CYCLE in 1 2; do
             env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
@@ -1118,6 +1176,7 @@ jobs:
 
       - name: Run headless 10-minute longrun (2 consecutive cycles)
         run: |
+          set -o pipefail
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for CYCLE in 1 2; do
             env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
@@ -1143,6 +1202,26 @@ jobs:
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-rendered-*/
             ${{ runner.temp }}/mcai-longrun-${{ matrix.version }}-headless-*/
           if-no-files-found: ignore
+      - name: Enforce longrun failures=0 and rounds present
+        if: always()
+        run: |
+          python3 - <<'PY2'
+          import glob, os, re, sys
+          base = os.environ['RUNNER_TEMP']
+          files = sorted(glob.glob(os.path.join(base, 'longrun-*.out')))
+          if len(files) < 4:
+              print('LONGRUN_STRICT_FAILURE: expected 4 cycle logs, got', len(files)); sys.exit(1)
+          bad = []
+          for f in files:
+              text = open(f, errors='replace').read()
+              if 'failures=0' not in text or 'rounds=' not in text:
+                  bad.append(os.path.basename(f) + ': missing failures=0/rounds=')
+              if re.search(r'failures=[1-9]', text):
+                  bad.append(os.path.basename(f) + ': non-green failures=')
+          if bad:
+              print('LONGRUN_STRICT_FAILURE:'); [print('  '+x) for x in bad]; sys.exit(1)
+          print('LONGRUN_STRICT_OK:', len(files), 'cycle logs failures=0')
+          PY2
 
   geopath-nav-probe:
     needs: build
@@ -1935,17 +2014,6 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-fishbite" || true
 
-      - name: Run 1.21.1 villager opt-in place probe (logs only)
-        continue-on-error: true
-        run: |
-          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
-            tools/run_geopath_place_probe.sh \
-              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
-              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
-              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
-              "$RUNNER_TEMP/agent-mapping.properties" \
-              "$RUNNER_TEMP/mcai-geopath-optin-1211-villager" || true
-
       - name: Run 1.21.1 mount opt-in place probe (logs only)
         continue-on-error: true
         run: |
@@ -2045,6 +2113,28 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-crossbow" || true
 
+      - name: Run 1.21.1 trident opt-in place probe (logs only)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_TRIDENT=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-trident" || true
+
+      - name: Run 1.21.1 villager diagnostic probe (unsupported; logs only, not enforced)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-villager" || true
+
       - name: Upload 1.21.1 opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -2063,10 +2153,6 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-fishbite/server/server.log
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/probe.out
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/client-stdout.log
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/launcher.out
-            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/server/server.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-mount/probe.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-mount/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-mount/launcher.out
@@ -2103,7 +2189,48 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-1211-crossbow/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-crossbow/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-crossbow/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-trident/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-villager/server/server.log
           if-no-files-found: ignore
+      - name: Enforce 1.21.1 opt-in probe results
+        if: always()
+        run: |
+          python3 - <<'PY2'
+          import glob, os, sys
+          expected = {
+            'boat':'GEO_OPS_PROBE_BOAT_OK','minecart':'GEO_OPS_PROBE_MINECART_POWERED_OK',
+            'fishbite':'GEO_OPS_PROBE_FISH_BITE_OK',
+            'mount':'GEO_OPS_PROBE_MOUNT_OK','grindstone':'GEO_OPS_PROBE_GRINDSTONE_OK',
+            'stonecutter':'GEO_OPS_PROBE_STONECUTTER_OK','loom':'GEO_OPS_PROBE_LOOM_OK',
+            'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
+            'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
+            'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
+          }
+          base = os.environ['RUNNER_TEMP']
+          failed = []
+          for name, marker in expected.items():
+              path = os.path.join(base, 'mcai-geopath-optin-1211-' + name, 'probe.out')
+              if not os.path.isfile(path):
+                  failed.append(f'{name}: missing {path}')
+                  continue
+              text = open(path, errors='replace').read()
+              bad = [line for line in text.splitlines() if any(x in line for x in ('GEO_OPS_PROBE_FAILED','GEO_PLACE_PROBE_FAILED','GEO_STATE_PROBE_FAILED','GEO_ENTITY_PROBE_FAILED'))]
+              if bad:
+                  failed.append(f'{name}: ' + bad[-1])
+              elif marker not in text:
+                  failed.append(f'{name}: missing {marker} (probe terminated before success)')
+          if failed:
+              print('OPTIN_PROBE_STRICT_FAILURE:')
+              for f in failed: print('  ' + f)
+              sys.exit(1)
+          print('OPTIN_PROBE_STRICT_OK: all enforced steps have real success markers')
+          PY2
 
   geopath-entity-probe-versions:
     needs: build
@@ -2178,6 +2305,22 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-entity-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-entity-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
+      - name: Enforce entity probe success marker
+        if: always()
+        env:
+          MCAI_MATRIX_VERSION: ${{ matrix.version }}
+        run: |
+          python3 - <<'PY2'
+          import os, sys
+          path = os.path.join(os.environ['RUNNER_TEMP'], 'mcai-geopath-entity-' + os.environ['MCAI_MATRIX_VERSION'], 'probe.out')
+          if not os.path.isfile(path):
+              print('ENTITY_PROBE_STRICT_FAILURE: missing', path); sys.exit(1)
+          text = open(path, errors='replace').read()
+          bad = [l for l in text.splitlines() if any(x in l for x in ('GEO_ENTITY_PROBE_FAILED','GEO_OPS_PROBE_FAILED','GEO_PLACE_PROBE_FAILED'))]
+          if bad or 'GEO_ENTITY_PROBE_OK' not in text:
+              print('ENTITY_PROBE_STRICT_FAILURE:', bad[-1] if bad else 'missing GEO_ENTITY_PROBE_OK'); sys.exit(1)
+          print('ENTITY_PROBE_STRICT_OK')
+          PY2
 
   geopath-optin-probe-versions:
     needs: build
@@ -2433,6 +2576,22 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-crossbow-${{ matrix.version }}" || true
 
+      - name: Run trident opt-in place probe (logs only; default SKIPPED)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_TRIDENT=1 \
+              MCAI_PLACE_TIMEOUT=420 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-trident-${{ matrix.version }}" || true
+
       - name: Upload opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -2491,7 +2650,46 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-crossbow-${{ matrix.version }}/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-crossbow-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-crossbow-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-trident-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
+      - name: Enforce 26.x opt-in probe results
+        if: always()
+        env:
+          MCAI_MATRIX_VERSION: ${{ matrix.version }}
+        run: |
+          python3 - <<'PY2'
+          import glob, os, sys
+          expected = {
+            'boat':'GEO_OPS_PROBE_BOAT_OK','minecart':'GEO_OPS_PROBE_MINECART_POWERED_OK',
+            'fishbite':'GEO_OPS_PROBE_FISH_BITE_OK',
+            'mount':'GEO_OPS_PROBE_MOUNT_OK','grindstone':'GEO_OPS_PROBE_GRINDSTONE_OK',
+            'stonecutter':'GEO_OPS_PROBE_STONECUTTER_OK','loom':'GEO_OPS_PROBE_LOOM_OK',
+            'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
+            'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
+            'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
+          }
+          base = os.environ['RUNNER_TEMP']
+          failed = []
+          for name, marker in expected.items():
+              path = os.path.join(base, 'mcai-geopath-optin-' + name + '-' + os.environ['MCAI_MATRIX_VERSION'], 'probe.out')
+              if not os.path.isfile(path):
+                  failed.append(f'{name}: missing {path}')
+                  continue
+              text = open(path, errors='replace').read()
+              bad = [line for line in text.splitlines() if any(x in line for x in ('GEO_OPS_PROBE_FAILED','GEO_PLACE_PROBE_FAILED','GEO_STATE_PROBE_FAILED','GEO_ENTITY_PROBE_FAILED'))]
+              if bad:
+                  failed.append(f'{name}: ' + bad[-1])
+              elif marker not in text:
+                  failed.append(f'{name}: missing {marker} (probe terminated before success)')
+          if failed:
+              print('OPTIN_PROBE_STRICT_FAILURE:')
+              for f in failed: print('  ' + f)
+              sys.exit(1)
+          print('OPTIN_PROBE_STRICT_OK: all enforced steps have real success markers')
+          PY2
 
   geopath-entity-probe:
     needs: build

@@ -21,3 +21,6 @@
 ## 4. 收尾状态（2026-12-30）
 - PR #142 已合并：26.x entity/boat/minecart/fishbite/villager/mount/grindstone/stonecutter/loom opt-in + P2 协议 + resource-skip A/B；三版 place/entity/external 绿；26.3/26.4.1 longrun 2-cycle 8 个 10min 运行 0 失败。
 - 1.21.1 opt-in（boat/minecart/fishbite/villager/mount/grindstone/stonecutter/loom）已加 `geopath-optin-probe-1211` CI job（`MCAI_PLACE_TIMEOUT=300` + 各 `MCAI_OPS_*=1`，continue-on-error 仅收日志）；真机未跑前矩阵仍标未验。
+
+
+- 1.21.1 villager：客户端实体未跟踪（plain/NBT 均不在 entitiesForRendering，sheep/pig 可见），已按技术限制记录，1.21.1 optin 强制步骤移除该步；26.x villager 仍强制通过。

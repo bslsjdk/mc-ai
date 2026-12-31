@@ -42,3 +42,12 @@
 ## crossbow 真机证据（PR #148 run 52807147388）
 - 1.21.1/26.3/26.4.1 均 `CROSSBOW_READY` → `CROSSBOW_RESULT arrowSeen=true arrows=5->4 ok=true` → `CROSSBOW_OK`；能力 `crossbow` 三版 AVAILABLE。
 - air 偶发修复：三版 optin 全部 `SURVIVAL_AIR ... pos=... ok=true`（水柱加 stone 围挡后不再浮出）；1.21.1 villager 仍失败（VILLAGER_SCAN 无 villager + step Terminated），保持未验。
+
+
+## 1.21.1 villager 技术限制（PR #150 调查结论）
+- 1.21.1 真机：server `Summoned new Farmer`/`DIAG_VILLAGER_EXISTS`/`data get` 确认 villager 在 (0,-60,9) 真实存在；同区域 sheep/pig client `MC_AI_AGENT_ENTITY_RAW` 可见，但 **plain（无 NBT）与 NBT villager 都不出现在 client `entitiesForRendering()`**，无 `ENTITY_SKIP`；SCAN 15s 全无 villager。
+- 定位：1.21.1 客户端对 villager 类型的实体同步/创建问题（非 NBT/坐标/扫描/序列化）。1.21.1 `villager.trades`/`trade.select` 保持未验、不标 supported；1.21.1 opt-in 强制 job 不含该步骤（其余 12 项仍严格校验），26.x 仍强制含 villager。根因后续由 B 继续查 client spawn/entity storage。
+
+
+## trident 探针（PR #150，待真机）
+- 能力 `trident` NOT_VERIFIED；B `MCAI_OPS_TRIDENT=1` 阶段37 投掷（真实 trident 实体+库存减少），CI 三版 strict 校验 `GEO_OPS_PROBE_TRIDENT_OK`；loyalty/耐久未实现不宣称。
