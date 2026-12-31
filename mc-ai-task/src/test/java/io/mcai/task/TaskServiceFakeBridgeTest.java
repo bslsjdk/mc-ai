@@ -24,9 +24,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TaskServiceFakeBridgeTest {
     private static String player(int tick) {
+        return player(tick, true);
+    }
+
+    private static String player(int tick, boolean controllable) {
         return "{\"type\":\"player_state\",\"tick\":" + tick
                 + ",\"x\":0.5,\"y\":-60.0,\"z\":0.5,\"vx\":0.0,\"vy\":0.0,\"vz\":0.0,\"yaw\":0.0,\"pitch\":0.0,"
-                + "\"onGround\":true,\"controllable\":true}";
+                + "\"onGround\":true,\"controllable\":" + controllable + "}";
     }
 
     @Test
@@ -65,11 +69,28 @@ class TaskServiceFakeBridgeTest {
         out.write((hello + "\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
         out.write(("{\"type\":\"world_state\",\"worldToken\":\"w1\",\"dimension\":\"minecraft:overworld\"}\n").getBytes(StandardCharsets.UTF_8));
-        out.write((player(1) + "\n").getBytes(StandardCharsets.UTF_8));
+        out.write((player(1, false) + "\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        Thread.sleep(200);
+        assertFalse(Files.exists(apiFile), "must not READY while screen open / no snapshot");
+        out.write((player(2, true) + "\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        // Expect request_blocks only after controllable=true; answer with matching blocks_snapshot.
+        String reqLine = in.readLine();
+        JsonObject blockReq = JsonParser.parseString(reqLine).getAsJsonObject();
+        assertEquals("request_blocks", blockReq.get("type").getAsString());
+        JsonObject snap = new JsonObject();
+        snap.addProperty("type", "blocks_snapshot");
+        snap.addProperty("requestId", blockReq.get("requestId").getAsString());
+        snap.addProperty("worldToken", "w1");
+        snap.addProperty("minX", -16); snap.addProperty("minY", -62); snap.addProperty("minZ", -16);
+        snap.addProperty("sizeX", 33); snap.addProperty("sizeY", 5); snap.addProperty("sizeZ", 33);
+        snap.add("states", new com.google.gson.JsonArray());
+        out.write((snap + "\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
         long deadline = System.currentTimeMillis() + 10000;
         while (!Files.isRegularFile(apiFile) && System.currentTimeMillis() < deadline) Thread.sleep(50);
-        assertTrue(Files.isRegularFile(apiFile), "api endpoint file");
+        assertTrue(Files.isRegularFile(apiFile), "api endpoint file failure=" + failure.get());
         JsonObject api = JsonParser.parseString(Files.readString(apiFile)).getAsJsonObject();
         String token = api.get("token").getAsString();
         HttpClient http = HttpClient.newHttpClient();
@@ -89,9 +110,9 @@ class TaskServiceFakeBridgeTest {
         assertEquals(200, resp.statusCode());
         String taskId = JsonParser.parseString(resp.body()).getAsJsonObject().getAsJsonObject("data").get("taskId").getAsString();
         // Send 3 real player_state messages -> WAIT(3) completes exactly on the third.
-        out.write((player(2) + "\n").getBytes(StandardCharsets.UTF_8));
         out.write((player(3) + "\n").getBytes(StandardCharsets.UTF_8));
         out.write((player(4) + "\n").getBytes(StandardCharsets.UTF_8));
+        out.write((player(5) + "\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
         String last = "";
         deadline = System.currentTimeMillis() + 10000;

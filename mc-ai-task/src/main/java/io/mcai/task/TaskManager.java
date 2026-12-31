@@ -30,6 +30,8 @@ public final class TaskManager {
             PlayerState s = lastState();
             return s == null || s.controllable();
         }
+        default boolean blocksReady() { return true; }
+        default String note() { return ""; }
         default String clientId() { return "client"; }
         default String sessionId() { return "session"; }
         default String worldToken() { return ""; }
@@ -165,6 +167,9 @@ public final class TaskManager {
         }
         if (!host.controllable()) {
             throw new TaskException(TaskErrorCode.NOT_READY, "player not controllable (screen open or takeover)");
+        }
+        if (!host.blocksReady()) {
+            throw new TaskException(TaskErrorCode.NOT_READY, "world blocks snapshot not ready after world/dimension change");
         }
         String reqClient = params.has("clientId") && !params.get("clientId").isJsonNull()
                 ? params.get("clientId").getAsString() : clientId;
@@ -419,7 +424,10 @@ public final class TaskManager {
             }
             if (result.state() == GeoPathTaskSession.State.FAILED) {
                 if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
-                JsonObject err = error(TaskErrorCode.EXECUTOR_ERROR, "executor reported failure", result.detail());
+                String hostNote = host.note();
+            String detail = result.detail() == null ? "" : result.detail();
+            if (hostNote != null && !hostNote.isBlank()) detail = detail + " | " + hostNote;
+            JsonObject err = error(TaskErrorCode.EXECUTOR_ERROR, "executor reported failure", detail);
                 finish(t, TaskState.FAILED, nowMs, null, err, t.currentStep);
                 host.releaseInput();
                 active = null;
