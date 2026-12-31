@@ -160,6 +160,8 @@ public final class BridgeHooks {
     private static final java.util.Map<Integer, Integer> pendingVillagerAdds = new java.util.LinkedHashMap<>();
     private static Constructor<?> beaconPacketCtor;
     private static Object beaconSpeedEffect;
+    private static Constructor<?> playerCommandPacketCtor;
+    private static Object startFallFlyingAction;
     private static Object clipFluidAny;
     private static Class<?> merchantMenuClass;
     private static Method merchantGetOffers;
@@ -231,6 +233,7 @@ public final class BridgeHooks {
     private static Method isInLava;
     private static Method isFallFlying;
     private static Method getFallFlyingTicks;
+    private static Method livingIsSleeping;
     private static Method isSwimming;
     private static Method isPassenger;
     private static Method getBbWidth;
@@ -1079,7 +1082,8 @@ public final class BridgeHooks {
                 && !wire.equals("shield_block") && !wire.equals("game.mode")
                 && !wire.equals("set_game_mode") && !wire.equals("trade.select")
                 && !wire.equals("trade_select") && !wire.equals("beacon.effect")
-                && !wire.equals("beacon_effect")) {
+                && !wire.equals("beacon_effect") && !wire.equals("elytra.fly")
+                && !wire.equals("elytra_fly")) {
             sendOperationResult(requestId, operation, "UNSUPPORTED", false,
                     "unknown operation: " + operation, operationError("NOT_IMPLEMENTED", "unknown operation"),
                     new JsonObject());
@@ -1329,6 +1333,8 @@ public final class BridgeHooks {
                 handleTradeSelect(client, player, command);
             } else if ("beacon.effect".equals(type) || "beacon_effect".equals(type)) {
                 handleBeaconEffect(player, command);
+            } else if ("elytra.fly".equals(type) || "elytra_fly".equals(type)) {
+                handleElytraFly(player, command);
             } else if ("move_item".equals(type) || "inventory_move".equals(type)
                     || "inventory_equip".equals(type)) {
                 handleInventoryMoveCommand(client, player, command, type);
@@ -1527,6 +1533,32 @@ public final class BridgeHooks {
             sendActionResult(pendingTradeCommand, "trade.select", "FAILED", 0,
                     "trade selection/result timed out", "TIMEOUT", new JsonObject());
             pendingTradeRequestId = "";
+        }
+    }
+
+    private static void handleElytraFly(Object player, JsonObject command) {
+        try {
+            if (playerCommandPacketCtor == null || startFallFlyingAction == null
+                    || localPlayerConnectionField == null || packetListenerSend == null) {
+                sendActionResult(command, "elytra.fly", "REJECTED", 0,
+                        "player command packet mapping missing", "UNSUPPORTED", new JsonObject());
+                return;
+            }
+            Object connection = localPlayerConnectionField.get(player);
+            if (connection == null) {
+                sendActionResult(command, "elytra.fly", "FAILED", 0,
+                        "no connection", "INTERNAL_ERROR", new JsonObject());
+                return;
+            }
+            Object packet = playerCommandPacketCtor.newInstance(player, startFallFlyingAction);
+            packetListenerSend.invoke(connection, packet);
+            sendActionResult(command, "elytra.fly", "COMPLETED", 0,
+                    "START_FALL_FLYING packet sent", "", new JsonObject());
+            log("MC_AI_AGENT_ELYTRA_FLY_SENT tick=" + tickCount);
+        } catch (Throwable failure) {
+            sendActionResult(command, "elytra.fly", "FAILED", 0,
+                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+            log("MC_AI_AGENT_ELYTRA_FLY_ERROR " + failure);
         }
     }
 
@@ -2413,6 +2445,7 @@ public final class BridgeHooks {
                 case "game.mode", "set_game_mode" -> handleGameMode(client, player, command);
                 case "trade.select", "trade_select" -> handleTradeSelect(client, player, command);
                 case "beacon.effect", "beacon_effect" -> handleBeaconEffect(player, command);
+                case "elytra.fly", "elytra_fly" -> handleElytraFly(player, command);
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
@@ -2662,6 +2695,9 @@ public final class BridgeHooks {
             if (getFallFlyingTicks != null) {
                 state.addProperty("fallFlyingTicks", (Integer) getFallFlyingTicks.invoke(player));
             }
+            if (livingIsSleeping != null) {
+                state.addProperty("sleeping", (Boolean) livingIsSleeping.invoke(player));
+            }
         } catch (Throwable failure) {
             // optional additive field
         }
@@ -2874,6 +2910,9 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.getFallFlyingTicks") != null) {
             getFallFlyingTicks = livingClass.getMethod(required("livingentity.getFallFlyingTicks"));
         }
+        if (MAPPING.getProperty("livingentity.isSleeping") != null) {
+            livingIsSleeping = livingClass.getMethod(required("livingentity.isSleeping"));
+        }
         isSwimming = entityClass.getMethod(required("entity.isSwimming"));
         isPassenger = entityClass.getMethod(required("entity.isPassenger"));
         isCrouching = entityClass.getMethod(required("entity.isCrouching"));
@@ -3072,6 +3111,18 @@ public final class BridgeHooks {
         if (MAPPING.getProperty("livingentity.isBlocking") != null) {
             Class<?> livingCls = Class.forName(required("livingentity.class"), false, loader);
             livingIsBlocking = livingCls.getMethod(required("livingentity.isBlocking"));
+        }
+        if (MAPPING.getProperty("serverboundplayercommandpacket.class") != null
+                && MAPPING.getProperty("serverboundplayercommandpacket.ctor") != null) {
+            try {
+                Class<?> pcp = Class.forName(required("serverboundplayercommandpacket.class"), false, loader);
+                Class<?> act = Class.forName(required("playercommandaction.class"), false, loader);
+                Class<?> entityCls = Class.forName(required("entity.class"), false, loader);
+                playerCommandPacketCtor = pcp.getConstructor(entityCls, act);
+                startFallFlyingAction = act.getField(required("playercommandaction.START_FALL_FLYING")).get(null);
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_PLAYER_COMMAND_PACKET_RESOLVE_ERROR " + failure);
+            }
         }
         if (MAPPING.getProperty("serverboundsetbeaconpacket.class") != null
                 && MAPPING.getProperty("serverboundsetbeaconpacket.ctor") != null) {

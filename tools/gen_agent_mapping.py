@@ -195,6 +195,9 @@ def main():
     if living_using is not None and "localplayer.isUsingItem" not in [line.split("=", 1)[0] for line in out]:
         put("localplayer.isUsingItem", living_using)
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
+    is_sleeping = try_pick_args(living, "isSleeping")
+    if is_sleeping is not None:
+        put("livingentity.isSleeping", is_sleeping)
     fft = try_pick(living, "int getFallFlyingTicks()")
     if fft is not None:
         put("livingentity.getFallFlyingTicks", fft)
@@ -733,6 +736,17 @@ def main():
                             ):
         put("packetlistener." + handler, pick_args(pl, handler))
         put("packetlistener." + handler + ".desc", "(" + "L" + need(classes, packet)["obf"] + ";)V")
+    pcp_name = "net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket"
+    if has_class(classes, pcp_name):
+        pcp = need(classes, pcp_name)
+        put("serverboundplayercommandpacket.class", pcp["obf"])
+        put("serverboundplayercommandpacket.ctor", pick_ctor(pcp, "net.minecraft.world.entity.Entity,net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket$Action"))
+        act_name = pcp_name + "$Action"
+        if has_class(classes, act_name):
+            act = need(classes, act_name)
+            put("playercommandaction.class", act["obf"])
+            if "START_FALL_FLYING" in act["fields"]:
+                put("playercommandaction.START_FALL_FLYING", act["fields"]["START_FALL_FLYING"])
     add_handler = "handleAddEntity"
     add_packet = "net.minecraft.network.protocol.game.ClientboundAddEntityPacket"
     if has_class(classes, add_packet):

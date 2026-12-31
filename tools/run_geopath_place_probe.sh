@@ -139,6 +139,8 @@ GIVEN_CROSSBOW=0
 GIVEN_TRIDENT=0
 GIVEN_ELYTRA=0
 GIVEN_ELYTRA_LAUNCH=0
+GIVEN_BED=0
+GIVEN_BED_RESPAWN=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -345,11 +347,32 @@ for LOOP in $(seq 1 1400); do
         GIVEN_ELYTRA_LAUNCH=1
       fi
     fi
+    if [ "$GIVEN_BED" = 0 ] && grep -q '^GEO_OPS_PROBE_BED_READY ' "$WORK/ops.out"; then
+      BDXYZ=$(read_marker_xyz GEO_OPS_PROBE_BED_READY)
+      BDX=$(echo "$BDXYZ" | awk '{print $1}'); BDY=$(echo "$BDXYZ" | awk '{print $2}'); BDZ=$(echo "$BDXYZ" | awk '{print $3}')
+      if [ -n "$BDX" ] && [ -n "$BDZ" ]; then
+        echo "difficulty peaceful" >&3
+        echo "weather clear" >&3
+        echo "time set midnight" >&3
+        echo "setblock $BDX $BDY $BDZ minecraft:red_bed[part=foot,facing=east]" >&3
+        echo "setblock $((BDX+1)) $BDY $BDZ minecraft:red_bed[part=head,facing=east]" >&3
+        echo "clear Tester" >&3
+        GIVEN_BED=1
+      fi
+    fi
+    if [ "$GIVEN_BED_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_BED_RESPAWN_READY$' "$WORK/ops.out"; then
+      echo "kill Tester" >&3
+      GIVEN_BED_RESPAWN=1
+    fi
     if [ "$GIVEN_TRIDENT" = 0 ] && grep -q '^GEO_OPS_PROBE_TRIDENT_READY ' "$WORK/ops.out"; then
       TRXYZ=$(read_marker_xyz GEO_OPS_PROBE_TRIDENT_READY)
       TRX=$(echo "$TRXYZ" | awk '{print $1}'); TRY=$(echo "$TRXYZ" | awk '{print $2}'); TRZ=$(echo "$TRXYZ" | awk '{print $3}')
       if [ -n "$TRX" ] && [ -n "$TRZ" ]; then
-        echo "kill @e[type=!player]" >&3
+        echo "kill @e[type=minecraft:cow]" >&3
+        echo "kill @e[type=minecraft:pig]" >&3
+        echo "kill @e[type=minecraft:chicken]" >&3
+        echo "kill @e[type=minecraft:horse]" >&3
+        echo "kill @e[type=minecraft:item]" >&3
         echo "clear Tester" >&3
         echo "give Tester minecraft:trident 1" >&3
         GIVEN_TRIDENT=1
@@ -359,7 +382,11 @@ for LOOP in $(seq 1 1400); do
       CROSSXYZ=$(read_marker_xyz GEO_OPS_PROBE_CROSSBOW_READY)
       CROSSX=$(echo "$CROSSXYZ" | awk '{print $1}'); CROSSY=$(echo "$CROSSXYZ" | awk '{print $2}'); CROSSZ=$(echo "$CROSSXYZ" | awk '{print $3}')
       if [ -n "$CROSSX" ] && [ -n "$CROSSZ" ]; then
-        echo "kill @e[type=!player]" >&3
+        echo "kill @e[type=minecraft:cow]" >&3
+        echo "kill @e[type=minecraft:pig]" >&3
+        echo "kill @e[type=minecraft:chicken]" >&3
+        echo "kill @e[type=minecraft:horse]" >&3
+        echo "kill @e[type=minecraft:item]" >&3
         echo "clear Tester" >&3
         echo "give Tester minecraft:crossbow 1" >&3
         echo "give Tester minecraft:arrow 5" >&3
@@ -475,7 +502,12 @@ for LOOP in $(seq 1 1400); do
       # Clear all non-player entities before shooting so a real arrow cannot hit a stray
       # cow/chicken and despawn before entities_snapshot sees it (1.21.1 flake). Breeding
       # already finished earlier; later villager/mount phases summon their own entities.
-      echo "kill @e[type=!player]" >&3
+      echo "kill @e[type=minecraft:cow]" >&3
+      echo "kill @e[type=minecraft:pig]" >&3
+      echo "kill @e[type=minecraft:chicken]" >&3
+      echo "kill @e[type=minecraft:horse]" >&3
+      echo "kill @e[type=minecraft:sheep]" >&3
+      echo "kill @e[type=minecraft:item]" >&3
       echo "clear Tester" >&3
       echo "give Tester minecraft:bow 1" >&3
       echo "give Tester minecraft:arrow 5" >&3
