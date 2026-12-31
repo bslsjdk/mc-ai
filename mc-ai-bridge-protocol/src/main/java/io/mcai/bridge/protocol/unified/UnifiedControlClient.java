@@ -417,7 +417,8 @@ public final class UnifiedControlClient implements Closeable {
                     UnifiedOperations.INVENTORY_MOVE, UnifiedOperations.INVENTORY_EQUIP,
                     UnifiedOperations.HOTBAR_EQUIP, UnifiedOperations.PLAYER_RESPAWN,
                     UnifiedOperations.SHIELD_BLOCK, UnifiedOperations.GAME_MODE,
-                    UnifiedOperations.TRADE_SELECT, UnifiedOperations.BEACON_EFFECT -> true;
+                    UnifiedOperations.TRADE_SELECT, UnifiedOperations.BEACON_EFFECT,
+                    UnifiedOperations.ELYTRA_FLY -> true;
             default -> false;
         };
     }
@@ -495,6 +496,10 @@ public final class UnifiedControlClient implements Closeable {
 
     public OperationResult villagerTrades(long timeoutMs) throws IOException {
         return executeOperation(UnifiedOperations.VILLAGER_TRADES, new JsonObject(), timeoutMs);
+    }
+
+    public OperationResult elytraFly(long timeoutMs) throws IOException {
+        return executeOperation(UnifiedOperations.ELYTRA_FLY, new JsonObject(), timeoutMs);
     }
 
     public OperationResult beaconEffect(String primaryEffect, long timeoutMs) throws IOException {
