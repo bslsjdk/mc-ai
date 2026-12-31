@@ -191,7 +191,7 @@ class GeoPathTaskServiceRuntimeTest {
         assertFalse(host.inputHeld());
         // Non-player messages (e.g. blocks_snapshot / world_state) must not replace last/tick.
         JsonObject blocks = new JsonObject();
-        blocks.addProperty("type", "blocks_snapshot");
+        blocks.addProperty("type", "resync_begin");
         assertNull(host.applyMessage(blocks));
         assertEquals(1.25, host.lastState().x(), 1e-9);
         assertNull(host.applyMessage(world));

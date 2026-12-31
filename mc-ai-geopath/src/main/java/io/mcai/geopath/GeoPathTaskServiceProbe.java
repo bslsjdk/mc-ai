@@ -130,6 +130,7 @@ public final class GeoPathTaskServiceProbe {
     // ---------------------------------------------------------------- HTTP / JSON-RPC
 
     private static final class ApiError extends Exception {
+        private static final long serialVersionUID = 1L;
         final String code;
         final String detail;
 
