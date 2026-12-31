@@ -1050,8 +1050,8 @@ jobs:
                   path = os.path.join(base, f'longrun-jvmcombo-{v}-{mode}-{cycle}.out')
                   if not os.path.isfile(path): bad.append(path+': missing'); continue
                   text = open(path, errors='replace').read()
-                  if 'RESOURCE_METRICS' not in text or 'failures=0' not in text or 'rounds=' not in text:
-                      bad.append(os.path.basename(path)+': missing RESOURCE_METRICS/failures=0/rounds=')
+                  if 'failures=0' not in text or 'rounds=' not in text or 'round=' not in text:
+                      bad.append(os.path.basename(path)+': missing failures=0/rounds=/round=')
                   if re.search(r'failures=[1-9]', text):
                       bad.append(os.path.basename(path)+': failures non-zero')
           lr = os.path.join(base, f'longrun-jvmcombo-{v}.out')
