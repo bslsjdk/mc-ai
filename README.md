@@ -103,3 +103,10 @@ Normal mode never exits on its own.
 - `docs/STAGE5-GEOPATH-ADAPTER.md` — GeoPath3D WorldStateSource adapter scope, CI evidence and remaining stage 5 work.
 - `docs/GEOPATH3D_DEPENDENCY.md` — pinned GeoPath3D release artifact and SHA-256.
 - `docs/round1/` — round 1 audit, architecture, Bridge/headless/memory/API/plugin/GeoPath3D proposals.
+
+
+## Stage 6 task service
+`mc-ai-task` adds a loopback-only resident task service for external agents: HTTP JSON-RPC
+`/rpc` and MCP `/mcp` expose task submit/get/list/pause/resume/modify/cancel/get_result,
+driven by the single bridge tick loop and reusing `GeoPathTaskSession`/navigation/BridgeClient.
+See `docs/STAGE6-TASK-SERVICE.md` and `docs/STAGE6-API-CONTRACT.md`.

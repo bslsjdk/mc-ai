@@ -22,6 +22,7 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
     private final BridgeWorldStateSource source;
     private final int minX, minY, minZ, maxX, maxY, maxZ;
     private PlayerState last;
+    private final boolean tickDriven;
     private GeoPathNavigationSession nav;
     private GoalSpec navGoal;
     private io.geopath3d.api.MovementMode navMode;
@@ -35,15 +36,56 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
 
     public GeoPathTaskBridgeHost(BridgeClient client, BridgeWorldStateSource source,
                                  int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        this(client, source, minX, minY, minZ, maxX, maxY, maxZ, false);
+    }
+
+    /**
+     * @param tickDriven true for a resident task service: world messages are fed in through
+     *                   {@link #applyMessage(JsonObject)} on the main loop; move/lookSettled use
+     *                   the latest state instead of blocking in {@link #pump()}.
+     */
+    public GeoPathTaskBridgeHost(BridgeClient client, BridgeWorldStateSource source,
+                                 int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                 boolean tickDriven) {
         this.client = client;
         this.source = source;
         this.minX = minX; this.minY = minY; this.minZ = minZ;
         this.maxX = maxX; this.maxY = maxY; this.maxZ = maxZ;
+        this.tickDriven = tickDriven;
     }
+
+    public boolean tickDriven() { return tickDriven; }
 
     public String note() { return note; }
 
     public PlayerState lastState() { return last; }
+
+    public boolean inputHeld() { return inputHeld; }
+
+    public Object worldIdentity() { return source.worldIdentity(); }
+
+    public String worldDimension() { return source.worldDimension(); }
+
+    public BridgeWorldStateSource worldStateSource() { return source; }
+
+    /**
+     * Non-blocking bridge message ingestion for the tick-driven service loop. Every message is
+     * applied to the world-state source; player_state additionally refreshes {@code last} and
+     * the mirrored input echo fields and is returned.
+     */
+    public PlayerState applyMessage(JsonObject message) {
+        if (message == null) return null;
+        String type = message.has("type") ? message.get("type").getAsString() : "";
+        source.apply(message);
+        if (!"player_state".equals(type)) return null;
+        last = PlayerState.from(message);
+        lastInputForward = message.has("inputForward") ? message.get("inputForward").getAsFloat() : 0f;
+        lastInputSideways = message.has("inputSideways") ? message.get("inputSideways").getAsFloat() : 0f;
+        lastInputJump = message.has("inputJump") && message.get("inputJump").getAsBoolean();
+        lastInputSneak = message.has("inputSneak") && message.get("inputSneak").getAsBoolean();
+        lastInputSprint = message.has("inputSprint") && message.get("inputSprint").getAsBoolean();
+        return last;
+    }
 
     public float lastInputForward() { return lastInputForward; }
     public float lastInputSideways() { return lastInputSideways; }
@@ -58,10 +100,10 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
 
     @Override
     public GeoPathTaskSession.MoveStatus move(GoalSpec goal, io.geopath3d.api.MovementMode mode, long tick) {
-        PlayerState state = pump();
+        PlayerState state = tickDriven ? last : pump();
         if (state == null) {
             release();
-            note = "bridge closed while moving";
+            note = tickDriven ? "no player_state while moving" : "bridge closed while moving";
             return GeoPathTaskSession.MoveStatus.FAILED;
         }
         if (!state.controllable()) {
@@ -127,7 +169,7 @@ public final class GeoPathTaskBridgeHost implements GeoPathTaskSession.Host {
 
     @Override
     public boolean lookSettled(float yawDegrees, float pitchDegrees) {
-        PlayerState state = pump();
+        PlayerState state = tickDriven ? last : pump();
         if (state == null) return false;
         float dy = Math.abs(((state.yaw() - yawDegrees) % 360 + 540) % 360 - 180);
         return dy <= 2.0f && Math.abs(state.pitch() - pitchDegrees) <= 2.0f;
