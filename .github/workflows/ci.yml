@@ -2380,11 +2380,10 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-bed" || true
 
-      - name: Run 1.21.1 villager diagnostic probe (unsupported; logs only, not enforced)
+      - name: Run 1.21.1 villager opt-in place probe (strict)
         continue-on-error: true
         run: |
           env MCAI_MC_VERSION=1.21.1 MCAI_OPS_VILLAGER=1 MCAI_PLACE_TIMEOUT=480 \
-              MCAI_AGENT_DEBUG_ENTITY_PACKETS=true \
             tools/run_geopath_place_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -2477,6 +2476,7 @@ jobs:
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
             'elytra':'GEO_OPS_PROBE_ELYTRA_OK','bed':'GEO_OPS_PROBE_BED_OK',
+            'villager':'GEO_OPS_PROBE_VILLAGER_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
@@ -2977,6 +2977,7 @@ jobs:
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
             'elytra':'GEO_OPS_PROBE_ELYTRA_OK','bed':'GEO_OPS_PROBE_BED_OK',
+            'villager':'GEO_OPS_PROBE_VILLAGER_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
