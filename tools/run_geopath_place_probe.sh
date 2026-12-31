@@ -349,7 +349,11 @@ for LOOP in $(seq 1 1400); do
       TRXYZ=$(read_marker_xyz GEO_OPS_PROBE_TRIDENT_READY)
       TRX=$(echo "$TRXYZ" | awk '{print $1}'); TRY=$(echo "$TRXYZ" | awk '{print $2}'); TRZ=$(echo "$TRXYZ" | awk '{print $3}')
       if [ -n "$TRX" ] && [ -n "$TRZ" ]; then
-        echo "kill @e[type=!player]" >&3
+        echo "kill @e[type=minecraft:cow]" >&3
+        echo "kill @e[type=minecraft:pig]" >&3
+        echo "kill @e[type=minecraft:chicken]" >&3
+        echo "kill @e[type=minecraft:horse]" >&3
+        echo "kill @e[type=minecraft:item]" >&3
         echo "clear Tester" >&3
         echo "give Tester minecraft:trident 1" >&3
         GIVEN_TRIDENT=1
@@ -359,7 +363,11 @@ for LOOP in $(seq 1 1400); do
       CROSSXYZ=$(read_marker_xyz GEO_OPS_PROBE_CROSSBOW_READY)
       CROSSX=$(echo "$CROSSXYZ" | awk '{print $1}'); CROSSY=$(echo "$CROSSXYZ" | awk '{print $2}'); CROSSZ=$(echo "$CROSSXYZ" | awk '{print $3}')
       if [ -n "$CROSSX" ] && [ -n "$CROSSZ" ]; then
-        echo "kill @e[type=!player]" >&3
+        echo "kill @e[type=minecraft:cow]" >&3
+        echo "kill @e[type=minecraft:pig]" >&3
+        echo "kill @e[type=minecraft:chicken]" >&3
+        echo "kill @e[type=minecraft:horse]" >&3
+        echo "kill @e[type=minecraft:item]" >&3
         echo "clear Tester" >&3
         echo "give Tester minecraft:crossbow 1" >&3
         echo "give Tester minecraft:arrow 5" >&3
@@ -475,7 +483,12 @@ for LOOP in $(seq 1 1400); do
       # Clear all non-player entities before shooting so a real arrow cannot hit a stray
       # cow/chicken and despawn before entities_snapshot sees it (1.21.1 flake). Breeding
       # already finished earlier; later villager/mount phases summon their own entities.
-      echo "kill @e[type=!player]" >&3
+      echo "kill @e[type=minecraft:cow]" >&3
+      echo "kill @e[type=minecraft:pig]" >&3
+      echo "kill @e[type=minecraft:chicken]" >&3
+      echo "kill @e[type=minecraft:horse]" >&3
+      echo "kill @e[type=minecraft:sheep]" >&3
+      echo "kill @e[type=minecraft:item]" >&3
       echo "clear Tester" >&3
       echo "give Tester minecraft:bow 1" >&3
       echo "give Tester minecraft:arrow 5" >&3

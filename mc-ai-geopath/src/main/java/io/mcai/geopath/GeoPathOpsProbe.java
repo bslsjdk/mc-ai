@@ -2845,6 +2845,7 @@ public final class GeoPathOpsProbe {
                 JsonObject elResult = null;
                 long elDeadline = Math.min(deadline, System.currentTimeMillis() + 6000L);
                 int stateLogs = 0;
+                boolean flySent = false;
                 // First jump press from the ground; then a second fresh press while airborne
                 // (some versions/input paths only start fall-flying on an air press).
                 for (int press = 0; press < 2 && !gliding; press++) {
@@ -2854,7 +2855,16 @@ public final class GeoPathOpsProbe {
                         JsonObject st = awaitPlayerStateJson(client, source, pressDeadline);
                         if (st == null) break;
                         elResult = st;
-                        if (!st.get("onGround").getAsBoolean()) airborne = true;
+                        if (!st.get("onGround").getAsBoolean() && !flySent) {
+                            airborne = true;
+                            flySent = true;
+                            JsonObject flyReq = BridgeClient.message("elytra.fly");
+                            flyReq.addProperty("requestId", "ops-elytra-fly");
+                            client.send(flyReq);
+                            System.out.println("GEO_OPS_PROBE_ELYTRA_FLY_SENT");
+                        } else if (!st.get("onGround").getAsBoolean()) {
+                            airborne = true;
+                        }
                         gliding = st.has("flying") && st.get("flying").getAsBoolean();
                         if (stateLogs < 4) {
                             System.out.println("GEO_OPS_PROBE_ELYTRA_STATE press=" + press
