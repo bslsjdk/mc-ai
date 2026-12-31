@@ -54,7 +54,11 @@ public final class BridgeAgent {
                 System.out.flush();
                 String addHook = BridgeHooks.mappingProperty("packetlistener.handleAddEntity");
                 String addDesc = BridgeHooks.mappingProperty("packetlistener.handleAddEntity.desc");
-                if (addHook != null && addDesc != null) {
+                boolean debugEntityPackets = Boolean.parseBoolean(System.getProperty("mcai.agent.debugEntityPackets",
+                        System.getenv().getOrDefault("MCAI_AGENT_DEBUG_ENTITY_PACKETS", "false")));
+                System.out.println("MC_AI_AGENT_ADD_ENTITY_PACKET_HOOK_CONFIG enabled=" + debugEntityPackets);
+                System.out.flush();
+                if (debugEntityPackets && addHook != null && addDesc != null) {
                     java.util.Map<String, String> extra = new java.util.LinkedHashMap<>();
                     extra.put(addHook + addDesc.replace('.', '/'), "onAddEntityPacket");
                     instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), extra, true));
