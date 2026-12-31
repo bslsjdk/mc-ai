@@ -60,3 +60,8 @@
 ## PR #151 最终（trident + JVM combo）
 - run 52875529024 全绿：三版 place/entity/external 通过；三版 optin 严格校验通过（含 trident）；长稳 2-cycle 0 失败；JVM combo A/B 15/15 日志通过 strict。
 - trident 矩阵 1.21.1/26.3/26.4.1 AVAILABLE；1.21.1 villager 仍为 diagnostic-only（技术限制，不标 supported）。
+
+
+## elytra / add-entity 诊断（PR #153，待真机）
+- `MCAI_OPS_ELYTRA=1` 三版 opt-in + strict `GEO_OPS_PROBE_ELYTRA_OK`；`elytra` 未验前 NOT_VERIFIED。
+- 1.21.1 villager：B 新增 add-entity packet 诊断 `MC_AI_AGENT_ADD_ENTITY`（默认只打 villager 类型），用于区分服务端没发 spawn 包 vs 客户端创建/移除；仍保持未验/技术限制。
