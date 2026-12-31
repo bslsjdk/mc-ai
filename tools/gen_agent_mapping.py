@@ -739,6 +739,17 @@ def main():
         put("packetlistener." + add_handler, pick_args(pl, add_handler))
         put("packetlistener." + add_handler + ".desc",
             "(" + "L" + need(classes, add_packet)["obf"] + ";)V")
+    rem_handler = "handleRemoveEntities"
+    rem_packet = "net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket"
+    if has_class(classes, rem_packet):
+        put("packetlistener." + rem_handler, pick_args(pl, rem_handler))
+        put("packetlistener." + rem_handler + ".desc",
+            "(" + "L" + need(classes, rem_packet)["obf"] + ";)V")
+        remcls = need(classes, rem_packet)
+        put("removeentities.class", remcls["obf"])
+        rem_get = try_pick_args(remcls, "getEntityIds")
+        if rem_get is not None:
+            put("removeentities.getEntityIds", rem_get)
     put("blockupdate.class", need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")["obf"])
     bu = need(classes, "net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket")
     put("blockupdate.getPos", pick_method(bu, "getPos"))

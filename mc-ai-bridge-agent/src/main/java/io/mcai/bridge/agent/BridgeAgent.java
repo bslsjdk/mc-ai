@@ -61,8 +61,13 @@ public final class BridgeAgent {
                 if (debugEntityPackets && addHook != null && addDesc != null) {
                     java.util.Map<String, String> extra = new java.util.LinkedHashMap<>();
                     extra.put(addHook + addDesc.replace('.', '/'), "onAddEntityPacket");
+                    String remHook = BridgeHooks.mappingProperty("packetlistener.handleRemoveEntities");
+                    String remDesc = BridgeHooks.mappingProperty("packetlistener.handleRemoveEntities.desc");
+                    if (remHook != null && remDesc != null) {
+                        extra.put(remHook + remDesc.replace('.', '/'), "onRemoveEntitiesPacket");
+                    }
                     instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), extra, true));
-                    System.out.println("MC_AI_AGENT_ADD_ENTITY_PACKET_HOOK_ADDED " + addHook + addDesc);
+                    System.out.println("MC_AI_AGENT_ADD_ENTITY_PACKET_HOOK_ADDED " + extra.keySet());
                     System.out.flush();
                 }
             } else {
