@@ -98,3 +98,7 @@
 - combo（两者同时）：RSS peak 均 **877.1MB**（872.1-892.9），CPU 均 **20840ms**（19950-21580）。
 - 对比此前 baseline 1054.0MB/26790ms：combo 约 -177MB（-17%）/ -5950ms（-22%）；serialgc 最省 RSS（~920MB）但 CPU 比 combo 高；activecpu2 单用省 CPU 明显。
 - 结论：仍未改默认（属候选启动参数，需真机稳定性/兼容性确认）；记录为后续默认关 opt-in 候选，不宣称定论。
+
+
+## 13. 26.3/26.4.1 JVM combo 深化 A/B（PR #153）
+- CI job `resource-jvm-combo-versions`（matrix 26.3/26.4.1）：baseline vs combo（`-XX:ActiveProcessorCount=2 -XX:+UseSerialGC`）各 5 轮 join+旧 ops；combo 下 1 轮 10min 长稳（渲染）；combo 下 grindstone/brewing/crossbow 三个真实 opt-in 操作；strict 校验全部日志/输出。默认不变，结果出来写入；破坏任一能力即不候选。

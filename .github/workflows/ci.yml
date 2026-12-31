@@ -937,6 +937,150 @@ jobs:
           print('RESOURCE_AB_STRICT_OK')
           PY2
 
+  resource-jvm-combo-versions:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['26.3', '26.4.1']
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent, protocol and geopath
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist :mc-ai-geopath:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Install Java 25 and generate identity agent mappings
+        run: |
+          LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+          JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+          echo "$JAVA25_LINE"
+          JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+          echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+          "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map" --version "${{ matrix.version }}"
+          JAR="$RUNNER_TEMP/mcai-map/versions/${{ matrix.version }}/${{ matrix.version }}.jar"
+          python3 tools/synth_mappings_from_jar.py "$JAR" "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt" "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties"
+
+      - name: Run headless JVM combo A/B (5 rounds each, join+old ops)
+        run: |
+          for MODE in baseline combo; do
+            FLAGS=""
+            if [ "$MODE" = "combo" ]; then FLAGS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC"; fi
+            for ROUND in 1 2 3 4 5; do
+              LOG="$RUNNER_TEMP/resource-jvm-${{ matrix.version }}-$MODE-round-$ROUND.log"
+              env JAVA_TOOL_OPTIONS="$FLAGS" MCAI_AGENT_HEADLESS=1 \
+                tools/run_bridge_ipc_experiment.sh \
+                  "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+                  "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+                  "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol/bin/mc-ai-bridge-protocol" \
+                  "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+                  "$RUNNER_TEMP/resource-jvm-${{ matrix.version }}-$MODE-$ROUND" > "$LOG" 2>&1
+              echo "RESOURCE_JVM_VERSION_RESULT version=${{ matrix.version }} mode=$MODE round=$ROUND"
+              grep -m1 '^RESOURCE_METRICS ' "$LOG"
+              grep -c 'BRIDGE_PROBE_OK' "$LOG"
+            done
+          done
+
+      - name: Run 10-minute longrun with JVM combo (1 cycle)
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC" \
+              SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" \
+            tools/run_client_memory_longrun.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-longrun-jvmcombo-${{ matrix.version }}" 10 rendered \
+            | tee "$RUNNER_TEMP/longrun-jvmcombo-${{ matrix.version }}.out"
+
+      - name: Run representative opt-in ops with JVM combo (grindstone/brewing/crossbow)
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          for NAME in grindstone brewing crossbow; do
+            VAR="MCAI_OPS_$(echo "$NAME" | tr a-z A-Z)=1"
+            env JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC" \
+                SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+                MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+                MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+                MCAI_LAUNCHER_ARGS="--rendered" "$VAR" MCAI_PLACE_TIMEOUT=420 \
+              tools/run_geopath_place_probe.sh \
+                "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+                "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+                "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+                "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+                "$RUNNER_TEMP/mcai-geopath-optin-jvmcombo-${{ matrix.version }}-$NAME" || true
+          done
+
+      - name: Enforce JVM combo version A/B strict results
+        if: always()
+        run: |
+          python3 - <<'PY2'
+          import glob, os, re, sys
+          base = os.environ['RUNNER_TEMP']; v = os.environ['MCAI_MATRIX_VERSION']; bad = []
+          for mode in ('baseline', 'combo'):
+              for roundno in (1,2,3,4,5):
+                  path = os.path.join(base, f'resource-jvm-{v}-{mode}-round-{roundno}.log')
+                  if not os.path.isfile(path): bad.append(path+': missing'); continue
+                  text = open(path, errors='replace').read()
+                  if 'BRIDGE_PROBE_OK' not in text or 'RESOURCE_METRICS' not in text:
+                      bad.append(os.path.basename(path)+': missing BRIDGE_PROBE_OK/RESOURCE_METRICS')
+          lr = os.path.join(base, f'longrun-jvmcombo-{v}.out')
+          if not os.path.isfile(lr): bad.append(lr+': missing')
+          else:
+              t = open(lr, errors='replace').read()
+              if 'failures=0' not in t or 'rounds=' not in t or re.search(r'failures=[1-9]', t):
+                  bad.append(os.path.basename(lr)+': not failures=0/rounds')
+          expected = {'grindstone':'GEO_OPS_PROBE_GRINDSTONE_OK','brewing':'GEO_OPS_PROBE_BREWING_OK','crossbow':'GEO_OPS_PROBE_CROSSBOW_OK'}
+          for name, marker in expected.items():
+              p = os.path.join(base, f'mcai-geopath-optin-jvmcombo-{v}-{name}', 'probe.out')
+              if not os.path.isfile(p): bad.append(p+': missing'); continue
+              t = open(p, errors='replace').read()
+              if marker not in t or 'GEO_OPS_PROBE_FAILED' in t:
+                  bad.append(f'{name}: missing {marker} or probe FAILED')
+          if bad:
+              print('JVM_COMBO_VERSION_STRICT_FAILURE:'); [print('  '+x) for x in bad]; sys.exit(1)
+          print('JVM_COMBO_VERSION_STRICT_OK', v)
+          PY2
+        env:
+          MCAI_MATRIX_VERSION: ${{ matrix.version }}
+
+      - name: Upload JVM combo version artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resource-jvm-combo-${{ matrix.version }}
+          path: |
+            ${{ runner.temp }}/resource-jvm-${{ matrix.version }}-*.log
+            ${{ runner.temp }}/longrun-jvmcombo-${{ matrix.version }}.out
+            ${{ runner.temp }}/mcai-geopath-optin-jvmcombo-${{ matrix.version }}-*/
+          if-no-files-found: ignore
+
   resource-jvm-combo-ab:
     needs: build
     runs-on: ubuntu-latest
