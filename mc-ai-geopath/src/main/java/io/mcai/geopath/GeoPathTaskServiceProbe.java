@@ -264,6 +264,17 @@ public final class GeoPathTaskServiceProbe {
         return snap != null && snap.has("taskId") ? snap.get("taskId").getAsString() : "";
     }
 
+    private static String brief(JsonObject snap) {
+        if (snap == null) return "snapshot=null";
+        return "state=" + state(snap) + " code=" + errorCode(snap)
+                + " step=" + (snap.has("currentStep") && !snap.get("currentStep").isJsonNull() ? snap.get("currentStep").getAsString() : "")
+                + " path=" + (snap.has("currentStepPath") && !snap.get("currentStepPath").isJsonNull() ? snap.get("currentStepPath").getAsString() : "")
+                + " progress=" + snap.get("progress")
+                + " player=" + snap.get("player")
+                + " detail=" + (snap.has("detail") && !snap.get("detail").isJsonNull() ? snap.get("detail").getAsString() : "")
+                + " lastResult=" + snap.get("lastResult");
+    }
+
     private void scenario(String name, boolean ok, String detail) {
         checks++;
         if (!ok) failures++;
@@ -375,50 +386,87 @@ public final class GeoPathTaskServiceProbe {
         JsonObject snap = submit("e2e-pause-" + System.nanoTime(), programOf(moveRoot), null, 30000L);
         String tid = taskId(snap);
         JsonObject running = waitState(tid, Set.of("RUNNING"), 5000);
+        System.out.println("GEO_TASK_SERVICE_PROBE_PAUSE_START state=" + state(running)
+                + " " + brief(running));
+        System.out.flush();
         JsonObject pp = player(running);
         double moved = 0;
-        long pauseDeadline = System.currentTimeMillis() + 4000;
-        while (System.currentTimeMillis() < pauseDeadline && "RUNNING".equals(state(running))) {
-            running = get(tid);
-            pp = player(running);
-            moved = pp == null ? 0 : Math.abs(p(pp, "x") - startX);
-            if (moved > 0.45) break;
-            Thread.sleep(40);
-        }
-        JsonObject paused = control("task.pause", tid, null);
-        boolean pauseState = "PAUSED".equals(state(paused));
-        JsonObject atPause = player(paused);
-        double pauseX = p(atPause, "x"), pauseZ = p(atPause, "z");
+        boolean pauseControlError = false;
+        boolean pauseState = false;
         double maxDrift = 0;
-        for (int i = 0; i < 8; i++) {
-            Thread.sleep(100);
-            JsonObject cur = get(tid);
-            JsonObject cp = player(cur);
-            if (cp != null) {
-                maxDrift = Math.max(maxDrift, Math.hypot(p(cp, "x") - pauseX, p(cp, "z") - pauseZ));
-            }
-            if (!"PAUSED".equals(state(cur))) pauseState = false;
-        }
-        JsonObject resumed = control("task.resume", tid, null);
-        JsonObject finished = waitTerminal(tid, 20000);
-        JsonObject fp = player(finished);
+        JsonObject finished = running;
+        JsonObject fp = pp;
+        JsonObject paused = null;
+        JsonObject resumed = null;
         double targetX = Math.floor(startX) + 6.5;
         double targetZ = Math.floor(startZ) + 0.5;
+        JsonObject pauseResult = null;
+        String pauseNote = "";
+        if ("RUNNING".equals(state(running))) {
+            long pauseDeadline = System.currentTimeMillis() + 4000;
+            while (System.currentTimeMillis() < pauseDeadline && "RUNNING".equals(state(running))) {
+                running = get(tid);
+                pp = player(running);
+                moved = pp == null ? 0 : Math.abs(p(pp, "x") - startX);
+                if (moved > 0.45) break;
+                Thread.sleep(40);
+            }
+            System.out.println("GEO_TASK_SERVICE_PROBE_PAUSE_LOOP state=" + state(running)
+                    + " moved=" + String.format(Locale.ROOT, "%.2f", moved) + " " + brief(running));
+            System.out.flush();
+            try {
+                paused = control("task.pause", tid, null);
+            } catch (ApiError e) {
+                pauseControlError = true;
+                pauseNote = "pauseError=" + e.code + ":" + e.getMessage() + " snapshot=" + brief(running);
+            }
+            if (!pauseControlError && "PAUSED".equals(state(paused))) {
+                pauseState = true;
+                JsonObject atPause = player(paused);
+                double pauseX = p(atPause, "x"), pauseZ = p(atPause, "z");
+                for (int i = 0; i < 8; i++) {
+                    Thread.sleep(100);
+                    JsonObject cur = get(tid);
+                    JsonObject cp = player(cur);
+                    if (cp != null) {
+                        maxDrift = Math.max(maxDrift, Math.hypot(p(cp, "x") - pauseX, p(cp, "z") - pauseZ));
+                    }
+                    if (!"PAUSED".equals(state(cur))) pauseState = false;
+                }
+                try {
+                    resumed = control("task.resume", tid, null);
+                } catch (ApiError e) {
+                    pauseControlError = true;
+                    pauseNote = "resumeError=" + e.code + ":" + e.getMessage();
+                }
+                finished = waitTerminal(tid, 20000);
+                fp = player(finished);
+                pauseResult = result(tid);
+            } else {
+                if (paused != null) pauseControlError = true;
+                finished = get(tid);
+                fp = player(finished);
+                pauseResult = result(tid);
+                if (pauseNote.isEmpty()) pauseNote = "pausedState=" + (paused == null ? "null" : state(paused));
+            }
+        } else {
+            pauseNote = "neverRunning snapshot=" + brief(running);
+        }
         double endDx = fp == null ? 999 : Math.abs(p(fp, "x") - targetX);
         double endDz = fp == null ? 999 : Math.abs(p(fp, "z") - targetZ);
-        JsonObject pauseResult = result(tid);
         boolean pauseOk = pauseState && maxDrift <= 0.8
-                && "RUNNING".equals(state(resumed))
+                && resumed != null && "RUNNING".equals(state(resumed))
                 && "COMPLETED".equals(state(finished))
                 && endDx <= 1.2 && endDz <= 1.2
-                && pauseResult.has("complete") && pauseResult.get("complete").getAsBoolean()
-                && finished.has("progress") && finished.getAsJsonObject("progress").has("completed")
-                && !state(finished).isBlank();
+                && pauseResult != null && pauseResult.has("complete") && pauseResult.get("complete").getAsBoolean()
+                && finished.has("progress") && finished.getAsJsonObject("progress").has("completed");
         scenario("pause_resume_move", pauseOk,
                 "pausedState=" + pauseState + " movedBeforePause=" + String.format(Locale.ROOT, "%.2f", moved)
                         + " maxDrift=" + String.format(Locale.ROOT, "%.2f", maxDrift)
                         + " final=" + String.format(Locale.ROOT, "%.2f,%.2f", p(fp, "x"), p(fp, "z"))
-                        + " target=" + targetX + "," + targetZ + " progress=" + finished.get("progress")
+                        + " target=" + targetX + "," + targetZ + " " + pauseNote
+                        + " state=" + state(finished) + " code=" + errorCode(finished)
+                        + " progress=" + finished.get("progress")
                         + " elapsedMs=" + ((System.nanoTime() - t0) / 1_000_000));
 
         // MCP interface check with the completed task

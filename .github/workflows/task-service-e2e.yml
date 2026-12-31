@@ -32,10 +32,6 @@ jobs:
     # a job-level if (GitHub rejects that before matrix expansion and the workflow has 0 jobs).
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ['1.21.1']
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java 21
@@ -59,7 +55,7 @@ jobs:
       - name: Prepare client mappings and launch environment
         id: env
         run: |
-          if [ "${{ matrix.version }}" = "1.21.1" ]; then
+          if [ "1.21.1" = "1.21.1" ]; then
             python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
             python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
             echo "mapping=$RUNNER_TEMP/agent-mapping.properties" >> "$GITHUB_OUTPUT"
@@ -70,10 +66,10 @@ jobs:
             JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
             JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
             echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
-            "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-${{ matrix.version }}" --version "${{ matrix.version }}"
-            python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-${{ matrix.version }}/versions/${{ matrix.version }}/${{ matrix.version }}.jar" "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt"
-            python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt" "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties"
-            echo "mapping=$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" >> "$GITHUB_OUTPUT"
+            "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-1.21.1" --version "1.21.1"
+            python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-1.21.1/versions/1.21.1/1.21.1.jar" "$RUNNER_TEMP/mappings-1.21.1.txt"
+            python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping-1.21.1.properties"
+            echo "mapping=$RUNNER_TEMP/agent-mapping-1.21.1.properties" >> "$GITHUB_OUTPUT"
             echo "java=$JAVA25" >> "$GITHUB_OUTPUT"
             echo "launcher_args=--rendered --jvm-profile=combo" >> "$GITHUB_OUTPUT"
           fi
@@ -81,7 +77,7 @@ jobs:
         run: |
           env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
               MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
-              MCAI_MC_VERSION="${{ matrix.version }}" \
+              MCAI_MC_VERSION="1.21.1" \
               MCAI_JAVA="${{ steps.env.outputs.java }}" \
               MCAI_LAUNCHER_ARGS="${{ steps.env.outputs.launcher_args }}" \
               MCAI_TASK_MODE=e2e \
@@ -91,22 +87,22 @@ jobs:
               "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
               "${{ steps.env.outputs.mapping }}" \
               "$PWD/mc-ai-task/build/install/mc-ai-task/bin/mc-ai-task" \
-              "$RUNNER_TEMP/mcai-task-e2e-${{ matrix.version }}" e2e
+              "$RUNNER_TEMP/mcai-task-e2e-1.21.1" e2e
       - name: Upload task-service E2E artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: task-service-e2e-${{ matrix.version }}
+          name: task-service-e2e-1.21.1
           path: |
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/probe.out
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/task-service.log
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/api-endpoint.json
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/endpoint.json
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/client-stdout.log
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/launcher.out
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/server/server.log
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/service-metrics.txt
-            ${{ runner.temp }}/mcai-task-e2e-${{ matrix.version }}/client-metrics.txt
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/probe.out
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/task-service.log
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/api-endpoint.json
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/endpoint.json
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/client-stdout.log
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/launcher.out
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/server/server.log
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/service-metrics.txt
+            ${{ runner.temp }}/mcai-task-e2e-1.21.1/client-metrics.txt
           if-no-files-found: ignore
 
   task-service-e2e-versions:
