@@ -2837,41 +2837,24 @@ public final class GeoPathOpsProbe {
                 // input can start fall-flying without dying on a failed attempt.
                 System.out.println("GEO_OPS_PROBE_ELYTRA_LAUNCH x=" + elState.get("x").getAsDouble()
                         + " y=" + elState.get("y").getAsDouble() + " z=" + elState.get("z").getAsDouble());
-                long elWait = Math.min(deadline, System.currentTimeMillis() + 8000L);
-                boolean airborne = false;
-                long elAirStart = 0L;
-                while (System.currentTimeMillis() < elWait) {
-                    JsonObject st = awaitPlayerStateJson(client, source, elWait);
-                    if (st == null) break;
-                    boolean onGround = st.get("onGround").getAsBoolean();
-                    if (!onGround && st.get("y").getAsDouble() < 0.0 && st.get("y").getAsDouble() > -60.5
-                            && !onGround && st.has("vy")) {
-                        // launched high; wait until falling below the launch height
-                    }
-                    if (!onGround) {
-                        airborne = true;
-                        elAirStart = System.currentTimeMillis();
-                        break;
-                    }
-                    drainTicks(client, source, 4, elWait);
-                }
-                System.out.println("GEO_OPS_PROBE_ELYTRA_AIRBORNE ok=" + airborne);
-                if (!airborne) {
-                    System.err.println("GEO_OPS_PROBE_FAILED elytra player never became airborne");
-                    return 1;
-                }
+                // Jump from the clean stone pad with elytra equipped; vanilla starts
+                // fall-flying once airborne while the jump input is held.
+                drainTicks(client, source, 10, deadline);
                 client.send(BridgeClient.setInput(0f, 0f, true, false, false));
+                boolean airborne = false;
                 boolean gliding = false;
                 JsonObject elResult = null;
-                long elGlideDeadline = Math.min(deadline, System.currentTimeMillis() + 4000L);
-                while (System.currentTimeMillis() < elGlideDeadline && !gliding) {
-                    JsonObject st = awaitPlayerStateJson(client, source, elGlideDeadline);
+                long elDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < elDeadline && !gliding) {
+                    JsonObject st = awaitPlayerStateJson(client, source, elDeadline);
                     if (st == null) break;
                     elResult = st;
+                    if (!st.get("onGround").getAsBoolean()) airborne = true;
                     gliding = st.has("flying") && st.get("flying").getAsBoolean();
-                    if (!gliding) drainTicks(client, source, 2, elGlideDeadline);
+                    if (!gliding) drainTicks(client, source, 2, elDeadline);
                 }
                 client.send(BridgeClient.releaseInput());
+                System.out.println("GEO_OPS_PROBE_ELYTRA_AIRBORNE ok=" + airborne);
                 System.out.println("GEO_OPS_PROBE_ELYTRA_RESULT flying=" + gliding
                         + " onGround=" + (elResult == null ? "null" : elResult.get("onGround"))
                         + " y=" + (elResult == null ? "null" : elResult.get("y"))
