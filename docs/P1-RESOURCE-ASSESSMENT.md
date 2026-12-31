@@ -105,3 +105,8 @@
 - 26.3：baseline 首轮 RSS 1594.2MB/threads45、次轮 1486.8MB/45；combo 两轮 **1299.6/1307.3MB，threads 35**（RSS 约 -300~-380MB，线程 45→35），2 轮均 0 失败。
 - 26.4.1：baseline 首轮 1309.8MB/threads50、次轮 1110.6MB/40；combo 两轮 1118.8/1106.9MB、threads40（首轮线程 50→40，RSS 次轮基本持平 ~1110 vs 1107；波动大），2 轮均 0 失败。
 - 组合结论：combo 在三版均不破坏 join/旧 ops/长稳/代表 opt-in（grindstone/brewing/crossbow）；26.3/1.21.1 收益明显（RSS/线程/CPU），26.4.1 仅首轮线程与少量 RSS 收益、需更多轮确认；**默认不改**，继续保持候选、若后续采用需默认关 opt-in 参数+更多真机稳定性验证。
+
+
+## 14. Launcher JVM combo opt-in flag（默认关）
+- 新增 `--jvm-profile standard|combo`（或 env `MCAI_JVM_PROFILE`）；默认 `standard`（无额外 JVM 参数）不变；`combo` 向客户端 JVM 追加 `-XX:ActiveProcessorCount=2`、`-XX:+UseSerialGC`；`--jvm-arg` 用户参数保留并去重；未知 profile 报 `INVALID_ARGUMENT`。
+- 用法：`mc-ai-launcher launch ... --rendered --jvm-profile combo`（或 `MCAI_JVM_PROFILE=combo`）；CI combo 作业可传 `MCAI_LAUNCHER_ARGS="--rendered --jvm-profile=combo"` 实测；单测 `JvmProfiles`；**默认不改**，作为后续候选开关；需要更多轮真机稳定性/兼容性验证后再决定是否默认启用（尤其 26.4.1 收益波动）。

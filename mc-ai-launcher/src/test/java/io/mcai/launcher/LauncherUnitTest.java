@@ -284,4 +284,16 @@ class LauncherUnitTest {
         assertFalse(overridden.contains("-Dmcai.agent.headless=true"));
     }
 
+
+    @Test
+    void jvmProfilesDefaultStandardAndComboArgs() {
+        assertEquals("standard", JvmProfiles.normalize(null));
+        assertEquals("standard", JvmProfiles.normalize(""));
+        assertEquals("combo", JvmProfiles.normalize(" COMBO "));
+        assertEquals(java.util.List.of(), JvmProfiles.argsFor("standard"));
+        assertEquals(java.util.List.of("-XX:ActiveProcessorCount=2", "-XX:+UseSerialGC"),
+                JvmProfiles.argsFor("combo"));
+        org.junit.jupiter.api.Assertions.assertThrows(LauncherException.class,
+                () -> JvmProfiles.normalize("unknown"));
+    }
 }
