@@ -983,23 +983,25 @@ jobs:
           python3 tools/synth_mappings_from_jar.py "$JAR" "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt"
           python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt" "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties"
 
-      - name: Run headless JVM combo A/B (5 rounds each, join+old ops)
+      - name: Run headless JVM combo longrun A/B (2 cycles each, join+old ops+metrics)
         run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for MODE in baseline combo; do
             FLAGS=""
             if [ "$MODE" = "combo" ]; then FLAGS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC"; fi
-            for ROUND in 1 2 3 4 5; do
-              LOG="$RUNNER_TEMP/resource-jvm-${{ matrix.version }}-$MODE-round-$ROUND.log"
-              env JAVA_TOOL_OPTIONS="$FLAGS" MCAI_AGENT_HEADLESS=1 \
-                tools/run_bridge_ipc_experiment.sh \
+            for CYCLE in 1 2; do
+              env JAVA_TOOL_OPTIONS="$FLAGS" SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+                  MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+                  MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+                  MCAI_LAUNCHER_ARGS="" MCAI_AGENT_VISUAL_SKIP=1 \
+                tools/run_client_memory_longrun.sh \
                   "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
                   "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
-                  "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol/bin/mc-ai-bridge-protocol" \
+                  "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
                   "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
-                  "$RUNNER_TEMP/resource-jvm-${{ matrix.version }}-$MODE-$ROUND" > "$LOG" 2>&1
-              echo "RESOURCE_JVM_VERSION_RESULT version=${{ matrix.version }} mode=$MODE round=$ROUND"
-              grep -m1 '^RESOURCE_METRICS ' "$LOG"
-              grep -c 'BRIDGE_PROBE_OK' "$LOG"
+                  "$RUNNER_TEMP/mcai-longrun-jvmcombo-${{ matrix.version }}-$MODE-$CYCLE" 10 headless \
+                | tee "$RUNNER_TEMP/longrun-jvmcombo-${{ matrix.version }}-$MODE-$CYCLE.out"
+              echo "RESOURCE_JVM_VERSION_RESULT version=${{ matrix.version }} mode=$MODE cycle=$CYCLE"
             done
           done
 
@@ -1044,12 +1046,14 @@ jobs:
           import glob, os, re, sys
           base = os.environ['RUNNER_TEMP']; v = os.environ['MCAI_MATRIX_VERSION']; bad = []
           for mode in ('baseline', 'combo'):
-              for roundno in (1,2,3,4,5):
-                  path = os.path.join(base, f'resource-jvm-{v}-{mode}-round-{roundno}.log')
+              for cycle in (1,2):
+                  path = os.path.join(base, f'longrun-jvmcombo-{v}-{mode}-{cycle}.out')
                   if not os.path.isfile(path): bad.append(path+': missing'); continue
                   text = open(path, errors='replace').read()
-                  if 'BRIDGE_PROBE_OK' not in text or 'RESOURCE_METRICS' not in text:
-                      bad.append(os.path.basename(path)+': missing BRIDGE_PROBE_OK/RESOURCE_METRICS')
+                  if 'RESOURCE_METRICS' not in text or 'failures=0' not in text or 'rounds=' not in text:
+                      bad.append(os.path.basename(path)+': missing RESOURCE_METRICS/failures=0/rounds=')
+                  if re.search(r'failures=[1-9]', text):
+                      bad.append(os.path.basename(path)+': failures non-zero')
           lr = os.path.join(base, f'longrun-jvmcombo-{v}.out')
           if not os.path.isfile(lr): bad.append(lr+': missing')
           else:
@@ -1076,8 +1080,7 @@ jobs:
         with:
           name: resource-jvm-combo-${{ matrix.version }}
           path: |
-            ${{ runner.temp }}/resource-jvm-${{ matrix.version }}-*.log
-            ${{ runner.temp }}/longrun-jvmcombo-${{ matrix.version }}.out
+            ${{ runner.temp }}/longrun-jvmcombo-${{ matrix.version }}*.out
             ${{ runner.temp }}/mcai-geopath-optin-jvmcombo-${{ matrix.version }}-*/
           if-no-files-found: ignore
 
