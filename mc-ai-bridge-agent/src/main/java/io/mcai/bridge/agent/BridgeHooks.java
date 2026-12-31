@@ -233,6 +233,7 @@ public final class BridgeHooks {
     private static Method isInLava;
     private static Method isFallFlying;
     private static Method getFallFlyingTicks;
+    private static Method livingIsSleeping;
     private static Method isSwimming;
     private static Method isPassenger;
     private static Method getBbWidth;
@@ -2694,6 +2695,9 @@ public final class BridgeHooks {
             if (getFallFlyingTicks != null) {
                 state.addProperty("fallFlyingTicks", (Integer) getFallFlyingTicks.invoke(player));
             }
+            if (livingIsSleeping != null) {
+                state.addProperty("sleeping", (Boolean) livingIsSleeping.invoke(player));
+            }
         } catch (Throwable failure) {
             // optional additive field
         }
@@ -2905,6 +2909,9 @@ public final class BridgeHooks {
         isFallFlying = livingClass.getMethod(required("livingentity.isFallFlying"));
         if (MAPPING.getProperty("livingentity.getFallFlyingTicks") != null) {
             getFallFlyingTicks = livingClass.getMethod(required("livingentity.getFallFlyingTicks"));
+        }
+        if (MAPPING.getProperty("livingentity.isSleeping") != null) {
+            livingIsSleeping = livingClass.getMethod(required("livingentity.isSleeping"));
         }
         isSwimming = entityClass.getMethod(required("entity.isSwimming"));
         isPassenger = entityClass.getMethod(required("entity.isPassenger"));

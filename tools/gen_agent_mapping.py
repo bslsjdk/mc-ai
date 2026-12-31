@@ -195,6 +195,9 @@ def main():
     if living_using is not None and "localplayer.isUsingItem" not in [line.split("=", 1)[0] for line in out]:
         put("localplayer.isUsingItem", living_using)
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
+    is_sleeping = try_pick_args(living, "isSleeping")
+    if is_sleeping is not None:
+        put("livingentity.isSleeping", is_sleeping)
     fft = try_pick(living, "int getFallFlyingTicks()")
     if fft is not None:
         put("livingentity.getFallFlyingTicks", fft)

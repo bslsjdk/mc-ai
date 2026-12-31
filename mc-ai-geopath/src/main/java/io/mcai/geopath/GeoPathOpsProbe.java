@@ -2897,6 +2897,94 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_ELYTRA_OK");
             }
 
+            // 39) opt-in bed: sleep at midnight, wake after night skip, respawn near bed.
+            if (System.getenv("MCAI_OPS_BED") == null) {
+                System.out.println("GEO_OPS_PROBE_BED_SKIPPED reason=opt_in");
+            } else {
+                deadline = Math.max(deadline, System.currentTimeMillis() + 45000L);
+                JsonObject bedState = awaitPlayerStateJson(client, source, deadline);
+                int bedX = (int) Math.floor(bedState.get("x").getAsDouble()) + 2;
+                int bedY = (int) Math.floor(bedState.get("y").getAsDouble());
+                int bedZ = (int) Math.floor(bedState.get("z").getAsDouble());
+                System.out.println("GEO_OPS_PROBE_BED_READY x=" + bedX + " y=" + bedY + " z=" + bedZ);
+                drainTicks(client, source, 30, deadline);
+                selectSlot(client, 0);
+                drainTicks(client, source, 6, deadline);
+                useBlock(client, bedX, bedY, bedZ);
+                boolean sleepSeen = false;
+                long sleepWait = Math.min(deadline, System.currentTimeMillis() + 6000L);
+                while (System.currentTimeMillis() < sleepWait && !sleepSeen) {
+                    JsonObject st = awaitPlayerStateJson(client, source, sleepWait);
+                    if (st == null) break;
+                    sleepSeen = st.has("sleeping") && st.get("sleeping").getAsBoolean();
+                    if (!sleepSeen) drainTicks(client, source, 4, sleepWait);
+                }
+                System.out.println("GEO_OPS_PROBE_BED_SLEEP sleeping=" + sleepSeen);
+                if (!sleepSeen) {
+                    System.err.println("GEO_OPS_PROBE_FAILED bed did not start sleeping");
+                    return 1;
+                }
+                boolean woke = false;
+                long wakeWait = Math.min(deadline, System.currentTimeMillis() + 12000L);
+                while (System.currentTimeMillis() < wakeWait && !woke) {
+                    JsonObject st = awaitPlayerStateJson(client, source, wakeWait);
+                    if (st == null) break;
+                    woke = !st.has("sleeping") || !st.get("sleeping").getAsBoolean();
+                    if (!woke) drainTicks(client, source, 8, wakeWait);
+                }
+                System.out.println("GEO_OPS_PROBE_BED_WAKE woke=" + woke);
+                if (!woke) {
+                    System.err.println("GEO_OPS_PROBE_FAILED bed did not finish sleeping/night skip");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_BED_RESPAWN_READY");
+                boolean bedDead = false;
+                long bedDeadWait = Math.min(deadline, System.currentTimeMillis() + 8000L);
+                while (System.currentTimeMillis() < bedDeadWait && !bedDead) {
+                    JsonObject st = awaitPlayerStateJson(client, source, bedDeadWait);
+                    if (st == null) break;
+                    String screen = st.has("screen") ? st.get("screen").getAsString() : "";
+                    float health = st.has("health") ? st.get("health").getAsFloat() : 20f;
+                    if (screen.contains("DeathScreen") || health <= 0f) bedDead = true;
+                }
+                if (!bedDead) {
+                    System.err.println("GEO_OPS_PROBE_FAILED bed respawn death screen did not appear");
+                    return 1;
+                }
+                JsonObject bedRespawn = BridgeClient.message("player.respawn");
+                bedRespawn.addProperty("requestId", "ops-bed-respawn");
+                client.send(bedRespawn);
+                awaitTerminalAction(client, source, "ops-bed-respawn", deadline);
+                JsonObject bedAfter = null;
+                boolean bedAlive = false;
+                long bedRespawnWait = Math.min(deadline, System.currentTimeMillis() + 10000L);
+                while (System.currentTimeMillis() < bedRespawnWait && !bedAlive) {
+                    JsonObject st = awaitPlayerStateJson(client, source, bedRespawnWait);
+                    if (st == null) break;
+                    String screen = st.has("screen") ? st.get("screen").getAsString() : "";
+                    boolean controllable = st.has("controllable") && st.get("controllable").getAsBoolean();
+                    float health = st.has("health") ? st.get("health").getAsFloat() : 0f;
+                    if (screen.isEmpty() && controllable && health > 0f) {
+                        bedAlive = true;
+                        bedAfter = st;
+                    }
+                }
+                double bedDist = -1.0;
+                if (bedAfter != null) {
+                    double dx = bedAfter.get("x").getAsDouble() - (bedX + 0.5);
+                    double dz = bedAfter.get("z").getAsDouble() - (bedZ + 0.5);
+                    bedDist = Math.hypot(dx, dz);
+                }
+                boolean bedOk = bedAlive && bedDist >= 0.0 && bedDist <= 6.0;
+                System.out.println("GEO_OPS_PROBE_BED_RESPAWN alive=" + bedAlive
+                        + " dist=" + bedDist + " ok=" + bedOk);
+                if (!bedOk) {
+                    System.err.println("GEO_OPS_PROBE_FAILED player did not respawn near bed");
+                    return 1;
+                }
+                System.out.println("GEO_OPS_PROBE_BED_OK");
+            }
+
             System.out.println("GEO_OPS_PROBE_OK");
             return 0;
         }
