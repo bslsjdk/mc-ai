@@ -94,12 +94,21 @@ done
 if [ ! -f "$ENDPOINT" ]; then
   echo "agent endpoint file was not written"; tail -40 "$WORK/launcher.out" || true; exit 1
 fi
-# Find the actual Minecraft client JVM PID for /proc metrics.
-CLIENT_PID="$(pgrep -f 'net.minecraft.client.main.Main' | head -1 || true)"
+# Find the actual Minecraft client JVM PID for /proc metrics. The launcher prints the started
+# client pid; prefer it, then fall back to pgrep patterns.
+CLIENT_PID="$(sed -n 's/.*started pid=\([0-9][0-9]*\).*/\1/p' "$WORK/launcher.out" 2>/dev/null | head -1 || true)"
+if [ -z "$CLIENT_PID" ]; then
+  CLIENT_PID="$(pgrep -f 'net.minecraft.client.main.Main' | head -1 || true)"
+fi
 if [ -z "$CLIENT_PID" ]; then
   CLIENT_PID="$(pgrep -f 'mc-ai-launcher' | head -1 || true)"
 fi
 echo "client pid=${CLIENT_PID:-unknown}"
+# Capture client metrics while the client is still alive (disconnect scenario kills it later).
+{
+  echo "client pid=${CLIENT_PID:-unknown} (initial)"
+  ps -o pid,rss,nlwp,pcpu,etime,cmd -p "${CLIENT_PID:-0}" 2>/dev/null || true
+} > "$WORK/client-metrics.txt"
 
 echo "== start mc-ai-task service"
 TASK_SERVICE_ARGS=(--endpoint "$ENDPOINT" --api-endpoint "$API_ENDPOINT")
@@ -119,6 +128,10 @@ if [ "$SVC_READY" != 1 ]; then
   echo "task service did not become ready"; tail -80 "$TASK_LOG" || true; exit 1
 fi
 echo "task service pid=$TASK_PID"; head -5 "$TASK_LOG" || true
+{
+  echo "service pid=$TASK_PID (initial)"
+  ps -o pid,rss,nlwp,pcpu,etime,cmd -p "$TASK_PID" 2>/dev/null || true
+} > "$WORK/service-metrics.txt"
 
 GEO_HOME="$(cd "$(dirname "$GEO_PROBE_BIN")/.." && pwd)"
 PROBE_ARGS=(--api-endpoint "$API_ENDPOINT" --mode "$MODE" --service-pid "${TASK_PID}" --client-pid "${CLIENT_PID:-}")
@@ -185,14 +198,14 @@ cat "$WORK/probe.out"
 
 # Snapshot observable service/client process stats for artifacts.
 {
-  echo "service pid=${TASK_PID:-unknown}"
+  echo "service pid=${TASK_PID:-unknown} (after probe)"
   ps -o pid,rss,nlwp,pcpu,etime,cmd -p "$TASK_PID" 2>/dev/null || true
   echo "alive_after_probe=$(kill -0 "$TASK_PID" 2>/dev/null && echo yes || echo no)"
-} > "$WORK/service-metrics.txt"
+} >> "$WORK/service-metrics.txt"
 {
-  echo "client pid=${CLIENT_PID:-unknown}"
+  echo "client pid=${CLIENT_PID:-unknown} (after probe)"
   ps -o pid,rss,nlwp,pcpu,etime,cmd -p "${CLIENT_PID:-0}" 2>/dev/null || true
-} > "$WORK/client-metrics.txt"
+} >> "$WORK/client-metrics.txt"
 
 OK_MARKER="TASK_E2E_OK"
 if [ "$MODE" = "longrun" ]; then OK_MARKER="TASK_SERVICE_SOAK_OK"; fi
