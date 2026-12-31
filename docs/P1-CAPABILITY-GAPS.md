@@ -82,3 +82,10 @@
 - elytra：26.3/26.4.1 AVAILABLE（PR #154 run 52968354184 attempt2：`ELYTRA_FLY_SENT` → `flying=true fallFlyingTicks=1 ok=true`）；1.21.1 仍失败（FLY_SENT 后 flying=false fallFlyingTicks=0；B d56597a 重发 elytra.fly 重试中），1.21.1 未验不标。
 - bed：1.21.1/26.4.1 AVAILABLE（PR #154：BED_SLEEP→WAKE→RESPAWN dist≈1.41→BED_OK）；26.3 bed 未见（基础 BOW 阶段 arrow 库存同步时机失败，B d56597a 已修 drain；待重跑，不标）。bed 三版仍 diagnostic-only，待 26.3 BED_OK 后 strict。
 - 1.21.1 villager：清理改按类型后仍无 villager；B d56597a 已加 server 2s/5s 存活诊断，待重跑；未验不标。
+
+
+## PR #155 真机与根因（run 52991590914 + B f43afb0）
+- **1.21.1 villager 根因**：place probe server.properties 的 `spawn-npcs=false` 导致 1.21.1 服务端约 2s 后移除 NPC（villager 被移除、sheep/cow 保留；server log 无 kill、2s 后 @e[type=villager] 空；client 先 add 后收到服务端 remove）。B `f43afb0` 改 `spawn-npcs=true`，待重跑验证；evidence 前 1.21.1 villager 不标 supported。
+- **elytra 三版通过**（含 1.21.1：`ELYTRA_FLY_SENT n=1→n=2` → `flying=true fallFlyingTicks=1` → `ELYTRA_OK`）；矩阵 1.21.1/26.3/26.4.1 加 ELYTRA AVAILABLE，strict 校验 `GEO_OPS_PROBE_ELYTRA_OK`。
+- **bed 三版通过**（26.3/26.4.1 BED_OK；1.21.1 BED_OK）；矩阵三版加 BED AVAILABLE，strict 校验 `GEO_OPS_PROBE_BED_OK`。
+- 26.3 boat step FISH 阶段 `fishing_rod missing from hotbar`：热键栏满、rod 落主背包；B f43afb0 加主背包 9..35 fallback move_item 到空 hotbar；26.4.1 mount horse 未驯服/无鞍随机 passenger 失败；B f43afb0 summon 加 `{Tame:1b,Temper:100,SaddleItem:{id:"minecraft:saddle",count:1},PersistenceRequired:1b}`；待重跑验证。

@@ -2476,6 +2476,7 @@ jobs:
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
+            'elytra':'GEO_OPS_PROBE_ELYTRA_OK','bed':'GEO_OPS_PROBE_BED_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
@@ -2975,6 +2976,7 @@ jobs:
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
+            'elytra':'GEO_OPS_PROBE_ELYTRA_OK','bed':'GEO_OPS_PROBE_BED_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
