@@ -140,6 +140,29 @@ class GeoPathTaskServiceRuntimeTest {
     }
 
     @Test
+    void modifyPreservesPausedUntilResume() {
+        GeoPathTaskSession session = new GeoPathTaskSession(compile(
+                new ProgramNode.Move(MovementMode.WALK, goal(3)), Map.of()));
+        FakeHost host = new FakeHost();
+        host.moveTicks = 10;
+        session.start();
+        session.tick(host);
+        assertTrue(session.pause());
+        assertEquals(GeoPathTaskSession.State.PAUSED, session.state());
+        int released = host.released;
+        ProgramNode modified = new ProgramNode.Wait(1);
+        assertTrue(session.modify(compile(modified, Map.of()), 0));
+        assertEquals(GeoPathTaskSession.State.PAUSED, session.state());
+        assertEquals(1, session.version());
+        assertEquals(released + 1, host.released, "modify releases input");
+        session.tick(host);
+        assertEquals(GeoPathTaskSession.State.PAUSED, session.state(), "modified paused task must not advance");
+        assertTrue(session.resume());
+        for (int i = 0; i < 5 && session.state() == GeoPathTaskSession.State.RUNNING; i++) session.tick(host);
+        assertEquals(GeoPathTaskSession.State.COMPLETED, session.state());
+    }
+
+    @Test
     void tickDrivenHostAppliesMessagesWithoutBlockingAndUsesLatestState() {
         BridgeWorldStateSource source = new BridgeWorldStateSource();
         GeoPathTaskBridgeHost host = new GeoPathTaskBridgeHost(null, source,
