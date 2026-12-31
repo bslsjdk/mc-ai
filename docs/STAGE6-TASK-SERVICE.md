@@ -13,7 +13,7 @@
   超时、幂等、会话绑定、观察快照与输入释放。
 
 ## 2. TaskManager（纯同步，单主循环驱动）
-- 无每任务线程；由 `TaskServiceMain` 的唯一主循环调用 `tick(long nowMs)` 驱动。
+- 无每任务线程；bridge reader 线程只把消息放入队列，唯一主循环严格按每个真实 `player_state` 调用一次 `tick(nowMs)`；非 player_state 只 apply 到 world source；空闲只调用 `checkTimeouts(nowMs)`（wall-clock，不推进解释器）。
 - 状态机：`CREATED → QUEUED/RUNNING`；`RUNNING ⇄ PAUSED`；`TIMEOUT`；终态
   `COMPLETED/FAILED/CANCELLED/TIMEOUT` 不可变。
 - 单客户端同一时刻最多一个非终态控制任务（PAUSED 仍占控制权）；队列按
@@ -37,7 +37,8 @@
   不自动恢复旧任务。`onWorldChanged`/`onDimensionChanged` → 旧会话非终态
   `FAILED/WORLD_CHANGED` 或 `DIMENSION_CHANGED`，释放输入；新任务绑定新会话。
   `onPlayerTakeover`（真实客户端 `!controllable`/screen open）→ 立即停止 active，
-  queued 失效/`FAILED/PLAYER_TAKEOVER`，释放输入；可观测接管信号为
+  queued 失效/`FAILED/PLAYER_TAKEOVER`，释放输入；不永久断开 connected；屏幕仍打开时 submit 返回
+  NOT_READY，关闭后新任务可提交；可观测接管信号为
   screen/controllable，手动移动未检测为已知限制。`onAgentDisconnect` 不影响任务
   （HTTP 无状态）。客户端进程重启/桥断开后不自动恢复。shutdown 释放输入。
 - 快照字段：`protocolVersion, taskId, requestId, idempotencyKey, clientId,

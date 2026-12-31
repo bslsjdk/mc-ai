@@ -1,22 +1,31 @@
 package io.mcai.task;
 
 import com.google.gson.JsonObject;
+import io.geopath3d.api.MovementMode;
+import io.geopath3d.api.goal.GoalSpec;
+import io.geopath3d.program.ProgramState;
 import io.mcai.bridge.protocol.BridgeClient;
 import io.mcai.bridge.protocol.BridgeEndpoint;
 import io.mcai.bridge.protocol.PlayerState;
 import io.mcai.geopath.BridgeWorldStateSource;
-import io.geopath3d.api.MovementMode;
-import io.geopath3d.api.goal.GoalSpec;
-import io.geopath3d.program.ProgramState;
 import io.mcai.geopath.GeoPathTaskBridgeHost;
 import io.mcai.geopath.GeoPathTaskSession;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
-/** Resident task service: one bridge + one tick loop + loopback HTTP/MCP endpoint. */
+/** Resident task service: bridge reader + single player_state-driven tick loop + loopback HTTP/MCP. */
 public final class TaskServiceMain {
+    private static final Object EOF = new Object();
+    private static final long IDLE_POLL_MS = 50L;
+
     private TaskServiceMain() {
     }
 
@@ -39,29 +48,47 @@ public final class TaskServiceMain {
         long idemTtl = Long.parseLong(opts.getOrDefault("idempotency-ttl-ms", "600000"));
         long defaultTimeout = Long.parseLong(opts.getOrDefault("default-timeout-ms", "120000"));
         int maxStepTicks = Integer.parseInt(opts.getOrDefault("max-step-ticks", "0"));
+        boolean allowTestCommands = "true".equals(opts.get("allow-test-commands"));
 
         BridgeEndpoint endpoint = BridgeEndpoint.read(bridgeEndpointFile);
         BridgeClient client = BridgeClient.connect(endpoint);
         BridgeWorldStateSource source = new BridgeWorldStateSource();
-        // Wait for first player_state and world_state to size the local block window.
+        BlockingQueue<Object> incoming = new LinkedBlockingQueue<>();
+        Thread reader = new Thread(() -> {
+            try {
+                while (true) {
+                    JsonObject msg = client.read();
+                    if (msg == null) {
+                        incoming.offer(EOF);
+                        return;
+                    }
+                    incoming.offer(msg);
+                }
+            } catch (IOException | RuntimeException e) {
+                incoming.offer(EOF);
+            }
+        }, "mcai-task-bridge-reader");
+        reader.setDaemon(true);
+        reader.start();
+
+        // Wait for first player_state and world messages to size the local block window.
         PlayerState first = null;
+        JsonObject firstPlayerMsg = null;
         long deadline = System.currentTimeMillis() + 30_000L;
-        Map<String, JsonObject> pending = new HashMap<>();
         while (first == null && System.currentTimeMillis() < deadline) {
-            JsonObject msg = client.poll();
-            if (msg == null) {
-                Thread.sleep(10);
-                continue;
+            Object item = incoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
+            if (item == null) continue;
+            if (item == EOF) {
+                System.err.println("MC_AI_TASK_SERVICE_ERROR bridge closed before first player_state");
+                client.close();
+                return 1;
             }
+            JsonObject msg = (JsonObject) item;
             String type = msg.has("type") ? msg.get("type").getAsString() : "";
-            if ("world_state".equals(type) || "shape_entry".equals(type) || "blocks_snapshot".equals(type)
-                    || "block_delta".equals(type) || "chunk_event".equals(type) || "chunk_state".equals(type)
-                    || "resync_begin".equals(type) || "resync_end".equals(type)) {
-                source.apply(msg);
-            }
+            source.apply(msg);
             if ("player_state".equals(type)) {
                 first = PlayerState.from(msg);
-                pending.put("player_state", msg);
+                firstPlayerMsg = msg;
             }
         }
         if (first == null) {
@@ -72,71 +99,100 @@ public final class TaskServiceMain {
         int bx = (int) Math.floor(first.x());
         int by = (int) Math.floor(first.y());
         int bz = (int) Math.floor(first.z());
+        String clientId = client.hello().has("clientId") && client.hello().get("clientId").isJsonPrimitive()
+                ? client.hello().get("clientId").getAsString() : "client-" + endpoint.port();
+        AtomicLong sessionSeq = new AtomicLong(1);
+        String sessionId = "session-" + sessionSeq.get();
         DirectTickHost host = new DirectTickHost(client, source, bx - 24, by - 8, bz - 24,
-                bx + 24, by + 8, bz + 24);
-        if (pending.containsKey("player_state")) {
-            host.applyMessage(pending.get("player_state"));
-        }
+                bx + 24, by + 8, bz + 24, clientId, sessionId);
+        host.applyMessage(firstPlayerMsg);
         TaskManager manager = new TaskManager(new TaskProgramParser(), host, maxHistory, maxTasks,
                 idemTtl, defaultTimeout, maxStepTicks);
-        TaskMcpEndpoint api = new TaskMcpEndpoint(manager);
+        TaskMcpEndpoint api = new TaskMcpEndpoint(manager, client, allowTestCommands);
         api.start();
         api.writeEndpointFile(apiEndpointFile);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                manager.shutdown(System.currentTimeMillis());
+            } finally {
+                api.close();
+                try {
+                    client.close();
+                } catch (IOException ignored) {
+                    // best effort
+                }
+            }
+        }, "mcai-task-shutdown"));
         System.out.println("MC_AI_TASK_SERVICE_READY url=" + api.url() + " mcp=" + api.mcpUrl()
                 + " rpc=" + api.rpcUrl() + " endpoint=" + apiEndpointFile);
         System.out.flush();
 
         String lastWorld = host.worldToken();
         String lastDimension = host.dimension();
-        boolean wasControllable = true;
-        long tickSleepMs = 50L;
-        while (true) {
-            boolean disconnected = false;
+        boolean wasControllable = first.controllable();
+        boolean bridgeUp = true;
+        while (bridgeUp) {
+            Object item;
             try {
-                JsonObject msg;
-                while ((msg = client.poll()) != null) {
-                    host.applyMessage(msg);
-                    String type = msg.has("type") ? msg.get("type").getAsString() : "";
-                    if ("player_state".equals(type)) {
-                        PlayerState ps = host.lastState();
-                        if (ps != null) {
-                            String world = host.worldToken();
-                            String dim = host.dimension();
-                            if (!java.util.Objects.equals(lastWorld, world)) {
-                                lastWorld = world;
-                                manager.onWorldChanged(System.currentTimeMillis());
-                            }
-                            if (!java.util.Objects.equals(lastDimension, dim)) {
-                                lastDimension = dim;
-                                manager.onDimensionChanged(System.currentTimeMillis());
-                            }
-                            if (!ps.controllable() && wasControllable) {
-                                manager.onPlayerTakeover(System.currentTimeMillis());
-                            } else if (ps.controllable() && !wasControllable) {
-                                manager.onSessionStarted(host.clientId(), host.sessionId(), world, dim);
-                            }
-                            wasControllable = ps.controllable();
-                        }
-                    }
-                    manager.tick(System.currentTimeMillis());
-                }
-            } catch (java.io.IOException e) {
-                disconnected = true;
-            }
-            if (disconnected) {
-                manager.onClientDisconnected(System.currentTimeMillis());
-                System.err.println("MC_AI_TASK_SERVICE_BRIDGE_DISCONNECTED (HTTP still queryable; no auto reconnect)");
+                item = incoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 break;
             }
-            long start = System.currentTimeMillis();
-            manager.tick(start);
-            Thread.sleep(tickSleepMs);
+            long now = System.currentTimeMillis();
+            if (item == EOF) {
+                manager.onClientDisconnected(now);
+                System.err.println("MC_AI_TASK_SERVICE_BRIDGE_DISCONNECTED (HTTP still queryable; no auto reconnect)");
+                bridgeUp = false;
+                break;
+            }
+            if (item != null) {
+                JsonObject msg = (JsonObject) item;
+                host.applyMessage(msg);
+                String type = msg.has("type") ? msg.get("type").getAsString() : "";
+                if ("player_state".equals(type)) {
+                    PlayerState ps = host.lastState();
+                    if (ps != null) {
+                        String world = host.worldToken();
+                        String dim = host.dimension();
+                        if (!Objects.equals(lastWorld, world)) {
+                            lastWorld = world;
+                            host.setSessionId("session-" + sessionSeq.incrementAndGet());
+                            manager.onWorldChanged(now);
+                            manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
+                        }
+                        if (!Objects.equals(lastDimension, dim)) {
+                            lastDimension = dim;
+                            host.setSessionId("session-" + sessionSeq.incrementAndGet());
+                            manager.onDimensionChanged(now);
+                            manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
+                        }
+                        if (!ps.controllable() && wasControllable) {
+                            manager.onPlayerTakeover(now);
+                        }
+                        wasControllable = ps.controllable();
+                        // Exactly one session tick per real player_state message.
+                        manager.tick(now);
+                    }
+                } else {
+                    // Non-player messages only mutate world source; idle wall-clock check below.
+                    manager.checkTimeouts(now);
+                }
+            } else {
+                // Idle: wall-clock deadline check only, never advances the interpreter.
+                manager.checkTimeouts(now);
+            }
         }
-        // Keep service alive for queries after bridge loss; do not auto reconnect or restore tasks.
+        // Bridge is gone: keep HTTP queryable; no reconnect, no restore. Main waits until terminated.
         Object lock = new Object();
         synchronized (lock) {
-            lock.wait();
+            try {
+                lock.wait();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
+        api.close();
         return 0;
     }
 
@@ -168,19 +224,37 @@ public final class TaskServiceMain {
     /** Direct adapter over B's tick-driven GeoPathTaskBridgeHost (Stage 6 interface). */
     static final class DirectTickHost implements TaskManager.TaskHost {
         private final GeoPathTaskBridgeHost host;
+        private final String clientId;
+        private String sessionId;
 
         DirectTickHost(BridgeClient client, BridgeWorldStateSource source, int minX, int minY, int minZ,
-                       int maxX, int maxY, int maxZ) {
+                       int maxX, int maxY, int maxZ, String clientId, String sessionId) {
             this.host = new GeoPathTaskBridgeHost(client, source, minX, minY, minZ, maxX, maxY, maxZ, true);
+            this.clientId = clientId;
+            this.sessionId = sessionId;
         }
 
         void applyMessage(JsonObject msg) {
             host.applyMessage(msg);
         }
 
+        void setSessionId(String sessionId) {
+            this.sessionId = sessionId;
+        }
+
         @Override
         public PlayerState lastState() {
             return host.lastState();
+        }
+
+        @Override
+        public String clientId() {
+            return clientId;
+        }
+
+        @Override
+        public String sessionId() {
+            return sessionId;
         }
 
         @Override

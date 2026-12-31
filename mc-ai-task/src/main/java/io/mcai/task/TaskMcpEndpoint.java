@@ -29,18 +29,30 @@ public final class TaskMcpEndpoint implements AutoCloseable {
     private static final int MAX_BODY = 512 * 1024;
     private final TaskManager manager;
     private final String token;
+    private final io.mcai.bridge.protocol.BridgeClient bridge;
+    private final boolean allowTestCommands;
     private final AtomicLong ids = new AtomicLong();
     private HttpServer server;
     private ExecutorService executor;
     private int port;
 
     public TaskMcpEndpoint(TaskManager manager) {
-        this(manager, randomToken());
+        this(manager, randomToken(), null, false);
     }
 
     public TaskMcpEndpoint(TaskManager manager, String token) {
+        this(manager, token, null, false);
+    }
+
+    public TaskMcpEndpoint(TaskManager manager, io.mcai.bridge.protocol.BridgeClient bridge, boolean allowTestCommands) {
+        this(manager, randomToken(), bridge, allowTestCommands);
+    }
+
+    public TaskMcpEndpoint(TaskManager manager, String token, io.mcai.bridge.protocol.BridgeClient bridge, boolean allowTestCommands) {
         this.manager = manager;
         this.token = token;
+        this.bridge = bridge;
+        this.allowTestCommands = allowTestCommands;
     }
 
     public String token() { return token; }
@@ -81,6 +93,12 @@ public final class TaskMcpEndpoint implements AutoCloseable {
     public void writeEndpointFile(java.nio.file.Path path) throws IOException {
         if (path.getParent() != null) java.nio.file.Files.createDirectories(path.getParent());
         java.nio.file.Files.writeString(path, endpointInfo().toString(), StandardCharsets.UTF_8);
+        try {
+            java.nio.file.Files.setPosixFilePermissions(path,
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        } catch (UnsupportedOperationException ignored) {
+            // non-POSIX filesystem: best effort
+        }
     }
 
     @Override
@@ -217,15 +235,32 @@ public final class TaskMcpEndpoint implements AutoCloseable {
         String name = params.has("name") && params.get("name").isJsonPrimitive() ? params.get("name").getAsString() : "";
         JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
                 ? params.getAsJsonObject("arguments") : new JsonObject();
-        JsonObject data = dispatch(name, args);
         JsonObject result = new JsonObject();
         JsonArray content = new JsonArray();
         JsonObject text = new JsonObject();
         text.addProperty("type", "text");
-        text.addProperty("text", data.toString());
+        try {
+            JsonObject data = dispatch(name, args);
+            text.addProperty("text", data.toString());
+            result.add("content", content);
+            result.addProperty("isError", false);
+        } catch (TaskException e) {
+            JsonObject err = new JsonObject();
+            err.addProperty("code", e.code().name());
+            err.addProperty("message", e.getMessage());
+            err.addProperty("detail", e.detail());
+            text.addProperty("text", err.toString());
+            result.addProperty("isError", true);
+        } catch (RuntimeException e) {
+            JsonObject err = new JsonObject();
+            err.addProperty("code", TaskErrorCode.INTERNAL_ERROR.name());
+            err.addProperty("message", String.valueOf(e));
+            err.addProperty("detail", "");
+            text.addProperty("text", err.toString());
+            result.addProperty("isError", true);
+        }
         content.add(text);
         result.add("content", content);
-        result.addProperty("isError", false);
         return result;
     }
 
@@ -240,8 +275,31 @@ public final class TaskMcpEndpoint implements AutoCloseable {
             case "task.modify" -> manager.modify(requiredTaskId(params), params, now);
             case "task.cancel" -> manager.cancel(requiredTaskId(params), now);
             case "task.get_result" -> manager.getResult(requiredTaskId(params));
+            case "client.command" -> clientCommand(params);
             default -> throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unknown method", method);
         };
+    }
+
+    private JsonObject clientCommand(JsonObject params) {
+        if (!allowTestCommands || bridge == null) {
+            throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "client.command disabled (test-only; start with --allow-test-commands)");
+        }
+        if (!params.has("type") || !params.get("type").isJsonPrimitive()) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "type required");
+        }
+        String type = params.get("type").getAsString();
+        if (!"open_inventory".equals(type) && !"close_screen".equals(type)) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unsupported test command", type);
+        }
+        try {
+            bridge.send(io.mcai.bridge.protocol.BridgeClient.message(type));
+        } catch (IOException e) {
+            throw new TaskException(TaskErrorCode.INTERNAL_ERROR, "bridge send failed", String.valueOf(e));
+        }
+        JsonObject data = new JsonObject();
+        data.addProperty("type", type);
+        data.addProperty("sent", true);
+        return data;
     }
 
     private static String requiredTaskId(JsonObject params) {

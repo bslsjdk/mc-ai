@@ -198,4 +198,43 @@ class TaskManagerTest {
         JsonObject list = m.list(new JsonObject(), 200);
         assertEquals(2, list.get("total").getAsInt());
     }
+
+    @Test
+    void waitRequiresExactPlayerStateTicksAndIdleDoesNotAdvance() {
+        FakeHost host = new FakeHost();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host);
+        JsonObject p = params("r1", "k1", "{\"root\":{\"type\":\"WAIT\",\"ticks\":20}}");
+        String id = m.submit(p, 0).get("taskId").getAsString();
+        for (int i = 0; i < 50; i++) m.checkTimeouts(1 + i * 50);
+        assertEquals("RUNNING", m.get(id).get("state").getAsString());
+        assertEquals(0, m.get(id).getAsJsonObject("progress").get("steps").getAsLong());
+        for (int i = 0; i < 19; i++) m.tick(1000 + i);
+        assertEquals("RUNNING", m.get(id).get("state").getAsString());
+        JsonObject done = m.tick(2000);
+        assertEquals("COMPLETED", done.get("state").getAsString());
+    }
+
+    @Test
+    void queuedModifyVersionPreservedAcrossStartAndStaleRejected() {
+        FakeHost host = new FakeHost();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host);
+        JsonObject a = m.submit(params("r1", "k1", WAIT10), 0);
+        JsonObject b = m.submit(params("r2", "k2", WAIT10), 1);
+        String bid = b.get("taskId").getAsString();
+        JsonObject mod = new JsonObject();
+        mod.addProperty("expectedVersion", 0);
+        mod.add("program", JsonParser.parseString(WAIT2).getAsJsonObject());
+        JsonObject mb = m.modify(bid, mod, 2);
+        assertEquals(1, mb.get("programVersion").getAsInt());
+        m.cancel(a.get("taskId").getAsString(), 3);
+        assertEquals(bid, m.activeTaskId());
+        JsonObject active = m.get(bid);
+        assertEquals(1, active.get("programVersion").getAsInt());
+        mod.addProperty("expectedVersion", 0);
+        TaskException stale = assertThrows(TaskException.class, () -> m.modify(bid, mod, 4));
+        assertEquals(TaskErrorCode.STALE_VERSION, stale.code());
+        mod.addProperty("expectedVersion", 1);
+        JsonObject ok = m.modify(bid, mod, 5);
+        assertEquals(2, ok.get("programVersion").getAsInt());
+    }
 }

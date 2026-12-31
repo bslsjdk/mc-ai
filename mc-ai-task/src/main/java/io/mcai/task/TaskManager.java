@@ -26,6 +26,10 @@ public final class TaskManager {
     /** Host abstraction; production adapter wraps GeoPathTaskBridgeHost. */
     public interface TaskHost extends GeoPathTaskSession.Host {
         default PlayerState lastState() { return null; }
+        default boolean controllable() {
+            PlayerState s = lastState();
+            return s == null || s.controllable();
+        }
         default String clientId() { return "client"; }
         default String sessionId() { return "session"; }
         default String worldToken() { return ""; }
@@ -48,6 +52,7 @@ public final class TaskManager {
         GeoPathTaskSession session;
         TaskState state = TaskState.CREATED;
         int programVersion;
+        int sessionVersionBase;
         long feedbackSeq;
         long updatedAtMs;
         long startedAtMs = -1;
@@ -153,6 +158,14 @@ public final class TaskManager {
         String requestId = requiredString(params, "requestId");
         String key = requiredString(params, "idempotencyKey");
         if (!connected) throw new TaskException(TaskErrorCode.CLIENT_DISCONNECTED, "client disconnected");
+        if (clientId == null || clientId.isBlank() || sessionId == null || sessionId.isBlank()
+                || worldToken == null || worldToken.isBlank() || dimension == null || dimension.isBlank()) {
+            throw new TaskException(TaskErrorCode.NOT_READY, "session/world identity not ready",
+                    "clientId=" + clientId + " sessionId=" + sessionId + " worldToken=" + worldToken + " dimension=" + dimension);
+        }
+        if (!host.controllable()) {
+            throw new TaskException(TaskErrorCode.NOT_READY, "player not controllable (screen open or takeover)");
+        }
         String reqClient = params.has("clientId") && !params.get("clientId").isJsonNull()
                 ? params.get("clientId").getAsString() : clientId;
         if (reqClient == null || reqClient.isBlank()) reqClient = clientId;
@@ -241,8 +254,8 @@ public final class TaskManager {
             t.session.pause();
             host.releaseInput();
             t.state = TaskState.PAUSED;
-            touch(t, nowMs);
             t.needReplan = false;
+            touch(t, nowMs);
             return snapshot(t);
         }
         throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "task is not running", t.state.name());
@@ -290,7 +303,7 @@ public final class TaskManager {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "expectedVersion required");
         }
         int expectedVersion = params.get("expectedVersion").getAsInt();
-        int currentVersion = t == active && t.session != null ? t.session.version() : t.programVersion;
+        int currentVersion = t.programVersion;
         if (expectedVersion != currentVersion) {
             throw new TaskException(TaskErrorCode.STALE_VERSION, "stale program version",
                     "expected=" + expectedVersion + " current=" + currentVersion);
@@ -301,28 +314,30 @@ public final class TaskManager {
         ProgramCompiler.CompiledProgram compiled = parser.parse(params.getAsJsonObject("program"));
         if (t == active && t.session != null) {
             boolean wasPaused = t.state == TaskState.PAUSED;
-            boolean ok = t.session.modify(compiled, expectedVersion);
+            int sessionExpected = t.programVersion - t.sessionVersionBase;
+            boolean ok = t.session.modify(compiled, sessionExpected);
             if (!ok) throw new TaskException(TaskErrorCode.STALE_VERSION, "session rejected modify", "expected=" + expectedVersion);
             t.program = compiled;
-            t.programVersion = t.session.version();
+            t.programVersion = t.sessionVersionBase + t.session.version();
             if (wasPaused) {
-                t.session.pause();
+                if (t.session.state() == GeoPathTaskSession.State.RUNNING) t.session.pause();
                 t.state = TaskState.PAUSED;
             } else {
                 t.state = TaskState.RUNNING;
                 t.activeStartedMs = nowMs;
             }
             host.releaseInput();
-            t.needReplan = wasPaused;
+            t.needReplan = false;
             t.stepTicks = 0;
-            t.trail = t.session.trail();
-            t.currentStep = lastSegment(t.trail);
+            GeoPathTaskSession.Progress pr = t.session.progress();
+            t.trail = pr.currentStepPath() == null ? "" : pr.currentStepPath();
+            t.currentStep = pr.currentStep();
             touch(t, nowMs);
             return snapshot(t);
         }
         t.program = compiled;
         t.programVersion = currentVersion + 1;
-        t.needReplan = true;
+        t.needReplan = false;
         touch(t, nowMs);
         return snapshot(t);
     }
@@ -338,7 +353,19 @@ public final class TaskManager {
         return out;
     }
 
-    /** Advances the single active task by one tick. Returns snapshot of active task if any. */
+    /** Wall-clock deadline check only; never advances the interpreter (called while idle). */
+    public synchronized JsonObject checkTimeouts(long nowMs) {
+        setNow(nowMs);
+        if (active == null || active.terminal() || active.state != TaskState.RUNNING) return null;
+        if (active.timeoutMs > 0 && activeElapsed(active, nowMs) >= active.timeoutMs) {
+            timeout(active, nowMs);
+            return snapshot(active);
+        }
+        active.updatedAtMs = nowMs;
+        return snapshot(active);
+    }
+
+    /** Advances the single active task by one player_state tick (never call while idle). */
     public synchronized JsonObject tick(long nowMs) {
         setNow(nowMs);
         if (active == null) return null;
@@ -448,7 +475,6 @@ public final class TaskManager {
 
     public synchronized void onPlayerTakeover(long nowMs) {
         failAll(nowMs, TaskState.FAILED, TaskErrorCode.PLAYER_TAKEOVER, "player takeover (screen open / uncontrollable)");
-        connected = false;
     }
 
     public synchronized void shutdown(long nowMs) {
@@ -513,7 +539,7 @@ public final class TaskManager {
 
     private void startTask(Task t, long nowMs) {
         if (t.session == null) t.session = new GeoPathTaskSession(t.program);
-        t.programVersion = t.session.version();
+        t.sessionVersionBase = t.programVersion;
         t.session.start();
         t.state = TaskState.RUNNING;
         t.startedAtMs = nowMs;
@@ -535,6 +561,7 @@ public final class TaskManager {
         t.lastResult = result;
         t.error = error;
         t.failedStep = failedStep;
+        t.needReplan = terminal == TaskState.FAILED || terminal == TaskState.TIMEOUT;
         t.feedbackSeq++;
         if (terminal == TaskState.COMPLETED) {
             t.currentStep = "COMPLETED";
@@ -616,7 +643,7 @@ public final class TaskManager {
         o.addProperty("worldToken", t.worldToken);
         o.addProperty("dimension", t.dimension);
         o.addProperty("state", t.state.name());
-        int version = t == active && t.session != null ? t.session.version() : t.programVersion;
+        int version = t == active && t.session != null ? t.sessionVersionBase + t.session.version() : t.programVersion;
         o.addProperty("programVersion", version);
         o.addProperty("feedbackSeq", t.feedbackSeq);
         String trail = t.trail;
