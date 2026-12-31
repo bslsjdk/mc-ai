@@ -102,7 +102,11 @@ fi
 echo "client pid=${CLIENT_PID:-unknown}"
 
 echo "== start mc-ai-task service"
-"$TASK_SERVICE_BIN" --endpoint "$ENDPOINT" --api-endpoint "$API_ENDPOINT" \
+TASK_SERVICE_ARGS=(--endpoint "$ENDPOINT" --api-endpoint "$API_ENDPOINT")
+# E2E needs a controlled test channel for the player-takeover scenario. It is an HTTP RPC
+# method on the task service (same single bridge connection), never a second bridge client.
+if [ "$MODE" = "e2e" ]; then TASK_SERVICE_ARGS+=(--allow-test-commands); fi
+"$TASK_SERVICE_BIN" "${TASK_SERVICE_ARGS[@]}" \
   > "$TASK_LOG" 2>&1 &
 TASK_PID=$!
 SVC_READY=0
@@ -127,23 +131,21 @@ else
   fi
 fi
 
-bridge_cmd() {
-  python3 - "$ENDPOINT" "$1" <<'PY'
-import json, socket, sys, time
+service_cmd() {
+  python3 - "$API_ENDPOINT" "$1" <<'PY'
+import json, sys, time, urllib.request
 ep = json.load(open(sys.argv[1]))
 cmd = sys.argv[2]
-s = socket.create_connection(("127.0.0.1", int(ep["port"])), timeout=5)
-s.settimeout(2)
-auth = {"type": "auth", "protocol": ep.get("protocolVersion", "1.0"), "token": ep["token"]}
-s.sendall((json.dumps(auth) + "\n").encode())
-buf = b""
-while b"\n" not in buf:
-    chunk = s.recv(4096)
-    if not chunk: break
-    buf += chunk
-s.sendall((json.dumps({"type": cmd}) + "\n").encode())
-time.sleep(0.15)
-s.close()
+body = {"protocolVersion": "1.0", "requestId": "script-%d" % int(time.time() * 1000),
+        "method": "client.command", "params": {"type": cmd}}
+req = urllib.request.Request(ep["rpcUrl"], data=json.dumps(body).encode(),
+                             headers={"Authorization": "Bearer " + ep["token"],
+                                      "Content-Type": "application/json"})
+try:
+    with urllib.request.urlopen(req, timeout=8) as r:
+        print(r.read().decode())
+except Exception as e:
+    print("service_cmd_error", e)
 PY
 }
 
@@ -157,10 +159,10 @@ DIM=0
 DISC=0
 while kill -0 "$PROBE_PID" 2>/dev/null; do
   if [ "$TAKEN" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_TAKEOVER_READY' "$WORK/probe.out" 2>/dev/null; then
-    echo "== trigger player takeover via real open_inventory agent command"
-    bridge_cmd open_inventory || true
+    echo "== trigger player takeover via task-service client.command open_inventory"
+    service_cmd open_inventory || true
     sleep 2
-    bridge_cmd close_screen || true
+    service_cmd close_screen || true
     TAKEN=1
   fi
   if [ "$DIM" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_DIMENSION_READY' "$WORK/probe.out" 2>/dev/null; then

@@ -96,6 +96,7 @@ class GeoPathTaskServiceRuntimeTest {
         int guard = 0;
         while (session.state() == GeoPathTaskSession.State.RUNNING && guard++ < 20) session.tick(host);
         assertEquals(GeoPathTaskSession.State.COMPLETED, session.state());
+        assertTrue(session.trail().contains("LookAt("), "completed trail=" + session.trail());
         GeoPathTaskSession.Progress done = session.progress();
         assertEquals(3, done.stepsCompleted());
         assertFalse(session.trail().isEmpty(), "completed task keeps its last path in trail()");
@@ -188,6 +189,13 @@ class GeoPathTaskServiceRuntimeTest {
         assertTrue(host.lookSettled(20f, 0f));
         assertFalse(host.lookSettled(90f, 0f));
         assertFalse(host.inputHeld());
+        // Non-player messages (e.g. blocks_snapshot / world_state) must not replace last/tick.
+        JsonObject blocks = new JsonObject();
+        blocks.addProperty("type", "resync_begin");
+        assertNull(host.applyMessage(blocks));
+        assertEquals(1.25, host.lastState().x(), 1e-9);
+        assertNull(host.applyMessage(world));
+        assertEquals(1.25, host.lastState().x(), 1e-9);
 
         // releaseInput is safe/idempotent, and tick-driven move without state fails fast (no read).
         host.releaseInput();

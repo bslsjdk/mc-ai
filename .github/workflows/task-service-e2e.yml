@@ -27,6 +27,9 @@ concurrency:
 jobs:
   task-service-e2e:
     name: task-service-e2e (${{ matrix.version }})
+    # Keep normal PR/push CI light: only 1.21.1 E2E runs automatically; full version matrix
+    # is run explicitly via workflow_dispatch after the baseline is green.
+    if: github.event_name == 'workflow_dispatch' || matrix.version == '1.21.1'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -109,6 +112,7 @@ jobs:
 
   task-service-soak:
     name: task-service-soak (26.3 round ${{ matrix.round }})
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:

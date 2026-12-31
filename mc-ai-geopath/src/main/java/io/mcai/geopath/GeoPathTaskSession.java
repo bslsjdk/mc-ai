@@ -353,6 +353,8 @@ public final class GeoPathTaskSession {
                 if (top instanceof PrimFrame prim) {
                     boolean done = stepPrimitive(prim, host);
                     if (done) {
+                        String donePath = currentPath();
+                        if (!donePath.isEmpty()) lastActivePath = donePath;
                         completedSteps++;
                         stack.pop();
                         continue;
