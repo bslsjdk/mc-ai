@@ -271,7 +271,7 @@ public final class GeoPathTaskServiceProbe {
                 + " path=" + (snap.has("currentStepPath") && !snap.get("currentStepPath").isJsonNull() ? snap.get("currentStepPath").getAsString() : "")
                 + " progress=" + snap.get("progress")
                 + " player=" + snap.get("player")
-                + " detail=" + (snap.has("detail") && !snap.get("detail").isJsonNull() ? snap.get("detail").getAsString() : "")
+                + " error=" + snap.get("error")
                 + " lastResult=" + snap.get("lastResult");
     }
 
@@ -319,6 +319,7 @@ public final class GeoPathTaskServiceProbe {
     }
 
     private static JsonObject waitProgram(int ticks, String tag) {
+        if (ticks < 0 || ticks > 200) throw new IllegalArgumentException("WAIT ticks must be <= GeoPath3D maxWaitTicks 200: " + ticks);
         JsonObject node = node("WAIT");
         node.addProperty("ticks", ticks);
         JsonObject program = new JsonObject();
@@ -497,7 +498,7 @@ public final class GeoPathTaskServiceProbe {
                 "server=" + serverName + " hasSubmit=" + hasTool + " taskGet=" + mcpTask);
 
         // modify: stale rejected; matching accepted; paused modify keeps PAUSED
-        JsonObject waitLong = waitProgram(250, "long");
+        JsonObject waitLong = waitProgram(150, "long");
         JsonObject mSnap = submit("e2e-modify-" + System.nanoTime(), waitLong, null, 30000L);
         String mId = taskId(mSnap);
         JsonObject mRun = waitState(mId, Set.of("RUNNING"), 5000);
@@ -520,7 +521,7 @@ public final class GeoPathTaskServiceProbe {
                 "stale=" + staleCode + " stateAfterStale=" + state(afterStale)
                         + " version=" + modified.get("programVersion") + " final=" + state(mDone));
         // paused modify semantics
-        JsonObject pSnap = submit("e2e-modify-paused-" + System.nanoTime(), waitProgram(250, "long"), null, 30000L);
+        JsonObject pSnap = submit("e2e-modify-paused-" + System.nanoTime(), waitProgram(150, "long"), null, 30000L);
         String pId = taskId(pSnap);
         waitState(pId, Set.of("RUNNING"), 5000);
         control("task.pause", pId, null);
@@ -570,7 +571,7 @@ public final class GeoPathTaskServiceProbe {
                         + " state=" + state(cPost) + " complete=" + cResult.get("complete"));
 
         // timeout
-        JsonObject tSnap = submit("e2e-timeout-" + System.nanoTime(), waitProgram(300, "timeout"), null, 900L);
+        JsonObject tSnap = submit("e2e-timeout-" + System.nanoTime(), waitProgram(150, "timeout"), null, 900L);
         String tId = taskId(tSnap);
         JsonObject tDone = waitTerminal(tId, 8000);
         JsonObject tResult = result(tId);
@@ -646,7 +647,7 @@ public final class GeoPathTaskServiceProbe {
 
         // player takeover via real open_inventory command (script coordinates after READY)
         waitReady(15000);
-        JsonObject toTask = submit("e2e-takeover-" + System.nanoTime(), waitProgram(300, "takeover"), null, 30000L);
+        JsonObject toTask = submit("e2e-takeover-" + System.nanoTime(), waitProgram(150, "takeover"), null, 30000L);
         String toId = taskId(toTask);
         waitState(toId, Set.of("RUNNING"), 5000);
         System.out.println("GEO_TASK_SERVICE_PROBE_TAKEOVER_READY task=" + toId);
@@ -663,7 +664,7 @@ public final class GeoPathTaskServiceProbe {
         waitReady(15000);
 
         // dimension/world change (script coordinates after READY)
-        JsonObject dimTask = submit("e2e-dimension-" + System.nanoTime(), waitProgram(300, "dimension"), null, 30000L);
+        JsonObject dimTask = submit("e2e-dimension-" + System.nanoTime(), waitProgram(150, "dimension"), null, 30000L);
         String dimId = taskId(dimTask);
         waitState(dimId, Set.of("RUNNING"), 5000);
         System.out.println("GEO_TASK_SERVICE_PROBE_DIMENSION_READY task=" + dimId);
@@ -688,7 +689,7 @@ public final class GeoPathTaskServiceProbe {
         }
 
         // client disconnect: last scenario; script stops client after READY
-        JsonObject dcTask = submit("e2e-disconnect-" + System.nanoTime(), waitProgram(300, "disconnect"), null, 30000L);
+        JsonObject dcTask = submit("e2e-disconnect-" + System.nanoTime(), waitProgram(150, "disconnect"), null, 30000L);
         String dcId = taskId(dcTask);
         waitState(dcId, Set.of("RUNNING"), 5000);
         System.out.println("GEO_TASK_SERVICE_PROBE_DISCONNECT_READY task=" + dcId);
