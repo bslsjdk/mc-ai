@@ -57,7 +57,7 @@ public final class BridgeAgent {
                 if (addHook != null && addDesc != null) {
                     java.util.Map<String, String> extra = new java.util.LinkedHashMap<>();
                     extra.put(addHook + addDesc.replace('.', '/'), "onAddEntityPacket");
-                    instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), extra));
+                    instrumentation.addTransformer(new PacketHookTransformer(packetTarget.replace('.', '/'), extra, true));
                     System.out.println("MC_AI_AGENT_ADD_ENTITY_PACKET_HOOK_ADDED " + addHook + addDesc);
                     System.out.flush();
                 }
