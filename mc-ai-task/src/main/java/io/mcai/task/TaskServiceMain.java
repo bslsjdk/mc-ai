@@ -108,7 +108,8 @@ public final class TaskServiceMain {
         host.applyMessage(firstPlayerMsg);
         TaskManager manager = new TaskManager(new TaskProgramParser(), host, maxHistory, maxTasks,
                 idemTtl, defaultTimeout, maxStepTicks);
-        TaskMcpEndpoint api = new TaskMcpEndpoint(manager, client, allowTestCommands);
+        BlockingQueue<String> testCommands = new LinkedBlockingQueue<>();
+        TaskMcpEndpoint api = new TaskMcpEndpoint(manager, testCommands::offer, allowTestCommands);
         api.start();
         api.writeEndpointFile(apiEndpointFile);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -140,6 +141,15 @@ public final class TaskServiceMain {
                 break;
             }
             long now = System.currentTimeMillis();
+            String cmd;
+            while (bridgeUp && (cmd = testCommands.poll()) != null) {
+                try {
+                    client.send(BridgeClient.message(cmd));
+                } catch (IOException e) {
+                    item = EOF;
+                    break;
+                }
+            }
             if (item == EOF) {
                 manager.onClientDisconnected(now);
                 System.err.println("MC_AI_TASK_SERVICE_BRIDGE_DISCONNECTED (HTTP still queryable; no auto reconnect)");

@@ -29,7 +29,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
     private static final int MAX_BODY = 512 * 1024;
     private final TaskManager manager;
     private final String token;
-    private final io.mcai.bridge.protocol.BridgeClient bridge;
+    private final java.util.function.Consumer<String> commandSink;
     private final boolean allowTestCommands;
     private final AtomicLong ids = new AtomicLong();
     private HttpServer server;
@@ -44,14 +44,14 @@ public final class TaskMcpEndpoint implements AutoCloseable {
         this(manager, token, null, false);
     }
 
-    public TaskMcpEndpoint(TaskManager manager, io.mcai.bridge.protocol.BridgeClient bridge, boolean allowTestCommands) {
-        this(manager, randomToken(), bridge, allowTestCommands);
+    public TaskMcpEndpoint(TaskManager manager, java.util.function.Consumer<String> commandSink, boolean allowTestCommands) {
+        this(manager, randomToken(), commandSink, allowTestCommands);
     }
 
-    public TaskMcpEndpoint(TaskManager manager, String token, io.mcai.bridge.protocol.BridgeClient bridge, boolean allowTestCommands) {
+    public TaskMcpEndpoint(TaskManager manager, String token, java.util.function.Consumer<String> commandSink, boolean allowTestCommands) {
         this.manager = manager;
         this.token = token;
-        this.bridge = bridge;
+        this.commandSink = commandSink;
         this.allowTestCommands = allowTestCommands;
     }
 
@@ -281,7 +281,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
     }
 
     private JsonObject clientCommand(JsonObject params) {
-        if (!allowTestCommands || bridge == null) {
+        if (!allowTestCommands || commandSink == null) {
             throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "client.command disabled (test-only; start with --allow-test-commands)");
         }
         if (!params.has("type") || !params.get("type").isJsonPrimitive()) {
@@ -291,14 +291,10 @@ public final class TaskMcpEndpoint implements AutoCloseable {
         if (!"open_inventory".equals(type) && !"close_screen".equals(type)) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unsupported test command", type);
         }
-        try {
-            bridge.send(io.mcai.bridge.protocol.BridgeClient.message(type));
-        } catch (IOException e) {
-            throw new TaskException(TaskErrorCode.INTERNAL_ERROR, "bridge send failed", String.valueOf(e));
-        }
+        commandSink.accept(type);
         JsonObject data = new JsonObject();
         data.addProperty("type", type);
-        data.addProperty("sent", true);
+        data.addProperty("queued", true);
         return data;
     }
 
