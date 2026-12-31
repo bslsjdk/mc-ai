@@ -99,4 +99,14 @@ AND, OR, NOT, ITERATION_AT_LEAST, VARIABLE_EQUALS, ENTITY_NEAR, VELOCITY_BELOW`�
 ## 7. 1.21.1 真机证据与已知限制（head 036ffbc，run 53036612998）
 - E2E 全部 ok=true：auth_required、pause_resume_move（COMPLETED）、mcp_interface、modify_stale_and_apply（STALE_VERSION/version1/COMPLETED）、modify_paused_preserved、cancel（CANCELLED）、timeout（TIMEOUT）、idempotency（同 taskId/IDEMPOTENCY_CONFLICT）、queue_priority（onlyOne/order）、player_takeover（PLAYER_TAKEOVER）、dimension_switch（WORLD_CHANGED）、client_disconnect（CLIENT_DISCONNECTED、serviceAlive=true）；`TASK_E2E_OK`。
 - 资源：service RSS 128.5MB、threads 27、CPU 12.5%（42s e2e 含启动）。
-- 限制：request_blocks 窗口 ±16 x / ±2 y / ±16 z（33×5×33=5445 ≤ BlockSampler 8192）；外部任务 MOVE 目标需在窗口内；takeover 仅检测 `controllable=false`/screen open（手动移动未检测为已知限制）；client.command 为 CI/test-only；26.3/26.4.1 matrix + soak 结果待 workflow_dispatch 完成后补充。
+- 限制：request_blocks 窗口 ±16 x / ±2 y / ±16 z（33×5×33=5445 ≤ BlockSampler 8192）；外部任务 MOVE 目标需在窗口内；takeover 仅检测 `controllable=false`/screen open（手动键盘移动未检测为已知限制）；client.command 为 CI/test-only；paused 期间不计 task timeout；桥断开后不自动重连/不恢复旧任务；单客户端同一时刻仅一个非终态控制任务；modify=整程序替换+重启解释器；仅支持已实现节点/条件，其它 UNSUPPORTED_*；不支持手动键盘移动检测。
+
+## 8. 最终三版本 + soak 证据（head 45029be，dispatch run 53038940391）
+- 1.21.1 job 164233350484 success（artifact 18360486047）：`TASK_E2E_OK`，12 场景全过（含 dimension 新会话 waitReady、disconnect serviceAlive=true）。
+- 26.3 job 164233350801 success（artifact 18361195464）：`TASK_E2E_OK`。
+- 26.4.1 job 164233350777 success（artifact 18361825320）：`TASK_E2E_OK`。
+- soak 26.3 round1 job 164233350716 success（artifact 18360611196）、round2 job 164233350805 success（artifact 18360162049）：两轮均 `tasks=10 success=10 failed=0 exceptions=0 input_not_released=0 state_inconsistencies=0`。
+  - r1：submit_avg 44.30ms p95 52ms、feedback_avg 96.00ms、completion_avg 5563.70ms；service_rss 66.7→222.9MB、threads 24→34、CPU delta 5920ms/59.5s。
+  - r2：submit_avg 44.60ms p95 54ms、feedback_avg 97.90ms、completion_avg 5576.30ms；service_rss 65.7→226.5MB、threads 23→35、CPU delta 6450ms/59.7s；client RSS sleep ~1.41–1.46GB、threads 38/39→34/35。
+- Java CI（run 53038839557，head 45029be）：attempt1 整体仅 `client-memory-longrun-versions (26.3)` 失败，根因是既有 `GeoPathProgramProbe` round 40 在长时间 move 到 x=240.5 附近报 `move failed: recovery failed: PLAYER_STATE_UNSTABLE player moved while collecting the new snapshot`，随后 rendered cycle2 缺 failures=0/rounds 统计；该 probe 走 `GeoPathProgramRunner`/`GeoPathBridgeHost`，与 Stage6 TaskSession/BridgeHost tick 改动无关（同长稳中 task probe 多次通过、26.4.1 longrun 通过、其余 43 个 Java CI job success）。已对同 head 执行 `rerun-failed-jobs`（未放宽/删除测试），**attempt2 completed success**；此为既有长稳不稳定点，非 Stage6 失败。
+- PR #157 已合并：merge commit `40d20a2846bcce2269b641541a812d70843d02ac`（main HEAD）；三版本+两轮 soak run 53038940391 全 success。
