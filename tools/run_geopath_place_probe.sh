@@ -342,6 +342,7 @@ for LOOP in $(seq 1 1400); do
         echo "setblock $TX $((TY+1)) $TZ minecraft:air" >&3
         echo "setblock $TX $((TY+2)) $TZ minecraft:air" >&3
         echo "tp Tester $(awk -v x="$TX" 'BEGIN{printf "%.2f", x+0.5}') $TY $(awk -v z="$TZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
+        echo "effect give Tester minecraft:jump_boost 5 4" >&3
         echo "execute if items entity Tester armor.chest minecraft:elytra run say DIAG_ELYTRA_CHEST_YES" >&3
         echo "execute unless items entity Tester armor.chest minecraft:elytra run say DIAG_ELYTRA_CHEST_NO" >&3
         GIVEN_ELYTRA_LAUNCH=1
