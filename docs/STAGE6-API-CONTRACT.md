@@ -1,0 +1,113 @@
+# Stage 6 API 契约（Task Service）
+
+协议版本：`1.0`。所有 JSON 字段为 camelCase。HTTP 仅绑定 `127.0.0.1` 随机端口。
+
+## 1. 端点文件（`--api-endpoint`）
+```json
+{
+  "protocolVersion": "1.0",
+  "url": "http://127.0.0.1:PORT",
+  "mcpUrl": "http://127.0.0.1:PORT/mcp",
+  "rpcUrl": "http://127.0.0.1:PORT/rpc",
+  "token": "<random 256-bit hex>",
+  "serverInfo": {"name": "mc-ai-task-service", "version": "0.1.0"}
+}
+```
+鉴权：`Authorization: Bearer <token>`；缺失/错误 → `UNAUTHORIZED`（MCP 用 JSON-RPC
+error code -32001 / HTTP 401）。
+
+## 2. `/rpc` 直接 JSON-RPC 风格
+请求：`{"protocolVersion":"1.0","requestId":"req-1","method":"task.submit","params":{...}}`
+响应成功：`{"protocolVersion":"1.0","requestId":"req-1","ok":true,"data":{...}}`
+失败：`{"protocolVersion":"1.0","requestId":"req-1","ok":false,"error":{"code":"...","message":"...","detail":"..."}}`
+
+示例：
+```bash
+TOKEN=$(python3 -c "import json;print(json.load(open('/tmp/api-endpoint.json'))['token'])")
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"protocolVersion":"1.0","requestId":"r1","method":"task.submit","params":{"requestId":"req-1","idempotencyKey":"k1","priority":10,"program":{"root":{"type":"WAIT","ticks":20}}}}' \
+  http://127.0.0.1:PORT/rpc
+```
+
+## 3. MCP `/mcp`（Streamable/JSON-RPC 2.0 JSON 响应）
+- `initialize` → `{protocolVersion:"2025-06-18", capabilities:{tools:{}}, serverInfo:{name:"mc-ai-task-service",version:"0.1.0"}}`
+- `ping` → `{}`
+- `tools/list` → tools：`task.submit, task.get, task.list, task.pause, task.resume, task.modify, task.cancel, task.get_result`
+- `tools/call` `{name, arguments}` → `{content:[{type:"text",text:"<json snapshot/result>"}], isError:false}`
+MCP curl:
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task.get","arguments":{"taskId":"t-1"}}}' \
+  http://127.0.0.1:PORT/mcp
+```
+
+## 4. 方法
+- `task.submit` params：`requestId`（必填）, `idempotencyKey`（必填）, `clientId`（可选，默认当前唯一客户端）, `priority`（可选，默认 0）, `timeoutMs`（可选，默认 120000）, `stepTimeoutTicks`（可选）, `program`（必填，AST）或 `programVersion`（可选 client-side label）。
+  返回 `TaskSnapshot`；排队时 `state=QUEUED`，获得控制权后 `RUNNING`。幂等：同 key+同 payload 返回原 snapshot；同 key 不同 payload → `IDEMPOTENCY_CONFLICT`。
+- `task.get` params `{taskId}` → snapshot
+- `task.list` params `{state?, clientId?, includeTerminal?}` → `{tasks:[snapshot...], queue:[taskId...]，total, activeTaskId}`
+- `task.pause` `{taskId}` → snapshot（非 RUNNING → `TASK_STATE_INVALID`；立即释放输入）
+- `task.resume` `{taskId}` → snapshot（非 PAUSED → `TASK_STATE_INVALID`）
+- `task.modify` `{taskId, expectedVersion, program}` → snapshot（旧 version → `STALE_VERSION`; terminal → `TASK_ALREADY_TERMINAL`; 版本++，重启解释器；PAUSED 保持 PAUSED）
+- `task.cancel` `{taskId}` → snapshot；重复 cancel 返回 CANCELLED（幂等）；其它终态 → `TASK_ALREADY_TERMINAL`
+- `task.get_result` `{taskId}` → `{taskId,state,lastResult,error,failedStep,finishedAtMs}`；未终态返回当前快照+`TASK_STATE_INVALID`? 约定：非终态返回 `{state,...}` 且 `complete:false`（不伪成功）；终态 `complete:true`。
+
+## 5. Snapshot
+```json
+{
+  "protocolVersion":"1.0","taskId":"t-...","requestId":"req-1","idempotencyKey":"k1",
+  "clientId":"client","sessionId":"session","worldToken":"world","dimension":"minecraft:overworld",
+  "state":"RUNNING","programVersion":0,"feedbackSeq":7,
+  "currentStep":"Move","currentStepPath":"Sequence[0]/Move",
+  "progress":{"steps":3,"completed":1,"stepTicks":20,"stackDepth":2},
+  "player":{"x":0.5,"y":-60.0,"z":0.5,"tick":123,"onGround":true,"controllable":true,"inWater":false,"flying":false},
+  "createdAtMs":0,"updatedAtMs":0,"startedAtMs":0,"finishedAtMs":null,
+  "lastResult":null,"error":null,"failedStep":null,
+  "canContinue":true,"needReplan":false,"queuePosition":null
+}
+```
+`currentStep/currentStepPath/progress` 来自 session（适配 B 的 Progress；缺失时用 trail/detail/自测步数近似并标注）。
+`feedbackSeq` 每次状态/进度/结果变化递增，客户端应忽略旧 `programVersion`/`feedbackSeq`。
+状态：`CREATED/QUEUED/RUNNING/PAUSED/COMPLETED/FAILED/CANCELLED/TIMEOUT`。
+错误对象：`{code,message,detail,step}`；`error.code` 同错误码表。
+`canContinue` 仅在 RUNNING/PAUSED 为 true；终态 false。`needReplan` 在 PAUSED/MODIFY 后为 true（提示外部 Agent 可重规划；不影响自动继续）。
+
+## 6. 程序 AST
+顶层：`{"root": <Node>, "subroutines": {"name": <Node>}}`
+Node：
+```json
+{"type":"SEQUENCE","steps":[<Node>...]}
+{"type":"MOVE","mode":"WALK|SPRINT|SNEAK","target":{"type":"WORLD_POSITION","x":1.5,"y":-60,"z":2.5}}
+{"type":"MOVE","mode":"WALK","target":{"type":"BLOCK_CENTER","x":1,"y":-60,"z":2}}
+{"type":"WAIT","ticks":20}
+{"type":"LOOK_AT","yaw":90,"pitch":0}
+{"type":"LOOP","maxIterations":3,"until":{"type":"ITERATION_AT_LEAST","count":2},"body":<Node>}
+{"type":"NESTED_LOOP","maxOuterIterations":2,"maxInnerIterations":2,"until":<Cond>,"body":<Node>}
+{"type":"CONDITIONAL","condition":<Cond>,"then":<Node>,"else":<Node>}
+{"type":"RETRY","maxAttempts":3,"body":<Node>}
+{"type":"FALLBACK","alternatives":[<Node>,<Node>]}
+{"type":"SUBROUTINE","name":"walk","params":{}}
+{"type":"STOP"}
+```
+Condition：
+```json
+{"type":"ON_GROUND"}
+{"type":"TICK_AT_LEAST","tick":100}
+{"type":"BLOCK_AT","x":1,"y":-61,"z":2,"expected":"minecraft:grass_block"}
+{"type":"DISTANCE_TO","x":5.5,"y":-60,"z":0.5,"maxDistance":2.0}
+{"type":"POSITION_IN_REGION","minX":0,"minY":-61,"minZ":0,"maxX":5,"maxY":-59,"maxZ":5}
+{"type":"AND","conditions":[...]}
+{"type":"OR","conditions":[...]}
+{"type":"NOT","condition":<Cond>}
+{"type":"ITERATION_AT_LEAST","count":2}
+{"type":"VARIABLE_EQUALS","name":"k","value":"v"}
+{"type":"ENTITY_NEAR","entityId":123,"maxDistance":3.0}
+{"type":"VELOCITY_BELOW","maxSpeed":0.1}
+```
+未实现类型 → `UNSUPPORTED_NODE`/`UNSUPPORTED_CONDITION`；超限/编译失败 → `PROGRAM_INVALID`（detail 含 errors）。AST 大小上限 512KB、节点 512、递归深度 64；GeoPath3D 编译额外应用 `caps.limits()`。
+
+## 7. 错误码
+`INVALID_ARGUMENT, NOT_FOUND, CONFLICT, STALE_VERSION, IDEMPOTENCY_CONFLICT,
+TASK_STATE_INVALID, TASK_ALREADY_TERMINAL, NOT_READY, CLIENT_DISCONNECTED,
+SESSION_CHANGED, TIMEOUT, UNSUPPORTED_NODE, UNSUPPORTED_CONDITION, PROGRAM_INVALID,
+UNAUTHORIZED, INTERNAL_ERROR`。
