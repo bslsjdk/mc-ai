@@ -55,3 +55,8 @@
 
 ## trident 真机证据（PR #150 run 52866515194）
 - 1.21.1/26.3/26.4.1 均通过 strict 校验 `GEO_OPS_PROBE_TRIDENT_OK`（投掷真实 trident 实体 + 库存 1→0）；`trident` 三版 AVAILABLE；loyalty 收回/耐久未实现不宣称。
+
+
+## PR #151 最终（trident + JVM combo）
+- run 52875529024 全绿：三版 place/entity/external 通过；三版 optin 严格校验通过（含 trident）；长稳 2-cycle 0 失败；JVM combo A/B 15/15 日志通过 strict。
+- trident 矩阵 1.21.1/26.3/26.4.1 AVAILABLE；1.21.1 villager 仍为 diagnostic-only（技术限制，不标 supported）。
