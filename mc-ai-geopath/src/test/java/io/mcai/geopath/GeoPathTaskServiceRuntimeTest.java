@@ -96,6 +96,7 @@ class GeoPathTaskServiceRuntimeTest {
         int guard = 0;
         while (session.state() == GeoPathTaskSession.State.RUNNING && guard++ < 20) session.tick(host);
         assertEquals(GeoPathTaskSession.State.COMPLETED, session.state());
+        assertTrue(session.trail().contains("LookAt("), "completed trail=" + session.trail());
         GeoPathTaskSession.Progress done = session.progress();
         assertEquals(3, done.stepsCompleted());
         assertFalse(session.trail().isEmpty(), "completed task keeps its last path in trail()");
