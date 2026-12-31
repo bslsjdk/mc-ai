@@ -98,3 +98,10 @@
 - combo（两者同时）：RSS peak 均 **877.1MB**（872.1-892.9），CPU 均 **20840ms**（19950-21580）。
 - 对比此前 baseline 1054.0MB/26790ms：combo 约 -177MB（-17%）/ -5950ms（-22%）；serialgc 最省 RSS（~920MB）但 CPU 比 combo 高；activecpu2 单用省 CPU 明显。
 - 结论：仍未改默认（属候选启动参数，需真机稳定性/兼容性确认）；记录为后续默认关 opt-in 候选，不宣称定论。
+
+
+## 13. 26.3/26.4.1 JVM combo 深化 A/B（PR #153 run 52918659313）
+- 作业 `resource-jvm-combo-versions` 两个版本均 success：baseline vs combo（`-XX:ActiveProcessorCount=2 -XX:+UseSerialGC`）各 2 轮 10min headless 长稳，全部 `failures=0`（每 cycle 47-48 rounds），combo 下 10min 渲染长稳 failure=0，combo 下 grindstone/brewing/crossbow 三个真实 opt-in 操作 strict 通过。
+- 26.3：baseline 首轮 RSS 1594.2MB/threads45、次轮 1486.8MB/45；combo 两轮 **1299.6/1307.3MB，threads 35**（RSS 约 -300~-380MB，线程 45→35），2 轮均 0 失败。
+- 26.4.1：baseline 首轮 1309.8MB/threads50、次轮 1110.6MB/40；combo 两轮 1118.8/1106.9MB、threads40（首轮线程 50→40，RSS 次轮基本持平 ~1110 vs 1107；波动大），2 轮均 0 失败。
+- 组合结论：combo 在三版均不破坏 join/旧 ops/长稳/代表 opt-in（grindstone/brewing/crossbow）；26.3/1.21.1 收益明显（RSS/线程/CPU），26.4.1 仅首轮线程与少量 RSS 收益、需更多轮确认；**默认不改**，继续保持候选、若后续采用需默认关 opt-in 参数+更多真机稳定性验证。
