@@ -330,16 +330,16 @@ for LOOP in $(seq 1 1400); do
       LXYZ=$(read_marker_xyz GEO_OPS_PROBE_ELYTRA_LAUNCH)
       LX=$(echo "$LXYZ" | awk '{print $1}'); LY=$(echo "$LXYZ" | awk '{print $2}'); LZ=$(echo "$LXYZ" | awk '{print $3}')
       if [ -n "$LX" ] && [ -n "$LZ" ]; then
-        # Clear the landing column and put a stone floor below it so a failed glide does
-        # not end in water/other leftover blocks left by earlier stages.
-        TX=$(awk -v x="$LX" 'BEGIN{printf "%d", x+0.5}')
-        TZ=$(awk -v z="$LZ" 'BEGIN{printf "%d", z+0.5}')
-        TY=$(awk -v y="$LY" 'BEGIN{printf "%d", y}')
+        # Prepare a clean 1x1 launch pad under the player (no y teleport: server/client
+        # position sync for a 10-block teleport proved unreliable across 1.21.1/26.x).
+        TX=$(awk -v x="$LX" 'BEGIN{xi=int(x); if(x<xi && x!=xi) xi--; printf "%d", xi}')
+        TZ=$(awk -v z="$LZ" 'BEGIN{zi=int(z); if(z<zi && z!=zi) zi--; printf "%d", zi}')
+        TY=$(awk -v y="$LY" 'BEGIN{yi=int(y); if(y<yi && y!=yi) yi--; printf "%d", yi}')
         echo "setblock $TX $((TY-1)) $TZ minecraft:stone" >&3
         echo "setblock $TX $TY $TZ minecraft:air" >&3
         echo "setblock $TX $((TY+1)) $TZ minecraft:air" >&3
         echo "setblock $TX $((TY+2)) $TZ minecraft:air" >&3
-        echo "tp Tester $(awk -v x="$LX" 'BEGIN{printf "%.2f", x+0.5}') $(awk -v y="$LY" 'BEGIN{printf "%.2f", y+10.0}') $(awk -v z="$LZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
+        echo "tp Tester $(awk -v x="$TX" 'BEGIN{printf "%.2f", x+0.5}') $TY $(awk -v z="$TZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
         GIVEN_ELYTRA_LAUNCH=1
       fi
     fi
