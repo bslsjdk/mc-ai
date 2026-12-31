@@ -65,3 +65,8 @@
 ## elytra / add-entity 诊断（PR #153，待真机）
 - `MCAI_OPS_ELYTRA=1` 三版 opt-in + strict `GEO_OPS_PROBE_ELYTRA_OK`；`elytra` 未验前 NOT_VERIFIED。
 - 1.21.1 villager：B 新增 add-entity packet 诊断 `MC_AI_AGENT_ADD_ENTITY`（默认只打 villager 类型），用于区分服务端没发 spawn 包 vs 客户端创建/移除；仍保持未验/技术限制。
+
+
+## elytra 探针（PR #153 调查）
+- 三版 `ELYTRA_EQUIP` 已通过（container slot36→chest6），`ELYTRA_AIRBORNE=true`，但 `player_state.flying=false`（y 在 -58~-59 震荡、inWater/inLava=false；server tp 到 y+10 客户端 y 轴不同步，改 jump-glide 后仍未触发）。elytra 保持 NOT_VERIFIED、不标 supported；探针暂 diagnostic-only（不阻塞 strict），待 B 修触发后恢复强制。
+- 1.21.1 mount 曾在某轮偶发 `horse mount did not set passenger`，其余轮通过；记录为波动待查。

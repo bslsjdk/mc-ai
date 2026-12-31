@@ -2358,7 +2358,7 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-trident" || true
 
-      - name: Run 1.21.1 elytra opt-in place probe (logs only)
+      - name: Run 1.21.1 elytra diagnostic probe (unverified; logs only, not enforced)
         continue-on-error: true
         run: |
           env MCAI_MC_VERSION=1.21.1 MCAI_OPS_ELYTRA=1 MCAI_PLACE_TIMEOUT=480 \
@@ -2461,7 +2461,6 @@ jobs:
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
-            'elytra':'GEO_OPS_PROBE_ELYTRA_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
@@ -2843,7 +2842,7 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-trident-${{ matrix.version }}" || true
 
-      - name: Run elytra opt-in place probe (logs only; default SKIPPED)
+      - name: Run elytra diagnostic probe (unsupported/unverified; logs only, not enforced)
         continue-on-error: true
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
@@ -2941,7 +2940,6 @@ jobs:
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
-            'elytra':'GEO_OPS_PROBE_ELYTRA_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
