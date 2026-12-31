@@ -495,6 +495,7 @@ for LOOP in $(seq 1 1400); do
         echo "data get entity @e[type=minecraft:sheep,limit=1] Pos" >&3
         echo "give Tester minecraft:emerald 64" >&3
         echo "give Tester minecraft:wheat 64" >&3
+        ( sleep 2; echo "execute if entity @e[type=minecraft:villager] run say DIAG_V_ALIVE_2S"; echo "data get entity @e[type=minecraft:villager,limit=1] Pos"; sleep 3; echo "execute if entity @e[type=minecraft:villager] run say DIAG_V_ALIVE_5S" ) >&3 &
         GIVEN_VILLAGER=1
       fi
     fi

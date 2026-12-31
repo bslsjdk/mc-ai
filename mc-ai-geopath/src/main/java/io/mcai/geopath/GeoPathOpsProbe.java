@@ -1612,6 +1612,7 @@ public final class GeoPathOpsProbe {
                     }
                 }
             }
+            drainTicks(client, source, 8, deadline);
             Map<String, Integer> bowAfter = requestInventory(client, source, "ops-bow-after", deadline);
             int arrowsBefore = bowBefore.getOrDefault("minecraft:arrow", 0);
             int arrowsAfter = bowAfter.getOrDefault("minecraft:arrow", 0);
@@ -1641,6 +1642,7 @@ public final class GeoPathOpsProbe {
                         }
                     }
                 }
+                drainTicks(client, source, 8, deadline);
                 bowAfter = requestInventory(client, source, "ops-bow-after-r", deadline);
                 arrowsAfter = bowAfter.getOrDefault("minecraft:arrow", 0);
             }
@@ -2722,6 +2724,7 @@ public final class GeoPathOpsProbe {
                             }
                         }
                     }
+                    drainTicks(client, source, 8, deadline);
                     Map<String, Integer> cbAfter = requestInventory(client, source, "ops-crossbow-after-" + attempt, deadline);
                     cbArrowsAfter = cbAfter.getOrDefault("minecraft:arrow", 0);
                     if (cbArrowsAfter < cbArrowsBefore) cbArrowSeen = true;
@@ -2783,6 +2786,7 @@ public final class GeoPathOpsProbe {
                             }
                         }
                     }
+                    drainTicks(client, source, 8, deadline);
                     Map<String, Integer> trAfter = requestInventory(client, source, "ops-trident-after-" + attempt, deadline);
                     trCountAfter = trAfter.getOrDefault("minecraft:trident", 0);
                     if (trCountAfter < trCountBefore) trEntitySeen = true;
@@ -2846,6 +2850,8 @@ public final class GeoPathOpsProbe {
                 long elDeadline = Math.min(deadline, System.currentTimeMillis() + 6000L);
                 int stateLogs = 0;
                 boolean flySent = false;
+                int flySends = 0;
+                long lastFlyAt = 0L;
                 // First jump press from the ground; then a second fresh press while airborne
                 // (some versions/input paths only start fall-flying on an air press).
                 for (int press = 0; press < 2 && !gliding; press++) {
@@ -2855,15 +2861,18 @@ public final class GeoPathOpsProbe {
                         JsonObject st = awaitPlayerStateJson(client, source, pressDeadline);
                         if (st == null) break;
                         elResult = st;
-                        if (!st.get("onGround").getAsBoolean() && !flySent) {
+                        if (!st.get("onGround").getAsBoolean()) {
                             airborne = true;
-                            flySent = true;
-                            JsonObject flyReq = BridgeClient.message("elytra.fly");
-                            flyReq.addProperty("requestId", "ops-elytra-fly");
-                            client.send(flyReq);
-                            System.out.println("GEO_OPS_PROBE_ELYTRA_FLY_SENT");
-                        } else if (!st.get("onGround").getAsBoolean()) {
-                            airborne = true;
+                            long now = System.currentTimeMillis();
+                            if (!gliding && flySends < 12 && now - lastFlyAt >= 250L) {
+                                lastFlyAt = now;
+                                flySends++;
+                                flySent = true;
+                                JsonObject flyReq = BridgeClient.message("elytra.fly");
+                                flyReq.addProperty("requestId", "ops-elytra-fly-" + flySends);
+                                client.send(flyReq);
+                                System.out.println("GEO_OPS_PROBE_ELYTRA_FLY_SENT n=" + flySends);
+                            }
                         }
                         gliding = st.has("flying") && st.get("flying").getAsBoolean();
                         if (stateLogs < 4) {
