@@ -137,6 +137,8 @@ GIVEN_BEACON=0
 GIVEN_BREWING=0
 GIVEN_CROSSBOW=0
 GIVEN_TRIDENT=0
+GIVEN_ELYTRA=0
+GIVEN_ELYTRA_LAUNCH=0
 read_marker_xyz() {
   grep -m1 "^$1 " "$WORK/ops.out" | awk '{x="";y="";z=""; for(i=1;i<=NF;i++){if($i ~ /^x=/){x=substr($i,3)} if($i ~ /^y=/){y=substr($i,3)} if($i ~ /^z=/){z=substr($i,3)}} print x, y, z}'
 }
@@ -315,6 +317,22 @@ for LOOP in $(seq 1 1400); do
     if [ "$GIVEN_RESPAWN" = 0 ] && grep -q '^GEO_OPS_PROBE_RESPAWN_READY' "$WORK/ops.out"; then
       echo "kill Tester" >&3
       GIVEN_RESPAWN=1
+    fi
+    if [ "$GIVEN_ELYTRA" = 0 ] && grep -q '^GEO_OPS_PROBE_ELYTRA_READY ' "$WORK/ops.out"; then
+      ELXYZ=$(read_marker_xyz GEO_OPS_PROBE_ELYTRA_READY)
+      ELX=$(echo "$ELXYZ" | awk '{print $1}'); ELY=$(echo "$ELXYZ" | awk '{print $2}'); ELZ=$(echo "$ELXYZ" | awk '{print $3}')
+      if [ -n "$ELX" ] && [ -n "$ELZ" ]; then
+        echo "give Tester minecraft:elytra 1" >&3
+        GIVEN_ELYTRA=1
+      fi
+    fi
+    if [ "$GIVEN_ELYTRA_LAUNCH" = 0 ] && grep -q '^GEO_OPS_PROBE_ELYTRA_LAUNCH ' "$WORK/ops.out"; then
+      LXYZ=$(read_marker_xyz GEO_OPS_PROBE_ELYTRA_LAUNCH)
+      LX=$(echo "$LXYZ" | awk '{print $1}'); LY=$(echo "$LXYZ" | awk '{print $2}'); LZ=$(echo "$LXYZ" | awk '{print $3}')
+      if [ -n "$LX" ] && [ -n "$LZ" ]; then
+        echo "tp Tester $(awk -v x="$LX" 'BEGIN{printf "%.2f", x+0.5}') $(awk -v y="$LY" 'BEGIN{printf "%.2f", y+10.0}') $(awk -v z="$LZ" 'BEGIN{printf "%.2f", z+0.5}')" >&3
+        GIVEN_ELYTRA_LAUNCH=1
+      fi
     fi
     if [ "$GIVEN_TRIDENT" = 0 ] && grep -q '^GEO_OPS_PROBE_TRIDENT_READY ' "$WORK/ops.out"; then
       TRXYZ=$(read_marker_xyz GEO_OPS_PROBE_TRIDENT_READY)
