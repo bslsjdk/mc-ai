@@ -179,8 +179,15 @@ while kill -0 "$PROBE_PID" 2>/dev/null; do
     TAKEN=1
   fi
   if [ "$DIM" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_DIMENSION_READY' "$WORK/probe.out" 2>/dev/null; then
-    echo "== trigger dimension switch via dedicated server stdin"
-    echo "execute as Tester at @s in minecraft:the_nether run tp @s 0 64 0" >&3 || true
+    echo "== trigger dimension switch via dedicated server stdin (safe nether platform, no death screen)"
+    # Build a small overworld-independent platform in the nether, grant survival effects and
+    # only then cross dimensions. Without this the client falls into lava / dies and the task
+    # service correctly reports NOT_READY because the death screen makes the player uncontrollable.
+    echo "execute in minecraft:the_nether run fill -2 119 -2 2 119 2 minecraft:stone" >&3 || true
+    echo "effect give Tester minecraft:fire_resistance 300 0" >&3 || true
+    echo "effect give Tester minecraft:slow_falling 300 0" >&3 || true
+    echo "effect give Tester minecraft:resistance 300 4" >&3 || true
+    echo "execute as Tester at @s in minecraft:the_nether run tp @s 0.5 120 0.5" >&3 || true
     DIM=1
   fi
   if [ "$DISC" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_DISCONNECT_READY' "$WORK/probe.out" 2>/dev/null; then
