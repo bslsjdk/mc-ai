@@ -85,7 +85,10 @@ class TaskServiceFakeBridgeTest {
         snap.addProperty("worldToken", "w1");
         snap.addProperty("minX", -16); snap.addProperty("minY", -62); snap.addProperty("minZ", -16);
         snap.addProperty("sizeX", 33); snap.addProperty("sizeY", 5); snap.addProperty("sizeZ", 33);
-        snap.add("states", new com.google.gson.JsonArray());
+        com.google.gson.JsonArray st = new com.google.gson.JsonArray();
+        for (int i = 0; i < 33 * 5 * 33; i++) st.add(-1);
+        snap.add("states", st);
+        snap.add("chunkVersions", new com.google.gson.JsonArray());
         out.write((snap + "\n").getBytes(StandardCharsets.UTF_8));
         out.flush();
         long deadline = System.currentTimeMillis() + 10000;
