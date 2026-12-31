@@ -109,4 +109,4 @@
 
 ## 14. Launcher JVM combo opt-in flag（默认关）
 - 新增 `--jvm-profile standard|combo`（或 env `MCAI_JVM_PROFILE`）；默认 `standard`（无额外 JVM 参数）不变；`combo` 向客户端 JVM 追加 `-XX:ActiveProcessorCount=2`、`-XX:+UseSerialGC`；`--jvm-arg` 用户参数保留并去重；未知 profile 报 `INVALID_ARGUMENT`。
-- 用法：`mc-ai-launcher launch ... --rendered --jvm-profile combo`（或 `MCAI_JVM_PROFILE=combo`）；CI combo 作业可传 `MCAI_LAUNCHER_ARGS="--rendered --jvm-profile=combo"` 实测；单测 `JvmProfiles`；**默认不改**，作为后续候选开关；需要更多轮真机稳定性/兼容性验证后再决定是否默认启用（尤其 26.4.1 收益波动）。
+- 用法：`mc-ai-launcher launch ... --rendered --jvm-profile combo`（或 `MCAI_JVM_PROFILE=combo`）；CI combo 作业已切到 `MCAI_LAUNCHER_ARGS="--jvm-profile=combo"` / `"--rendered --jvm-profile=combo"` 实测（PR #154 起，不再依赖 JAVA_TOOL_OPTIONS）；单测 `JvmProfiles`；**默认不改**，作为后续候选开关；需要更多轮真机稳定性/兼容性验证后再决定是否默认启用（尤其 26.4.1 收益波动）。

@@ -987,13 +987,13 @@ jobs:
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for MODE in baseline combo; do
-            FLAGS=""
-            if [ "$MODE" = "combo" ]; then FLAGS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC"; fi
+            LARGS=""
+            if [ "$MODE" = "combo" ]; then LARGS="--jvm-profile=combo"; fi
             for CYCLE in 1 2; do
-              env JAVA_TOOL_OPTIONS="$FLAGS" SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
                   MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
                   MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-                  MCAI_LAUNCHER_ARGS="" MCAI_AGENT_VISUAL_SKIP=1 \
+                  MCAI_LAUNCHER_ARGS="$LARGS" MCAI_AGENT_VISUAL_SKIP=1 \
                 tools/run_client_memory_longrun.sh \
                   "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
                   "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1008,11 +1008,10 @@ jobs:
       - name: Run 10-minute longrun with JVM combo (1 cycle)
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
-          env JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC" \
-              SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
               MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
               MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-              MCAI_LAUNCHER_ARGS="--rendered" \
+              MCAI_LAUNCHER_ARGS="--rendered --jvm-profile=combo" \
             tools/run_client_memory_longrun.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1026,11 +1025,10 @@ jobs:
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for NAME in grindstone brewing crossbow; do
             VAR="MCAI_OPS_$(echo "$NAME" | tr a-z A-Z)=1"
-            env JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC" \
-                SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+            env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
                 MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
                 MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-                MCAI_LAUNCHER_ARGS="--rendered" "$VAR" MCAI_PLACE_TIMEOUT=420 \
+                MCAI_LAUNCHER_ARGS="--rendered --jvm-profile=combo" "$VAR" MCAI_PLACE_TIMEOUT=420 \
               tools/run_geopath_place_probe.sh \
                 "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
                 "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
