@@ -2807,22 +2807,26 @@ public final class GeoPathOpsProbe {
                 System.out.println("GEO_OPS_PROBE_ELYTRA_READY x=" + elState.get("x").getAsDouble()
                         + " y=" + elState.get("y").getAsDouble() + " z=" + elState.get("z").getAsDouble());
                 drainTicks(client, source, 30, deadline);
-                JsonObject elInv = requestInventoryMessage(client, source, "ops-elytra-inv", deadline);
-                int elFrom = findContainerSlotInRange(elInv, "minecraft:elytra", 0, 100);
+                // move_item uses container slot IDs (armor 5..8, inventory 9..44); an inventory
+                // snapshot's 0-based hotbar index would address the wrong slot.
+                JsonObject elInv = requestContainer(client, source, "ops-elytra-inv", deadline);
+                int elFrom = findContainerSlot(elInv, "minecraft:elytra");
                 if (elFrom < 0) {
-                    System.err.println("GEO_OPS_PROBE_FAILED elytra missing from inventory");
+                    System.err.println("GEO_OPS_PROBE_FAILED elytra missing from container inventory");
                     return 1;
                 }
-                JsonObject elMove = BridgeClient.message("move_item");
-                elMove.addProperty("fromSlot", elFrom);
-                elMove.addProperty("toSlot", 6);
-                elMove.addProperty("button", 0);
-                client.send(elMove);
-                drainTicks(client, source, 12, deadline);
+                if (elFrom != 6) {
+                    JsonObject elMove = BridgeClient.message("move_item");
+                    elMove.addProperty("fromSlot", elFrom);
+                    elMove.addProperty("toSlot", 6);
+                    elMove.addProperty("button", 0);
+                    client.send(elMove);
+                    drainTicks(client, source, 12, deadline);
+                }
                 JsonObject elEq = requestContainer(client, source, "ops-elytra-equipped", deadline);
                 boolean elEquipped = elEq != null
                         && "minecraft:elytra".equals(containerSlotItem(elEq, 6))
-                        && isEmptySlot(containerSlotItem(elEq, elFrom));
+                        && (elFrom == 6 || isEmptySlot(containerSlotItem(elEq, elFrom)));
                 System.out.println("GEO_OPS_PROBE_ELYTRA_EQUIP from=" + elFrom + " chest="
                         + (elEq == null ? "null" : containerSlotItem(elEq, 6)) + " ok=" + elEquipped);
                 if (!elEquipped) {
