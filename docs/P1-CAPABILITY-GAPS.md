@@ -89,3 +89,8 @@
 - **elytra 三版通过**（含 1.21.1：`ELYTRA_FLY_SENT n=1→n=2` → `flying=true fallFlyingTicks=1` → `ELYTRA_OK`）；矩阵 1.21.1/26.3/26.4.1 加 ELYTRA AVAILABLE，strict 校验 `GEO_OPS_PROBE_ELYTRA_OK`。
 - **bed 三版通过**（26.3/26.4.1 BED_OK；1.21.1 BED_OK）；矩阵三版加 BED AVAILABLE，strict 校验 `GEO_OPS_PROBE_BED_OK`。
 - 26.3 boat step FISH 阶段 `fishing_rod missing from hotbar`：热键栏满、rod 落主背包；B f43afb0 加主背包 9..35 fallback move_item 到空 hotbar；26.4.1 mount horse 未驯服/无鞍随机 passenger 失败；B f43afb0 summon 加 `{Tame:1b,Temper:100,SaddleItem:{id:"minecraft:saddle",count:1},PersistenceRequired:1b}`；待重跑验证。
+
+
+## 1.21.1 villager 真机恢复（PR #155 run 53002368571）
+- place probe 根因 `spawn-npcs=false` 改 true 后：`VILLAGER_SCAN` 见 villager@-7.0,-1.0、`VILLAGER_TRADES status=VERIFIED offers=2 level=2`、`TRADE_RESULT status=COMPLETED tradesUsed=0 ok=true`、`VILLAGER_OK`。
+- 矩阵 1.21.1 baseline 加 `villager.trades`/`trade.select` AVAILABLE；1.21.1/26.x optin strict 均加入 `GEO_OPS_PROBE_VILLAGER_OK`（移除 1.21.1 diagnostic-only 标记与 debug env）。
