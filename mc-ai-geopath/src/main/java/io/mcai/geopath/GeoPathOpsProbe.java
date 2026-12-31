@@ -2864,7 +2864,7 @@ public final class GeoPathOpsProbe {
                         if (!st.get("onGround").getAsBoolean()) {
                             airborne = true;
                             long now = System.currentTimeMillis();
-                            if (!gliding && flySends < 12 && now - lastFlyAt >= 250L) {
+                            if (!gliding && flySends < 20 && now - lastFlyAt >= 150L) {
                                 lastFlyAt = now;
                                 flySends++;
                                 flySent = true;
