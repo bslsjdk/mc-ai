@@ -2874,7 +2874,11 @@ public final class GeoPathOpsProbe {
                 client.send(BridgeClient.releaseInput());
                 System.out.println("GEO_OPS_PROBE_ELYTRA_RESULT flying=" + gliding
                         + " onGround=" + (elResult == null ? "null" : elResult.get("onGround"))
-                        + " y=" + (elResult == null ? "null" : elResult.get("y")) + " ok=" + gliding);
+                        + " y=" + (elResult == null ? "null" : elResult.get("y"))
+                        + " vy=" + (elResult == null || !elResult.has("vy") ? "null" : elResult.get("vy"))
+                        + " inWater=" + (elResult == null || !elResult.has("inWater") ? "null" : elResult.get("inWater"))
+                        + " inLava=" + (elResult == null || !elResult.has("inLava") ? "null" : elResult.get("inLava"))
+                        + " ok=" + gliding);
                 if (!gliding) {
                     System.err.println("GEO_OPS_PROBE_FAILED elytra did not enter fall-flying");
                     return 1;
