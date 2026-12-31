@@ -66,7 +66,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   "canContinue":true,"needReplan":false,"queuePosition":null
 }
 ```
-`currentStep/currentStepPath/progress` 来自 session（适配 B 的 Progress；缺失时用 trail/detail/自测步数近似并标注）。
+`currentStep/currentStepPath/progress` 来自 `GeoPathTaskSession.Progress`（B Stage6 接口：currentStep/currentStepPath/currentStepTicks/stepsCompleted/stackDepth；snapshot 中 progress.steps = progress.completed = stepsCompleted，stepTicks = max(currentStepTicks, manager stepTicks)，stackDepth = frame 数；queued 任务为 0）。
 `feedbackSeq` 每次状态/进度/结果变化递增，客户端应忽略旧 `programVersion`/`feedbackSeq`。
 状态：`CREATED/QUEUED/RUNNING/PAUSED/COMPLETED/FAILED/CANCELLED/TIMEOUT`。
 错误对象：`{code,message,detail,step}`；`error.code` 同错误码表。

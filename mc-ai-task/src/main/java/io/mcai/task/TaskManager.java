@@ -1,0 +1,688 @@
+package io.mcai.task;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import io.geopath3d.program.ProgramCompiler;
+import io.mcai.bridge.protocol.PlayerState;
+import io.mcai.geopath.GeoPathTaskSession;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Pure synchronous task manager: no per-task threads, advanced by the service tick loop. */
+public final class TaskManager {
+    public static final String PROTOCOL_VERSION = "1.0";
+    public static final long DEFAULT_TIMEOUT_MS = 120_000L;
+
+    public enum TaskState { CREATED, QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED, TIMEOUT }
+
+    /** Host abstraction; production adapter wraps GeoPathTaskBridgeHost. */
+    public interface TaskHost extends GeoPathTaskSession.Host {
+        default PlayerState lastState() { return null; }
+        default String clientId() { return "client"; }
+        default String sessionId() { return "session"; }
+        default String worldToken() { return ""; }
+        default String dimension() { return ""; }
+    }
+
+    private static final class Task {
+        final String taskId;
+        final String requestId;
+        final String idempotencyKey;
+        final String clientId;
+        final String sessionId;
+        final String worldToken;
+        final String dimension;
+        final int priority;
+        final long timeoutMs;
+        final int stepTimeoutTicks;
+        final long createdAtMs;
+        ProgramCompiler.CompiledProgram program;
+        GeoPathTaskSession session;
+        TaskState state = TaskState.CREATED;
+        int programVersion;
+        long feedbackSeq;
+        long updatedAtMs;
+        long startedAtMs = -1;
+        long finishedAtMs = -1;
+        long activeElapsedMs;
+        long activeStartedMs = -1;
+        long stepTicks;
+        long totalTicks;
+        String trail = "";
+        String currentStep = "";
+        long stepsCompleted;
+        long currentStepTicks;
+        int stackDepth;
+        JsonObject lastResult;
+        JsonObject error;
+        String failedStep;
+        boolean needReplan;
+
+        Task(String taskId, String requestId, String idempotencyKey, String clientId, String sessionId,
+             String worldToken, String dimension, int priority, long timeoutMs, int stepTimeoutTicks,
+             long createdAtMs, ProgramCompiler.CompiledProgram program) {
+            this.taskId = taskId;
+            this.requestId = requestId;
+            this.idempotencyKey = idempotencyKey;
+            this.clientId = clientId;
+            this.sessionId = sessionId;
+            this.worldToken = worldToken;
+            this.dimension = dimension;
+            this.priority = priority;
+            this.timeoutMs = timeoutMs;
+            this.stepTimeoutTicks = stepTimeoutTicks;
+            this.createdAtMs = createdAtMs;
+            this.updatedAtMs = createdAtMs;
+            this.program = program;
+        }
+
+        boolean terminal() {
+            return state == TaskState.COMPLETED || state == TaskState.FAILED
+                    || state == TaskState.CANCELLED || state == TaskState.TIMEOUT;
+        }
+    }
+
+    private record IdemEntry(String payload, String taskId, String snapshotText, long expiresAtMs) {
+    }
+
+    private final TaskProgramParser parser;
+    private final TaskHost host;
+    private final int maxHistory;
+    private final int maxTasks;
+    private final long idempotencyTtlMs;
+    private final long defaultTimeoutMs;
+    private final int maxStepTicks;
+    private final Map<String, Task> tasks = new LinkedHashMap<>();
+    private final List<Task> queue = new ArrayList<>();
+    private final Map<String, IdemEntry> idempotency = new LinkedHashMap<>();
+    private static final int MAX_IDEMPOTENCY = 512;
+    private Task active;
+    private TaskState activeState = TaskState.CREATED;
+    private long taskSequence;
+    private long nowMs;
+    private boolean connected = true;
+    private String clientId;
+    private String sessionId;
+    private String worldToken;
+    private String dimension;
+
+    public TaskManager(TaskProgramParser parser, TaskHost host) {
+        this(parser, host, 32, 64, 600_000L, DEFAULT_TIMEOUT_MS, 0);
+    }
+
+    public TaskManager(TaskProgramParser parser, TaskHost host, int maxHistory, int maxTasks,
+                       long idempotencyTtlMs, long defaultTimeoutMs, int maxStepTicks) {
+        this.parser = parser;
+        this.host = host;
+        this.maxHistory = Math.max(1, maxHistory);
+        this.maxTasks = Math.max(1, maxTasks);
+        this.idempotencyTtlMs = Math.max(1, idempotencyTtlMs);
+        this.defaultTimeoutMs = Math.max(1, defaultTimeoutMs);
+        this.maxStepTicks = Math.max(0, maxStepTicks);
+        this.clientId = host.clientId();
+        this.sessionId = host.sessionId();
+        this.worldToken = host.worldToken();
+        this.dimension = host.dimension();
+    }
+
+    public void setNow(long nowMs) { this.nowMs = nowMs; }
+    public long now() { return nowMs; }
+    public boolean connected() { return connected; }
+    public String activeTaskId() { return active == null ? null : active.taskId; }
+
+    /** Rebind to a new live client/world session after reconnect or world change. */
+    public void onSessionStarted(String clientId, String sessionId, String worldToken, String dimension) {
+        this.clientId = clientId;
+        this.sessionId = sessionId;
+        this.worldToken = worldToken;
+        this.dimension = dimension;
+        this.connected = true;
+    }
+
+    public synchronized JsonObject submit(JsonObject params, long nowMs) {
+        setNow(nowMs);
+        expireIdempotency(nowMs);
+        String requestId = requiredString(params, "requestId");
+        String key = requiredString(params, "idempotencyKey");
+        if (!connected) throw new TaskException(TaskErrorCode.CLIENT_DISCONNECTED, "client disconnected");
+        String reqClient = params.has("clientId") && !params.get("clientId").isJsonNull()
+                ? params.get("clientId").getAsString() : clientId;
+        if (reqClient == null || reqClient.isBlank()) reqClient = clientId;
+        int priority = params.has("priority") ? params.get("priority").getAsInt() : 0;
+        long timeoutMs = params.has("timeoutMs") ? params.get("timeoutMs").getAsLong() : defaultTimeoutMs;
+        if (timeoutMs <= 0) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "timeoutMs must be > 0");
+        int stepTimeout = params.has("stepTimeoutTicks") ? params.get("stepTimeoutTicks").getAsInt()
+                : maxStepTicks;
+        if (stepTimeout < 0) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "stepTimeoutTicks must be >= 0");
+        if (!params.has("program") || !params.get("program").isJsonObject()) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "program object required");
+        }
+        JsonObject program = params.getAsJsonObject("program");
+        String payload = payload(reqClient, priority, timeoutMs, stepTimeout, program);
+        IdemEntry existing = idempotency.get(key);
+        if (existing != null && existing.expiresAtMs > nowMs) {
+            if (!existing.payload().equals(payload)) {
+                throw new TaskException(TaskErrorCode.IDEMPOTENCY_CONFLICT, "idempotencyKey reused with a different payload", key);
+            }
+            Task task = tasks.get(existing.taskId());
+            if (task != null) return snapshot(task);
+            try {
+                return com.google.gson.JsonParser.parseString(existing.snapshotText()).getAsJsonObject();
+            } catch (RuntimeException e) {
+                throw new TaskException(TaskErrorCode.INTERNAL_ERROR, "stored idempotent snapshot unreadable");
+            }
+        }
+        ProgramCompiler.CompiledProgram compiled = parser.parse(program);
+        long nonTerminal = (active != null ? 1 : 0) + queue.size();
+        if (nonTerminal >= maxTasks) {
+            throw new TaskException(TaskErrorCode.CONFLICT, "task capacity reached", "maxTasks=" + maxTasks);
+        }
+        String taskId = "t-" + (++taskSequence) + "-" + Long.toHexString(System.nanoTime() & 0xffffffL);
+        Task task = new Task(taskId, requestId, key, reqClient, sessionId, worldToken, dimension,
+                priority, timeoutMs, stepTimeout, nowMs, compiled);
+        task.updatedAtMs = nowMs;
+        tasks.put(taskId, task);
+        task.feedbackSeq = 1;
+        if (active == null) {
+            startTask(task, nowMs);
+        } else {
+            task.state = TaskState.QUEUED;
+            queue.add(task);
+            queue.sort(Comparator.comparingInt((Task t) -> -t.priority).thenComparingLong(t -> t.createdAtMs));
+        }
+        idempotency.put(key, new IdemEntry(payload, taskId, snapshot(task).toString(), nowMs + idempotencyTtlMs));
+        trimIdempotency();
+        return snapshot(task);
+    }
+
+    public synchronized JsonObject get(String taskId) {
+        return snapshot(require(taskId));
+    }
+
+    public synchronized JsonObject list(JsonObject params, long nowMs) {
+        setNow(nowMs);
+        String stateFilter = params != null && params.has("state") && !params.get("state").isJsonNull()
+                ? params.get("state").getAsString() : null;
+        boolean includeTerminal = params == null || !params.has("includeTerminal")
+                || params.get("includeTerminal").getAsBoolean();
+        JsonArray arr = new JsonArray();
+        for (Task t : tasks.values()) {
+            if (!includeTerminal && t.terminal()) continue;
+            if (stateFilter != null && !t.state.name().equalsIgnoreCase(stateFilter)) continue;
+            arr.add(snapshot(t));
+        }
+        JsonObject out = new JsonObject();
+        out.add("tasks", arr);
+        JsonArray q = new JsonArray();
+        for (int i = 0; i < queue.size(); i++) {
+            Task t = queue.get(i);
+            if (t.state == TaskState.QUEUED) q.add(t.taskId);
+        }
+        out.add("queue", q);
+        out.addProperty("total", arr.size());
+        out.add("activeTaskId", active == null ? JsonNull.INSTANCE : new com.google.gson.JsonPrimitive(active.taskId));
+        return out;
+    }
+
+    public synchronized JsonObject pause(String taskId, long nowMs) {
+        setNow(nowMs);
+        Task t = require(taskId);
+        if (t.terminal()) throw new TaskException(TaskErrorCode.TASK_ALREADY_TERMINAL, "task already terminal", t.state.name());
+        if (t == active && t.state == TaskState.RUNNING) {
+            accumulateActive(t, nowMs);
+            t.session.pause();
+            host.releaseInput();
+            t.state = TaskState.PAUSED;
+            touch(t, nowMs);
+            t.needReplan = false;
+            return snapshot(t);
+        }
+        throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "task is not running", t.state.name());
+    }
+
+    public synchronized JsonObject resume(String taskId, long nowMs) {
+        setNow(nowMs);
+        Task t = require(taskId);
+        if (t.terminal()) throw new TaskException(TaskErrorCode.TASK_ALREADY_TERMINAL, "task already terminal", t.state.name());
+        if (t != active && t.state == TaskState.QUEUED) throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "task is queued");
+        if (t.state != TaskState.PAUSED) throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "task is not paused", t.state.name());
+        t.session.resume();
+        t.state = TaskState.RUNNING;
+        t.activeStartedMs = nowMs;
+        t.needReplan = false;
+        touch(t, nowMs);
+        return snapshot(t);
+    }
+
+    public synchronized JsonObject cancel(String taskId, long nowMs) {
+        setNow(nowMs);
+        Task t = require(taskId);
+        if (t.state == TaskState.CANCELLED) return snapshot(t);
+        if (t.terminal()) throw new TaskException(TaskErrorCode.TASK_ALREADY_TERMINAL, "task already terminal", t.state.name());
+        if (t == active) {
+            if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
+            t.session.cancel();
+            host.releaseInput();
+            finish(t, TaskState.CANCELLED, nowMs, null, null, null);
+            active = null;
+            activeState = TaskState.CREATED;
+            startNext(nowMs);
+        } else {
+            queue.remove(t);
+            finish(t, TaskState.CANCELLED, nowMs, null, null, null);
+        }
+        return snapshot(t);
+    }
+
+    public synchronized JsonObject modify(String taskId, JsonObject params, long nowMs) {
+        setNow(nowMs);
+        Task t = require(taskId);
+        if (t.terminal()) throw new TaskException(TaskErrorCode.TASK_ALREADY_TERMINAL, "task already terminal", t.state.name());
+        if (!params.has("expectedVersion") || !params.get("expectedVersion").isJsonPrimitive()) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "expectedVersion required");
+        }
+        int expectedVersion = params.get("expectedVersion").getAsInt();
+        int currentVersion = t == active && t.session != null ? t.session.version() : t.programVersion;
+        if (expectedVersion != currentVersion) {
+            throw new TaskException(TaskErrorCode.STALE_VERSION, "stale program version",
+                    "expected=" + expectedVersion + " current=" + currentVersion);
+        }
+        if (!params.has("program") || !params.get("program").isJsonObject()) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "program object required");
+        }
+        ProgramCompiler.CompiledProgram compiled = parser.parse(params.getAsJsonObject("program"));
+        if (t == active && t.session != null) {
+            boolean wasPaused = t.state == TaskState.PAUSED;
+            boolean ok = t.session.modify(compiled, expectedVersion);
+            if (!ok) throw new TaskException(TaskErrorCode.STALE_VERSION, "session rejected modify", "expected=" + expectedVersion);
+            t.program = compiled;
+            t.programVersion = t.session.version();
+            if (wasPaused) {
+                t.session.pause();
+                t.state = TaskState.PAUSED;
+            } else {
+                t.state = TaskState.RUNNING;
+                t.activeStartedMs = nowMs;
+            }
+            host.releaseInput();
+            t.needReplan = wasPaused;
+            t.stepTicks = 0;
+            t.trail = t.session.trail();
+            t.currentStep = lastSegment(t.trail);
+            touch(t, nowMs);
+            return snapshot(t);
+        }
+        t.program = compiled;
+        t.programVersion = currentVersion + 1;
+        t.needReplan = true;
+        touch(t, nowMs);
+        return snapshot(t);
+    }
+
+    /** Returns result payload; non-terminal tasks carry complete=false and never fake success. */
+    public synchronized JsonObject getResult(String taskId) {
+        Task t = require(taskId);
+        JsonObject out = snapshot(t);
+        out.addProperty("complete", t.terminal());
+        if (!t.terminal()) {
+            out.addProperty("message", "task not terminal");
+        }
+        return out;
+    }
+
+    /** Advances the single active task by one tick. Returns snapshot of active task if any. */
+    public synchronized JsonObject tick(long nowMs) {
+        setNow(nowMs);
+        if (active == null) return null;
+        Task t = active;
+        if (t.terminal()) {
+            active = null;
+            startNext(nowMs);
+            return null;
+        }
+        if (t.state == TaskState.PAUSED) {
+            return snapshot(t);
+        }
+        if (t.state != TaskState.RUNNING) return snapshot(t);
+        if (t.timeoutMs > 0 && activeElapsed(t, nowMs) >= t.timeoutMs) {
+            timeout(t, nowMs);
+            return snapshot(t);
+        }
+        try {
+            long beforeTicks = t.totalTicks;
+            long beforeSteps = t.stepsCompleted;
+            GeoPathTaskSession.Result result = t.session.tick(host);
+            t.totalTicks++;
+            t.updatedAtMs = nowMs;
+            GeoPathTaskSession.Progress progress = t.session.progress();
+            String trail = progress.currentStepPath();
+            t.stepsCompleted = progress.stepsCompleted();
+            t.currentStepTicks = progress.currentStepTicks();
+            t.stackDepth = progress.stackDepth();
+            t.currentStep = progress.currentStep();
+            if (trail == null) trail = "";
+            if (!trail.equals(t.trail)) {
+                t.trail = trail;
+                t.stepTicks = 0;
+            } else {
+                t.stepTicks++;
+            }
+            if (t.stepTimeoutTicks > 0 && t.currentStepTicks > t.stepTimeoutTicks) {
+                timeout(t, nowMs);
+                return snapshot(t);
+            }
+            if (result.state() == GeoPathTaskSession.State.COMPLETED) {
+                if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
+                JsonObject res = new JsonObject();
+                res.addProperty("state", "COMPLETED");
+                res.addProperty("detail", result.detail());
+                finish(t, TaskState.COMPLETED, nowMs, res, null, null);
+                host.releaseInput();
+                active = null;
+                activeState = TaskState.CREATED;
+                startNext(nowMs);
+                return snapshot(t);
+            }
+            if (result.state() == GeoPathTaskSession.State.FAILED) {
+                if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
+                JsonObject err = error(TaskErrorCode.EXECUTOR_ERROR, "executor reported failure", result.detail());
+                finish(t, TaskState.FAILED, nowMs, null, err, t.currentStep);
+                host.releaseInput();
+                active = null;
+                activeState = TaskState.CREATED;
+                startNext(nowMs);
+                return snapshot(t);
+            }
+            if (result.state() == GeoPathTaskSession.State.CANCELLED) {
+                if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
+                finish(t, TaskState.CANCELLED, nowMs, null, null, null);
+                host.releaseInput();
+                active = null;
+                activeState = TaskState.CREATED;
+                startNext(nowMs);
+                return snapshot(t);
+            }
+            if (t.totalTicks != beforeTicks || result.running() || t.stepsCompleted != beforeSteps) {
+                t.feedbackSeq++;
+            }
+            t.updatedAtMs = nowMs;
+            activeState = t.state;
+            return snapshot(t);
+        } catch (RuntimeException e) {
+            if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
+            JsonObject err = error(TaskErrorCode.INTERNAL_ERROR, "executor error", String.valueOf(e));
+            finish(t, TaskState.FAILED, nowMs, null, err, t.currentStep);
+            host.releaseInput();
+            active = null;
+            activeState = TaskState.CREATED;
+            startNext(nowMs);
+            return snapshot(t);
+        }
+    }
+
+    public synchronized void onClientDisconnected(long nowMs) {
+        failAll(nowMs, TaskState.FAILED, TaskErrorCode.CLIENT_DISCONNECTED, "client disconnected");
+        connected = false;
+    }
+
+    public synchronized void onWorldChanged(long nowMs) {
+        failAll(nowMs, TaskState.FAILED, TaskErrorCode.WORLD_CHANGED, "world changed");
+        worldToken = host.worldToken();
+        sessionId = host.sessionId();
+    }
+
+    public synchronized void onDimensionChanged(long nowMs) {
+        failAll(nowMs, TaskState.FAILED, TaskErrorCode.DIMENSION_CHANGED, "dimension changed");
+        dimension = host.dimension();
+        worldToken = host.worldToken();
+        sessionId = host.sessionId();
+    }
+
+    public synchronized void onPlayerTakeover(long nowMs) {
+        failAll(nowMs, TaskState.FAILED, TaskErrorCode.PLAYER_TAKEOVER, "player takeover (screen open / uncontrollable)");
+        connected = false;
+    }
+
+    public synchronized void shutdown(long nowMs) {
+        setNow(nowMs);
+        if (active != null && !active.terminal()) {
+            if (active.state == TaskState.RUNNING) accumulateActive(active, nowMs);
+            active.session.cancel();
+        }
+        host.releaseInput();
+    }
+
+    private void failAll(long nowMs, TaskState terminal, TaskErrorCode code, String message) {
+        setNow(nowMs);
+        List<Task> all = new ArrayList<>();
+        if (active != null && !active.terminal()) all.add(active);
+        all.addAll(queue);
+        queue.clear();
+        for (Task t : all) {
+            if (t.terminal()) continue;
+            if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
+            if (t.session != null) {
+                try { t.session.cancel(); } catch (RuntimeException ignored) { }
+            }
+            JsonObject err = error(code, message, "");
+            finish(t, terminal, nowMs, null, err, t.currentStep);
+        }
+        host.releaseInput();
+        active = null;
+        activeState = TaskState.CREATED;
+    }
+
+    private void timeout(Task t, long nowMs) {
+        if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
+        if (t.session != null) {
+            try { t.session.cancel(); } catch (RuntimeException ignored) { }
+        }
+        JsonObject err = error(TaskErrorCode.TIMEOUT, "task timed out", t.stepTimeoutTicks > 0 && t.stepTicks > t.stepTimeoutTicks ? "stepTimeoutTicks" : "timeoutMs");
+        String failed = t.currentStep;
+        if (failed == null || failed.isBlank()) {
+            try {
+                failed = t.session != null ? t.session.progress().currentStep() : "timeout";
+            } catch (RuntimeException ignored) {
+                failed = "timeout";
+            }
+        }
+        if (failed == null || failed.isBlank()) failed = "timeout";
+        finish(t, TaskState.TIMEOUT, nowMs, null, err, failed);
+        host.releaseInput();
+        active = null;
+        activeState = TaskState.CREATED;
+        startNext(nowMs);
+    }
+
+    private void startNext(long nowMs) {
+        if (active != null) return;
+        queue.removeIf(t -> t.terminal());
+        if (queue.isEmpty()) return;
+        queue.sort(Comparator.comparingInt((Task t) -> -t.priority).thenComparingLong(t -> t.createdAtMs));
+        Task next = queue.remove(0);
+        startTask(next, nowMs);
+    }
+
+    private void startTask(Task t, long nowMs) {
+        if (t.session == null) t.session = new GeoPathTaskSession(t.program);
+        t.programVersion = t.session.version();
+        t.session.start();
+        t.state = TaskState.RUNNING;
+        t.startedAtMs = nowMs;
+        t.activeStartedMs = nowMs;
+        t.activeElapsedMs = 0;
+        t.trail = t.session.trail();
+        t.currentStep = lastSegment(t.trail);
+        t.stepTicks = 0;
+        t.updatedAtMs = nowMs;
+        t.feedbackSeq++;
+        active = t;
+        activeState = t.state;
+    }
+
+    private void finish(Task t, TaskState terminal, long nowMs, JsonObject result, JsonObject error, String failedStep) {
+        t.state = terminal;
+        t.finishedAtMs = nowMs;
+        t.updatedAtMs = nowMs;
+        t.lastResult = result;
+        t.error = error;
+        t.failedStep = failedStep;
+        t.feedbackSeq++;
+        if (terminal == TaskState.COMPLETED) {
+            t.currentStep = "COMPLETED";
+        }
+        trimHistory();
+    }
+
+    private void touch(Task t, long nowMs) {
+        t.updatedAtMs = nowMs;
+        t.feedbackSeq++;
+    }
+
+    private void accumulateActive(Task t, long nowMs) {
+        if (t.activeStartedMs >= 0) {
+            t.activeElapsedMs += Math.max(0, nowMs - t.activeStartedMs);
+            t.activeStartedMs = nowMs;
+        }
+    }
+
+    private long activeElapsed(Task t, long nowMs) {
+        return t.activeElapsedMs + (t.activeStartedMs >= 0 ? Math.max(0, nowMs - t.activeStartedMs) : 0);
+    }
+
+    private Task require(String taskId) {
+        if (taskId == null || taskId.isBlank()) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "taskId required");
+        Task t = tasks.get(taskId);
+        if (t == null) throw new TaskException(TaskErrorCode.NOT_FOUND, "task not found", taskId);
+        return t;
+    }
+
+    private static String requiredString(JsonObject o, String key) {
+        if (o == null || !o.has(key) || !o.get(key).isJsonPrimitive()) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, key + " required");
+        }
+        String v = o.get(key).getAsString();
+        if (v.isBlank()) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, key + " must not be blank");
+        return v;
+    }
+
+    private static String payload(String clientId, int priority, long timeoutMs, int stepTimeout,
+                                  JsonObject program) {
+        JsonObject o = new JsonObject();
+        o.addProperty("clientId", clientId);
+        o.addProperty("priority", priority);
+        o.addProperty("timeoutMs", timeoutMs);
+        o.addProperty("stepTimeoutTicks", stepTimeout);
+        o.add("program", program);
+        return o.toString();
+    }
+
+    private void expireIdempotency(long nowMs) {
+        idempotency.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= nowMs);
+    }
+
+    private void trimIdempotency() {
+        while (idempotency.size() > MAX_IDEMPOTENCY) {
+            String first = idempotency.keySet().iterator().next();
+            idempotency.remove(first);
+        }
+    }
+
+    private void trimHistory() {
+        List<Task> terminal = new ArrayList<>();
+        for (Task t : tasks.values()) if (t.terminal()) terminal.add(t);
+        while (terminal.size() > maxHistory) {
+            Task oldest = terminal.remove(0);
+            tasks.remove(oldest.taskId);
+        }
+    }
+
+    private JsonObject snapshot(Task t) {
+        JsonObject o = new JsonObject();
+        o.addProperty("protocolVersion", PROTOCOL_VERSION);
+        o.addProperty("taskId", t.taskId);
+        o.addProperty("requestId", t.requestId);
+        o.addProperty("idempotencyKey", t.idempotencyKey);
+        o.addProperty("clientId", t.clientId);
+        o.addProperty("sessionId", t.sessionId);
+        o.addProperty("worldToken", t.worldToken);
+        o.addProperty("dimension", t.dimension);
+        o.addProperty("state", t.state.name());
+        int version = t == active && t.session != null ? t.session.version() : t.programVersion;
+        o.addProperty("programVersion", version);
+        o.addProperty("feedbackSeq", t.feedbackSeq);
+        String trail = t.trail;
+        String current = t.currentStep;
+        long stepsCompleted = t.stepsCompleted;
+        long stepTicks = t.stepTicks;
+        int stackDepth = t.stackDepth;
+        if (t == active && t.session != null) {
+            GeoPathTaskSession.Progress pr = t.session.progress();
+            trail = pr.currentStepPath() == null ? "" : pr.currentStepPath();
+            current = pr.currentStep();
+            stepsCompleted = pr.stepsCompleted();
+            stepTicks = Math.max(t.stepTicks, pr.currentStepTicks());
+            stackDepth = pr.stackDepth();
+        }
+        o.addProperty("currentStep", current);
+        o.addProperty("currentStepPath", trail);
+        JsonObject prog = new JsonObject();
+        prog.addProperty("steps", stepsCompleted);
+        prog.addProperty("completed", stepsCompleted);
+        prog.addProperty("stepTicks", stepTicks);
+        prog.addProperty("stackDepth", stackDepth);
+        o.add("progress", prog);
+        PlayerState ps = host.lastState();
+        if (ps == null) {
+            o.add("player", JsonNull.INSTANCE);
+        } else {
+            JsonObject p = new JsonObject();
+            p.addProperty("x", ps.x());
+            p.addProperty("y", ps.y());
+            p.addProperty("z", ps.z());
+            p.addProperty("tick", ps.tick());
+            p.addProperty("onGround", ps.onGround());
+            p.addProperty("controllable", ps.controllable());
+            p.addProperty("inWater", ps.inWater());
+            p.addProperty("flying", ps.flying());
+            o.add("player", p);
+        }
+        o.addProperty("createdAtMs", t.createdAtMs);
+        o.addProperty("updatedAtMs", t.updatedAtMs);
+        o.addProperty("startedAtMs", t.startedAtMs >= 0 ? t.startedAtMs : null);
+        o.addProperty("finishedAtMs", t.finishedAtMs >= 0 ? t.finishedAtMs : null);
+        o.add("lastResult", t.lastResult == null ? JsonNull.INSTANCE : t.lastResult);
+        o.add("error", t.error == null ? JsonNull.INSTANCE : t.error);
+        o.addProperty("failedStep", t.failedStep);
+        o.addProperty("canContinue", t.state == TaskState.RUNNING || t.state == TaskState.PAUSED);
+        o.addProperty("needReplan", t.needReplan);
+        int pos = 0;
+        for (int i = 0; i < queue.size(); i++) {
+            if (queue.get(i) == t) pos = i + 1;
+        }
+        if (pos > 0) o.addProperty("queuePosition", pos); else o.add("queuePosition", JsonNull.INSTANCE);
+        return o;
+    }
+
+    private static JsonObject error(TaskErrorCode code, String message, String detail) {
+        JsonObject e = new JsonObject();
+        e.addProperty("code", code.name());
+        e.addProperty("message", message); 
+        e.addProperty("detail", detail == null ? "" : detail);
+        return e;
+    }
+
+    private static String lastSegment(String trail) {
+        if (trail == null || trail.isBlank()) return "";
+        int i = trail.lastIndexOf('/');
+        return i < 0 ? trail : trail.substring(i + 1);
+    }
+}
