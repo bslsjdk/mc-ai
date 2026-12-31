@@ -50,6 +50,8 @@ public final class UnifiedOperations {
     public static final String TRADE_SELECT_COMMAND = "trade_select";
     public static final String BEACON_EFFECT = "beacon.effect";
     public static final String BEACON_EFFECT_COMMAND = "beacon_effect";
+    public static final String ELYTRA_FLY = "elytra.fly";
+    public static final String ELYTRA_FLY_COMMAND = "elytra_fly";
     public static final String INVENTORY_MOVE_COMMAND = "inventory_move";
     public static final String INVENTORY_EQUIP_COMMAND = "inventory_equip";
     public static final String EXECUTION_RESULTS = "execution.results";

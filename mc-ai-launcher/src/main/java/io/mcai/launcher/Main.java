@@ -198,10 +198,19 @@ public final class Main {
         }
         boolean headless = !flag(options, "rendered")
                 && !("false".equalsIgnoreCase(value(options, "headless", "true")));
+        String envProfile = System.getenv("MCAI_JVM_PROFILE");
+        String jvmProfile = JvmProfiles.normalize(value(options, "jvm-profile",
+                envProfile == null || envProfile.isBlank() ? JvmProfiles.STANDARD : envProfile));
+        List<String> jvmArgs = new ArrayList<>(options.getOrDefault("jvm-arg", List.of()));
+        if (JvmProfiles.COMBO.equals(jvmProfile)) {
+            for (String extra : JvmProfiles.argsFor(jvmProfile)) {
+                if (!jvmArgs.contains(extra)) jvmArgs.add(extra);
+            }
+        }
         LaunchOptions launchOptions = new LaunchOptions(root, version, gameDir, Account.offline(name),
                 options.containsKey("java") ? Path.of(first(options, "java")) : null,
                 Integer.parseInt(value(options, "memory", "512")),
-                options.getOrDefault("jvm-arg", List.of()),
+                jvmArgs,
                 gameArgs,
                 options.containsKey("log") ? Path.of(first(options, "log")) : null,
                 options.containsKey("session") ? Path.of(first(options, "session")) : null,
@@ -219,14 +228,24 @@ public final class Main {
     }
 
     private static Map<String, List<String>> options(String[] args) {
+        return parseOptions(args);
+    }
+
+    static Map<String, List<String>> parseOptions(String[] args) {
         Map<String, List<String>> map = new LinkedHashMap<>();
         for (int i = 1; i < args.length; i++) {
             String arg = args[i];
             if (!arg.startsWith("--")) {
                 throw new LauncherException("INVALID_ARGUMENT", "unexpected argument: " + arg);
             }
-            String key = arg.substring(2);
-            List<String> values = map.computeIfAbsent(key, k -> new ArrayList<>());
+            String body = arg.substring(2);
+            int eq = body.indexOf('=');
+            if (eq > 0) {
+                String key = body.substring(0, eq);
+                map.computeIfAbsent(key, k -> new ArrayList<>()).add(body.substring(eq + 1));
+                continue;
+            }
+            List<String> values = map.computeIfAbsent(body, k -> new ArrayList<>());
             if (i + 1 < args.length && !args[i + 1].startsWith("--")) {
                 values.add(args[++i]);
             } else {
@@ -279,6 +298,7 @@ public final class Main {
                          [--java PATH] [--quick-play-singleplayer WORLD] [--server HOST:PORT]
                          [--log FILE] [--session FILE] [--jvm-arg ARG]... [--game-arg ARG]...
                          [--rendered | --headless false]  (default: headless -Dmcai.agent.headless=true)
+                         [--jvm-profile standard|combo] (or env MCAI_JVM_PROFILE; default standard; combo=-XX:ActiveProcessorCount=2 -XX:+UseSerialGC)
                   stop --session FILE
                   status --session FILE
                   logs --log FILE [--lines N]

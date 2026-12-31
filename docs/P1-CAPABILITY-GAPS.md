@@ -70,3 +70,9 @@
 ## elytra 探针（PR #153 调查）
 - 三版 `ELYTRA_EQUIP` 已通过（container slot36→chest6），`ELYTRA_AIRBORNE=true`，但 `player_state.flying=false`（y 在 -58~-59 震荡、inWater/inLava=false；server tp 到 y+10 客户端 y 轴不同步，改 jump-glide 后仍未触发）。elytra 保持 NOT_VERIFIED、不标 supported；探针暂 diagnostic-only（不阻塞 strict），待 B 修触发后恢复强制。
 - 1.21.1 mount 曾在某轮偶发 `horse mount did not set passenger`，其余轮通过；记录为波动待查。
+
+
+## elytra.fly / bed / 1.21.1 villager 新证据（PR #154）
+- B `7631b2e`：1.21.1 villager REMOVE 根因——脚本 BOW/TRIDENT/CROSSBOW `kill @e[type=!player]` 延后到 VILLAGER 后误杀新 summon；已改按类型清理（不碰 villager），待重跑验证（若过则按证据标 supported）。
+- elytra.fly 操作 A 已加 schema/control；三版 elytra diagnostic 待重跑取 `DIAG_ELYTRA_CHEST_YES/NO`/`ELYTRA_STATE`/`ELYTRA_FLY_SENT`/`ELYTRA_RESULT`。
+- bed（MCAI_OPS_BED=1）三版 diagnostic step 已加；`sleeping`/`fallFlying`/`fallFlyingTicks` player_state 字段；未验不标。

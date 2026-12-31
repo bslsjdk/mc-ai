@@ -987,13 +987,13 @@ jobs:
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for MODE in baseline combo; do
-            FLAGS=""
-            if [ "$MODE" = "combo" ]; then FLAGS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC"; fi
+            LARGS=""
+            if [ "$MODE" = "combo" ]; then LARGS="--jvm-profile=combo"; fi
             for CYCLE in 1 2; do
-              env JAVA_TOOL_OPTIONS="$FLAGS" SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
                   MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
                   MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-                  MCAI_LAUNCHER_ARGS="" MCAI_AGENT_VISUAL_SKIP=1 \
+                  MCAI_LAUNCHER_ARGS="$LARGS" MCAI_AGENT_VISUAL_SKIP=1 \
                 tools/run_client_memory_longrun.sh \
                   "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
                   "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1008,11 +1008,10 @@ jobs:
       - name: Run 10-minute longrun with JVM combo (1 cycle)
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
-          env JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC" \
-              SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
               MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
               MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-              MCAI_LAUNCHER_ARGS="--rendered" \
+              MCAI_LAUNCHER_ARGS="--rendered --jvm-profile=combo" \
             tools/run_client_memory_longrun.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -1026,11 +1025,10 @@ jobs:
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for NAME in grindstone brewing crossbow; do
             VAR="MCAI_OPS_$(echo "$NAME" | tr a-z A-Z)=1"
-            env JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC" \
-                SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+            env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
                 MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
                 MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
-                MCAI_LAUNCHER_ARGS="--rendered" "$VAR" MCAI_PLACE_TIMEOUT=420 \
+                MCAI_LAUNCHER_ARGS="--rendered --jvm-profile=combo" "$VAR" MCAI_PLACE_TIMEOUT=420 \
               tools/run_geopath_place_probe.sh \
                 "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
                 "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
@@ -2369,6 +2367,17 @@ jobs:
               "$RUNNER_TEMP/agent-mapping.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-1211-elytra" || true
 
+      - name: Run 1.21.1 bed opt-in place probe (unverified; logs only, not enforced)
+        continue-on-error: true
+        run: |
+          env MCAI_MC_VERSION=1.21.1 MCAI_OPS_BED=1 MCAI_PLACE_TIMEOUT=480 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-1211-bed" || true
+
       - name: Run 1.21.1 villager diagnostic probe (unsupported; logs only, not enforced)
         continue-on-error: true
         run: |
@@ -2447,6 +2456,10 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-1211-elytra/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-1211-elytra/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-1211-elytra/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-bed/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-bed/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-1211-bed/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-1211-bed/server/server.log
           if-no-files-found: ignore
       - name: Enforce 1.21.1 opt-in probe results
         if: always()
@@ -2858,6 +2871,22 @@ jobs:
               "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
               "$RUNNER_TEMP/mcai-geopath-optin-elytra-${{ matrix.version }}" || true
 
+      - name: Run bed opt-in place probe (unverified; logs only, not enforced)
+        continue-on-error: true
+        run: |
+          JAVA25=$(cat "$RUNNER_TEMP/java25.path")
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" MCAI_JAVA="$JAVA25" \
+              MCAI_LAUNCHER_ARGS="--rendered" MCAI_OPS_BED=1 \
+              MCAI_PLACE_TIMEOUT=420 \
+            tools/run_geopath_place_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" \
+              "$RUNNER_TEMP/mcai-geopath-optin-bed-${{ matrix.version }}" || true
+
       - name: Upload opt-in probe artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -2924,6 +2953,10 @@ jobs:
             ${{ runner.temp }}/mcai-geopath-optin-elytra-${{ matrix.version }}/client-stdout.log
             ${{ runner.temp }}/mcai-geopath-optin-elytra-${{ matrix.version }}/launcher.out
             ${{ runner.temp }}/mcai-geopath-optin-elytra-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-geopath-optin-bed-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-geopath-optin-bed-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-geopath-optin-bed-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-geopath-optin-bed-${{ matrix.version }}/server/server.log
           if-no-files-found: ignore
       - name: Enforce 26.x opt-in probe results
         if: always()

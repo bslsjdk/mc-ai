@@ -284,4 +284,26 @@ class LauncherUnitTest {
         assertFalse(overridden.contains("-Dmcai.agent.headless=true"));
     }
 
+
+    @Test
+    void jvmProfilesDefaultStandardAndComboArgs() {
+        assertEquals("standard", JvmProfiles.normalize(null));
+        assertEquals("standard", JvmProfiles.normalize(""));
+        assertEquals("combo", JvmProfiles.normalize(" COMBO "));
+        assertEquals(java.util.List.of(), JvmProfiles.argsFor("standard"));
+        assertEquals(java.util.List.of("-XX:ActiveProcessorCount=2", "-XX:+UseSerialGC"),
+                JvmProfiles.argsFor("combo"));
+        org.junit.jupiter.api.Assertions.assertThrows(LauncherException.class,
+                () -> JvmProfiles.normalize("unknown"));
+    }
+
+    @Test
+    void parseOptionsSupportsEqualsAndSpace() {
+        var eq = Main.parseOptions(new String[]{"launch", "--jvm-profile=combo", "--rendered"});
+        assertTrue(eq.get("jvm-profile").contains("combo"));
+        assertTrue(eq.get("rendered").contains("true"));
+        var spaced = Main.parseOptions(new String[]{"launch", "--jvm-profile", "combo", "--memory", "512"});
+        assertEquals(java.util.List.of("combo"), spaced.get("jvm-profile"));
+        assertEquals(java.util.List.of("512"), spaced.get("memory"));
+    }
 }
