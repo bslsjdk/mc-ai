@@ -33,6 +33,11 @@ public final class GeoPathTaskSession {
         public boolean finished() { return state == State.COMPLETED; }
     }
 
+    /** Observable execution progress for task-service status responses. */
+    public record Progress(String currentStep, String currentStepPath, long currentStepTicks,
+                           long stepsCompleted, int stackDepth) {
+    }
+
     /** World-facing operations for one tick; Move is async and advanced on every tick. */
     public interface Host {
         MoveStatus move(GoalSpec goal, long tick);
@@ -136,6 +141,7 @@ public final class GeoPathTaskSession {
     private static final class SubFrame implements Frame {
         final String name;
         final int depth;
+        boolean inBody;
 
         SubFrame(String name, int depth) {
             this.name = name;
@@ -161,11 +167,15 @@ public final class GeoPathTaskSession {
     private Map<String, ProgramNode> subroutines;
     private long stepBound;
     private final Deque<Frame> stack = new ArrayDeque<>();
-    private final List<String> trail = new ArrayList<>();
     private State state = State.CREATED;
     private String detail = "";
     private int version;
     private long steps;
+    private long completedSteps;
+    private String failedPath = "";
+    private String failedStep = "";
+    private long failedStepTicks = 0L;
+    private String lastActivePath = "";
     private Host host;
 
     public GeoPathTaskSession(CompiledProgram program) {
@@ -182,12 +192,71 @@ public final class GeoPathTaskSession {
 
     public int version() { return version; }
 
-    public String trail() { return String.join("/", trail); }
+    public String trail() {
+        if (state == State.FAILED && !failedPath.isEmpty()) return failedPath;
+        String path = currentPath();
+        if (path.isEmpty() && !lastActivePath.isEmpty()) return lastActivePath;
+        return path;
+    }
+
+    /** Current observable progress (current step, full path, step ticks, completed steps, depth). */
+    public Progress progress() {
+        if (state == State.FAILED && !failedPath.isEmpty()) {
+            return new Progress(failedStep, failedPath, failedStepTicks, completedSteps, 0);
+        }
+        PrimFrame prim = activePrimitive();
+        String path = currentPath();
+        if (!path.isEmpty()) lastActivePath = path;
+        return new Progress(prim == null ? "" : stepText(prim.node), path,
+                prim == null ? 0L : prim.ticks, completedSteps, stack.size());
+    }
 
     private void resetStack() {
         stack.clear();
         stack.push(new NodeFrame(program.root()));
         steps = 0;
+        completedSteps = 0;
+        failedPath = "";
+        failedStep = "";
+        failedStepTicks = 0L;
+        lastActivePath = "";
+    }
+
+    private PrimFrame activePrimitive() {
+        for (Frame frame : stack) {
+            if (frame instanceof PrimFrame prim) return prim;
+        }
+        return null;
+    }
+
+    private String currentPath() {
+        if (state == State.FAILED && !failedPath.isEmpty()) return failedPath;
+        List<Frame> ordered = new ArrayList<>();
+        for (Frame frame : stack) ordered.add(frame);
+        // Deque push puts stack top first; path is root -> ... -> current top.
+        StringBuilder out = new StringBuilder();
+        for (int i = ordered.size() - 1; i >= 0; i--) {
+            Frame frame = ordered.get(i);
+            if (frame instanceof NodeFrame) continue;
+            String label = frame instanceof PrimFrame prim ? stepText(prim.node) : frame.label();
+            if (out.length() > 0) out.append('/');
+            out.append(label);
+        }
+        return out.toString();
+    }
+
+    private static String stepText(ProgramNode node) {
+        if (node instanceof ProgramNode.Move move) {
+            return "Move(" + move.mode() + " -> " + move.goal() + ")";
+        }
+        if (node instanceof ProgramNode.Wait wait) {
+            return "Wait(" + wait.ticks() + ")";
+        }
+        if (node instanceof ProgramNode.LookAt look) {
+            return "LookAt(" + look.yawDegrees() + "," + look.pitchDegrees() + ")";
+        }
+        if (node instanceof ProgramNode.Stop) return "Stop";
+        return node.getClass().getSimpleName();
     }
 
     /** Starts a CREATED task. */
@@ -258,9 +327,30 @@ public final class GeoPathTaskSession {
                     return new Result(state, detail, version);
                 }
                 Frame top = stack.peek();
+                if (top instanceof SubFrame sub) {
+                    if (sub.inBody) {
+                        stack.pop();
+                        continue;
+                    }
+                    ProgramNode body = subroutines.get(sub.name);
+                    if (body == null) {
+                        fail("unknown subroutine: " + sub.name);
+                        if (state != State.RUNNING) return new Result(state, detail, version);
+                        continue;
+                    }
+                    if (sub.depth > 64) {
+                        fail("program depth exceeded");
+                        if (state != State.RUNNING) return new Result(state, detail, version);
+                        continue;
+                    }
+                    sub.inBody = true;
+                    stack.push(new NodeFrame(body));
+                    continue;
+                }
                 if (top instanceof PrimFrame prim) {
                     boolean done = stepPrimitive(prim, host);
                     if (done) {
+                        completedSteps++;
                         stack.pop();
                         continue;
                     }
@@ -335,19 +425,6 @@ public final class GeoPathTaskSession {
                     fallback.inBody = true;
                     stack.push(fallback);
                     stack.push(new NodeFrame(alt));
-                } else if (top instanceof SubFrame sub) {
-                    ProgramNode body = subroutines.get(sub.name);
-                    if (body == null) {
-                        fail("unknown subroutine: " + sub.name);
-                        if (state != State.RUNNING) return new Result(state, detail, version);
-                        continue;
-                    }
-                    if (sub.depth > 64) {
-                        fail("program depth exceeded");
-                        if (state != State.RUNNING) return new Result(state, detail, version);
-                        continue;
-                    }
-                    stack.push(new NodeFrame(body));
                 }
                 if (state != State.RUNNING) return new Result(state, detail, version);
             }
@@ -395,6 +472,7 @@ public final class GeoPathTaskSession {
                 return false;
             }
         }
+        prim.ticks++;
         ProgramNode node = prim.node;
         if (node instanceof ProgramNode.Stop) return true;
         if (node instanceof ProgramNode.Wait) {
@@ -415,7 +493,6 @@ public final class GeoPathTaskSession {
                 prim.lookRequested = true;
                 host.lookAt(look.yawDegrees(), look.pitchDegrees());
             }
-            prim.ticks++;
             if (host.lookSettled(look.yawDegrees(), look.pitchDegrees())) return true;
             if (prim.ticks >= 60) {
                 fail("look did not settle");
@@ -428,6 +505,16 @@ public final class GeoPathTaskSession {
 
     /** Propagates a failure to the nearest Retry/Fallback frame, otherwise fails the task. */
     private void fail(String note) {
+        PrimFrame failing = activePrimitive();
+        if (failing != null) {
+            failedStep = stepText(failing.node);
+            failedStepTicks = failing.ticks;
+        } else {
+            failedStep = "";
+            failedStepTicks = 0L;
+        }
+        failedPath = currentPath();
+        if (failedPath.isEmpty() && failing != null) failedPath = stepText(failing.node);
         while (!stack.isEmpty()) {
             Frame frame = stack.pop();
             if (frame instanceof RetryFrame retry && retry.attemptsLeft > 0) {
@@ -441,10 +528,7 @@ public final class GeoPathTaskSession {
                 return;
             }
         }
-        trail.clear();
-        for (Frame frame : stack) {
-            trail.add(frame.label());
-        }
+        // Keep failedPath captured above: after the stack unwinds there is no live path left.
         state = State.FAILED;
         detail = note;
     }
