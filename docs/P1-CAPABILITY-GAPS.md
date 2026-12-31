@@ -76,3 +76,9 @@
 - B `7631b2e`：1.21.1 villager REMOVE 根因——脚本 BOW/TRIDENT/CROSSBOW `kill @e[type=!player]` 延后到 VILLAGER 后误杀新 summon；已改按类型清理（不碰 villager），待重跑验证（若过则按证据标 supported）。
 - elytra.fly 操作 A 已加 schema/control；三版 elytra diagnostic 待重跑取 `DIAG_ELYTRA_CHEST_YES/NO`/`ELYTRA_STATE`/`ELYTRA_FLY_SENT`/`ELYTRA_RESULT`。
 - bed（MCAI_OPS_BED=1）三版 diagnostic step 已加；`sleeping`/`fallFlying`/`fallFlyingTicks` player_state 字段；未验不标。
+
+
+## PR #154/155 bed/elytra/villager 证据
+- elytra：26.3/26.4.1 AVAILABLE（PR #154 run 52968354184 attempt2：`ELYTRA_FLY_SENT` → `flying=true fallFlyingTicks=1 ok=true`）；1.21.1 仍失败（FLY_SENT 后 flying=false fallFlyingTicks=0；B d56597a 重发 elytra.fly 重试中），1.21.1 未验不标。
+- bed：1.21.1/26.4.1 AVAILABLE（PR #154：BED_SLEEP→WAKE→RESPAWN dist≈1.41→BED_OK）；26.3 bed 未见（基础 BOW 阶段 arrow 库存同步时机失败，B d56597a 已修 drain；待重跑，不标）。bed 三版仍 diagnostic-only，待 26.3 BED_OK 后 strict。
+- 1.21.1 villager：清理改按类型后仍无 villager；B d56597a 已加 server 2s/5s 存活诊断，待重跑；未验不标。

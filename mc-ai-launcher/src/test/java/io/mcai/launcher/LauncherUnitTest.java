@@ -295,6 +295,12 @@ class LauncherUnitTest {
                 JvmProfiles.argsFor("combo"));
         org.junit.jupiter.api.Assertions.assertThrows(LauncherException.class,
                 () -> JvmProfiles.normalize("unknown"));
+        assertEquals("combo", JvmProfiles.resolve(null, null, true));
+        assertEquals("standard", JvmProfiles.resolve(null, null, false));
+        assertEquals("standard", JvmProfiles.resolve("standard", null, true));
+        assertEquals("standard", JvmProfiles.resolve(null, "standard", true));
+        assertEquals("combo", JvmProfiles.resolve("combo", null, false));
+        assertEquals("combo", JvmProfiles.resolve(null, "combo", false));
     }
 
     @Test

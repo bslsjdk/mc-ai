@@ -987,7 +987,7 @@ jobs:
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for MODE in baseline combo; do
-            LARGS=""
+            LARGS="--jvm-profile=standard"
             if [ "$MODE" = "combo" ]; then LARGS="--jvm-profile=combo"; fi
             for CYCLE in 1 2; do
               env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
@@ -1120,6 +1120,7 @@ jobs:
       - name: Run JVM combo A/B (5 rounds per mode, logs only; default unchanged)
         run: |
           for MODE in activecpu2 serialgc combo; do
+            export MCAI_JVM_PROFILE=standard
             FLAGS=""
             case "$MODE" in
               activecpu2) FLAGS="-XX:ActiveProcessorCount=2" ;;
@@ -1208,6 +1209,7 @@ jobs:
         continue-on-error: true
         run: |
           for MODE in baseline serialgc codecache64 classspace64 activecpu2; do
+            export MCAI_JVM_PROFILE=standard
             FLAGS=""
             case "$MODE" in
               serialgc) FLAGS="-XX:+UseSerialGC" ;;

@@ -107,6 +107,8 @@
 - 组合结论：combo 在三版均不破坏 join/旧 ops/长稳/代表 opt-in（grindstone/brewing/crossbow）；26.3/1.21.1 收益明显（RSS/线程/CPU），26.4.1 仅首轮线程与少量 RSS 收益、需更多轮确认；**默认不改**，继续保持候选、若后续采用需默认关 opt-in 参数+更多真机稳定性验证。
 
 
-## 14. Launcher JVM combo opt-in flag（默认关）
-- 新增 `--jvm-profile standard|combo`（或 env `MCAI_JVM_PROFILE`；支持 `--jvm-profile combo` 与 `--jvm-profile=combo` 两种写法）；默认 `standard`（无额外 JVM 参数）不变；`combo` 向客户端 JVM 追加 `-XX:ActiveProcessorCount=2`、`-XX:+UseSerialGC`；`--jvm-arg` 用户参数保留并去重；未知 profile 报 `INVALID_ARGUMENT`。
-- 用法：`mc-ai-launcher launch ... --rendered --jvm-profile combo`（或 `MCAI_JVM_PROFILE=combo`）；CI combo 作业已切到 `MCAI_LAUNCHER_ARGS="--jvm-profile=combo"` / `"--rendered --jvm-profile=combo"` 实测（PR #154 起，不再依赖 JAVA_TOOL_OPTIONS）；单测 `JvmProfiles`；**默认不改**，作为后续候选开关；需要更多轮真机稳定性/兼容性验证后再决定是否默认启用（尤其 26.4.1 收益波动）。
+## 14. Launcher JVM profile 与 headless 默认 combo（PR #155 起）
+- `--jvm-profile standard|combo`（或 env `MCAI_JVM_PROFILE`，支持 `--jvm-profile combo` 与 `=combo`）；`combo` 向客户端 JVM 追加 `-XX:ActiveProcessorCount=2`、`-XX:+UseSerialGC`；`--jvm-arg` 保留并去重；未知 profile 报 `INVALID_ARGUMENT`。
+- **默认策略（PR #155 起）**：headless 启动默认 `combo`；`--rendered` 默认 `standard`；`--jvm-profile standard` 或 `MCAI_JVM_PROFILE=standard` 显式回退 standard；`--jvm-profile combo`/env combo 可对 rendered 强行 combo。单测 `JvmProfiles.resolve/argsFor/parseOptions`。
+- 依据：1.21.1 baseline 1054MB/26790ms → combo 877.1MB/20840ms（5 轮）；26.3 baseline 1602/1479MB threads48/45 → combo 1328/1287MB threads35（launcher flag 2 轮 + 之前 2 轮）；26.4.1 baseline 1309/1110MB threads50/40 → combo 1118/1107MB threads40（波动）；三版长稳 2-cycle、代表 opt-in（grindstone/brewing/crossbow）均 0 失败。用户规则要求默认运行时改动需真机验证 join/基础 ops：上述数据满足，故 headless 默认启用 combo；任何回归可通过 `--jvm-profile standard`/`MCAI_JVM_PROFILE=standard` 一行回退。
+- 回退：`--rendered` 或 `--jvm-profile standard` 或 `MCAI_JVM_PROFILE=standard`。

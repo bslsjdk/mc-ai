@@ -198,9 +198,9 @@ public final class Main {
         }
         boolean headless = !flag(options, "rendered")
                 && !("false".equalsIgnoreCase(value(options, "headless", "true")));
-        String envProfile = System.getenv("MCAI_JVM_PROFILE");
-        String jvmProfile = JvmProfiles.normalize(value(options, "jvm-profile",
-                envProfile == null || envProfile.isBlank() ? JvmProfiles.STANDARD : envProfile));
+        String jvmProfile = JvmProfiles.resolve(
+                options.containsKey("jvm-profile") ? first(options, "jvm-profile") : null,
+                System.getenv("MCAI_JVM_PROFILE"), headless);
         List<String> jvmArgs = new ArrayList<>(options.getOrDefault("jvm-arg", List.of()));
         if (JvmProfiles.COMBO.equals(jvmProfile)) {
             for (String extra : JvmProfiles.argsFor(jvmProfile)) {
@@ -298,7 +298,7 @@ public final class Main {
                          [--java PATH] [--quick-play-singleplayer WORLD] [--server HOST:PORT]
                          [--log FILE] [--session FILE] [--jvm-arg ARG]... [--game-arg ARG]...
                          [--rendered | --headless false]  (default: headless -Dmcai.agent.headless=true)
-                         [--jvm-profile standard|combo] (or env MCAI_JVM_PROFILE; default standard; combo=-XX:ActiveProcessorCount=2 -XX:+UseSerialGC)
+                         [--jvm-profile standard|combo] (or env MCAI_JVM_PROFILE; default: combo for headless, standard for --rendered; explicit standard reverts)
                   stop --session FILE
                   status --session FILE
                   logs --log FILE [--lines N]
