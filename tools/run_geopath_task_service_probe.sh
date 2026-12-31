@@ -169,6 +169,11 @@ set +e
 PROBE_PID=$!
 TAKEN=0
 DIM=0
+DIM_START=0
+DIM_FILL=0
+DIM_CLOSE=0
+DIM_CLOSE_RETRY=0
+DIM_CLOSE_TIME=0
 DISC=0
 while kill -0 "$PROBE_PID" 2>/dev/null; do
   if [ "$TAKEN" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_TAKEOVER_READY' "$WORK/probe.out" 2>/dev/null; then
@@ -179,16 +184,33 @@ while kill -0 "$PROBE_PID" 2>/dev/null; do
     TAKEN=1
   fi
   if [ "$DIM" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_DIMENSION_READY' "$WORK/probe.out" 2>/dev/null; then
-    echo "== trigger dimension switch via dedicated server stdin (safe nether platform, no death screen)"
-    # Build a small overworld-independent platform in the nether, grant survival effects and
-    # only then cross dimensions. Without this the client falls into lava / dies and the task
-    # service correctly reports NOT_READY because the death screen makes the player uncontrollable.
-    echo "execute in minecraft:the_nether run fill -2 119 -2 2 119 2 minecraft:stone" >&3 || true
+    echo "== trigger dimension switch via dedicated server stdin (effects first, then tp)"
+    # Grant survival effects before crossing; the nether target chunk is not loaded yet before
+    # the teleport, so the platform fill is issued after the teleport (see loop below). The
+    # client may show a residual loading/connecting screen after the dimension change; we close
+    # it via client.command after ~2s (retry once) so the new session becomes controllable.
     echo "effect give Tester minecraft:fire_resistance 300 0" >&3 || true
     echo "effect give Tester minecraft:slow_falling 300 0" >&3 || true
     echo "effect give Tester minecraft:resistance 300 4" >&3 || true
     echo "execute as Tester at @s in minecraft:the_nether run tp @s 0.5 120 0.5" >&3 || true
     DIM=1
+    DIM_START=$(date +%s)
+  fi
+  NOW=$(date +%s)
+  if [ "$DIM" = 1 ] && [ "$DIM_FILL" = 0 ] && [ $((NOW - DIM_START)) -ge 1 ]; then
+    echo "execute in minecraft:the_nether run fill -2 118 -2 2 118 2 minecraft:stone" >&3 || true
+    DIM_FILL=1
+  fi
+  if [ "$DIM" = 1 ] && [ "$DIM_FILL" = 1 ] && [ "$DIM_CLOSE" = 0 ] && [ $((NOW - DIM_START)) -ge 2 ]; then
+    echo "== close residual screen after dimension switch"
+    service_cmd close_screen || true
+    DIM_CLOSE=1
+    DIM_CLOSE_TIME=$NOW
+  fi
+  if [ "$DIM" = 1 ] && [ "$DIM_CLOSE" = 1 ] && [ "$DIM_CLOSE_RETRY" = 0 ] && [ $((NOW - DIM_CLOSE_TIME)) -ge 2 ]; then
+    echo "== retry close residual screen after dimension switch"
+    service_cmd close_screen || true
+    DIM_CLOSE_RETRY=1
   fi
   if [ "$DISC" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_DISCONNECT_READY' "$WORK/probe.out" 2>/dev/null; then
     echo "== disconnect client (task service must stay alive)"
