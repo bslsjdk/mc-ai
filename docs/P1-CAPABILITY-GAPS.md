@@ -51,3 +51,7 @@
 
 ## trident 探针（PR #150，待真机）
 - 能力 `trident` NOT_VERIFIED；B `MCAI_OPS_TRIDENT=1` 阶段37 投掷（真实 trident 实体+库存减少），CI 三版 strict 校验 `GEO_OPS_PROBE_TRIDENT_OK`；loyalty/耐久未实现不宣称。
+
+
+## trident 真机证据（PR #150 run 52866515194）
+- 1.21.1/26.3/26.4.1 均通过 strict 校验 `GEO_OPS_PROBE_TRIDENT_OK`（投掷真实 trident 实体 + 库存 1→0）；`trident` 三版 AVAILABLE；loyalty 收回/耐久未实现不宣称。

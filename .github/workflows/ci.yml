@@ -937,6 +937,93 @@ jobs:
           print('RESOURCE_AB_STRICT_OK')
           PY2
 
+  resource-jvm-combo-ab:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+
+      - name: Build launcher, agent, protocol probe
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-bridge-protocol:installDist --no-daemon
+
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+
+      - name: Generate 1.21.1 agent mapping
+        run: |
+          python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+
+      - name: Run JVM combo A/B (5 rounds per mode, logs only; default unchanged)
+        run: |
+          for MODE in activecpu2 serialgc combo; do
+            FLAGS=""
+            case "$MODE" in
+              activecpu2) FLAGS="-XX:ActiveProcessorCount=2" ;;
+              serialgc) FLAGS="-XX:+UseSerialGC" ;;
+              combo) FLAGS="-XX:ActiveProcessorCount=2 -XX:+UseSerialGC" ;;
+            esac
+            for ROUND in 1 2 3 4 5; do
+              LOG="$RUNNER_TEMP/resource-jvm-combo-$MODE-round-$ROUND.log"
+              env JAVA_TOOL_OPTIONS="$FLAGS" MCAI_AGENT_HEADLESS=1 \
+                tools/run_bridge_ipc_experiment.sh \
+                  "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+                  "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+                  "$PWD/mc-ai-bridge-protocol/build/install/mc-ai-bridge-protocol/bin/mc-ai-bridge-protocol" \
+                  "$RUNNER_TEMP/agent-mapping.properties" \
+                  "$RUNNER_TEMP/resource-jvm-combo-$MODE-$ROUND" > "$LOG" 2>&1
+              echo "RESOURCE_JVM_COMBO_RESULT mode=$MODE flags=$FLAGS round=$ROUND"
+              grep -m1 '^RESOURCE_METRICS ' "$LOG"
+              grep -c 'BRIDGE_PROBE_OK' "$LOG"
+            done
+          done
+
+      - name: Upload JVM combo A/B logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resource-jvm-combo-ab
+          path: ${{ runner.temp }}/resource-jvm-combo-*.log
+          if-no-files-found: ignore
+
+      - name: Enforce JVM combo A/B probe success
+        if: always()
+        run: |
+          python3 - <<'PY2'
+          import os, sys
+          base = os.environ['RUNNER_TEMP']
+          bad = []
+          for mode in ['activecpu2', 'serialgc', 'combo']:
+              for roundno in (1, 2, 3, 4, 5):
+                  path = os.path.join(base, 'resource-jvm-combo-' + mode + '-round-' + str(roundno) + '.log')
+                  if not os.path.isfile(path):
+                      bad.append(path + ': missing'); continue
+                  text = open(path, errors='replace').read()
+                  if 'BRIDGE_PROBE_OK' not in text or 'RESOURCE_METRICS' not in text:
+                      bad.append(os.path.basename(path) + ': missing BRIDGE_PROBE_OK/RESOURCE_METRICS')
+          if bad:
+              print('RESOURCE_JVM_COMBO_STRICT_FAILURE:'); [print('  '+x) for x in bad]; sys.exit(1)
+          print('RESOURCE_JVM_COMBO_STRICT_OK: 15/15 logs have probe+metrics')
+          PY2
+
   resource-jvm-params-ab:
     needs: build
     runs-on: ubuntu-latest
