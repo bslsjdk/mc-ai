@@ -155,6 +155,9 @@ public final class BridgeHooks {
     private static Method addEntityGetY;
     private static Method addEntityGetZ;
     private static boolean debugEntityPackets;
+    private static Method removeEntitiesGetIds;
+    private static Method levelGetEntityForDiag;
+    private static final java.util.Map<Integer, Integer> pendingVillagerAdds = new java.util.LinkedHashMap<>();
     private static Constructor<?> beaconPacketCtor;
     private static Object beaconSpeedEffect;
     private static Object clipFluidAny;
@@ -343,14 +346,28 @@ public final class BridgeHooks {
             String typeName = String.valueOf(type);
             boolean villager = typeName.toLowerCase(Locale.ROOT).contains("villager");
             if (!debugEntityPackets && !villager) return;
-            System.out.println("MC_AI_AGENT_ADD_ENTITY id=" + (addEntityGetId == null ? "?" : addEntityGetId.invoke(packet))
+            Object idValue = addEntityGetId == null ? null : addEntityGetId.invoke(packet);
+            System.out.println("MC_AI_AGENT_ADD_ENTITY id=" + idValue
                     + " type=" + typeName
                     + " x=" + (addEntityGetX == null ? "?" : addEntityGetX.invoke(packet))
                     + " y=" + (addEntityGetY == null ? "?" : addEntityGetY.invoke(packet))
                     + " z=" + (addEntityGetZ == null ? "?" : addEntityGetZ.invoke(packet)));
             System.out.flush();
+            if (villager && idValue instanceof Number) {
+                pendingVillagerAdds.put(((Number) idValue).intValue(), (int) tickCount);
+            }
         } catch (Throwable failure) {
             hookError("onAddEntityPacket", failure);
+        }
+    }
+
+    public static void onRemoveEntitiesPacket(Object packet) {
+        try {
+            if (!debugEntityPackets || removeEntitiesGetIds == null) return;
+            System.out.println("MC_AI_AGENT_REMOVE_ENTITIES ids=" + removeEntitiesGetIds.invoke(packet));
+            System.out.flush();
+        } catch (Throwable failure) {
+            hookError("onRemoveEntitiesPacket", failure);
         }
     }
 
@@ -467,6 +484,26 @@ public final class BridgeHooks {
                 }
                 if (currentLevel != null) {
                     sendWorldState();
+                }
+            }
+            if (!pendingVillagerAdds.isEmpty() && levelGetEntityForDiag != null) {
+                java.util.Iterator<java.util.Map.Entry<Integer, Integer>> it = pendingVillagerAdds.entrySet().iterator();
+                while (it.hasNext()) {
+                    java.util.Map.Entry<Integer, Integer> entry = it.next();
+                    if ((int) tickCount - entry.getValue() >= 3) {
+                        Object found = null;
+                        try {
+                            Object lvl = levelField.get(client);
+                            if (lvl != null) found = levelGetEntityForDiag.invoke(lvl, entry.getKey());
+                        } catch (Throwable failure) {
+                            log("MC_AI_AGENT_ADD_ENTITY_AFTER_ERROR " + failure);
+                        }
+                        System.out.println("MC_AI_AGENT_ADD_ENTITY_AFTER id=" + entry.getKey()
+                                + " exists=" + (found != null)
+                                + " class=" + (found == null ? "null" : found.getClass().getName()));
+                        System.out.flush();
+                        it.remove();
+                    }
                 }
             }
             Object player = playerField.get(client);
@@ -2861,6 +2898,34 @@ public final class BridgeHooks {
         Class<?> gameModeClass = Class.forName(required("gamemode.class"), false, loader);
         debugEntityPackets = Boolean.parseBoolean(System.getProperty("mcai.agent.debugEntityPackets",
                 System.getenv().getOrDefault("MCAI_AGENT_DEBUG_ENTITY_PACKETS", "false")));
+        if (MAPPING.getProperty("level.getEntity") != null) {
+            try {
+                Class<?> levelCls = Class.forName(required("level.class"), false, loader);
+                levelGetEntityForDiag = levelCls.getMethod(required("level.getEntity"), int.class);
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_LEVEL_GET_ENTITY_RESOLVE_ERROR " + failure);
+            }
+        }
+        if (MAPPING.getProperty("removeentities.getEntityIds") != null) {
+            try {
+                Class<?> remCls = Class.forName(required("removeentities.class"), false, loader);
+                // 26.x identity / 1.21.1 mapped: resolve by scanning named method if direct name fails.
+                String remName = required("removeentities.getEntityIds");
+                try {
+                    removeEntitiesGetIds = remCls.getMethod(remName);
+                } catch (NoSuchMethodException ignored) {
+                    for (Method candidate : remCls.getMethods()) {
+                        if (candidate.getName().equals(remName) && candidate.getParameterCount() == 0
+                                && candidate.getReturnType().getName().contains("IntList")) {
+                            removeEntitiesGetIds = candidate;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable failure) {
+                log("MC_AI_AGENT_REMOVE_ENTITIES_RESOLVE_ERROR " + failure);
+            }
+        }
         if (MAPPING.getProperty("addentity.class") != null) {
             try {
                 Class<?> addCls = Class.forName(required("addentity.class"), false, loader);
