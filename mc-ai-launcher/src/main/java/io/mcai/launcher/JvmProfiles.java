@@ -22,6 +22,12 @@ public final class JvmProfiles {
         return p;
     }
 
+    public static String resolve(String explicit, String env, boolean headless) {
+        if (explicit != null && !explicit.isBlank()) return normalize(explicit);
+        if (env != null && !env.isBlank()) return normalize(env);
+        return headless ? COMBO : STANDARD;
+    }
+
     public static List<String> argsFor(String profile) {
         String p = normalize(profile);
         return COMBO.equals(p) ? new ArrayList<>(COMBO_ARGS) : new ArrayList<>();

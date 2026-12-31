@@ -987,7 +987,7 @@ jobs:
         run: |
           JAVA25=$(cat "$RUNNER_TEMP/java25.path")
           for MODE in baseline combo; do
-            LARGS=""
+            LARGS="--jvm-profile=standard"
             if [ "$MODE" = "combo" ]; then LARGS="--jvm-profile=combo"; fi
             for CYCLE in 1 2; do
               env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
@@ -1120,6 +1120,7 @@ jobs:
       - name: Run JVM combo A/B (5 rounds per mode, logs only; default unchanged)
         run: |
           for MODE in activecpu2 serialgc combo; do
+            export MCAI_JVM_PROFILE=standard
             FLAGS=""
             case "$MODE" in
               activecpu2) FLAGS="-XX:ActiveProcessorCount=2" ;;
@@ -1208,6 +1209,7 @@ jobs:
         continue-on-error: true
         run: |
           for MODE in baseline serialgc codecache64 classspace64 activecpu2; do
+            export MCAI_JVM_PROFILE=standard
             FLAGS=""
             case "$MODE" in
               serialgc) FLAGS="-XX:+UseSerialGC" ;;
@@ -2474,6 +2476,7 @@ jobs:
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
+            'elytra':'GEO_OPS_PROBE_ELYTRA_OK','bed':'GEO_OPS_PROBE_BED_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
@@ -2973,6 +2976,7 @@ jobs:
             'smithing':'GEO_OPS_PROBE_SMITHING_OK','cartography':'GEO_OPS_PROBE_CARTOGRAPHY_OK',
             'beacon':'GEO_OPS_PROBE_BEACON_OK','brewing':'GEO_OPS_PROBE_BREWING_OK',
             'crossbow':'GEO_OPS_PROBE_CROSSBOW_OK','trident':'GEO_OPS_PROBE_TRIDENT_OK',
+            'elytra':'GEO_OPS_PROBE_ELYTRA_OK','bed':'GEO_OPS_PROBE_BED_OK',
           }
           base = os.environ['RUNNER_TEMP']
           failed = []
