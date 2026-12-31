@@ -23,7 +23,7 @@ echo "== start dedicated superflat server"
 SERVER_DIR="$WORK/server"
 mkdir -p "$SERVER_DIR"
 echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
+printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\n' > "$SERVER_DIR/server.properties"
 mkfifo "$SERVER_DIR/stdin.fifo"
 ( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
@@ -345,6 +345,7 @@ for LOOP in $(seq 1 1400); do
         echo "effect give Tester minecraft:jump_boost 5 4" >&3
         echo "execute if items entity Tester armor.chest minecraft:elytra run say DIAG_ELYTRA_CHEST_YES" >&3
         echo "execute unless items entity Tester armor.chest minecraft:elytra run say DIAG_ELYTRA_CHEST_NO" >&3
+        ( sleep 1; echo "data get entity Tester Pos"; sleep 1; echo "data get entity Tester Pos" ) >&3 &
         GIVEN_ELYTRA_LAUNCH=1
       fi
     fi
@@ -474,7 +475,7 @@ for LOOP in $(seq 1 1400); do
       MXYZ=$(read_marker_xyz GEO_OPS_PROBE_MOUNT_READY)
       MX=$(echo "$MXYZ" | awk '{print $1}'); MY=$(echo "$MXYZ" | awk '{print $2}'); MZ=$(echo "$MXYZ" | awk '{print $3}')
       if [ -n "$MX" ] && [ -n "$MZ" ]; then
-        echo "summon minecraft:horse $(awk -v x="$MX" 'BEGIN{printf "%.2f", x+1.5}') $MY $(awk -v z="$MZ" 'BEGIN{printf "%.2f", z+0.5}') {PersistenceRequired:1b}" >&3
+        echo "summon minecraft:horse $(awk -v x="$MX" 'BEGIN{printf "%.2f", x+1.5}') $MY $(awk -v z="$MZ" 'BEGIN{printf "%.2f", z+0.5}') {Tame:1b,Temper:100,SaddleItem:{id:\"minecraft:saddle\",count:1},PersistenceRequired:1b}" >&3
         GIVEN_MOUNT=1
       fi
     fi
@@ -494,9 +495,11 @@ for LOOP in $(seq 1 1400); do
         echo "execute if entity @e[type=minecraft:sheep] run say DIAG_SHEEP_EXISTS" >&3
         echo "data get entity @e[type=minecraft:villager,limit=1] Pos" >&3
         echo "data get entity @e[type=minecraft:sheep,limit=1] Pos" >&3
+        echo "data get entity Tester Pos" >&3
+        ( sleep 2; echo "data get entity Tester Pos"; echo "execute if entity @e[type=minecraft:villager] run say DIAG_V_ALIVE_2S"; echo "data get entity @e[type=minecraft:villager,limit=1] Pos" ) >&3 &
         echo "give Tester minecraft:emerald 64" >&3
         echo "give Tester minecraft:wheat 64" >&3
-        ( sleep 2; echo "execute if entity @e[type=minecraft:villager] run say DIAG_V_ALIVE_2S"; echo "data get entity @e[type=minecraft:villager,limit=1] Pos"; sleep 3; echo "execute if entity @e[type=minecraft:villager] run say DIAG_V_ALIVE_5S" ) >&3 &
+        ( sleep 5; echo "execute if entity @e[type=minecraft:villager] run say DIAG_V_ALIVE_5S" ) >&3 &
         GIVEN_VILLAGER=1
       fi
     fi

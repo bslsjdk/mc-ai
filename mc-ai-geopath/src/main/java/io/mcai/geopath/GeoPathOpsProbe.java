@@ -3243,6 +3243,25 @@ public final class GeoPathOpsProbe {
             if (menu != null) {
                 int slot = findContainerSlotInRange(menu, itemId, 36, 44);
                 if (slot >= 0) return slot - 36;
+                // Item may have landed in the main inventory when the hotbar was full
+                // (e.g. many earlier phases); move it into any empty hotbar slot.
+                int invSlot = findContainerSlotInRange(menu, itemId, 9, 35);
+                int emptyHotbar = -1;
+                for (int h = 36; h <= 44; h++) {
+                    if (isEmptySlot(containerSlotItem(menu, h))) {
+                        emptyHotbar = h;
+                        break;
+                    }
+                }
+                if (invSlot >= 0 && emptyHotbar >= 0) {
+                    JsonObject move = BridgeClient.message("move_item");
+                    move.addProperty("fromSlot", invSlot);
+                    move.addProperty("toSlot", emptyHotbar);
+                    move.addProperty("button", 0);
+                    client.send(move);
+                    drainTicks(client, source, 8, limit);
+                    return emptyHotbar - 36;
+                }
             }
             drainTicks(client, source, 6, limit);
         }
