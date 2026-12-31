@@ -89,3 +89,7 @@
 - `-XX:CompressedClassSpaceSize=64m`：1045.6MB / 24147ms（无收益）。
 - `-XX:ActiveProcessorCount=2`：**1003.9MB / 18587ms**（RSS -50MB / CPU -31%，3 轮均 join+probe OK）。
 - 结论：serialgc 降 RSS 明显、activecpu2 降 CPU/RSS 明显；但均为单次 3 轮实验，**默认不改/不宣称收益**，仅作为后续默认关的 opt-in 候选；需要更多轮次/真机稳定性复测再决定。
+
+
+## 12. JVM activecpu2/serialgc 组合 5 轮 A/B（进行中）
+- CI job `resource-jvm-combo-ab`：1.21.1 headless，activecpu2、serialgc、combo（两者同时）各 5 轮 join+旧 ops+`RESOURCE_METRICS`，严格校验 15/15 日志均含 `BRIDGE_PROBE_OK`+`RESOURCE_METRICS`；结果出来前默认不变。
