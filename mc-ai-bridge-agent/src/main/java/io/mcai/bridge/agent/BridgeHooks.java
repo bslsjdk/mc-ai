@@ -227,6 +227,7 @@ public final class BridgeHooks {
     private static Method isInWater;
     private static Method isInLava;
     private static Method isFallFlying;
+    private static Method getFallFlyingTicks;
     private static Method isSwimming;
     private static Method isPassenger;
     private static Method getBbWidth;
@@ -2619,6 +2620,14 @@ public final class BridgeHooks {
         state.addProperty("inWater", inWater);
         state.addProperty("inLava", inLava);
         state.addProperty("flying", flying);
+        state.addProperty("fallFlying", flying);
+        try {
+            if (getFallFlyingTicks != null) {
+                state.addProperty("fallFlyingTicks", (Integer) getFallFlyingTicks.invoke(player));
+            }
+        } catch (Throwable failure) {
+            // optional additive field
+        }
         state.addProperty("swimming", swimming);
         state.addProperty("passenger", passenger);
         try {
@@ -2825,6 +2834,9 @@ public final class BridgeHooks {
         isInLava = entityClass.getMethod(required("entity.isInLava"));
         Class<?> livingClass = Class.forName(required("livingentity.class"), false, loader);
         isFallFlying = livingClass.getMethod(required("livingentity.isFallFlying"));
+        if (MAPPING.getProperty("livingentity.getFallFlyingTicks") != null) {
+            getFallFlyingTicks = livingClass.getMethod(required("livingentity.getFallFlyingTicks"));
+        }
         isSwimming = entityClass.getMethod(required("entity.isSwimming"));
         isPassenger = entityClass.getMethod(required("entity.isPassenger"));
         isCrouching = entityClass.getMethod(required("entity.isCrouching"));

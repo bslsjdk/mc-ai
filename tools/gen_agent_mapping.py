@@ -195,6 +195,9 @@ def main():
     if living_using is not None and "localplayer.isUsingItem" not in [line.split("=", 1)[0] for line in out]:
         put("localplayer.isUsingItem", living_using)
     put("livingentity.isFallFlying", pick_method(living, "isFallFlying"))
+    fft = try_pick(living, "int getFallFlyingTicks()")
+    if fft is not None:
+        put("livingentity.getFallFlyingTicks", fft)
     gm = need(classes, "net.minecraft.client.multiplayer.MultiPlayerGameMode")
     put("gamemode.class", gm["obf"])
     drop_item = try_pick_args(gm, "dropItem")

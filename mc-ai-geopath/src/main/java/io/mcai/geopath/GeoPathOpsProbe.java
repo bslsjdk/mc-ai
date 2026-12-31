@@ -2840,20 +2840,36 @@ public final class GeoPathOpsProbe {
                 // Jump from the clean stone pad with elytra equipped; vanilla starts
                 // fall-flying once airborne while the jump input is held.
                 drainTicks(client, source, 10, deadline);
-                client.send(BridgeClient.setInput(0f, 0f, true, false, false));
                 boolean airborne = false;
                 boolean gliding = false;
                 JsonObject elResult = null;
-                long elDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
-                while (System.currentTimeMillis() < elDeadline && !gliding) {
-                    JsonObject st = awaitPlayerStateJson(client, source, elDeadline);
-                    if (st == null) break;
-                    elResult = st;
-                    if (!st.get("onGround").getAsBoolean()) airborne = true;
-                    gliding = st.has("flying") && st.get("flying").getAsBoolean();
-                    if (!gliding) drainTicks(client, source, 2, elDeadline);
+                long elDeadline = Math.min(deadline, System.currentTimeMillis() + 6000L);
+                int stateLogs = 0;
+                // First jump press from the ground; then a second fresh press while airborne
+                // (some versions/input paths only start fall-flying on an air press).
+                for (int press = 0; press < 2 && !gliding; press++) {
+                    client.send(BridgeClient.setInput(0f, 0f, true, false, false));
+                    long pressDeadline = Math.min(elDeadline, System.currentTimeMillis() + (press == 0 ? 2500L : 3500L));
+                    while (System.currentTimeMillis() < pressDeadline && !gliding) {
+                        JsonObject st = awaitPlayerStateJson(client, source, pressDeadline);
+                        if (st == null) break;
+                        elResult = st;
+                        if (!st.get("onGround").getAsBoolean()) airborne = true;
+                        gliding = st.has("flying") && st.get("flying").getAsBoolean();
+                        if (stateLogs < 4) {
+                            System.out.println("GEO_OPS_PROBE_ELYTRA_STATE press=" + press
+                                    + " onGround=" + st.get("onGround") + " y=" + st.get("y")
+                                    + " vy=" + (st.has("vy") ? st.get("vy") : "null")
+                                    + " flying=" + (st.has("flying") ? st.get("flying") : "null")
+                                    + " fallFlyingTicks=" + (st.has("fallFlyingTicks") ? st.get("fallFlyingTicks") : "null")
+                                    + " inWater=" + (st.has("inWater") ? st.get("inWater") : "null"));
+                            stateLogs++;
+                        }
+                        if (!gliding) drainTicks(client, source, 2, pressDeadline);
+                    }
+                    client.send(BridgeClient.releaseInput());
+                    if (!gliding) drainTicks(client, source, 4, elDeadline);
                 }
-                client.send(BridgeClient.releaseInput());
                 System.out.println("GEO_OPS_PROBE_ELYTRA_AIRBORNE ok=" + airborne);
                 System.out.println("GEO_OPS_PROBE_ELYTRA_RESULT flying=" + gliding
                         + " onGround=" + (elResult == null ? "null" : elResult.get("onGround"))
@@ -2861,6 +2877,8 @@ public final class GeoPathOpsProbe {
                         + " vy=" + (elResult == null || !elResult.has("vy") ? "null" : elResult.get("vy"))
                         + " inWater=" + (elResult == null || !elResult.has("inWater") ? "null" : elResult.get("inWater"))
                         + " inLava=" + (elResult == null || !elResult.has("inLava") ? "null" : elResult.get("inLava"))
+                        + " fallFlyingTicks=" + (elResult == null || !elResult.has("fallFlyingTicks") ? "null"
+                        : elResult.get("fallFlyingTicks"))
                         + " ok=" + gliding);
                 if (!gliding) {
                     System.err.println("GEO_OPS_PROBE_FAILED elytra did not enter fall-flying");
