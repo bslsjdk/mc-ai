@@ -91,5 +91,10 @@
 - 结论：serialgc 降 RSS 明显、activecpu2 降 CPU/RSS 明显；但均为单次 3 轮实验，**默认不改/不宣称收益**，仅作为后续默认关的 opt-in 候选；需要更多轮次/真机稳定性复测再决定。
 
 
-## 12. JVM activecpu2/serialgc 组合 5 轮 A/B（进行中）
-- CI job `resource-jvm-combo-ab`：1.21.1 headless，activecpu2、serialgc、combo（两者同时）各 5 轮 join+旧 ops+`RESOURCE_METRICS`，严格校验 15/15 日志均含 `BRIDGE_PROBE_OK`+`RESOURCE_METRICS`；结果出来前默认不变。
+## 12. JVM activecpu2/serialgc 组合 5 轮 A/B（PR #151 run 52875529024 job 163691666232）
+- 1.21.1 headless，各 5 轮，join+旧 ops 全部通过，15/15 日志含 `BRIDGE_PROBE_OK`+`RESOURCE_METRICS`（strict 校验通过）。
+- activecpu2（`-XX:ActiveProcessorCount=2`）：RSS peak 均 1009.1MB，CPU 均 23058ms。
+- serialgc（`-XX:+UseSerialGC`）：RSS peak 均 919.6MB，CPU 均 26120ms。
+- combo（两者同时）：RSS peak 均 **877.1MB**（872.1-892.9），CPU 均 **20840ms**（19950-21580）。
+- 对比此前 baseline 1054.0MB/26790ms：combo 约 -177MB（-17%）/ -5950ms（-22%）；serialgc 最省 RSS（~920MB）但 CPU 比 combo 高；activecpu2 单用省 CPU 明显。
+- 结论：仍未改默认（属候选启动参数，需真机稳定性/兼容性确认）；记录为后续默认关 opt-in 候选，不宣称定论。
