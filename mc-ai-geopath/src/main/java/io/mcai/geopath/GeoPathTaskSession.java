@@ -300,13 +300,16 @@ public final class GeoPathTaskSession {
         if (modified == null) throw new IllegalArgumentException("modified program required");
         if (state == State.COMPLETED || state == State.FAILED || state == State.CANCELLED) return false;
         if (expectedVersion != version) return false;
+        boolean wasPaused = state == State.PAUSED;
         this.program = modified;
         this.subroutines = modified.subroutines();
         this.stepBound = Math.max(1, modified.stepBound());
         version++;
         detail = "";
-        state = State.RUNNING;
         resetStack();
+        // MODIFY preserves PAUSED: a paused task restarts the new program but does not advance
+        // until an explicit resume. Running tasks continue immediately.
+        state = wasPaused ? State.PAUSED : State.RUNNING;
         if (host != null) host.releaseInput();
         return true;
     }
