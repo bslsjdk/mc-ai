@@ -15,8 +15,13 @@ import java.util.Map;
 public final class PacketHookTransformer implements ClassFileTransformer {
     private final String targetClass;
     private final Map<String, String> hooksByMethodKey;
+    private final boolean atEntry;
 
     public PacketHookTransformer(String targetClass, Map<String, String> hooksByMethodKey) {
+        this(targetClass, hooksByMethodKey, false);
+    }
+
+    public PacketHookTransformer(String targetClass, Map<String, String> hooksByMethodKey, boolean atEntry) {
         // ClassFileTransformer receives JVM internal names (a/b/C), while identity mappings
         // (26.3) store dotted names; normalize so both mapped and identity properties match.
         this.targetClass = targetClass == null ? null : targetClass.replace('.', '/');
@@ -28,6 +33,7 @@ public final class PacketHookTransformer implements ClassFileTransformer {
             }
         }
         this.hooksByMethodKey = normalized;
+        this.atEntry = atEntry;
     }
 
     @Override
@@ -56,6 +62,19 @@ public final class PacketHookTransformer implements ClassFileTransformer {
                         return next;
                     }
                     installed[0]++;
+                    if (atEntry) {
+                        return new MethodVisitor(Opcodes.ASM9, next) {
+                            // Entry hooks avoid injecting before RETURN sites whose stack map says
+                            // local 1 is already Top (1.21.1 handleAddEntity caused VerifyError).
+                            @Override
+                            public void visitCode() {
+                                super.visitCode();
+                                next.visitVarInsn(Opcodes.ALOAD, 1);
+                                next.visitMethodInsn(Opcodes.INVOKESTATIC, "io/mcai/bridge/agent/BridgeHooks",
+                                        hook, "(Ljava/lang/Object;)V", false);
+                            }
+                        };
+                    }
                     return new MethodVisitor(Opcodes.ASM9, next) {
                         // Hook at handler exit (after the packet's state is applied): recording at
                         // entry races with the next client tick flush, which could read the old
