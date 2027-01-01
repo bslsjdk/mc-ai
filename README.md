@@ -154,3 +154,7 @@ held-item preconditions (`PRECONDITION_FAILED`, no action sent), non-idempotent 
 (`NON_IDEMPOTENT_RETRY`), bounded blockId cache/session invalidation. See
 `docs/STAGE8-AUTONOMY.md` and `docs/STAGE8-OBSERVATION-API.md`. Stage8 real-client/soak evidence
 pending (B probe/workflow); Stage6/7 regression and old 33 tests preserved.
+
+Stage 8 semantic note: wrong held item for `USE_ITEM`/`PLACE_BLOCK` is now rejected before sending
+(`REJECTED/PRECONDITION_FAILED`, no `action_use`, no later `UNVERIFIED`); Stage 7 probe regression must
+assert the new precondition failure. Stage8 real-client/soak evidence pending (B probe).

@@ -23,4 +23,12 @@ reader EOF → `onClientDisconnected`（旧任务 FAILED/`CLIENT_DISCONNECTED`�
 - Stage7 旧 AST/8 MCP tools/旧快照字段兼容；Stage6/7 既有 33 测试保留通过（本阶段新增观察/可靠性/重连测试后总计 42+，以源码/CI 为准）。
 
 ## 4. 已知限制
+- Stage7 语义变化（已文档化）：`USE_ITEM`/`PLACE_BLOCK` 手持不匹配现在在发送前被前置校验拒绝 `REJECTED/PRECONDITION_FAILED`（不再发送 action_use，也不再事后得到 `UNVERIFIED`/`ACTION_UNVERIFIED`）；Stage7 真机 `failure_wrong_item` 场景需按新语义断言，B 的 Stage7 回归探针按此跑；Stage7 其余场景/旧 AST/8 MCP tools 兼容保留。
 - 仅保留 screen/controllable 不可控状态；手动键盘移动接管检测已按用户要求移除；不自动恢复旧任务；无持久化；单客户端单控制任务；`client.command` 仅测试命令（--allow-test-commands）；`blocks.get` 需在跟踪窗口/体积限制内；观察 pending 上限 32、迟到忽略；`WORLD_CHANGED`-only 真实客户端不可由命令单独触发，仍以 fake-bridge 单测覆盖；Stage8 真机/长稳结果由 B 探针/lead 后续填入，未出前不宣称。
+
+
+## 5. 实现对齐（head a614607 + B 2a4f0cc，真机/长稳占位）
+- 观察 API 实现在 `ObservationBroker` + `TaskMcpEndpoint`（4 工具 + `/rpc`/MCP；`service.metrics` 字段名以实现为准：`observationsPending/observationsCompleted/observationsFailed/observationsTimedOut/observationsStale/observationsIgnored/observationsRejected/observationsMaxPending/observationConnected/observationBlockIdCache`；B probe 2a4f0cc 已对齐 `observationsMaxPending` key）。
+- 自动重连边界：连接失败/拒绝/EOF/握手失败均关闭 candidate 并 500ms 重试，旧任务已 FAILED/CLIENT_DISCONNECTED 不恢复；重连握手期间 HTTP 保持可查（`state.get` connected=false/fresh=false 不抛异常，观察 pending 在断开时已 CLIENT_DISCONNECTED）；仅当玩家 controllable 才发 request_blocks，screen open 时等待并可 3s 重试、`blocks_error` 清 pending 重试；成功握手要求 hello/world_state/first player_state/匹配 blocks_snapshot，再 rebind/新 session/worldToken/`onSessionStarted`（`reconnects++`）；旧 reader 随 socket 关闭退出，无每任务线程；shutdown hook 关闭 API/client。fake-bridge E2E `TaskServiceObservationReconnectFakeBridgeTest` 覆盖：观察四工具、断开旧任务失败+HTTP 存活、新 endpoint 重连、reconnects>=1、新 session/world、旧任务不恢复、新任务完成。
+- 非幂等重试/前置/缓存：`Stage8ReliabilityTest` 覆盖错手持不发送 action（USE_ITEM/PLACE_BLOCK）、正确手持发送、blockId 缓存<=4096+invalidateSession 清零、TIMEOUT 后 Retry 同签名 `NON_IDEMPOTENT_RETRY` 且 action_break 只发 1 次、REJECTED 允许重试发送 2 次并验证成功、TaskManager 重连 metric。
+- 本地 `mc-ai-task` JUnit 42/42；Stage6/7 既有 33 测试保留通过。Stage8 真机三版本/重连/非幂等/前置/维度/soak 结果待 B/lead 数据填入，不提前宣称；完整 CI/合并由 lead。
