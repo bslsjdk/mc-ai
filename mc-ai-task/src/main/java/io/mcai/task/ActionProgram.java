@@ -575,8 +575,8 @@ public final class ActionProgram {
                 else prim.actionId = "";
                 return StepOutcome.DONE;
             }
-            fail(a.errorCode.isBlank() ? a.state.name() : a.errorCode,
-                    a.errorMessage.isBlank() ? a.state.name() : a.errorMessage);
+            fail(a.errorMessage.isBlank() ? a.state.name() : a.errorMessage,
+                    a.errorCode.isBlank() ? a.state.name() : a.errorCode);
             return StepOutcome.FAIL;
         }
 
