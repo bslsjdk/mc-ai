@@ -161,5 +161,6 @@ assert the new precondition failure. Stage8 real-client/soak evidence pending (B
 
 Stage8 1.21.1 first E2E: run 53156842040 (integration a5bb38bb, artifact 18408787965) all green
 (observation APIs, precondition no-side-effect, Plan A fail→observe→Plan B, non-idempotent retry guard,
-disconnect+auto-reconnect session-1→session-2/reconnects=1, real DIMENSION_CHANGED); 26.x/soak/Stage6+7
-regression pending.
+disconnect+auto-reconnect session-1→session-2/reconnects=1, real DIMENSION_CHANGED). Three-version E2E
+full run 53157657017: 1.21.1 job 164610827132/artifact 18407864382, 26.3 job 164610827456/artifact 18407764503,
+26.4.1 job 164610827403/artifact 18409126585 all success; 30min soak/Stage7/Stage6 regression pending.

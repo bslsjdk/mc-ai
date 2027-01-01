@@ -36,4 +36,5 @@ reader EOF → `onClientDisconnected`（旧任务 FAILED/`CLIENT_DISCONNECTED`�
 
 ## 6. Stage8 真机证据（只写已跑出的；其余占位）
 - **1.21.1 首次真机全绿**：run `53156842040` / integration `a5bb38bb`（A `a614607` + B `2a4f0cc`）/ artifact `18408787965` `stage8-autonomy-e2e-1.21.1`：观察 API 四工具真值/错误/并行、前置无副作用、Plan A 失败→观察→Plan B VERIFIED/停止、非幂等重试保护、断开+重启自动重连（session-1→session-2、reconnects=1、旧任务不恢复、新任务 VERIFIED）、真实 `DIMENSION_CHANGED`+新会话观察 全过。
-- 26.3/26.4.1 full、30min soak、Stage7/Stage6 回归：**结果未出，待 B/lead 数据填入，不提前宣称**。
+- **三版本 E2E 全绿**（full run `53157657017`，integration `a5bb38bb` = A `a614607` + B `2a4f0cc`）：1.21.1 job `164610827132`/artifact `18407864382`、26.3 job `164610827456`/artifact `18407764503`、26.4.1 job `164610827403`/artifact `18409126585` 均 success。
+- 30min soak job `164610827360`（run `53157657017`）：运行中/待 B 数据；Stage7 1.21.1 与 Stage6 回归在 ref `stage8/autonomy` @`64a6a2c`（代码树与 integration 相同）由 B 并行跑；结果未出，不提前宣称。
