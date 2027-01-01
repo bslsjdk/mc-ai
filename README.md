@@ -129,4 +129,6 @@ error codes, pause-in-flight rejection, action_cancel cleanup, dimension-priorit
 and `/rpc service.metrics`. Old navigation programs and the 8 Stage6 MCP tools remain compatible.
 See `docs/STAGE7-ACTION-API.md` / `docs/STAGE7-ACTION-RUNTIME.md`. Local `mc-ai-task` tests: 33/33;
 three-version E2E run 53117016287: 1.21.1/26.3/26.4.1 all 17/17 TASK_ACTION_E2E_OK
-(artifacts 18391758580/18393210336/18392981186); 15.5min soak (job 164483491993) pending.
+(artifacts 18391758580/18393210336/18392981186); 15.5min soak job 164483491993 success
+(artifact 18392828717): 159/159 tasks, 0 failures/exceptions/input_not_released/state_inconsistencies,
+RSS 81MB->282MB peak, threads 6->14, actionHistory max 32, requestIdCache max 460.

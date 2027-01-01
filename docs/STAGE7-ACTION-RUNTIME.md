@@ -78,4 +78,7 @@
   - 26.3 job `164483492341` success，artifact `18393210336`；
   - 26.4.1 job `164483492307` success，artifact `18392981186`；
   - 三版本 probe 均 17/17 `GEO_ACTION_PROBE_OK`/`TASK_ACTION_E2E_OK`：main 五类操作 VERIFIED（use_item milk_bucket 1→0、interact gain milk_bucket 1）、timeout 顶层 `ACTION_TIMEOUT`、精确 `DIMENSION_CHANGED`、disconnect+service.metrics。
-- 15.5min soak（job `164483491993`，run `53117016287`）：运行中，指标待 B 提供后补（RSS/JVM heap/threads/actions 队列/历史/pending/requestIdCache/feedbackCount/延迟/失败/输入释放/阶段）；Stage6 回归由 B 随后单独跑；完整 Java CI 待最终 head 触发。
+- **15.5min soak 成功**（run `53117016287` / job `164483491993` success / artifact `18392828717` `stage7-action-soak-26.3`）：
+  - `GEO_ACTION_PROBE_SOAK_PERF tasks=159 success=159 failed=0 exceptions=0 input_not_released=0 state_inconsistencies=0 elapsed_ms=934586 phases=startup:21/21,warmup:20/20,stable:118/118 submit_ms_avg=1.20 p95=3 max=20 feedback_ms_avg=42.82 completion_ms_avg=4558.81 max=5997 service_rss_kb_start=81004 peak=282288 service_heap_used_bytes_peak=167657184 service_threads_start=6 peak=14 actionQueue_max=0 actionHistory_max=32 pending_max=0 requestIdCache_max=460 feedbackCount_max=2826`
+  - `GEO_ACTION_PROBE_SOAK_OK` / `TASK_ACTION_SOAK_OK`；artifact 内 jcmd GC.heap_info 收尾 heap used ~65–82MB/total 248MB，proc NLWP 21→34，`alive_after_probe=yes`。
+  - 说明/限制：JVM 无强制 GC，heap used 随 GC 时点波动（非泄漏判定）；service_threads 为 probe 侧 /proc 线程数口径（NLWP 21→34 vs 服务 metrics threads_start=6 peak=14 口径不同）；requestIdCache max 460 ≤ 512 上限、actionHistory max 32 = 上限、actionQueue/pending max 0（串行任务无积压）、feedback 2826 单调。Stage6 回归由 B 随后单独跑；完整 Java CI 待最终 head 触发。
