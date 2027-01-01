@@ -1407,7 +1407,7 @@ public final class BridgeHooks {
                 }
                 server.send(pong);
             } else if ("close_screen".equals(type)) {
-                closeScreen(client, player);
+                closeScreenAck(client, player, command);
             } else if ("request_container".equals(type)) {
                 handleRequestContainer(player, command);
             } else if ("request_inventory".equals(type)) {
@@ -2073,6 +2073,13 @@ public final class BridgeHooks {
         setScreen.invoke(client, (Object) null);
     }
 
+    private static void closeScreenAck(Object client, Object player, JsonObject command) throws Exception {
+        closeScreen(client, player);
+        if (command != null && command.has("requestId")) {
+            sendActionResult(command, "close_screen", "COMPLETED", 0, "", "", new JsonObject());
+        }
+    }
+
     private static String screenName(Object screen) {
         if (containerScreenClass != null && containerScreenClass.isInstance(screen)) {
             return "ContainerScreen";
@@ -2659,7 +2666,7 @@ public final class BridgeHooks {
                         handleInventoryMoveCommand(client, player, command, type);
                 case "click_container_slot" ->
                         handleClickContainerSlotCommand(client, player, command);
-                case "close_screen" -> closeScreen(client, player);
+                case "close_screen" -> closeScreenAck(client, player, command);
                 case "click_menu_button" -> handleClickMenuButton(client, player, command);
                 case "anvil_rename" -> handleAnvilRename(player, command);
                 case "player.respawn", "respawn_player" -> handleRespawn(player, command);
@@ -2671,6 +2678,9 @@ public final class BridgeHooks {
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
+                    if (command.has("requestId")) {
+                        sendActionResult(command, "open_inventory", "COMPLETED", 0, "", "", new JsonObject());
+                    }
                 }
                 case "request_container" -> handleRequestContainer(player, command);
                 case "request_inventory" -> handleRequestInventory(player, command);

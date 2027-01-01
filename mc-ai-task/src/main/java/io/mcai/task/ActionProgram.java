@@ -43,6 +43,11 @@ public final class ActionProgram {
     public record InteractEntity(Long entityId, String entityType, String hand, JsonObject expect,
                                  boolean allowUnverified, long timeoutMs) implements Node { }
     public record DropItem(String item, Integer slot, boolean fullStack, long timeoutMs) implements Node { }
+    public record OpenInventory() implements Node { }
+    public record CloseScreen() implements Node { }
+    public record ClickSlot(int slot, int button, String clickType, long timeoutMs) implements Node { }
+    public record MoveItem(int fromSlot, int toSlot, int button, long timeoutMs) implements Node { }
+    public record EquipItem(int slot, int armorSlot, int button, long timeoutMs) implements Node { }
 
     private final Node root;
     private final Map<String, Node> subs;
@@ -79,7 +84,8 @@ public final class ActionProgram {
 
     private static boolean isActionType(String raw) {
         return switch (raw.toUpperCase(java.util.Locale.ROOT)) {
-            case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY", "DROP_ITEM" -> true;
+            case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY", "DROP_ITEM",
+                 "OPEN_INVENTORY", "CLOSE_SCREEN", "CLICK_SLOT", "MOVE_ITEM", "EQUIP_ITEM" -> true;
             default -> false;
         };
     }
@@ -182,6 +188,38 @@ public final class ActionProgram {
                         if (slot < 0 || slot > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..8");
                     }
                     yield new DropItem(item, slot, bool(o, "fullStack"), optTimeout(o));
+                }
+                case "OPEN_INVENTORY" -> { actions = true; yield new OpenInventory(); }
+                case "CLOSE_SCREEN" -> { actions = true; yield new CloseScreen(); }
+                case "CLICK_SLOT" -> {
+                    actions = true;
+                    int slot = TaskProgramParser.intVal(o, "slot");
+                    if (slot < 0 || slot > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..255");
+                    int button = o.has("button") ? TaskProgramParser.intVal(o, "button") : 0;
+                    if (button < 0 || button > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "button out of range 0..8");
+                    String clickType = o.has("clickType") ? TaskProgramParser.str(o, "clickType").toUpperCase(java.util.Locale.ROOT) : "PICKUP";
+                    if (!List.of("PICKUP", "QUICK_MOVE", "SWAP", "THROW", "QUICK_CRAFT", "PICKUP_ALL", "CLONE").contains(clickType)) {
+                        throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unsupported clickType", clickType);
+                    }
+                    yield new ClickSlot(slot, button, clickType, optTimeout(o));
+                }
+                case "MOVE_ITEM" -> {
+                    actions = true;
+                    int from = TaskProgramParser.intVal(o, "fromSlot"), to = TaskProgramParser.intVal(o, "toSlot");
+                    if (from < 0 || from > 255 || to < 0 || to > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..255");
+                    int button = o.has("button") ? TaskProgramParser.intVal(o, "button") : 0;
+                    if (button < 0 || button > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "button out of range 0..8");
+                    yield new MoveItem(from, to, button, optTimeout(o));
+                }
+                case "EQUIP_ITEM" -> {
+                    actions = true;
+                    int slot = TaskProgramParser.intVal(o, "slot");
+                    int armorSlot = TaskProgramParser.intVal(o, "armorSlot");
+                    if (slot < 0 || slot > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..255");
+                    if (armorSlot < 0 || armorSlot > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "armorSlot out of range 0..255");
+                    int button = o.has("button") ? TaskProgramParser.intVal(o, "button") : 0;
+                    if (button < 0 || button > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "button out of range 0..8");
+                    yield new EquipItem(slot, armorSlot, button, optTimeout(o));
                 }
                 case "INTERACT_ENTITY" -> {
                     actions = true;
@@ -556,6 +594,23 @@ public final class ActionProgram {
                 p.addProperty("holdTicks", ui.holdTicks());
                 p.addProperty("allowUnverified", ui.allowUnverified());
                 return runAction(prim, "use_item", p, ui.timeoutMs(), nowMs);
+            }
+            if (n instanceof OpenInventory) return runAction(prim, "open_inventory", new JsonObject(), ActionProgram.DEFAULT_ACTION_TIMEOUT_MS, nowMs);
+            if (n instanceof CloseScreen) return runAction(prim, "close_screen", new JsonObject(), ActionProgram.DEFAULT_ACTION_TIMEOUT_MS, nowMs);
+            if (n instanceof ClickSlot cs) {
+                JsonObject p = new JsonObject();
+                p.addProperty("slot", cs.slot()); p.addProperty("button", cs.button()); p.addProperty("clickType", cs.clickType());
+                return runAction(prim, "click_slot", p, cs.timeoutMs(), nowMs);
+            }
+            if (n instanceof MoveItem mi) {
+                JsonObject p = new JsonObject();
+                p.addProperty("fromSlot", mi.fromSlot()); p.addProperty("toSlot", mi.toSlot()); p.addProperty("button", mi.button());
+                return runAction(prim, "move_item", p, mi.timeoutMs(), nowMs);
+            }
+            if (n instanceof EquipItem ei) {
+                JsonObject p = new JsonObject();
+                p.addProperty("slot", ei.slot()); p.addProperty("armorSlot", ei.armorSlot()); p.addProperty("button", ei.button());
+                return runAction(prim, "equip_item", p, ei.timeoutMs(), nowMs);
             }
             if (n instanceof DropItem di) {
                 JsonObject p = new JsonObject();

@@ -185,4 +185,44 @@ class Stage8ReliabilityTest {
         assertEquals("PRECONDITION_FAILED", b.errorCode);
         assertTrue(sent2.stream().noneMatch(m -> "action_drop".equals(m.get("type").getAsString())));
     }
+
+    @Test
+    void containerActionsOpenClickAndCloseVerifiedFromContainerSnapshots() {
+        ActionProgram.parse(js("{\"root\":{\"type\":\"SEQUENCE\",\"steps\":[{\"type\":\"OPEN_INVENTORY\"},{\"type\":\"CLICK_SLOT\",\"slot\":1,\"button\":0,\"clickType\":\"PICKUP\"},{\"type\":\"CLOSE_SCREEN\"}]}}"));
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        ActionRuntime.Action open = rt.start("t1", 0, "open_inventory", new JsonObject(), 5000, 0);
+        JsonObject pre = js("{\"type\":\"container_snapshot\",\"requestId\":\"" + sent.get(0).get("requestId").getAsString()
+                + "\",\"open\":false,\"size\":0,\"slots\":[]}");
+        rt.onMessage(pre, 1);
+        JsonObject openCmd = sent.stream().filter(m -> "open_inventory".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        JsonObject res = new JsonObject(); res.addProperty("type", "action_result");
+        res.addProperty("requestId", openCmd.get("requestId").getAsString()); res.addProperty("status", "COMPLETED");
+        rt.onMessage(res, 2);
+        for (int i = 0; i < 3; i++) { JsonObject ps = new JsonObject(); ps.addProperty("type", "player_state"); rt.onMessage(ps, 10 + i); }
+        JsonObject ver = sent.stream().filter(m -> "request_container".equals(m.get("type").getAsString())).reduce((a, b) -> b).orElseThrow();
+        rt.onMessage(js("{\"type\":\"container_snapshot\",\"requestId\":\"" + ver.get("requestId").getAsString()
+                + "\",\"open\":true,\"size\":46,\"containerId\":0,\"slots\":[]}"), 20);
+        assertEquals(ActionRuntime.State.COMPLETED, open.state);
+        assertEquals("VERIFIED", open.verificationState);
+
+        int before = sent.size();
+        ActionRuntime.Action click = rt.start("t1", 1, "click_slot", js("{\"slot\":1,\"button\":0,\"clickType\":\"PICKUP\"}"), 5000, 30);
+        JsonObject cp = sent.get(before);
+        rt.onMessage(js("{\"type\":\"container_snapshot\",\"requestId\":\"" + cp.get("requestId").getAsString()
+                + "\",\"open\":true,\"size\":46,\"containerId\":0,\"slots\":[{\"slot\":1,\"itemId\":\"minecraft:oak_log\",\"count\":1}]}"), 31);
+        JsonObject clickCmd = sent.stream().filter(m -> "click_container_slot".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        assertEquals(1, clickCmd.get("slot").getAsInt());
+        assertEquals("PICKUP", clickCmd.get("clickType").getAsString());
+        JsonObject cres = new JsonObject(); cres.addProperty("type", "action_result");
+        cres.addProperty("requestId", clickCmd.get("requestId").getAsString()); cres.addProperty("status", "COMPLETED");
+        rt.onMessage(cres, 32);
+        for (int i = 0; i < 3; i++) { JsonObject ps = new JsonObject(); ps.addProperty("type", "player_state"); rt.onMessage(ps, 40 + i); }
+        JsonObject cver = sent.stream().filter(m -> "request_container".equals(m.get("type").getAsString())).reduce((a, b) -> b).orElseThrow();
+        rt.onMessage(js("{\"type\":\"container_snapshot\",\"requestId\":\"" + cver.get("requestId").getAsString()
+                + "\",\"open\":true,\"size\":46,\"containerId\":0,\"slots\":[]}"), 50);
+        assertEquals(ActionRuntime.State.COMPLETED, click.state);
+        assertEquals("VERIFIED", click.verificationState);
+        assertEquals(1, sent.stream().filter(m -> "open_inventory".equals(m.get("type").getAsString())).count());
+    }
 }
