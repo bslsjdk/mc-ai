@@ -136,3 +136,9 @@ RSS 81MB->282MB peak, threads 6->14, actionHistory max 32, requestIdCache max 46
 Stage 7 client fixture evidence and lessons: `tools/STAGE7-B-EVIDENCE.md` (milk_bucket stack=1 slot
 replacement, hunger/bread, interact settle/retry, in-flight `currentAction.clientAccepted`, dimension
 effects→tp→fill→close_screen).
+
+Stage 7 Stage6 regression: run 53119143612 (ref bfba175, stage7_action=false) all green
+(1.21.1 job 164490200491, 26.3 job 164490200375, 26.4.1 job 164490200171, soak round1
+164490200389, round2 164490200413; Stage7 jobs skipped). Authoritative code head:
+bfba175 = A 427066a + B 4a9403e; later commits are docs/evidence only. Final full Java CI
+runs on the final branch head.
