@@ -1536,7 +1536,8 @@ public final class GeoPathAutonomyProbe {
                     long rid = m.has("requestIdCache") ? m.get("requestIdCache").getAsLong() : -1;
                     long fb = m.has("feedbackCount") ? m.get("feedbackCount").getAsLong() : -1;
                     long tasks = m.has("tasks") ? m.get("tasks").getAsLong() : -1;
-                    long op = m.has("observationsPending") ? m.get("observationsPending").getAsLong() : -1;
+                    long op = m.has("observationsMaxPending") ? m.get("observationsMaxPending").getAsLong()
+                            : (m.has("observationsPending") ? m.get("observationsPending").getAsLong() : -1);
                     long oc = m.has("observationsCompleted") ? m.get("observationsCompleted").getAsLong() : -1;
                     long of = m.has("observationsFailed") ? m.get("observationsFailed").getAsLong() : -1;
                     long ot = m.has("observationsTimedOut") ? m.get("observationsTimedOut").getAsLong() : -1;
