@@ -846,8 +846,7 @@ public final class GeoPathActionProbe {
         String toCode = errorCode(timeoutDone);
         String toActionCode = actionErrorCode(timeoutDone, "break_block");
         boolean timeoutOk = "FAILED".equals(state(timeoutDone))
-                && (toCode.contains("TIMEOUT") || lastErrorCode(timeoutDone).contains("TIMEOUT")
-                || toActionCode.contains("TIMEOUT") || "TIMEOUT".equals(actionState(timeoutDone, "break_block")))
+                && (toCode.contains("TIMEOUT") || lastErrorCode(timeoutDone).contains("TIMEOUT"))
                 && !"VERIFIED".equals(actionVerification(timeoutDone, "break_block"));
         scenario("action_timeout", timeoutOk,
                 "state=" + state(timeoutDone) + " errorCode=" + toCode
