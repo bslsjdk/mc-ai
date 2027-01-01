@@ -66,3 +66,10 @@
 - 测试：`mc-ai-task` 33/33（ActionRuntimeTest 6、ActionProgramTest 7、TaskManagerTest 11、TaskProgramParserTest 5、TaskMcpEndpointTest 4、TaskServiceFakeBridgeTest 1、TaskServiceActionFakeBridgeTest 1；具体以源码为准）。Stage6 既有 21+ 测试未删除/弱化。
 - 集成边界：不改 `mc-ai-geopath/src/**`、`mc-ai-bridge-agent/**`、`tools/**`、workflow；B 分支 `stage7/action-client` 定期 merge 保留 docs；不构建 GeoPath3D。
 - 真机/长稳：当前仅 1.21.1 逐轮结果（16/17，剩余 fixture 槽位错位由 B 4a9403e 修）；26.3/26.4.1 与 15min soak、完整 Java CI 待 B/lead 后续结果填入，不提前宣称。
+
+
+## 5. 1.21.1 最终真机证据（已跑出）
+- run `53116685254` / integration `bfba175` = A `427066a` + B `4a9403e`（file replace 精确槽位修正）；job `164482460083` success，artifacts 确认 **TASK_ACTION_E2E_OK**（17/17 全过）。
+- 覆盖：五类操作组合任务（select_slot/break_block/place_block/use_item milk_bucket/interact_entity cow expect milk_bucket）、验证失败/UNVERIFIED（占用格 place MISMATCH、错物品 UNVERIFIED）、break air/缺实体/错物品、pause/resume、in-flight pause 拒绝 TASK_STATE_INVALID 且保持 RUNNING、in-flight break/use_hold cancel 与 action_cancel 清理、after-cancel 新任务、idempotency、action timeout 顶层 `ACTION_TIMEOUT`、真实跨维度精确 `FAILED/DIMENSION_CHANGED` + 新维度任务、client disconnect `FAILED/CLIENT_DISCONNECTED` 且 `service.metrics` 仍可查、真实客户端日志 `MC_AI_AGENT_CANCEL`。
+- 时序修复验证：interact/use_item 的 settle(3 player_state tick 或 150ms)+有界重试在真机生效；interact gain=0 根因是 B fixture `give milk_bucket 2` 槽位错位（非 A 代码），B `4a9403e` 修正槽位后全过。
+- 26.3/26.4.1 + 15min soak + Stage6 回归与完整 Java CI：**待 B/lead 后续结果填入，不提前宣称**。
