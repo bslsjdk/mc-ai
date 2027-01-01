@@ -159,8 +159,8 @@ Stage 8 semantic note: wrong held item for `USE_ITEM`/`PLACE_BLOCK` is now rejec
 (`REJECTED/PRECONDITION_FAILED`, no `action_use`, no later `UNVERIFIED`); Stage 7 probe regression must
 assert the new precondition failure. Stage8 real-client/soak evidence pending (B probe).
 
-Stage8 1.21.1 first E2E: run 53156842040 (integration a5bb38bb, artifact 18408787965) all green
-(observation APIs, precondition no-side-effect, Plan A fail→observe→Plan B, non-idempotent retry guard,
-disconnect+auto-reconnect session-1→session-2/reconnects=1, real DIMENSION_CHANGED). Three-version E2E
-full run 53157657017: 1.21.1 job 164610827132/artifact 18407864382, 26.3 job 164610827456/artifact 18407764503,
-26.4.1 job 164610827403/artifact 18409126585 all success; 30min soak/Stage7/Stage6 regression pending.
+Stage8 evidence (A 64a6a2c + B 3513409, integration 5e547ffb):
+- three-version E2E run 53157657017: 1.21.1 job 164610827132/artifact 18407864382, 26.3 job 164610827456/artifact 18407764503, 26.4.1 job 164610827403/artifact 18409126585 all success.
+- 30min soak run 53166521795 / job 164638704685 / artifact 18413911487 success: 403/403 tasks, 0 failed/exceptions/input_not_released/state_inconsistencies, replans=81 expected_planA_failures=81, obs_requests=1936 obs_errors=0, elapsed 1803280ms, phases 27/27+26/26+350/350, submit avg14.21ms p95 41ms, feedback 55.70ms, completion avg4619.25ms, RSS 86->299MB, threads 6->12, observations completed1526 failed0 timeout0 stale0 rejected0, reconnects0, blockIdCache5.
+- Stage7 regression run 53158547366 17/17 TASK_ACTION_E2E_OK (failure_wrong_item -> PRECONDITION_FAILED); Stage6 regression run 53159073351 all green.
+- Local mc-ai-task tests 42/42 (old 33 adapted + ObservationBrokerTest 4, Stage8ReliabilityTest 4, TaskServiceObservationReconnectFakeBridgeTest 1). Full Java CI on final head pending.
