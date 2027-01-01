@@ -294,6 +294,11 @@ public final class BridgeHooks {
     private static Method levelGetRainLevel;
     private static Method levelGetThunderLevel;
     private static Method levelGetDifficulty;
+    private static Method levelClockManager;
+    private static Method registryGetOrThrow;
+    private static Object worldClocksOverworldKey;
+    private static Method clockManagerGetInstance;
+    private static Method clockInstanceTotalTicks;
     private static Field containerMenuField;
     private static Field containerMenuSlotsField;
     private static Method slotGetItem;
@@ -2989,9 +2994,6 @@ public final class BridgeHooks {
             if (activeClient != null) {
                 Object level = levelField.get(activeClient);
                 if (level != null) {
-                    if (levelGetDayTime != null) {
-                        state.addProperty("timeOfDay", ((Number) levelGetDayTime.invoke(level)).longValue());
-                    }
                     if (levelGetRainLevel != null) {
                         state.addProperty("rainLevel", ((Number) levelGetRainLevel.invoke(level, 1.0f)).floatValue());
                     }
@@ -3003,6 +3005,18 @@ public final class BridgeHooks {
                         if (difficulty != null) {
                             state.addProperty("difficulty", String.valueOf(difficulty).toLowerCase(Locale.ROOT));
                         }
+                    }
+                    if (levelGetDayTime != null) {
+                        state.addProperty("timeOfDay", ((Number) levelGetDayTime.invoke(level)).longValue());
+                    } else if (levelClockManager != null && levelRegistryAccess != null && registryGetOrThrow != null
+                            && worldClocksOverworldKey != null && clockManagerGetInstance != null
+                            && clockInstanceTotalTicks != null) {
+                        Object registry = levelRegistryAccess.invoke(level);
+                        Object holder = registryGetOrThrow.invoke(registry, worldClocksOverworldKey);
+                        Object clockManager = levelClockManager.invoke(level);
+                        Object clockInstance = clockManagerGetInstance.invoke(clockManager, holder);
+                        long totalTicks = ((Number) clockInstanceTotalTicks.invoke(clockInstance)).longValue();
+                        state.addProperty("timeOfDay", ((totalTicks % 24000L) + 24000L) % 24000L);
                     }
                 }
             }
@@ -3249,6 +3263,35 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("level.getDifficulty") != null) {
             levelGetDifficulty = clientLevelClass2.getMethod(required("level.getDifficulty"));
+        }
+        if (MAPPING.getProperty("level.clockManager") != null) {
+            levelClockManager = clientLevelClass2.getMethod(required("level.clockManager"));
+            if (MAPPING.getProperty("level.registryAccess") != null) {
+                levelRegistryAccess = clientLevelClass2.getMethod(required("level.registryAccess"));
+            }
+            Class<?> clockHolderClass = Class.forName("net.minecraft.core.Holder", false, loader);
+            for (Method m : levelClockManager.getReturnType().getMethods()) {
+                if (m.getName().equals(required("clockmanager.getInstance"))
+                        && m.getParameterCount() == 1 && m.getParameterTypes()[0].isAssignableFrom(clockHolderClass)) {
+                    clockManagerGetInstance = m;
+                    break;
+                }
+            }
+            if (clockManagerGetInstance != null && MAPPING.getProperty("clockinstance.totalTicks") != null) {
+                clockInstanceTotalTicks = clockManagerGetInstance.getReturnType()
+                        .getMethod(required("clockinstance.totalTicks"));
+            }
+            Class<?> wcClass = Class.forName(required("worldclocks.class"), false, loader);
+            worldClocksOverworldKey = wcClass.getField(required("worldclocks.OVERWORLD")).get(null);
+            if (MAPPING.getProperty("registry.getOrThrow") != null && levelRegistryAccess != null) {
+                Class<?> regClass = Class.forName("net.minecraft.core.RegistryAccess", false, loader);
+                for (Method m : regClass.getMethods()) {
+                    if (m.getName().equals(required("registry.getOrThrow")) && m.getParameterCount() == 1) {
+                        registryGetOrThrow = m;
+                        break;
+                    }
+                }
+            }
         }
         Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
         inventoryScreenClass = Class.forName(required("inventoryscreen.class"), false, loader);

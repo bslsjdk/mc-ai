@@ -5,7 +5,7 @@ B 的 Stage8 探针/脚本/workflow 另行合入；不改 GeoPath3D。
 
 ## 1. 观察 API（/rpc + MCP，token，主循环 outbox，无新 reader/线程）
 工具（MCP tools/list 会列出，共 12 tools：原 8 task.* + 4 观察）：
-- `state.get {}`（`player` 为 BridgeHooks player_state 原样透传；新增 additive 可选字段 `timeOfDay`（ticks 0..24000，若可读）、`rainLevel`/`thunderLevel`（0..1）、`difficulty`（lowercase）；映射/反射不可读时字段缺失=unknown，不默认 0/clear）；无需桥接往返；返回最新真实 player_state + clientId/sessionId/worldToken/dimension/connected/observedAtMs/ageMs/fresh(<=1000ms)/tick/player。
+- `state.get {}`（`player` 为 BridgeHooks player_state 原样透传；新增 additive 可选字段 `timeOfDay`（ticks 0..24000；1.21.1 用 Level.getDayTime，26.x 用 ClientLevel.clockManager+WorldClocks.OVERWORLD+ClientClockInstance.totalTicks，若可读）、`rainLevel`/`thunderLevel`（0..1）、`difficulty`（lowercase）；映射/反射不可读时字段缺失=unknown，不默认 0/clear）；无需桥接往返；返回最新真实 player_state + clientId/sessionId/worldToken/dimension/connected/observedAtMs/ageMs/fresh(<=1000ms)/tick/player。
 - `inventory.get {timeoutMs?}`：发送 `request_inventory`，匹配 `inventory_snapshot`（requestId `obs-api-N`）。
 - `entities.get {radius?=8,timeoutMs?}`：radius 1..32，发送 `request_entities`，匹配 `entities_snapshot`。
 - `blocks.get {minX,minY,minZ,maxX,maxY,maxZ,timeoutMs?}`：发送 `request_blocks`，匹配 `blocks_snapshot`；体积 <=5445 且必须在当前玩家 ±16 x / ±2 y / ±16 z 跟踪窗口内；响应保留 `states` 数值数组，并新增 `blockIds` 对象（stateId 字符串 -> blockId 名称，来自 shape_entry，缓存上限 4096/会话切换清理）与 `blocks` 数组（每个坐标 `{x,y,z,blockId}`，stateId<=0 为 `minecraft:air`，未知为 `unknown#<stateId>`）供外部 AI 直接读取方块名；也带 observedAtMs/clientId/sessionId/worldToken/dimension/fresh=true。
