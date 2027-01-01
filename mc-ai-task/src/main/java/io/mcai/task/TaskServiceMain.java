@@ -112,6 +112,13 @@ public final class TaskServiceMain {
         host.applyMessage(firstPlayerMsg);
         java.util.concurrent.atomic.AtomicLong blockReqSeq = new java.util.concurrent.atomic.AtomicLong();
         String pendingBlockReq = "";
+        if (host.lastState() != null && host.lastState().controllable()) {
+            int px = (int) Math.floor(host.lastState().x());
+            int py = (int) Math.floor(host.lastState().y());
+            int pz = (int) Math.floor(host.lastState().z());
+            host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+            pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+        }
         boolean snapshotSeen = false;
         long initialDeadline = System.currentTimeMillis() + 60_000L;
         while (!snapshotSeen) {
@@ -152,8 +159,14 @@ public final class TaskServiceMain {
             }
         }
         BlockingQueue<JsonObject> actionOutbox = new LinkedBlockingQueue<>(4096);
+        java.util.function.Consumer<JsonObject> actionSender = msg -> {
+            if (!actionOutbox.offer(msg)) {
+                // Never silently drop a command: surface as ACTION_QUEUE_FULL so the action fails explicitly.
+                throw new TaskException(TaskErrorCode.ACTION_QUEUE_FULL, "action outbox full");
+            }
+        };
         TaskManager manager = new TaskManager(new TaskProgramParser(), host, maxHistory, maxTasks,
-                idemTtl, defaultTimeout, maxStepTicks, actionOutbox::offer);
+                idemTtl, defaultTimeout, maxStepTicks, actionSender);
         BlockingQueue<String> testCommands = new LinkedBlockingQueue<>();
         TaskMcpEndpoint api = new TaskMcpEndpoint(manager, testCommands::offer, allowTestCommands);
         api.start();

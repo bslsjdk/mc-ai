@@ -633,7 +633,9 @@ public final class TaskManager {
         setNow(nowMs);
         if (active != null && !active.terminal()) {
             if (active.state == TaskState.RUNNING) accumulateActive(active, nowMs);
-            active.session.cancel();
+            actions.cancelTask(active.taskId, nowMs);
+            if (active.actionExec != null) active.actionExec.cancel(host);
+            else if (active.session != null) active.session.cancel();
         }
         host.releaseInput();
     }
@@ -648,7 +650,9 @@ public final class TaskManager {
         for (Task t : all) {
             if (t.terminal()) continue;
             if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
-            if (t.session != null) {
+            if (t.actionExec != null) {
+                try { t.actionExec.cancel(host); } catch (RuntimeException ignored) { }
+            } else if (t.session != null) {
                 try { t.session.cancel(); } catch (RuntimeException ignored) { }
             }
             JsonObject err = error(code, message, "");
