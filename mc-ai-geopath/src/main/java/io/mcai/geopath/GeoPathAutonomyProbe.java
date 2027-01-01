@@ -1404,19 +1404,33 @@ public final class GeoPathAutonomyProbe {
                                 null, 20000L);
                         JsonObject planADone = waitTerminal(taskId(planA), 15000L);
                         obsRequests += 3;
-                        JsonObject io = observeInventory();
-                        JsonObject bo = observeBlocks(blockBox(bx, by, bz));
-                        JsonObject eo = observeEntities(8);
-                        String air = blockToken(bo, bx, airRefY, bz);
-                        String target = blockToken(bo, placeX, placeY, placeZ);
-                        if ("FAILED".equals(state(planADone)) && errorCode(planADone).contains("PRECONDITION")
-                                && invCount(io, "minecraft:cobblestone") == 64
-                                && target.equals(air) && findCow(eo) != null) {
+                        JsonObject io = null, bo = null, eo = null;
+                        String air = "", target = "";
+                        boolean planAOk = false;
+                        // The task failed precondition before any action; give the fixture/inventory/
+                        // entity sync a bounded observation retry before treating it as an error.
+                        for (int attempt = 0; attempt < 5 && !planAOk; attempt++) {
+                            if (attempt > 0) Thread.sleep(200);
+                            io = observeInventory();
+                            bo = observeBlocks(blockBox(bx, by, bz));
+                            eo = observeEntities(8);
+                            air = blockToken(bo, bx, airRefY, bz);
+                            target = blockToken(bo, placeX, placeY, placeZ);
+                            planAOk = "FAILED".equals(state(planADone))
+                                    && errorCode(planADone).contains("PRECONDITION")
+                                    && invCount(io, "minecraft:cobblestone") == 64
+                                    && target.equals(air) && findCow(eo) != null;
+                        }
+                        if (planAOk) {
                             expectedPlanAFailures++;
                             replans++;
                         } else {
                             obsErrors++;
-                            System.err.println("GEO_AUTONOMY_PROBE_SOAK_PLANA_FAIL iter=" + iter + " " + brief(planADone));
+                            System.err.println("GEO_AUTONOMY_PROBE_SOAK_PLANA_FAIL iter=" + iter
+                                    + " state=" + state(planADone) + " error=" + errorCode(planADone)
+                                    + " cobble=" + invCount(io, "minecraft:cobblestone")
+                                    + " target=" + target + " air=" + air
+                                    + " cow=" + (findCow(eo) != null) + " " + brief(planADone));
                         }
                         root = seq(
                                 selectSlot(1),
@@ -1483,9 +1497,12 @@ public final class GeoPathAutonomyProbe {
                     JsonObject postEnt = observeEntities(8);
                     String placed = blockToken(postBlk, placeX, placeY, placeZ);
                     String cobbleRef = blockToken(postBlk, cobbleRefX, cobbleRefY, cobbleRefZ);
-                    boolean postObsOk = "FAILED".equals(state(done)) || (
+                    boolean requiredActionsVerified = (mode == 3)
+                            ? allVerified(done, "select_slot", "place_block", "interact_entity")
+                            : allVerified(done, "select_slot", "break_block", "place_block", "interact_entity");
+                    boolean postObsOk = (mode == 3 ? false : "FAILED".equals(state(done))) || (
                             "COMPLETED".equals(state(done))
-                                    && allVerified(done, "select_slot", "break_block", "place_block", "interact_entity")
+                                    && requiredActionsVerified
                                     && "VERIFIED".equals(actionVerification(done, "use_item"))
                                     && placed.equals(cobbleRef)
                                     && invCount(postInv, "minecraft:milk_bucket") == 1
