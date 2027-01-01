@@ -480,10 +480,12 @@ public final class GeoPathActionProbe {
     private List<String> baseFixture(int bx, int by, int bz) {
         List<String> cmds = new ArrayList<>();
         cmds.add("clear Tester");
-        cmds.add("give Tester minecraft:iron_pickaxe 1");
-        cmds.add("give Tester minecraft:cobblestone 64");
-        cmds.add("give Tester minecraft:milk_bucket 2");
-        cmds.add("give Tester minecraft:bucket 1");
+        // Deterministic hotbar slots: slots 0/1/2/3. milk_bucket max stack is 1, so never give 2
+        // with /give (it would occupy two slots and push the empty bucket out of slot 3).
+        cmds.add("item replace entity Tester hotbar.0 with minecraft:iron_pickaxe 1");
+        cmds.add("item replace entity Tester hotbar.1 with minecraft:cobblestone 64");
+        cmds.add("item replace entity Tester hotbar.2 with minecraft:milk_bucket 1");
+        cmds.add("item replace entity Tester hotbar.3 with minecraft:bucket 1");
         cmds.add("setblock " + (bx + 2) + " " + by + " " + bz + " minecraft:stone");
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz + 2) + " minecraft:air");
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz - 2) + " minecraft:stone");
