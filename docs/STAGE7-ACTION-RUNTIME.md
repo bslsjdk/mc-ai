@@ -73,4 +73,9 @@
 - `main_combined_mcp` COMPLETED：select_slot / break_block / place_block 全 VERIFIED；`use_item` milk_bucket **1→0 VERIFIED**；`interact_entity` cow **milk_bucket gain 1 VERIFIED**；`actions=9`；`get_result complete=true`。
 - 其它场景：top-level `ACTION_TIMEOUT`；真实跨维度精确 `FAILED/DIMENSION_CHANGED` + 新维度任务；disconnect `FAILED/CLIENT_DISCONNECTED` 且 `service.metrics` 可查；pause/resume、in-flight pause 拒绝 `TASK_STATE_INVALID`；in-flight break/use_hold cancel 且 client 日志 **`MC_AI_AGENT_CANCEL` 4 行**；break air/缺实体/错物品、占用格 place MISMATCH、after-cancel 新任务、idempotency 全过。
 - 纠错过程：早期 1.21.1 为 16/17，唯一失败 interact gain=0 经定位是 B fixture `give milk_bucket 2` 导致 stack1 占两槽、空桶被挤到 slot4；B `4a9403e` 改 `item replace entity Tester hotbar.N` 精确槽位后最终 17/17 全过（非 A 代码/验证问题）；A 的 settle+重试保留。
-- 26.3/26.4.1 + 15min soak（B dispatch run `53117016287`，integration `bfba175`）与 Stage6 回归、完整 Java CI：**结果未出，不提前填写/宣称**。
+- **三版本 E2E 全绿**（run `53117016287`，integration `bfba175` = A `427066a` + B `4a9403e`）：
+  - 1.21.1 job `164483492195` success，artifact `18391758580`；
+  - 26.3 job `164483492341` success，artifact `18393210336`；
+  - 26.4.1 job `164483492307` success，artifact `18392981186`；
+  - 三版本 probe 均 17/17 `GEO_ACTION_PROBE_OK`/`TASK_ACTION_E2E_OK`：main 五类操作 VERIFIED（use_item milk_bucket 1→0、interact gain milk_bucket 1）、timeout 顶层 `ACTION_TIMEOUT`、精确 `DIMENSION_CHANGED`、disconnect+service.metrics。
+- 15.5min soak（job `164483491993`，run `53117016287`）：运行中，指标待 B 提供后补（RSS/JVM heap/threads/actions 队列/历史/pending/requestIdCache/feedbackCount/延迟/失败/输入释放/阶段）；Stage6 回归由 B 随后单独跑；完整 Java CI 待最终 head 触发。
