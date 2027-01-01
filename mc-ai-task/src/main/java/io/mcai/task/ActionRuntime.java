@@ -784,6 +784,7 @@ public final class ActionRuntime {
             if ("inventory".equals(kind) && t.contains("inventory")) return v;
             if ("blocks".equals(kind) && t.contains("block")) return v;
             if ("entities".equals(kind) && t.contains("entit")) return v;
+            if ("container".equals(kind) && t.contains("container")) return v;
         }
         return null;
     }
@@ -794,6 +795,7 @@ public final class ActionRuntime {
         if (id.contains("-inv")) return "inventory";
         if (id.contains("-blocks")) return "blocks";
         if (id.contains("-entities")) return "entities";
+        if (id.contains("-container")) return "container";
         return "";
     }
 
