@@ -299,6 +299,7 @@ public final class BridgeHooks {
     private static Object worldClocksOverworldKey;
     private static Method clockManagerGetInstance;
     private static Method clockInstanceTotalTicks;
+    private static boolean envErrorLogged;
     private static Field containerMenuField;
     private static Field containerMenuSlotsField;
     private static Method slotGetItem;
@@ -3022,6 +3023,10 @@ public final class BridgeHooks {
             }
         } catch (Throwable failure) {
             // optional additive environment fields; absence means unknown (never fabricated)
+            if (!envErrorLogged) {
+                envErrorLogged = true;
+                log("MC_AI_AGENT_ENV_ERROR " + failure.getClass().getName() + ": " + failure.getMessage());
+            }
         }
         state.addProperty("sneaking", sneaking);
         state.addProperty("sprinting", sprinting);
@@ -3284,14 +3289,33 @@ public final class BridgeHooks {
             Class<?> wcClass = Class.forName(required("worldclocks.class"), false, loader);
             worldClocksOverworldKey = wcClass.getField(required("worldclocks.OVERWORLD")).get(null);
             if (MAPPING.getProperty("registry.getOrThrow") != null && levelRegistryAccess != null) {
-                Class<?> regClass = Class.forName("net.minecraft.core.RegistryAccess", false, loader);
-                for (Method m : regClass.getMethods()) {
-                    if (m.getName().equals(required("registry.getOrThrow")) && m.getParameterCount() == 1) {
-                        registryGetOrThrow = m;
-                        break;
+                for (String cn : new String[]{"net.minecraft.core.RegistryAccess",
+                        "net.minecraft.core.HolderGetter", "net.minecraft.core.HolderGetter$Provider",
+                        "net.minecraft.core.HolderLookup$Provider"}) {
+                    Class<?> probeClass;
+                    try {
+                        probeClass = Class.forName(cn, false, loader);
+                    } catch (Throwable ignored) {
+                        continue;
                     }
+                    for (Method m : probeClass.getMethods()) {
+                        if (m.getName().equals(required("registry.getOrThrow"))
+                                && m.getParameterCount() == 1
+                                && "net.minecraft.resources.ResourceKey".equals(m.getParameterTypes()[0].getName())) {
+                            registryGetOrThrow = m;
+                            break;
+                        }
+                    }
+                    if (registryGetOrThrow != null) break;
                 }
             }
+            log("MC_AI_AGENT_ENV_DIAG dayTime=" + (levelGetDayTime != null)
+                    + " clockManager=" + (levelClockManager != null)
+                    + " registryAccess=" + (levelRegistryAccess != null)
+                    + " getOrThrow=" + (registryGetOrThrow != null)
+                    + " worldClockKey=" + (worldClocksOverworldKey != null)
+                    + " getInstance=" + (clockManagerGetInstance != null)
+                    + " totalTicks=" + (clockInstanceTotalTicks != null));
         }
         Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
         inventoryScreenClass = Class.forName(required("inventoryscreen.class"), false, loader);
