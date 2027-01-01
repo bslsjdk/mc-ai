@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * the task-service HTTP endpoint (/rpc and /mcp) and never directly through the bridge socket;
  * the real client is driven only by the service's tick loop. The probe covers submit/get,
  * pause/resume, modify (stale + matching + paused), cancel, timeout, idempotency, queue/priority,
- * player takeover, dimension switch, client disconnect and optional long-run metrics.
+ * dimension switch, client disconnect and optional long-run metrics.
  */
 public final class GeoPathTaskServiceProbe {
     private static final Set<String> TERMINAL = Set.of("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT");
@@ -645,25 +645,8 @@ public final class GeoPathTaskServiceProbe {
                 "runningAtSubmit=" + runningCount + " onlyOne=" + onlyOneRunning + " order=" + queueOrder
                         + " b=" + state(qbDone) + " c=" + state(qcDone) + " starts=" + qbStart + "," + qcStart);
 
-        // player takeover via real open_inventory command (script coordinates after READY)
-        waitReady(15000);
-        JsonObject toTask = submit("e2e-takeover-" + System.nanoTime(), waitProgram(150, "takeover"), null, 30000L);
-        String toId = taskId(toTask);
-        waitState(toId, Set.of("RUNNING"), 5000);
-        System.out.println("GEO_TASK_SERVICE_PROBE_TAKEOVER_READY task=" + toId);
-        System.out.flush();
-        JsonObject toDone = waitTerminal(toId, 10000);
-        String toCode = errorCode(toDone);
-        boolean takeoverOk = "FAILED".equals(state(toDone))
-                && ("PLAYER_TAKEOVER".equals(toCode) || toCode.contains("TAKEOVER"));
-        JsonObject toResult = result(toId);
-        scenario("player_takeover", takeoverOk,
-                "state=" + state(toDone) + " code=" + toCode + " complete=" + toResult.get("complete"));
-        // give script time to close the screen, then wait for a usable client again
-        Thread.sleep(2500);
-        waitReady(15000);
-
         // dimension/world change (script coordinates after READY)
+        waitReady(15000);
         JsonObject dimTask = submit("e2e-dimension-" + System.nanoTime(), waitProgram(150, "dimension"), null, 30000L);
         String dimId = taskId(dimTask);
         waitState(dimId, Set.of("RUNNING"), 5000);

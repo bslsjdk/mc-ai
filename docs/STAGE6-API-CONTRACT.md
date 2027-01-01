@@ -110,10 +110,10 @@ Condition：
 `INVALID_ARGUMENT, NOT_FOUND, CONFLICT, STALE_VERSION, IDEMPOTENCY_CONFLICT,
 TASK_STATE_INVALID, TASK_ALREADY_TERMINAL, EXECUTOR_ERROR, NOT_READY,
 CLIENT_DISCONNECTED, SESSION_CHANGED, WORLD_CHANGED, DIMENSION_CHANGED,
-PLAYER_TAKEOVER, TIMEOUT, UNSUPPORTED_NODE, UNSUPPORTED_CONDITION, PROGRAM_INVALID,
+TIMEOUT, UNSUPPORTED_NODE, UNSUPPORTED_CONDITION, PROGRAM_INVALID,
 UNAUTHORIZED, INTERNAL_ERROR`。
 - `needReplan`：终态 FAILED/TIMEOUT 为 true（真实失败可重规划）；COMPLETED/CANCELLED/PAUSED/RUNNING 与 modify 成功为 false。
 - 会话绑定：clientId/sessionId/worldToken/dimension 必须非空，否则 submit `NOT_READY`；屏幕打开/不可控 submit `NOT_READY`；world/dimension 变化后旧任务 FAILED（WORLD_CHANGED/DIMENSION_CHANGED）并生成新 sessionId，新任务绑定新会话，不自动恢复旧任务。
 - tick：仅每个真实 `player_state` 推进一次 session；非 player_state 消息只更新 world source；空闲只做 wall-clock 超时检查。
-- `client.command`（仅 `--allow-test-commands` 且 token 鉴权，`/rpc` only，不进 MCP tools）：`{type:"open_inventory"|"close_screen"}` 经唯一 bridge 连接转发真实 agent 命令；未开启返回 `TASK_STATE_INVALID`。CI/test-only。
+- `client.command`（仅 `--allow-test-commands` 且 token 鉴权，`/rpc` only，不进 MCP tools）：`{type:"close_screen"}` 经唯一 bridge 连接转发真实 agent 命令（仅维度切换场景清理残留加载界面）；未开启返回 `TASK_STATE_INVALID`。CI/test-only。手动接管检测不实现，无 `PLAYER_TAKEOVER` 错误码/事件；屏幕打开/不可控时 submit 仍返回 `NOT_READY`，真实 MOVE 走正常执行失败路径。
 - MCP `tools/call` 业务错误返回 `{content:[{type:"text",text:"{\"code\":...}"}],isError:true}`；协议/未知方法仍 JSON-RPC error。

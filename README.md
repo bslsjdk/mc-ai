@@ -113,7 +113,8 @@ See `docs/STAGE6-TASK-SERVICE.md` and `docs/STAGE6-API-CONTRACT.md`.
 Stage 6 final evidence (head 45029be, dispatch run 53038940391): 1.21.1/26.3/26.4.1 `TASK_E2E_OK`;
 26.3 soak 2 rounds 10/10 tasks success, 0 failures/exceptions/input_not_released/state_inconsistencies;
 service RSS 65.7–226.5MB, threads 23–35, submit ~44ms p95 ~52ms, feedback ~96–98ms. Known limits:
-screen/controllable-only takeover detection (manual keyboard movement not detected), request_blocks window
-±16x/±2y/±16z (5445 <=8192), paused time excluded from timeout, no auto-reconnect, one non-terminal
-control task per client, modify=full program replacement, only implemented AST nodes/conditions,
-`client.command` test-only (disabled unless `--allow-test-commands`).
+no manual-takeover detection (screen open/controllable=false only gates submit NOT_READY and real Move
+failure; no PLAYER_TAKEOVER), request_blocks window ±16x/±2y/±16z (5445 <=8192), paused time excluded
+from timeout, no auto-reconnect, one non-terminal control task per client, modify=full program
+replacement, only implemented AST nodes/conditions, `client.command` test-only close_screen
+(disabled unless `--allow-test-commands`).

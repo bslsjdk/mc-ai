@@ -288,7 +288,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "type required");
         }
         String type = params.get("type").getAsString();
-        if (!"open_inventory".equals(type) && !"close_screen".equals(type)) {
+        if (!"close_screen".equals(type)) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unsupported test command", type);
         }
         commandSink.accept(type);

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Stage 6 task-service E2E/soak probe: real vanilla client + bridge agent + resident
 # mc-ai-task service + external HTTP/MCP probe. All task operations go through the task
-# service endpoint; the script only coordinates real environmental triggers (takeover screen,
-# dimension switch, client disconnect) and collects artifacts.
+# service endpoint; the script only coordinates real environmental triggers (dimension switch,
+# client disconnect, residual screen cleanup) and collects artifacts.
 # Usage: run_geopath_task_service_probe.sh <launcher-bin> <agent-jar> <geopath-probe-bin> \
 #          <mapping-props> <task-service-bin> <work-dir> [e2e|longrun] [longrun-tasks]
 set -euo pipefail
@@ -112,8 +112,8 @@ echo "client pid=${CLIENT_PID:-unknown}"
 
 echo "== start mc-ai-task service"
 TASK_SERVICE_ARGS=(--endpoint "$ENDPOINT" --api-endpoint "$API_ENDPOINT")
-# E2E needs a controlled test channel for the player-takeover scenario. It is an HTTP RPC
-# method on the task service (same single bridge connection), never a second bridge client.
+# E2E needs the test-only close_screen RPC to dismiss a residual loading screen after the
+# dimension switch (same single bridge connection; never a second bridge client).
 if [ "$MODE" = "e2e" ]; then TASK_SERVICE_ARGS+=(--allow-test-commands); fi
 "$TASK_SERVICE_BIN" "${TASK_SERVICE_ARGS[@]}" \
   > "$TASK_LOG" 2>&1 &
@@ -167,7 +167,6 @@ set +e
 "$JAVA_BIN" -cp "$GEO_HOME/lib/*" io.mcai.geopath.GeoPathTaskServiceProbe "${PROBE_ARGS[@]}" \
   > "$WORK/probe.out" 2>&1 &
 PROBE_PID=$!
-TAKEN=0
 DIM=0
 DIM_START=0
 DIM_FILL=0
@@ -176,13 +175,6 @@ DIM_CLOSE_RETRY=0
 DIM_CLOSE_TIME=0
 DISC=0
 while kill -0 "$PROBE_PID" 2>/dev/null; do
-  if [ "$TAKEN" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_TAKEOVER_READY' "$WORK/probe.out" 2>/dev/null; then
-    echo "== trigger player takeover via task-service client.command open_inventory"
-    service_cmd open_inventory || true
-    sleep 2
-    service_cmd close_screen || true
-    TAKEN=1
-  fi
   if [ "$DIM" = 0 ] && grep -q '^GEO_TASK_SERVICE_PROBE_DIMENSION_READY' "$WORK/probe.out" 2>/dev/null; then
     echo "== trigger dimension switch via dedicated server stdin (effects first, then tp)"
     # Grant survival effects before crossing; the nether target chunk is not loaded yet before
