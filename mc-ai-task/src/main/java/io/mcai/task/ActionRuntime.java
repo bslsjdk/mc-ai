@@ -43,6 +43,10 @@ public final class ActionRuntime {
         public boolean retryable = true;
         Stage stage = Stage.SEND;
         long stageDeadlineMs;
+        int settleTicksRemaining;
+        boolean verifyInFlight;
+        int verifyAttempts;
+        long verifyNotBeforeMs;
         final Map<String, JsonObject> observations = new LinkedHashMap<>();
         JsonObject inventoryBefore;
         JsonObject entitiesBefore;
@@ -308,7 +312,7 @@ public final class ActionRuntime {
     }
 
     private void sendInventoryRequest(Action a, String tag, long nowMs) {
-        String id = "obs-" + a.actionId + "-" + tag + "-inv";
+        String id = "obs-" + a.actionId + "-" + tag + "-" + a.verifyAttempts + "-inv";
         JsonObject req = new JsonObject();
         req.addProperty("type", "request_inventory");
         req.addProperty("requestId", id);
@@ -319,7 +323,7 @@ public final class ActionRuntime {
     }
 
     private void sendBlocksRequest(Action a, String tag, int cx, int cy, int cz, long nowMs) {
-        String id = "obs-" + a.actionId + "-" + tag + "-blocks";
+        String id = "obs-" + a.actionId + "-" + tag + "-" + a.verifyAttempts + "-blocks";
         JsonObject req = new JsonObject();
         req.addProperty("type", "request_blocks");
         req.addProperty("requestId", id);
@@ -360,6 +364,15 @@ public final class ActionRuntime {
             blockIds.put(msg.get("stateId").getAsInt(), msg.get("blockId").getAsString());
             return;
         }
+        if ("player_state".equals(type)) {
+            Action a = active;
+            if (a != null && !a.terminal() && a.stage == Stage.WAIT_VERIFY && !a.verifyInFlight
+                    && a.settleTicksRemaining > 0) {
+                a.settleTicksRemaining--;
+                if (a.settleTicksRemaining == 0) beginVerification(a, nowMs);
+            }
+            return;
+        }
         String requestId = msg.has("requestId") && msg.get("requestId").isJsonPrimitive()
                 ? msg.get("requestId").getAsString() : "";
         if (requestId.isEmpty()) return;
@@ -397,7 +410,14 @@ public final class ActionRuntime {
             if ("COMPLETED".equals(status)) {
                 a.clientAccepted = true;
                 a.executionResult = "COMPLETED";
-                beginVerification(a, nowMs);
+                if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)) {
+                    a.stage = Stage.WAIT_VERIFY;
+                    a.settleTicksRemaining = 3;
+                    a.verifyNotBeforeMs = nowMs + 150L;
+                    a.verifyInFlight = false;
+                } else {
+                    beginVerification(a, nowMs);
+                }
                 return;
             }
             ignoredResults++;
@@ -427,6 +447,8 @@ public final class ActionRuntime {
 
     private void beginVerification(Action a, long nowMs) {
         a.verificationState = "PENDING";
+        a.verifyInFlight = true;
+        a.verifyAttempts++;
         a.observations.clear();
         switch (a.operationType) {
             case "select_slot" -> sendInventoryRequest(a, "ver", nowMs);
@@ -440,7 +462,7 @@ public final class ActionRuntime {
                 JsonObject req = new JsonObject();
                 req.addProperty("type", "request_entities");
                 req.addProperty("radius", 8);
-                String id = "obs-" + a.actionId + "-ver-entities";
+                String id = "obs-" + a.actionId + "-ver-" + a.verifyAttempts + "-entities";
                 req.addProperty("requestId", id);
                 registerObs(a, id, "entities");
                 sender.accept(req);
@@ -541,6 +563,16 @@ public final class ActionRuntime {
             }
             default -> { ok = false; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "no verifier"; }
         }
+        if (!ok && ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType))
+                && a.verifyAttempts < 5) {
+            // Bounded retry for inventory sync: wait 2 real player_state ticks and re-observe.
+            a.verifyInFlight = false;
+            a.settleTicksRemaining = 2;
+            a.verifyNotBeforeMs = nowMs + 100L;
+            a.observations.clear();
+            return;
+        }
+        a.verifyInFlight = false;
         if (ok) {
             finish(a, State.COMPLETED, "COMPLETED", "VERIFIED", details, "", "", nowMs);
         } else if (unverified && a.params.has("allowUnverified") && a.params.get("allowUnverified").getAsBoolean()) {
@@ -606,6 +638,11 @@ public final class ActionRuntime {
         trimSeen(nowMs);
         Action a = active;
         if (a == null || a.terminal()) return;
+        if (a.stage == Stage.WAIT_VERIFY && !a.verifyInFlight && a.settleTicksRemaining > 0
+                && nowMs >= a.verifyNotBeforeMs) {
+            a.settleTicksRemaining = 0;
+            beginVerification(a, nowMs);
+        }
         if (nowMs >= a.stageDeadlineMs) {
             sendCancel(a);
             String stageName = a.stage.name();

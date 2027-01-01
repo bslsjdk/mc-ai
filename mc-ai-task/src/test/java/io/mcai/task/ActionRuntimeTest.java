@@ -80,6 +80,8 @@ class ActionRuntimeTest {
         JsonObject cmd = last("action_use");
         assertNotNull(cmd);
         result(cmd.get("requestId").getAsString(), "COMPLETED", null);
+        JsonObject pst = new JsonObject(); pst.addProperty("type", "player_state");
+        for (int i = 0; i < 3; i++) rt.onMessage(pst, 2 + i);
         JsonObject post = last("request_inventory");
         JsonObject after = new JsonObject();
         after.addProperty("type", "inventory_snapshot"); after.addProperty("requestId", post.get("requestId").getAsString());
@@ -105,6 +107,8 @@ class ActionRuntimeTest {
         JsonObject r2 = new JsonObject();
         r2.addProperty("type", "action_result"); r2.addProperty("requestId", cmd2.get("requestId").getAsString()); r2.addProperty("status", "COMPLETED");
         rt2.onMessage(r2, 2);
+        JsonObject pst2 = new JsonObject(); pst2.addProperty("type", "player_state");
+        for (int i = 0; i < 3; i++) rt2.onMessage(pst2, 2 + i);
         JsonObject post2 = last("request_inventory");
         JsonObject inv2 = new JsonObject();
         inv2.addProperty("type", "inventory_snapshot"); inv2.addProperty("requestId", post2.get("requestId").getAsString());
@@ -112,6 +116,19 @@ class ActionRuntimeTest {
         e2.addProperty("slot", 0); e2.addProperty("itemId", "minecraft:bread"); e2.addProperty("count", 2); s3.add(e2);
         inv2.add("slots", s3);
         rt2.onMessage(inv2, 3);
+        assertEquals(ActionRuntime.State.RUNNING, b.state); // bounded retry after first stale inventory
+        for (int attempt = 2; attempt <= 5; attempt++) {
+            JsonObject tickMsg = new JsonObject(); tickMsg.addProperty("type", "player_state");
+            rt2.onMessage(tickMsg, 10 + attempt * 10);
+            rt2.onMessage(tickMsg, 11 + attempt * 10);
+            JsonObject req = last("request_inventory");
+            JsonObject invR = new JsonObject();
+            invR.addProperty("type", "inventory_snapshot"); invR.addProperty("requestId", req.get("requestId").getAsString());
+            JsonArray sR = new JsonArray(); JsonObject eR = new JsonObject();
+            eR.addProperty("slot", 0); eR.addProperty("itemId", "minecraft:bread"); eR.addProperty("count", 2); sR.add(eR);
+            invR.add("slots", sR);
+            rt2.onMessage(invR, 12 + attempt * 10);
+        }
         assertEquals(ActionRuntime.State.FAILED, b.state);
         assertEquals("ACTION_UNVERIFIED", b.errorCode);
     }
