@@ -1,0 +1,60 @@
+# Stage 7 Action Runtime 设计（初版）
+
+范围：`mc-ai-task/**` + `docs/STAGE7-*` + README（A）；不改 geopath/src、agent、tools、workflow。
+复用 Stage6 唯一 bridge reader→有界队列(4096)→主循环；**不新建 reader/桥接线程**，不并发写 socket。
+
+## 1. 组件
+- `ActionRuntime`：操作队列/生命周期/requestId 关联/发送/观察请求/验证/取消/超时/有界历史与缓存；
+  所有发送通过主循环注入的 `Consumer<JsonObject>`（实际 `BridgeClient.send` 在主循环执行）。
+- `ActionProgramParser`/`MixedProgram`：五类操作节点解析+校验；旧 AST 检测无操作节点时仍走
+  `ProgramCompiler`+`GeoPathTaskSession`（旧测试/行为不变）；含操作节点构建混合 AST，保留
+  GeoPath3D `ProgramNode` 兼容构造/校验，解释器复用 `GeoPathTaskSession.Host`/条件求值语义与
+  `ConditionEvaluator`。
+- `HybridTaskExecutor`：解释 Sequence/Move/Wait/LookAt/Loop/NestedLoop/Conditional/Retry/Fallback/
+  Subroutine/Stop + 五类操作；Move 通过 host.move（复用现有导航/BridgeWorldStateSource），Wait 按
+  player_state tick，LookAt 通过 host.lookAt/lookSettled，条件用 `ConditionEvaluator`；操作节点调用
+  ActionRuntime 并在完成/失败/超时/取消时推进；进度字段与旧快照一致（currentStep/currentStepPath/
+  progress/feedbackSeq）。
+- `TaskManager`：程序解析产生 `CompiledProgram` 或 `ActionProgram`；任务 tick/暂停/取消/修改/超时/
+  断开/世界/维度回调统一驱动 executor 并清理 in-flight action；快照新增 currentAction/lastActionResult/
+  actions/metrics 等字段。
+- `TaskServiceMain`：主循环消息按 type+requestId 路由：先/同时交给 `DirectTickHost.applyMessage`
+  （世界源/玩家状态），再把 action_result/operation_result/inventory_snapshot/blocks_snapshot/
+  entities_snapshot/container_snapshot 交给 `ActionRuntime`；响应式观察请求入队由主循环发送。
+- `service.metrics`（/rpc，非 MCP）：RSS/heap/threads/actionQueue/actionHistory/pending/
+  requestIdCache/feedbackCount/actionsCompleted/Failed/Unverified，供 15min soak。
+
+## 2. 状态与不变量
+- 状态：`CREATED → QUEUED → RUNNING → COMPLETED | FAILED | REJECTED | TIMEOUT | CANCELLED`。
+- `requestId = task-<taskId>-a-<actionSeq>`（绑定 taskId/actionId/programVersion），进入 pending map；
+  重复/迟到/未知 requestId 只记入 metrics/日志，不改变任何 action。requestId 缓存有界（最多 512，
+  TTL 120s）；action history 32；queue 最多 64（按 task 串行：同一任务一次一个 in-flight action；
+  队列满 → submit `ACTION_QUEUE_FULL`/CONFLICT 明确错误）。
+- 超时：任务级按累计 RUNNING 时间（PAUSED 不计时，同 Stage6）；操作级 `timeoutMs` 默认 15000，
+  从发送开始按 wall-clock 计；超时发 `action_cancel`（若支持），标记 TIMEOUT/retryable，按节点重试/
+  Fallback 语义处理；取消/断开/世界/维度/修改清理 pending/verification。
+- 暂停：Move/Wait/LookAt 可暂停（释放输入，暂停期间不推进、不发送/验证 action）；若存在 in-flight
+  不可冻结 action（已发送但未终态/未验证），`task.pause` 直接拒绝 `TASK_STATE_INVALID`（detail 带
+  actionId/requestId，不改变任务状态、不冻结计时），客户端继续执行但任务保持 RUNNING；安全冻结仅
+  在没有 pending action 时。取消/超时/断开/世界/维度始终允许并清理。
+- 修改（MODIFY）：有 in-flight action 时拒绝 `STALE_VERSION`/`TASK_STATE_INVALID`（不静默丢弃旧
+  操作）；无 in-flight 时替换程序、version++、重启解释器，旧 requestId 结果因绑定旧版本被忽略。
+- 重试/Fallback：节点级 `RETRY {maxAttempts, body}` / `FALLBACK {alternatives}` 由混合解释器实现，
+  操作失败重试生成新 actionId/requestId，旧结果不会完成新 action；`FAILED` 时记录 failedStep、
+  currentAction/lastActionResult、error。
+- 维度/世界：主循环同时记录 worldToken/dimension 前后值；若 dimension 变化优先报
+  `DIMENSION_CHANGED`（即使 worldToken 同帧也变），仅 worldToken 变报 `WORLD_CHANGED`；旧非终态任务
+  FAILED 并清理 action、发 action_cancel、释放输入；新任务绑新 sessionId/worldToken/dimension。
+- 验证：观察请求使用独立 `obs-<actionId>-<n>` requestId 等待匹配快照（受 action timeout 约束）；
+  不使用 agent `operation_result VERIFIED`/`action_result COMPLETED` 直接当真实成功；验证失败
+  MISMATCH/UNVERIFIED 明确写 verificationState/error。
+
+## 3. 分层与依赖
+- `mc-ai-task` 依赖现有 `mc-ai-geopath`（TaskSession/BridgeHost/ProgramCompiler/条件求值器）、
+  `mc-ai-bridge-protocol`（BridgeClient/DTO/UnifiedOperations 常量）、GeoPath3D jar；不修改它们。
+- 旧程序（无操作节点）完全走旧路径，Stage6 的 21 个测试保持通过；新测试覆盖五类节点/混合解释器/
+  ActionRuntime/路由/暂停取消/验证/超时/请求隔离/历史上限/fake bridge 服务级集成。
+- 资源：单主循环 + reader + 2 HTTP + shutdown hook（同 Stage6）；ActionRuntime 无新线程，队列/历史/
+  缓存均设上限；长稳指标通过 service.metrics 与日志记录，供 B 15min soak 采集。
+- 与 B 对齐：B 提供 action_cancel 终态回执/action_break 终态补全/agent 观察响应；A 不依赖未就绪
+  能力时对 UNVERIFIED 明确标注，不伪造成功。
