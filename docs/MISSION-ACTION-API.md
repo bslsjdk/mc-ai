@@ -16,3 +16,8 @@
 
 ## 真机探针场景（新增，待跑）
 - GeoPathAutonomyProbe `runE2e` 新增 `mission_inventory_actions`（在 non_idempotent 之后、disconnect 之前，使用 overworld 夹具；fixture 额外 hotbar.4 oak_log 2 / hotbar.5 bread 2 / hotbar.6 diamond_chestplate 1）：OPEN_INVENTORY→container open/size；MOVE_ITEM log槽→2x2 槽1→container 结果槽0 oak_planks>=4；CLICK_SLOT slot0 QUICK_MOVE→inventory planks>=4 且结果槽空；EQUIP_ITEM chestplate槽→armorSlot 6→container slot6 diamond_chestplate；CLOSE_SCREEN→open=false；DROP_ITEM bread slot5→inventory bread 2→1 + entities.get 出现 minecraft:item（itemEntitySeen 记录）。所有动作要求 COMPLETED + actionVerification VERIFIED；场景结果未真机前不写已验证。
+
+## 屏幕打开时的任务提交语义（screen/container 闭环）
+- 保留 Stage6 旧语义：screen open（`host.controllable()==false`）时普通任务（Move/LookAt/SelectSlot/Break/Place/Use/Interact/Drop 及仅 WAIT）仍返回 `NOT_READY "player not controllable (screen open)"`；旧测试保持。
+- 新增：仅含屏幕/容器安全动作的程序可提交——动作节点只能是 `OPEN_INVENTORY/CLOSE_SCREEN/CLICK_SLOT/MOVE_ITEM/EQUIP_ITEM`（可用 WAIT/STOP/SEQUENCE/LOOP/NESTED_LOOP/CONDITIONAL/RETRY/FALLBACK/SUBROUTINE 包装，不允许 MOVE/LOOK_AT/非安全动作）；`ActionProgram.screenSafe()` 判定；这样外部 AI 可 open_inventory→container.get→分步提交 click/move/equip/close，不卡死。ActionRuntime 在屏幕打开时通过 BridgeHooks `releaseWhileScreenOpen` 执行这些命令（输入保持释放）。
+- 单测：`screenOpenAllowsOnlyContainerSafeActionPrograms`（WAIT/MOVE 仍 NOT_READY；CLOSE_SCREEN/CLICK_SLOT 可提交）；本地 mc-ai-task 48/48。probe `mission_inventory_actions` 已改为分步提交，需真机复验。

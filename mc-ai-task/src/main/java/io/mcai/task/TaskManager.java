@@ -179,7 +179,17 @@ public final class TaskManager {
             throw new TaskException(TaskErrorCode.NOT_READY, "session/world identity not ready",
                     "clientId=" + clientId + " sessionId=" + sessionId + " worldToken=" + worldToken + " dimension=" + dimension);
         }
-        if (!host.controllable()) {
+        if (!params.has("program") || !params.get("program").isJsonObject()) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "program object required");
+        }
+        JsonObject program = params.getAsJsonObject("program");
+        boolean actionMode = ActionProgram.containsAction(program);
+        ActionProgram actionProgram = actionMode ? ActionProgram.parse(program) : null;
+        // While a screen/container is open, normal movement/action tasks stay NOT_READY (Stage6 semantics),
+        // but container/menu-only action programs (open/close/click/move/equip) may be submitted so an
+        // external AI can drive the open menu; ActionRuntime releases input while the screen is open.
+        boolean screenSafe = actionMode && actionProgram != null && actionProgram.screenSafe();
+        if (!host.controllable() && !screenSafe) {
             throw new TaskException(TaskErrorCode.NOT_READY, "player not controllable (screen open)");
         }
         if (!host.blocksReady()) {
@@ -194,10 +204,6 @@ public final class TaskManager {
         int stepTimeout = params.has("stepTimeoutTicks") ? params.get("stepTimeoutTicks").getAsInt()
                 : maxStepTicks;
         if (stepTimeout < 0) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "stepTimeoutTicks must be >= 0");
-        if (!params.has("program") || !params.get("program").isJsonObject()) {
-            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "program object required");
-        }
-        JsonObject program = params.getAsJsonObject("program");
         String payload = payload(reqClient, priority, timeoutMs, stepTimeout, program);
         IdemEntry existing = idempotency.get(key);
         if (existing != null && existing.expiresAtMs > nowMs) {
@@ -212,9 +218,7 @@ public final class TaskManager {
                 throw new TaskException(TaskErrorCode.INTERNAL_ERROR, "stored idempotent snapshot unreadable");
             }
         }
-        boolean actionMode = ActionProgram.containsAction(program);
         ProgramCompiler.CompiledProgram compiled = actionMode ? null : parser.parse(program);
-        ActionProgram actionProgram = actionMode ? ActionProgram.parse(program) : null;
         long nonTerminal = (active != null ? 1 : 0) + queue.size();
         if (nonTerminal >= maxTasks) {
             throw new TaskException(TaskErrorCode.CONFLICT, "task capacity reached", "maxTasks=" + maxTasks);

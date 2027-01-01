@@ -225,4 +225,25 @@ class Stage8ReliabilityTest {
         assertEquals("VERIFIED", click.verificationState);
         assertEquals(1, sent.stream().filter(m -> "open_inventory".equals(m.get("type").getAsString())).count());
     }
+
+    @Test
+    void screenOpenAllowsOnlyContainerSafeActionPrograms() {
+        TaskManagerTest.FakeHost host = new TaskManagerTest.FakeHost();
+        host.controllable = false;
+        TaskManager m = new TaskManager(new TaskProgramParser(), host, 8, 8, 60000, 10000, 0, out -> { });
+        JsonObject wait = new JsonObject(); wait.addProperty("requestId", "r1"); wait.addProperty("idempotencyKey", "k1");
+        wait.add("program", js("{\"root\":{\"type\":\"WAIT\",\"ticks\":2}}"));
+        TaskException ne = assertThrows(TaskException.class, () -> m.submit(wait, 0));
+        assertEquals(TaskErrorCode.NOT_READY, ne.code());
+        JsonObject move = new JsonObject(); move.addProperty("requestId", "r2"); move.addProperty("idempotencyKey", "k2");
+        move.add("program", js("{\"root\":{\"type\":\"MOVE\",\"target\":{\"x\":1,\"y\":0,\"z\":1}}}"));
+        assertEquals(TaskErrorCode.NOT_READY, assertThrows(TaskException.class, () -> m.submit(move, 0)).code());
+        JsonObject close = new JsonObject(); close.addProperty("requestId", "r3"); close.addProperty("idempotencyKey", "k3");
+        close.add("program", js("{\"root\":{\"type\":\"CLOSE_SCREEN\"}}"));
+        JsonObject out = m.submit(close, 0);
+        assertTrue(out.has("taskId"));
+        JsonObject click = new JsonObject(); click.addProperty("requestId", "r4"); click.addProperty("idempotencyKey", "k4");
+        click.add("program", js("{\"root\":{\"type\":\"CLICK_SLOT\",\"slot\":0,\"clickType\":\"QUICK_MOVE\"}}"));
+        assertTrue(m.submit(click, 0).has("taskId"));
+    }
 }

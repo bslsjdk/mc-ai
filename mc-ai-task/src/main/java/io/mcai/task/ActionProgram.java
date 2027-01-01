@@ -53,6 +53,43 @@ public final class ActionProgram {
     private final Map<String, Node> subs;
     public final boolean hasActions;
 
+    /** True when every action is a screen/container-safe operation (no Move/LookAt/unsafe action). */
+    public boolean screenSafe() {
+        boolean[] anyAction = {false};
+        return scanScreenSafe(root, anyAction, subs, 0) && anyAction[0];
+    }
+
+    private static boolean scanScreenSafe(Node n, boolean[] anyAction, Map<String, Node> subs, int depth) {
+        if (depth > 128) return false;
+        if (n instanceof Seq s) {
+            for (Node c : s.steps()) if (!scanScreenSafe(c, anyAction, subs, depth + 1)) return false;
+            return true;
+        }
+        if (n instanceof Loop l) return scanScreenSafe(l.body(), anyAction, subs, depth + 1);
+        if (n instanceof NestedLoop nl) return scanScreenSafe(nl.body(), anyAction, subs, depth + 1);
+        if (n instanceof Cond c) {
+            return scanScreenSafe(c.then(), anyAction, subs, depth + 1)
+                    && (c.otherwise() == null || scanScreenSafe(c.otherwise(), anyAction, subs, depth + 1));
+        }
+        if (n instanceof Retry r) return scanScreenSafe(r.body(), anyAction, subs, depth + 1);
+        if (n instanceof Fallback f) {
+            for (Node c : f.alts()) if (!scanScreenSafe(c, anyAction, subs, depth + 1)) return false;
+            return true;
+        }
+        if (n instanceof Sub sub) {
+            Node body = subs.get(sub.name());
+            return body != null && scanScreenSafe(body, anyAction, subs, depth + 1);
+        }
+        if (n instanceof OpenInventory || n instanceof CloseScreen || n instanceof ClickSlot
+                || n instanceof MoveItem || n instanceof EquipItem) {
+            anyAction[0] = true;
+            return true;
+        }
+        if (n instanceof Wait || n instanceof Stop) return true;
+        // Any other node (Move/LookAt/SelectSlot/Break/Place/Use/Interact/Drop or unknown) is not safe while a screen is open.
+        return false;
+    }
+
     private ActionProgram(Node root, Map<String, Node> subs, boolean hasActions) {
         this.root = root;
         this.subs = subs;
