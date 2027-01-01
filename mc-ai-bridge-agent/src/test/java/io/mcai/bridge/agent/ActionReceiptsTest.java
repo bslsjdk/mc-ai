@@ -38,6 +38,16 @@ class ActionReceiptsTest {
     }
 
     @Test
+    void selectSlotFailureReceiptCarriesTerminalError() {
+        JsonObject r = ActionReceipts.result("req-slot", "select_slot", "FAILED", 0,
+                "boom", "INTERNAL_ERROR", null);
+        assertEquals("FAILED", r.get("status").getAsString());
+        assertEquals("select_slot", r.get("action").getAsString());
+        assertEquals("INTERNAL_ERROR", r.get("errorCode").getAsString());
+        assertTrue(ActionReceipts.terminalStatus(r.get("status").getAsString()));
+    }
+
+    @Test
     void canonicalActionAndCancellableClassification() {
         assertEquals("action_break", ActionReceipts.canonicalAction("block.break"));
         assertEquals("action_break", ActionReceipts.canonicalAction("action_break"));
