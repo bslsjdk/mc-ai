@@ -21,12 +21,33 @@ on:
       - 'tools/run_geopath_task_service_probe.sh'
       - '.github/workflows/task-service-e2e.yml'
   workflow_dispatch:
+    inputs:
+      stage7_action:
+        description: 'Run Stage7 action jobs instead of Stage6 jobs'
+        required: false
+        type: boolean
+        default: false
+      stage7_full:
+        description: 'Also run Stage7 26.3/26.4.1 E2E jobs'
+        required: false
+        type: boolean
+        default: false
+      stage7_soak:
+        description: 'Run Stage7 15min+ soak job'
+        required: false
+        type: boolean
+        default: false
+      stage7_soak_seconds:
+        description: 'Stage7 soak seconds (>=900)'
+        required: false
+        default: '930'
 concurrency:
   group: task-service-e2e-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   task-service-e2e:
     name: task-service-e2e (1.21.1)
+    if: github.event_name != 'workflow_dispatch' || inputs.stage7_action != true
     # Baseline job runs automatically on PR/push; the 26.x matrix and soak jobs are only
     # dispatched explicitly after the 1.21.1 baseline is green. Do not use matrix context in
     # a job-level if (GitHub rejects that before matrix expansion and the workflow has 0 jobs).
@@ -107,7 +128,7 @@ jobs:
 
   task-service-e2e-versions:
     name: task-service-e2e (${{ matrix.version }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.stage7_action != true
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -181,7 +202,7 @@ jobs:
 
   task-service-soak:
     name: task-service-soak (26.3 round ${{ matrix.round }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.stage7_action != true
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -250,4 +271,242 @@ jobs:
             ${{ runner.temp }}/mcai-task-soak-26.3-round${{ matrix.round }}/server/server.log
             ${{ runner.temp }}/mcai-task-soak-26.3-round${{ matrix.round }}/service-metrics.txt
             ${{ runner.temp }}/mcai-task-soak-26.3-round${{ matrix.round }}/client-metrics.txt
+          if-no-files-found: ignore
+
+  stage7-action-e2e:
+    name: stage7-action-e2e (1.21.1)
+    if: github.event_name == 'workflow_dispatch' && inputs.stage7_action == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+      - name: Build launcher, agent, geopath and task service
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+      - name: Prepare client mappings and launch environment
+        id: env
+        run: |
+          if [ "1.21.1" = "1.21.1" ]; then
+            python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+            python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+            echo "mapping=$RUNNER_TEMP/agent-mapping.properties" >> "$GITHUB_OUTPUT"
+            echo "java=$(command -v java)" >> "$GITHUB_OUTPUT"
+            echo "launcher_args=--jvm-profile=combo" >> "$GITHUB_OUTPUT"
+          else
+            LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+            JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+            JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+            echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+            "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-1.21.1" --version "1.21.1"
+            python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-1.21.1/versions/1.21.1/1.21.1.jar" "$RUNNER_TEMP/mappings-1.21.1.txt"
+            python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping-1.21.1.properties"
+            echo "mapping=$RUNNER_TEMP/agent-mapping-1.21.1.properties" >> "$GITHUB_OUTPUT"
+            echo "java=$JAVA25" >> "$GITHUB_OUTPUT"
+            echo "launcher_args=--rendered --jvm-profile=combo" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run real-client Stage7 action E2E probe
+        run: |
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="1.21.1" \
+              MCAI_JAVA="${{ steps.env.outputs.java }}" \
+              MCAI_LAUNCHER_ARGS="${{ steps.env.outputs.launcher_args }}" \
+              MCAI_ACTION_MODE=e2e \
+            tools/run_geopath_task_action_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "${{ steps.env.outputs.mapping }}" \
+              "$PWD/mc-ai-task/build/install/mc-ai-task/bin/mc-ai-task" \
+              "$RUNNER_TEMP/mcai-action-e2e-1.21.1" e2e
+      - name: Upload Stage7 action E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage7-action-e2e-1.21.1
+          path: |
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/probe.out
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/task-service.log
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/api-endpoint.json
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/endpoint.json
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/client-stdout.log
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/launcher.out
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/server/server.log
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/service-metrics.txt
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/client-metrics.txt
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/fixture.log
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/snapshots.log
+            ${{ runner.temp }}/mcai-action-e2e-1.21.1/jvm-heap.txt
+          if-no-files-found: ignore
+
+  stage7-action-e2e-versions:
+    name: stage7-action-e2e (${{ matrix.version }})
+    if: github.event_name == 'workflow_dispatch' && inputs.stage7_action == true && inputs.stage7_full == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        version: ['26.3', '26.4.1']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+      - name: Build launcher, agent, geopath and task service
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+      - name: Prepare client mappings and launch environment
+        id: env
+        run: |
+          if [ "${{ matrix.version }}" = "1.21.1" ]; then
+            python3 tools/fetch_client_mappings.py 1.21.1 "$RUNNER_TEMP/client-mappings-1.21.1.txt"
+            python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/client-mappings-1.21.1.txt" "$RUNNER_TEMP/agent-mapping.properties"
+            echo "mapping=$RUNNER_TEMP/agent-mapping.properties" >> "$GITHUB_OUTPUT"
+            echo "java=$(command -v java)" >> "$GITHUB_OUTPUT"
+            echo "launcher_args=--jvm-profile=combo" >> "$GITHUB_OUTPUT"
+          else
+            LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+            JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+            JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+            echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+            "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-${{ matrix.version }}" --version "${{ matrix.version }}"
+            python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-${{ matrix.version }}/versions/${{ matrix.version }}/${{ matrix.version }}.jar" "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt"
+            python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-${{ matrix.version }}.txt" "$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties"
+            echo "mapping=$RUNNER_TEMP/agent-mapping-${{ matrix.version }}.properties" >> "$GITHUB_OUTPUT"
+            echo "java=$JAVA25" >> "$GITHUB_OUTPUT"
+            echo "launcher_args=--rendered --jvm-profile=combo" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run real-client Stage7 action E2E probe
+        run: |
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION="${{ matrix.version }}" \
+              MCAI_JAVA="${{ steps.env.outputs.java }}" \
+              MCAI_LAUNCHER_ARGS="${{ steps.env.outputs.launcher_args }}" \
+              MCAI_ACTION_MODE=e2e \
+            tools/run_geopath_task_action_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "${{ steps.env.outputs.mapping }}" \
+              "$PWD/mc-ai-task/build/install/mc-ai-task/bin/mc-ai-task" \
+              "$RUNNER_TEMP/mcai-action-e2e-${{ matrix.version }}" e2e
+      - name: Upload Stage7 action E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage7-action-e2e-${{ matrix.version }}
+          path: |
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/probe.out
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/task-service.log
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/api-endpoint.json
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/endpoint.json
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/client-stdout.log
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/launcher.out
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/server/server.log
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/service-metrics.txt
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/client-metrics.txt
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/fixture.log
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/snapshots.log
+            ${{ runner.temp }}/mcai-action-e2e-${{ matrix.version }}/jvm-heap.txt
+          if-no-files-found: ignore
+
+  stage7-action-soak:
+    name: stage7-action-soak (26.3 15min+)
+    if: github.event_name == 'workflow_dispatch' && inputs.stage7_action == true && inputs.stage7_soak == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+        run: |
+          mkdir -p libs
+          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
+          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+      - name: Build launcher, agent, geopath and task service
+        run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
+      - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libflite1 libopenal1 libsdl2-2.0-0 libegl1 libegl-mesa0
+      - name: Install Java 25 and generate 26.3 identity agent mappings
+        id: env
+        run: |
+          LAUNCHER="$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher"
+          JAVA25_LINE=$("$LAUNCHER" java-install --root "$RUNNER_TEMP/mcai-java25" --major 25)
+          JAVA25=$(echo "$JAVA25_LINE" | awk '{print $NF}')
+          echo "$JAVA25" > "$RUNNER_TEMP/java25.path"
+          "$LAUNCHER" install --root "$RUNNER_TEMP/mcai-map-263" --version 26.3
+          python3 tools/synth_mappings_from_jar.py "$RUNNER_TEMP/mcai-map-263/versions/26.3/26.3.jar" "$RUNNER_TEMP/mappings-26.3.txt"
+          python3 tools/gen_agent_mapping.py "$RUNNER_TEMP/mappings-26.3.txt" "$RUNNER_TEMP/agent-mapping-26.3.properties"
+          echo "mapping=$RUNNER_TEMP/agent-mapping-26.3.properties" >> "$GITHUB_OUTPUT"
+          echo "java=$JAVA25" >> "$GITHUB_OUTPUT"
+      - name: Run real-client Stage7 action soak (>=15min)
+        run: |
+          env SDL_VIDEODRIVER=offscreen SDL_VIDEO_EGL_DRIVER=libEGL.so.1 \
+              MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 \
+              MCAI_MC_VERSION=26.3 MCAI_JAVA="${{ steps.env.outputs.java }}" \
+              MCAI_LAUNCHER_ARGS="--rendered --jvm-profile=combo" \
+              MCAI_ACTION_MODE=soak MCAI_SOAK_SECONDS="${{ inputs.stage7_soak_seconds }}" \
+            tools/run_geopath_task_action_probe.sh \
+              "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
+              "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
+              "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
+              "${{ steps.env.outputs.mapping }}" \
+              "$PWD/mc-ai-task/build/install/mc-ai-task/bin/mc-ai-task" \
+              "$RUNNER_TEMP/mcai-action-soak-26.3" soak "${{ inputs.stage7_soak_seconds }}"
+      - name: Upload Stage7 action soak artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage7-action-soak-26.3
+          path: |
+            ${{ runner.temp }}/mcai-action-soak-26.3/probe.out
+            ${{ runner.temp }}/mcai-action-soak-26.3/task-service.log
+            ${{ runner.temp }}/mcai-action-soak-26.3/api-endpoint.json
+            ${{ runner.temp }}/mcai-action-soak-26.3/endpoint.json
+            ${{ runner.temp }}/mcai-action-soak-26.3/client-stdout.log
+            ${{ runner.temp }}/mcai-action-soak-26.3/launcher.out
+            ${{ runner.temp }}/mcai-action-soak-26.3/server/server.log
+            ${{ runner.temp }}/mcai-action-soak-26.3/service-metrics.txt
+            ${{ runner.temp }}/mcai-action-soak-26.3/client-metrics.txt
+            ${{ runner.temp }}/mcai-action-soak-26.3/fixture.log
+            ${{ runner.temp }}/mcai-action-soak-26.3/snapshots.log
+            ${{ runner.temp }}/mcai-action-soak-26.3/jvm-heap.txt
           if-no-files-found: ignore
