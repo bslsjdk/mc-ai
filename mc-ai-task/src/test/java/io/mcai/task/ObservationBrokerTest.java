@@ -204,11 +204,11 @@ class ObservationBrokerTest {
         assertTrue(modes.get("SNEAK").getAsBoolean());
         assertFalse(modes.get("SWIM").getAsBoolean());
         var acts = c.getAsJsonObject("mcai").getAsJsonArray("actions");
-        assertEquals(12, acts.size());
+        assertEquals(13, acts.size());
         java.util.Set<String> as = new java.util.HashSet<>();
         for (var e : acts) as.add(e.getAsString());
         assertTrue(as.contains("drop_item") && as.contains("open_inventory") && as.contains("click_slot")
                 && as.contains("move_item") && as.contains("equip_item") && as.contains("close_screen")
-                && as.contains("attack_entity"));
+                && as.contains("attack_entity") && as.contains("use_block"));
     }
 }

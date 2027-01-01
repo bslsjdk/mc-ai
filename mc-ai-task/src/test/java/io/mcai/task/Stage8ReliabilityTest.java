@@ -295,4 +295,28 @@ class Stage8ReliabilityTest {
         assertEquals(ActionRuntime.State.FAILED, b.state);
         assertEquals("UNVERIFIED", b.verificationState);
     }
+
+    @Test
+    void useBlockOpensContainerAndVerifiesMenu() {
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        ActionRuntime.Action a = rt.start("t1", 0, "use_block",
+                js("{\"position\":{\"x\":2,\"y\":0,\"z\":0},\"face\":\"UP\",\"hand\":\"main\"}"), 5000, 0);
+        JsonObject pre = sent.get(0);
+        assertEquals("request_container", pre.get("type").getAsString());
+        rt.onMessage(js("{\"type\":\"container_snapshot\",\"requestId\":\"" + pre.get("requestId").getAsString()
+                + "\",\"open\":false,\"size\":0,\"slots\":[]}"), 1);
+        JsonObject use = sent.stream().filter(m -> "action_use".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        assertEquals(2, use.get("x").getAsInt());
+        assertEquals("up", use.get("face").getAsString());
+        JsonObject res = new JsonObject(); res.addProperty("type", "action_result");
+        res.addProperty("requestId", use.get("requestId").getAsString()); res.addProperty("status", "COMPLETED");
+        rt.onMessage(res, 2);
+        for (int i = 0; i < 3; i++) { JsonObject ps = new JsonObject(); ps.addProperty("type", "player_state"); rt.onMessage(ps, 10 + i); }
+        JsonObject ver = sent.stream().filter(m -> "request_container".equals(m.get("type").getAsString())).reduce((x, y) -> y).orElseThrow();
+        rt.onMessage(js("{\"type\":\"container_snapshot\",\"requestId\":\"" + ver.get("requestId").getAsString()
+                + "\",\"open\":true,\"size\":10,\"containerId\":2,\"slots\":[]}"), 20);
+        assertEquals(ActionRuntime.State.COMPLETED, a.state);
+        assertEquals("VERIFIED", a.verificationState);
+    }
 }

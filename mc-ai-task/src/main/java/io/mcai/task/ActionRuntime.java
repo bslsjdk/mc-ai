@@ -242,6 +242,17 @@ public final class ActionRuntime {
                 if (holdTicks > 1) cmd.addProperty("ticks", holdTicks);
                 cmd.addProperty("item", p.get("item").getAsString());
             }
+            case "use_block" -> {
+                JsonObject pos = p.getAsJsonObject("position");
+                cmd.addProperty("type", "action_use");
+                cmd.addProperty("x", pos.get("x").getAsInt());
+                cmd.addProperty("y", pos.get("y").getAsInt());
+                cmd.addProperty("z", pos.get("z").getAsInt());
+                cmd.addProperty("face", p.has("face") ? p.get("face").getAsString().toLowerCase(java.util.Locale.ROOT) : "up");
+                cmd.addProperty("u", 0.5);
+                cmd.addProperty("v", 0.5);
+                cmd.addProperty("hand", p.has("hand") ? p.get("hand").getAsString() : "main");
+            }
             case "attack_entity" -> {
                 Long entityId = resolveEntityId(a);
                 if (entityId == null) {
@@ -356,7 +367,7 @@ public final class ActionRuntime {
 
     private static boolean isContainerPreOp(String op) {
         return "open_inventory".equals(op) || "close_screen".equals(op) || "click_slot".equals(op)
-                || "move_item".equals(op) || "equip_item".equals(op);
+                || "move_item".equals(op) || "equip_item".equals(op) || "use_block".equals(op);
     }
 
     private void sendPreContainer(Action a, long nowMs) {
@@ -579,7 +590,7 @@ public final class ActionRuntime {
         a.verifyAttempts++;
         a.observations.clear();
         switch (a.operationType) {
-            case "open_inventory", "close_screen", "click_slot", "move_item", "equip_item" ->
+            case "open_inventory", "close_screen", "click_slot", "move_item", "equip_item", "use_block" ->
                     sendContainerRequest(a, "ver", nowMs);
             case "select_slot" -> sendInventoryRequest(a, "ver", nowMs);
             case "break_block", "place_block" -> {
@@ -662,6 +673,15 @@ public final class ActionRuntime {
                 details.addProperty("open", open);
                 ok = open;
                 if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "inventory screen not open"; }
+            }
+            case "use_block" -> {
+                JsonObject c = lastObsFor(a, "container");
+                boolean open = c != null && c.has("open") && c.get("open").getAsBoolean();
+                int cid = c != null && c.has("containerId") ? c.get("containerId").getAsInt() : -1;
+                details.addProperty("open", open);
+                details.addProperty("containerId", cid);
+                ok = open && cid != 0;
+                if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "target block did not open a container/menu"; }
             }
             case "close_screen" -> {
                 JsonObject c = lastObsFor(a, "container");

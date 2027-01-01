@@ -44,6 +44,7 @@ public final class ActionProgram {
                                  boolean allowUnverified, long timeoutMs) implements Node { }
     public record DropItem(String item, Integer slot, boolean fullStack, long timeoutMs) implements Node { }
     public record AttackEntity(Long entityId, String entityType, long timeoutMs) implements Node { }
+    public record UseBlock(int x, int y, int z, String face, String hand, long timeoutMs) implements Node { }
     public record OpenInventory() implements Node { }
     public record CloseScreen() implements Node { }
     public record ClickSlot(int slot, int button, String clickType, long timeoutMs) implements Node { }
@@ -123,7 +124,8 @@ public final class ActionProgram {
     private static boolean isActionType(String raw) {
         return switch (raw.toUpperCase(java.util.Locale.ROOT)) {
             case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY", "DROP_ITEM",
-                 "OPEN_INVENTORY", "CLOSE_SCREEN", "CLICK_SLOT", "MOVE_ITEM", "EQUIP_ITEM", "ATTACK_ENTITY" -> true;
+                 "OPEN_INVENTORY", "CLOSE_SCREEN", "CLICK_SLOT", "MOVE_ITEM", "EQUIP_ITEM", "ATTACK_ENTITY",
+                 "USE_BLOCK" -> true;
             default -> false;
         };
     }
@@ -226,6 +228,14 @@ public final class ActionProgram {
                         if (slot < 0 || slot > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..8");
                     }
                     yield new DropItem(item, slot, bool(o, "fullStack"), optTimeout(o));
+                }
+                case "USE_BLOCK" -> {
+                    actions = true;
+                    JsonObject pos = TaskProgramParser.obj(o, "position");
+                    String face = o.has("face") ? TaskProgramParser.str(o, "face").toUpperCase(java.util.Locale.ROOT) : "UP";
+                    checkFace(face);
+                    yield new UseBlock(TaskProgramParser.intVal(pos, "x"), TaskProgramParser.intVal(pos, "y"),
+                            TaskProgramParser.intVal(pos, "z"), face, hand(o), optTimeout(o));
                 }
                 case "ATTACK_ENTITY" -> {
                     actions = true;
@@ -640,6 +650,12 @@ public final class ActionProgram {
                 p.addProperty("holdTicks", ui.holdTicks());
                 p.addProperty("allowUnverified", ui.allowUnverified());
                 return runAction(prim, "use_item", p, ui.timeoutMs(), nowMs);
+            }
+            if (n instanceof UseBlock ub) {
+                JsonObject p = new JsonObject();
+                p.add("position", pos(ub.x(), ub.y(), ub.z()));
+                p.addProperty("face", ub.face()); p.addProperty("hand", ub.hand());
+                return runAction(prim, "use_block", p, ub.timeoutMs(), nowMs);
             }
             if (n instanceof AttackEntity ae) {
                 JsonObject p = new JsonObject();
