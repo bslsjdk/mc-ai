@@ -479,6 +479,7 @@ public final class GeoPathAutonomyProbe {
 
     private List<String> baseFixture(int bx, int by, int bz) {
         List<String> cmds = new ArrayList<>();
+        cmds.add("kill @e[type=minecraft:item]");
         cmds.add("clear Tester");
         // Deterministic hotbar slots: slots 0/1/2/3. milk_bucket max stack is 1, so never give 2
         // with /give (it would occupy two slots and push the empty bucket out of slot 3).
@@ -491,7 +492,6 @@ public final class GeoPathAutonomyProbe {
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz - 2) + " minecraft:stone");
         cmds.add("setblock " + (bx + 1) + " " + by + " " + (bz - 3) + " minecraft:cobblestone");
         cmds.add("kill @e[type=minecraft:cow]");
-        cmds.add("kill @e[type=minecraft:item]");
         cmds.add("summon minecraft:cow " + (bx + 0.5) + " " + by + " " + (bz + 2.5)
                 + " {NoAI:1b,Silent:1b,PersistenceRequired:1b}");
         return cmds;
@@ -1400,6 +1400,9 @@ public final class GeoPathAutonomyProbe {
                     JsonObject root;
                     if (mode == 3) {
                         // intentional Plan A failure -> observe -> Plan B full success
+                        JsonObject prePlanAInv = observeInventory();
+                        obsRequests++;
+                        int beforeCobble = invCount(prePlanAInv, "minecraft:cobblestone");
                         JsonObject planA = submit("soak-planA-" + System.nanoTime() + "-" + iter, programOf(seq(
                                 selectSlot(2), placeBlock(placeX, placeY, placeZ, "minecraft:cobblestone", "UP", -1, 8000L))),
                                 null, 20000L);
@@ -1419,7 +1422,7 @@ public final class GeoPathAutonomyProbe {
                             target = blockToken(bo, placeX, placeY, placeZ);
                             planAOk = "FAILED".equals(state(planADone))
                                     && errorCode(planADone).contains("PRECONDITION")
-                                    && invCount(io, "minecraft:cobblestone") >= 64
+                                    && invCount(io, "minecraft:cobblestone") == beforeCobble
                                     && target.equals(air) && findCow(eo) != null;
                         }
                         if (planAOk) {
@@ -1429,7 +1432,8 @@ public final class GeoPathAutonomyProbe {
                             obsErrors++;
                             System.err.println("GEO_AUTONOMY_PROBE_SOAK_PLANA_FAIL iter=" + iter
                                     + " state=" + state(planADone) + " error=" + errorCode(planADone)
-                                    + " cobble=" + invCount(io, "minecraft:cobblestone")
+                                    + " cobbleBefore=" + beforeCobble
+                                    + " cobbleAfter=" + invCount(io, "minecraft:cobblestone")
                                     + " target=" + target + " air=" + air
                                     + " cow=" + (findCow(eo) != null) + " " + brief(planADone));
                         }
