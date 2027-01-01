@@ -32,3 +32,8 @@ reader EOF → `onClientDisconnected`（旧任务 FAILED/`CLIENT_DISCONNECTED`�
 - 自动重连边界：连接失败/拒绝/EOF/握手失败均关闭 candidate 并 500ms 重试，旧任务已 FAILED/CLIENT_DISCONNECTED 不恢复；重连握手期间 HTTP 保持可查（`state.get` connected=false/fresh=false 不抛异常，观察 pending 在断开时已 CLIENT_DISCONNECTED）；仅当玩家 controllable 才发 request_blocks，screen open 时等待并可 3s 重试、`blocks_error` 清 pending 重试；成功握手要求 hello/world_state/first player_state/匹配 blocks_snapshot，再 rebind/新 session/worldToken/`onSessionStarted`（`reconnects++`）；旧 reader 随 socket 关闭退出，无每任务线程；shutdown hook 关闭 API/client。fake-bridge E2E `TaskServiceObservationReconnectFakeBridgeTest` 覆盖：观察四工具、断开旧任务失败+HTTP 存活、新 endpoint 重连、reconnects>=1、新 session/world、旧任务不恢复、新任务完成。
 - 非幂等重试/前置/缓存：`Stage8ReliabilityTest` 覆盖错手持不发送 action（USE_ITEM/PLACE_BLOCK）、正确手持发送、blockId 缓存<=4096+invalidateSession 清零、TIMEOUT 后 Retry 同签名 `NON_IDEMPOTENT_RETRY` 且 action_break 只发 1 次、REJECTED 允许重试发送 2 次并验证成功、TaskManager 重连 metric。
 - 本地 `mc-ai-task` JUnit 42/42；Stage6/7 既有 33 测试保留通过。Stage8 真机三版本/重连/非幂等/前置/维度/soak 结果待 B/lead 数据填入，不提前宣称；完整 CI/合并由 lead。
+
+
+## 6. Stage8 真机证据（只写已跑出的；其余占位）
+- **1.21.1 首次真机全绿**：run `53156842040` / integration `a5bb38bb`（A `a614607` + B `2a4f0cc`）/ artifact `18408787965` `stage8-autonomy-e2e-1.21.1`：观察 API 四工具真值/错误/并行、前置无副作用、Plan A 失败→观察→Plan B VERIFIED/停止、非幂等重试保护、断开+重启自动重连（session-1→session-2、reconnects=1、旧任务不恢复、新任务 VERIFIED）、真实 `DIMENSION_CHANGED`+新会话观察 全过。
+- 26.3/26.4.1 full、30min soak、Stage7/Stage6 回归：**结果未出，待 B/lead 数据填入，不提前宣称**。

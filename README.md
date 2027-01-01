@@ -158,3 +158,8 @@ pending (B probe/workflow); Stage6/7 regression and old 33 tests preserved.
 Stage 8 semantic note: wrong held item for `USE_ITEM`/`PLACE_BLOCK` is now rejected before sending
 (`REJECTED/PRECONDITION_FAILED`, no `action_use`, no later `UNVERIFIED`); Stage 7 probe regression must
 assert the new precondition failure. Stage8 real-client/soak evidence pending (B probe).
+
+Stage8 1.21.1 first E2E: run 53156842040 (integration a5bb38bb, artifact 18408787965) all green
+(observation APIs, precondition no-side-effect, Plan A fail→observe→Plan B, non-idempotent retry guard,
+disconnect+auto-reconnect session-1→session-2/reconnects=1, real DIMENSION_CHANGED); 26.x/soak/Stage6+7
+regression pending.
