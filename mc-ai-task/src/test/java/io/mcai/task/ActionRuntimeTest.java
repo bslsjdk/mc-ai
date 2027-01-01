@@ -138,4 +138,17 @@ class ActionRuntimeTest {
         assertEquals(ActionRuntime.State.CANCELLED, b.state);
         assertEquals("ACTION_CANCELLED", b.errorCode);
     }
+
+    @Test
+    void agentCancelReceiptMapsToCancelledState() {
+        ActionRuntime.Action a = rt.start("t1", 0, "break_block", params("{\"position\":{\"x\":0,\"y\":0,\"z\":0}}"), 1000, 0);
+        String rid = last("action_break").get("requestId").getAsString();
+        JsonObject cancelResult = new JsonObject();
+        cancelResult.addProperty("type", "action_result"); cancelResult.addProperty("requestId", rid);
+        cancelResult.addProperty("status", "FAILED"); cancelResult.addProperty("errorCode", "CANCELLED"); cancelResult.addProperty("reason", "cancelled by action_cancel");
+        rt.onMessage(cancelResult, 5);
+        assertEquals(ActionRuntime.State.CANCELLED, a.state);
+        assertEquals("CANCELLED", a.errorCode);
+        assertEquals("NOT_APPLICABLE", a.verificationState);
+    }
 }

@@ -33,7 +33,7 @@ mc-ai-task 混合 AST 解释器执行（仍复用同一 host/世界/导航/条�
   - break_block：发 action_break 后等 action_result 终态，再 `request_blocks` 目标位置为 air（或新鲜 block_delta 目标 air 且未被客户端回滚；MISMATCH 记失败）；不把预预测当结果。
   - place_block：action_use 指向相邻点击面后，`request_blocks` 目标 position blockId==block → VERIFIED；不匹配 MISMATCH。
   - use_item：action_use/action_use_hold 后比较前后 `request_inventory` 数量/槽或玩家状态证据；有消耗/使用证据 VERIFIED，否则 UNVERIFIED（明确写 `verificationState=UNVERIFIED`，任务可继续但 `verificationOk=false`，不伪造成功）。
-  - interact_entity：action_interact 后 `request_entities` 确认实体仍存在/ID，`request_inventory` 对比 `expect.itemGain/itemLoss`；满足 VERIFIED，不满足 MISMATCH；无 expect/无可靠证据 UNVERIFIED。entityType 需从最新 entities_snapshot 解析唯一匹配实体，找不到 REJECTED/NOT_FOUND。
+  - interact_entity：pre `request_entities` 按 entityType 匹配（多个同类型时取最新快照中首个匹配；找不到/不唯一需明确 REJECTED 或文档说明，实现取首个并记录；如要求唯一需扩展 expect）；action_interact 后 `request_inventory` 对比 `expect.itemGain/itemLoss`；满足 VERIFIED，不满足 MISMATCH；无 expect/无可靠证据 UNVERIFIED；entityId 直接使用给定值。
 - MISMATCH/UNVERIFIED 不当作真实执行成功；`BREAK_BLOCK/PLACE_BLOCK/SELECT_SLOT` 无证据即任务 FAILED（errorCode `ACTION_MISMATCH`/`ACTION_REJECTED`/`ACTION_TIMEOUT` 等），`USE_ITEM/INTERACT_ENTITY` 可带 `allowUnverified?:true` 才把 UNVERIFIED 当步骤通过（默认 false，未通过则 FAILED/UNVERIFIED 明确错误）。文档与实现一致。
 
 ## 3. 快照字段（task.get / get_result / list 兼容扩展）
@@ -61,7 +61,7 @@ mc-ai-task 混合 AST 解释器执行（仍复用同一 host/世界/导航/条�
 - 新增 internal `/rpc` 方法（非 MCP tools、token 保护）：`service.metrics` → `{rssBytes,heapUsedBytes,heapCommittedBytes,threads,actionQueue,actionHistory,pending,requestIdCache,feedbackCount,tasks,...}`；`operation.cancel {taskId, actionId?}` 可选（见 runtime；任务取消走 `task.cancel`）。
 - 错误码新增：`ACTION_REJECTED, ACTION_FAILED, ACTION_TIMEOUT, ACTION_MISMATCH, ACTION_UNVERIFIED, ACTION_CANCELLED, ACTION_IN_FLIGHT, ACTION_NOT_FOUND, UNSUPPORTED_ACTION`（旧错误码保留）。
 - 暂停语义：`task.pause` 在仅有 Move/Wait 等可暂停阶段成功；若当前有已发送且不可安全冻结的 action in-flight → 拒绝 `TASK_STATE_INVALID`（message/detail 说明 in-flight actionId）或安全终止 action（发出 `action_cancel`，等终态/超时后 CANCELLED 并释放输入），文档/实现一致；不冻结任务计时让客户端继续执行。
-- 取消/超时/断开/世界/维度变化：发 `action_cancel`（若 B 提供）目标 requestId，释放输入，清理 pending/verification，不自动恢复旧操作；旧任务 FAILED 优先级：维度变化 → `DIMENSION_CHANGED`，仅世界 token 变 → `WORLD_CHANGED`。
+- 取消/超时/断开/世界/维度变化：发 `action_cancel` 精确 wire `{type:"action_cancel", requestId:"cancel-<actionId>", targetRequestId:"<被取消 action 的 requestId>", action?:"action_break"|"action_use_hold"}`（A 必带自身 requestId 与 targetRequestId）；B 回 cancel 命令自身 action_result（COMPLETED/REJECTED/FAILED；瞬时动作 REJECTED/errorCode=NOT_CANCELLABLE），被取消原操作回 `action_result status=FAILED errorCode=CANCELLED`；ActionRuntime 将原 requestId 的 errorCode=CANCELLED 映射为 State.CANCELLED（不是 status CANCELLED）；screen-open 时 B 自行取消原请求，A 不依赖 screen-open 下 action_cancel；释放输入，清理 pending/verification，不自动恢复旧操作；旧任务 FAILED 优先级：维度变化 → `DIMENSION_CHANGED`，仅世界 token 变 → `WORLD_CHANGED`。
 - 消息路由（唯一 reader→有界队列→主循环）：按 `type`+`requestId` 路由；`action_result/operation_result/inventory_snapshot/blocks_snapshot/entities_snapshot/container_snapshot` 交给 ActionRuntime/世界源，其它未知类型仍不丢弃无关消息；重复/迟到/未知 requestId 记录并忽略，不完成任何操作。所有 `client.send` 仅在主循环线程（HTTP 线程只入队）。
 
 ## 5. 兼容性/版本

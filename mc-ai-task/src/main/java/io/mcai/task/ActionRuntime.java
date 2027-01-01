@@ -221,7 +221,6 @@ public final class ActionRuntime {
                 cmd.addProperty("y", y - n[1]);
                 cmd.addProperty("z", z - n[2]);
                 cmd.addProperty("face", face);
-                cmd.addProperty("block", p.get("block").getAsString());
             }
             case "use_item" -> {
                 String hand = p.has("hand") ? p.get("hand").getAsString() : "main";
@@ -339,8 +338,6 @@ public final class ActionRuntime {
     private void registerObs(Action a, String requestId, String kind) {
         a.observations.put(requestId, null);
         pendingByRequest.put(requestId, a);
-        JsonObject meta = new JsonObject();
-        meta.addProperty("kind", kind);
         obsKind.put(requestId, kind);
         seenRequestIds.put(requestId, a.updatedAtMs);
     }
@@ -367,16 +364,13 @@ public final class ActionRuntime {
                 ? msg.get("requestId").getAsString() : "";
         if (requestId.isEmpty()) return;
         trimSeen(nowMs);
-        if (!seenRequestIds.containsKey(requestId)) {
-            if ("action_result".equals(type) || "operation_result".equals(type)) ignoredResults++;
-            return;
-        }
         if ("operation_result".equals(type)) return; // never trust outer VERIFIED as real verification
         Action a = pendingByRequest.get(requestId);
         if (a == null) {
             if ("action_result".equals(type)) ignoredResults++;
             return;
         }
+        seenRequestIds.put(requestId, nowMs);
         if ("action_result".equals(type)) {
             if (!a.requestId.equals(requestId) || a.stage != Stage.WAIT_ACTION) {
                 ignoredResults++;
@@ -395,8 +389,9 @@ public final class ActionRuntime {
                         ? msg.get("errorCode").getAsString()
                         : ("REJECTED".equals(status) ? TaskErrorCode.ACTION_REJECTED.name() : TaskErrorCode.ACTION_FAILED.name());
                 String reason = msg.has("reason") ? msg.get("reason").getAsString() : status.toLowerCase(java.util.Locale.ROOT);
-                finish(a, "REJECTED".equals(status) ? State.REJECTED : State.FAILED, status,
-                        "NOT_APPLICABLE", null, code, reason, nowMs);
+                State terminalState = "CANCELLED".equals(code) ? State.CANCELLED
+                        : ("REJECTED".equals(status) ? State.REJECTED : State.FAILED);
+                finish(a, terminalState, status, "NOT_APPLICABLE", null, code, reason, nowMs);
                 return;
             }
             if ("COMPLETED".equals(status)) {
@@ -679,7 +674,7 @@ public final class ActionRuntime {
 
     private void trimSeen(long nowMs) {
         long cutoff = nowMs - requestIdTtlMs;
-        seenRequestIds.entrySet().removeIf(e -> e.getValue() < cutoff);
+        seenRequestIds.entrySet().removeIf(e -> e.getValue() < cutoff && !pendingByRequest.containsKey(e.getKey()));
         while (seenRequestIds.size() > 512) {
             String first = seenRequestIds.keySet().iterator().next();
             seenRequestIds.remove(first);
