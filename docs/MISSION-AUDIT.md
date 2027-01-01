@@ -74,3 +74,5 @@
 ## 8. mission 证据更新
 - 三版本 full run `53215146214`（@14893d4）三 jobs success：1.21.1 art 18431607254 timeOfDay=484、26.3 art 18431681403 timeOfDay=383、26.4.1 art 18430933517 timeOfDay=467；capabilities actions=11 真机断言通过。
 - 新动作 1.21.1 真机通过：run `53216877368`（@63dd3c1，job 164798234830，artifact 18431842629）`mission_inventory_actions ok=true`（open/logSlot40/chestSlot42/move2x2=true/takePlanks=true/planks=8/equip=true/close=true/drop=true/bread2→1/itemEntitySeen=true）；2x2 玩家背包合成/QUICK_MOVE/装备/关闭/丢弃真实链路首次真机通过；26.3/26.4.1 同场景待跑。ATTACK_ENTITY/health 后置仅本地测试，待真机，未写已验证。
+
+- **2x2/容器动作三版本真机全绿**：run `53217365783`（@63dd3c1）三 jobs success：1.21.1 art 18432319609、26.3 art 18432926296、26.4.1 art 18431454296；三版本 `mission_inventory_actions ok=true`（open/logSlot40/chestSlot42/move2x2/takePlanks/planks8/equip/close/drop bread2→1/itemEntitySeen）、capabilities actions=11、`GEO_AUTONOMY_PROBE_OK`；DROP/OPEN/CLOSE/CLICK/MOVE/EQUIP 真机三版本成立；ATTACK_ENTITY/health 及 reference client 真机 job 待跑，未写已验证。

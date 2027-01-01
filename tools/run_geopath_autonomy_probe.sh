@@ -135,6 +135,16 @@ if [ "$SVC_READY" != 1 ]; then
   echo "task service did not become ready"; tail -120 "$TASK_LOG" || true; exit 1
 fi
 echo "task service pid=$TASK_PID"; head -5 "$TASK_LOG" || true
+# Independent reference external client (Python stdlib only, public /rpc + /mcp HTTP; never imports Java).
+REF_CLIENT="$(cd "$(dirname "$0")" && pwd)/mission_reference_client.py"
+REF_LOG="$WORK/reference-client.jsonl"
+REF_OUT="$WORK/reference-client.out"
+rm -f "$REF_LOG" "$REF_OUT"
+if ! python3 "$REF_CLIENT" --api-endpoint "$API_ENDPOINT" --scenario observe --timeout 30 --out "$REF_LOG" > "$REF_OUT" 2>&1; then
+  echo "reference external client observe failed"; cat "$REF_OUT" || true; exit 1
+fi
+grep -q '"termination": "OK"' "$REF_OUT" || { echo "reference client termination not OK"; cat "$REF_OUT" || true; exit 1; }
+echo "reference external client: $(cat "$REF_OUT")"
 {
   echo "service pid=$TASK_PID (initial)"
   ps -o pid,rss,nlwp,pcpu,etime,cmd -p "$TASK_PID" 2>/dev/null || true

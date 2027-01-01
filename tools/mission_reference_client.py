@@ -6,7 +6,7 @@ mc-ai Java classes. Records JSONL events: tool_call, observation, repair, termin
 final stats line. Scripted benchmarks are reproducible; an optional real-model adapter is not
 enabled here (no model credentials are read or fabricated).
 """
-import argparse, json, os, sys, time, urllib.request
+import argparse, json, os, sys, time, urllib.request, urllib.error
 
 
 class Client:
@@ -129,17 +129,87 @@ def run_benchmark(c, path):
     return last
 
 
+def run_model(c, goal, max_turns=12):
+    base = os.environ.get("MCAI_MODEL_BASE_URL", "").rstrip("/")
+    key = os.environ.get("MCAI_MODEL_API_KEY", "")
+    model = os.environ.get("MCAI_MODEL_NAME", "")
+    if not base or not key or not model:
+        raise RuntimeError("MCAI_MODEL_BASE_URL / MCAI_MODEL_API_KEY / MCAI_MODEL_NAME missing; no model credentials are read or fabricated")
+    url = base + "/chat/completions"
+    tools = []
+    def tool(name, desc, props=None, required=None):
+        return {"type": "function", "function": {"name": name, "description": desc,
+                "parameters": {"type": "object", "properties": props or {}, "required": required or []}}}
+    tools.append(tool("state.get", "Latest real player/world state with freshness."))
+    tools.append(tool("inventory.get", "Real inventory snapshot."))
+    tools.append(tool("entities.get", "Nearby entities.", {"radius": {"type": "integer"}}))
+    tools.append(tool("blocks.get", "Bounded real blocks around player.", {k: {"type": "integer"} for k in
+        ("minX", "minY", "minZ", "maxX", "maxY", "maxZ")}, ["minX", "minY", "minZ", "maxX", "maxY", "maxZ"]))
+    tools.append(tool("container.get", "Current open container/menu snapshot (open=false when none)."))
+    tools.append(tool("capabilities.get", "GeoPath3D + mc-ai capability matrix."))
+    tools.append(tool("service.metrics", "Service metrics."))
+    tools.append(tool("task.submit", "Submit a task program.", {"requestId": {"type": "string"}, "idempotencyKey": {"type": "string"},
+        "program": {"type": "object"}, "timeoutMs": {"type": "integer"}}, ["requestId", "idempotencyKey", "program"]))
+    tools.append(tool("task.get", "Get task state/actions.", {"taskId": {"type": "string"}}, ["taskId"]))
+    tools.append(tool("task.list", "List tasks."))
+    messages = [
+        {"role": "system", "content": "You are an external AI controlling a real Minecraft player only through the provided tools. Observe before acting; use task programs with SELECT_SLOT/BREAK_BLOCK/PLACE_BLOCK/USE_ITEM/INTERACT_ENTITY/DROP_ITEM/OPEN_INVENTORY/CLOSE_SCREEN/CLICK_SLOT/MOVE_ITEM/EQUIP_ITEM/ATTACK_ENTITY; verify results and replan on failures; stop when done or blocked and state the true final state."},
+        {"role": "user", "content": goal},
+    ]
+    for turn in range(max_turns):
+        body = json.dumps({"model": model, "messages": messages, "tools": tools, "tool_choice": "auto"}).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "Authorization": "Bearer " + key}, method="POST")
+        c.stats["tool_calls"] += 1
+        try:
+            with urllib.request.urlopen(req, timeout=c.timeout) as r:
+                resp = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            c.log("error", message="model HTTP %s" % e.code)
+            raise RuntimeError("model HTTP %s" % e.code)
+        choice = (resp.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
+        c.log("model_call", turn=turn, model=model, usage=resp.get("usage"), finishReason=choice.get("finish_reason"),
+              toolCalls=[tc.get("function", {}).get("name") for tc in (msg.get("tool_calls") or [])])
+        messages.append(msg)
+        tcs = msg.get("tool_calls") or []
+        if not tcs:
+            c.log("termination_reason", reason="model_final_message", text=msg.get("content", ""))
+            return "OK"
+        for tc in tcs:
+            name = (tc.get("function") or {}).get("name", "")
+            try:
+                args = json.loads((tc.get("function") or {}).get("arguments") or "{}")
+            except Exception:
+                args = {}
+            try:
+                if name.startswith("task.") or name in ("capabilities.get", "service.metrics", "state.get",
+                                                        "inventory.get", "entities.get", "blocks.get", "container.get"):
+                    result = c.rpc(name, args)
+                else:
+                    result = c.mcp_tool(name, args)
+                c.log("tool_result", name=name, ok=True)
+            except Exception as e:
+                result = {"error": str(e)}
+                c.log("tool_result", name=name, ok=False, error=str(e))
+            if not name.startswith("task.") and name.endswith(".get"):
+                c.stats["observations"] += 1
+                c.log("observation", tool=name)
+            messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": json.dumps(result)})
+    return "MAX_TURNS"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--api-endpoint", required=True, help="task service api-endpoint json (rpcUrl/mcpUrl/token)")
     ap.add_argument("--out", default="mission-reference-log.jsonl")
-    ap.add_argument("--scenario", choices=["observe", "benchmark"], default="observe")
+    ap.add_argument("--scenario", choices=["observe", "benchmark", "model"], default="observe")
     ap.add_argument("--task-file", help="benchmark JSON steps file (for --scenario benchmark)")
     ap.add_argument("--timeout", type=float, default=30.0)
-    ap.add_argument("--model", action="store_true", help="reserved real-model mode; requires explicit external config (not enabled)")
+    ap.add_argument("--model", action="store_true", help="OpenAI-compatible model mode (requires MCAI_MODEL_BASE_URL/MCAI_MODEL_API_KEY/MCAI_MODEL_NAME)")
+    ap.add_argument("--goal", help="goal text for --model mode")
     args = ap.parse_args()
-    if args.model:
-        print("ERROR: real-model adapter is not enabled in the scripted reference client; provide a model endpoint/key via lead and an adapter; scripted benchmark does not fabricate model output", file=sys.stderr)
+    if args.model and not args.goal:
+        print("ERROR: --model requires --goal; model credentials come from environment and are never logged", file=sys.stderr)
         return 2
     c = Client(args.api_endpoint, args.out, args.timeout)
     started = time.time()
@@ -148,7 +218,9 @@ def main():
         tools = c.mcp("tools/list")
         names = [t.get("name") for t in tools.get("tools", []) if isinstance(t, dict)]
         c.log("observation", tool="mcp.tools/list", tools=names)
-        if args.scenario == "observe":
+        if args.model:
+            termination = run_model(c, args.goal)
+        elif args.scenario == "observe":
             caps = c.rpc("capabilities.get", {})
             c.stats["observations"] += 1
             c.log("observation", tool="capabilities.get", geopath3dVersion=caps.get("geopath3dVersion"),

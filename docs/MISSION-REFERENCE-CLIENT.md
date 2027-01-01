@@ -15,7 +15,8 @@ python3 tools/mission_reference_client.py --api-endpoint /path/api-endpoint.json
 
 ## 模型无关与真实模型
 - 当前脚本策略/JSON benchmark 是模型无关的；不读取任何模型凭据，不伪造模型输出。
-- 可选真实模型适配器**未启用**：`--model` 会明确报错退出（需要 lead 提供模型 endpoint/key 及选定模型适配器；不擅自读取 DSH 凭据）。真实模型闭环（模型选择工具→观察→规划→修复/停止）在具备外部模型条件后接入，并记录同样事件日志。
+- 真实模型适配器：`--model --goal "<目标>"` 使用 OpenAI-compatible `/chat/completions`（`MCAI_MODEL_BASE_URL` / `MCAI_MODEL_API_KEY` / `MCAI_MODEL_NAME` 从环境读取；不写死、不记录/不打印 key；`tool_calls` 只允许公开工具/RPC，记录 `model_call`/`tool_call`/`tool_result`/`observation`/`termination_reason` 日志，模型缺失凭据明确报错退出不伪造）。真实模型尚未运行（等用户/lead 提供凭据），无模型证据。
+- 真机接入：`tools/run_geopath_autonomy_probe.sh` 在 task service ready 后、probe 前以独立 Python 进程运行 `--scenario observe`，输出 `reference-client.jsonl`/`.out` 并纳入 Stage8 autonomy 1.21.1/full/soak artifacts；终止非 OK 则脚本失败。
 
 ## 真实生存从零基准设计（待真机脚本/证据）
 - 世界：正常生存、固定 seed/peaceful 或安全初始化，可用 `/kill @e[type=item]` 与平台清理等**环境**初始化，但**不得给玩家物品/经验/进度、不得 set 玩家位置以外作弊、不得预置终局物资**。
