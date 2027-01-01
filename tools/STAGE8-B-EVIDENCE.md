@@ -6,7 +6,7 @@
 
 | 阶段 | Run | Job | 结果 | Artifact |
 |---|---|---|---|---|
-| Stage8 1.21.1 首跑（integration a5bb38b=A a614607+B 2a4f0cc） | 53156842040 | stage8-autonomy-e2e (1.21.1) 164608262003 | success，19 checks + `TASK_AUTONOMY_E2E_OK` | 18408787965 |
+| Stage8 1.21.1 首跑（integration a5bb38b=A a614607+B 2a4f0cc） | 53156842040 | stage8-autonomy-e2e (1.21.1) 164608262003 | success，16 scenarios/19 assertions + `TASK_AUTONOMY_E2E_OK` | 18408787965 |
 | Stage8 full 三版本（integration a5bb38b） | 53157657017 | 1.21.1 164610827132 | success | 18407864382 |
 | | | 26.3 164610827456 | success | 18407764503 |
 | | | 26.4.1 164610827403 | success | 18409126585 |
@@ -16,7 +16,7 @@
 | Stage7 1.21.1 回归 | 53158547366 | stage7-action-e2e (1.21.1) 164613605536 | success，17/17 + `TASK_ACTION_E2E_OK` | 18409401744 |
 | Stage6 回归（Stage6 三版本+两轮 soak） | 53159073351 | 1.21.1 164615275430 / 26.3 164615275056 / 26.4.1 164615275316 / soak r1 164615275331 / soak r2 164615275280 | 全部 success（Stage7/8 skipped） | 18409476738 / 18408274645 / 18408953929 / 18410290173 / 18410066607 |
 
-## 2. Stage8 真机 E2E 场景（19 checks，三版本全 ok）
+## 2. Stage8 真机 E2E 场景（probe 16 个 scenario 全 ok，覆盖 19 项断言；三版本全 ok）
 
 1. `auth_required`：无 token HTTP 401 / UNAUTHORIZED。
 2. `observation_tools_listed`：MCP `tools/list` 含 `state.get, inventory.get, entities.get, blocks.get` + task.*。
@@ -38,12 +38,12 @@
 18. 观察与前置/重试语义错误码：`PRECONDITION_FAILED`、`NON_IDEMPOTENT_RETRY`、`DIMENSION_CHANGED`、`CLIENT_DISCONNECTED` 顶层 errorCode/lastErrorCode 均按契约出现。
 19. 三版本（1.21.1/26.3/26.4.1）均通过上述全部场景 + `TASK_AUTONOMY_E2E_OK`。
 
-（注：具体 check 数为 probe 输出的 `GEO_AUTONOMY_PROBE_SCENARIO ok=true` 行；三版本 16 个 scenario 行 + 首跑 19 checks 包含 race 等，详见 artifacts probe.out。）
+（注：probe 输出 16 个 `GEO_AUTONOMY_PROBE_SCENARIO ok=true` 行；下面 17/18/19 项是其中的字段/错误码断言，不是额外 scenario；详见 artifacts probe.out。）
 
 ## 3. Stage8 30min Soak（26.3 rendered combo）
 
 - 最终 run **53166521795**（ref `stage8/client-e2e` @ `5e547ff` = A 64a6a2c + B 3513409）：
-  - `stage8-autonomy-e2e (1.21.1)` job 164638705069 **success**，artifact 18411694065（19 checks 全 ok + TASK_AUTONOMY_E2E_OK）。
+  - `stage8-autonomy-e2e (1.21.1)` job 164638705069 **success**，artifact 18411694065（16 scenarios/19 assertions 全 ok + TASK_AUTONOMY_E2E_OK）。
   - `stage8-autonomy-soak (26.3 20-30min)` job 164638704685 **success**，artifact **18413911487**，`GEO_AUTONOMY_PROBE_SOAK_OK` / `TASK_AUTONOMY_SOAK_OK`。
 - `GEO_AUTONOMY_PROBE_SOAK_PERF`：
 ```
