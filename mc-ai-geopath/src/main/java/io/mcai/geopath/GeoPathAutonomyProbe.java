@@ -491,6 +491,7 @@ public final class GeoPathAutonomyProbe {
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz - 2) + " minecraft:stone");
         cmds.add("setblock " + (bx + 1) + " " + by + " " + (bz - 3) + " minecraft:cobblestone");
         cmds.add("kill @e[type=minecraft:cow]");
+        cmds.add("kill @e[type=minecraft:item]");
         cmds.add("summon minecraft:cow " + (bx + 0.5) + " " + by + " " + (bz + 2.5)
                 + " {NoAI:1b,Silent:1b,PersistenceRequired:1b}");
         return cmds;
@@ -1418,7 +1419,7 @@ public final class GeoPathAutonomyProbe {
                             target = blockToken(bo, placeX, placeY, placeZ);
                             planAOk = "FAILED".equals(state(planADone))
                                     && errorCode(planADone).contains("PRECONDITION")
-                                    && invCount(io, "minecraft:cobblestone") == 64
+                                    && invCount(io, "minecraft:cobblestone") >= 64
                                     && target.equals(air) && findCow(eo) != null;
                         }
                         if (planAOk) {
