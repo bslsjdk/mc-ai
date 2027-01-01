@@ -1403,7 +1403,6 @@ public final class GeoPathAutonomyProbe {
                                 selectSlot(2), placeBlock(placeX, placeY, placeZ, "minecraft:cobblestone", "UP", -1, 8000L))),
                                 null, 20000L);
                         JsonObject planADone = waitTerminal(taskId(planA), 15000L);
-                        obsRequests += 3;
                         JsonObject io = null, bo = null, eo = null;
                         String air = "", target = "";
                         boolean planAOk = false;
@@ -1414,6 +1413,7 @@ public final class GeoPathAutonomyProbe {
                             io = observeInventory();
                             bo = observeBlocks(blockBox(bx, by, bz));
                             eo = observeEntities(8);
+                            obsRequests += 3;
                             air = blockToken(bo, bx, airRefY, bz);
                             target = blockToken(bo, placeX, placeY, placeZ);
                             planAOk = "FAILED".equals(state(planADone))
@@ -1500,13 +1500,12 @@ public final class GeoPathAutonomyProbe {
                     boolean requiredActionsVerified = (mode == 3)
                             ? allVerified(done, "select_slot", "place_block", "interact_entity")
                             : allVerified(done, "select_slot", "break_block", "place_block", "interact_entity");
-                    boolean postObsOk = (mode == 3 ? false : "FAILED".equals(state(done))) || (
-                            "COMPLETED".equals(state(done))
-                                    && requiredActionsVerified
-                                    && "VERIFIED".equals(actionVerification(done, "use_item"))
-                                    && placed.equals(cobbleRef)
-                                    && invCount(postInv, "minecraft:milk_bucket") == 1
-                                    && findCow(postEnt) != null);
+                    boolean postObsOk = "COMPLETED".equals(state(done))
+                            && requiredActionsVerified
+                            && "VERIFIED".equals(actionVerification(done, "use_item"))
+                            && placed.equals(cobbleRef)
+                            && invCount(postInv, "minecraft:milk_bucket") == 1
+                            && findCow(postEnt) != null;
                     if (postObsOk) {
                         success++;
                         pcount[1]++;
