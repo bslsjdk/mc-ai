@@ -653,7 +653,7 @@ public final class GeoPathActionProbe {
         fixture(resetBase(bx, by, bz));
         JsonObject failAirTask = submit("action-fail-air-" + System.nanoTime(), programOf(seq(
                 selectSlot(0),
-                breakBlock(bx + 4, by, bz + 4, "UP", 3000L))), null, 15000L);
+                breakBlock(bx + 2, by, bz + 3, "UP", 3000L))), null, 15000L);
         JsonObject failAirDone = waitTerminal(taskId(failAirTask), 12000L);
         saveSnapshot("fail_air", failAirDone);
         boolean failAirOk = "FAILED".equals(state(failAirDone))
