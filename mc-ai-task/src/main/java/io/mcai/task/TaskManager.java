@@ -120,6 +120,7 @@ public final class TaskManager {
     private long taskSequence;
     private long nowMs;
     private boolean connected = true;
+    private long reconnectCount;
     private String clientId;
     private String sessionId;
     private String worldToken;
@@ -162,7 +163,9 @@ public final class TaskManager {
         this.sessionId = sessionId;
         this.worldToken = worldToken;
         this.dimension = dimension;
+        if (!this.connected) reconnectCount++;
         this.connected = true;
+        actions.invalidateSession();
     }
 
     public synchronized JsonObject submit(JsonObject params, long nowMs) {
@@ -608,22 +611,27 @@ public final class TaskManager {
         o.add("tasks", (com.google.gson.JsonElement) tasksCount);
         o.addProperty("activeTaskId", active == null ? "" : active.taskId);
         o.addProperty("queueLength", queue.size());
+        o.addProperty("connected", connected);
+        o.addProperty("reconnects", reconnectCount);
         return o;
     }
 
     public synchronized void onClientDisconnected(long nowMs) {
         failAll(nowMs, TaskState.FAILED, TaskErrorCode.CLIENT_DISCONNECTED, "client disconnected");
         connected = false;
+        actions.invalidateSession();
     }
 
     public synchronized void onWorldChanged(long nowMs) {
         failAll(nowMs, TaskState.FAILED, TaskErrorCode.WORLD_CHANGED, "world changed");
+        actions.invalidateSession();
         worldToken = host.worldToken();
         sessionId = host.sessionId();
     }
 
     public synchronized void onDimensionChanged(long nowMs) {
         failAll(nowMs, TaskState.FAILED, TaskErrorCode.DIMENSION_CHANGED, "dimension changed");
+        actions.invalidateSession();
         dimension = host.dimension();
         worldToken = host.worldToken();
         sessionId = host.sessionId();

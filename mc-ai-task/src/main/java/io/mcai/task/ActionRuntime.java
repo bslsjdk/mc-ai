@@ -104,7 +104,7 @@ public final class ActionRuntime {
     private final Deque<Action> queue = new ArrayDeque<>();
     private final Deque<Action> history = new ArrayDeque<>();
     private final Map<String, Long> seenRequestIds = new LinkedHashMap<>();
-    private final Map<Integer, String> blockIds = new HashMap<>();
+    private final Map<Integer, String> blockIds = new LinkedHashMap<>();
     private Action active;
     private long seq;
     private long feedbackCount;
@@ -184,7 +184,8 @@ public final class ActionRuntime {
         a.state = State.RUNNING;
         a.updatedAtMs = nowMs;
         a.stageDeadlineMs = nowMs + a.timeoutMs;
-        if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)) {
+        if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
+                || "place_block".equals(a.operationType)) {
             a.stage = Stage.WAIT_VERIFY;
             a.verifyType = "pre";
             sendPreInventory(a, nowMs);
@@ -362,6 +363,9 @@ public final class ActionRuntime {
         String type = msg.has("type") && msg.get("type").isJsonPrimitive() ? msg.get("type").getAsString() : "";
         if ("shape_entry".equals(type) && msg.has("stateId") && msg.has("blockId")) {
             blockIds.put(msg.get("stateId").getAsInt(), msg.get("blockId").getAsString());
+            while (blockIds.size() > 4096) {
+                blockIds.remove(blockIds.keySet().iterator().next());
+            }
             return;
         }
         if ("player_state".equals(type)) {
@@ -436,6 +440,7 @@ public final class ActionRuntime {
                 else a.entitiesBefore = msg;
                 boolean needEntities = "interact_entity".equals(a.operationType) && !a.params.has("entityId");
                 if (a.inventoryBefore != null && (!needEntities || a.entitiesBefore != null)) {
+                    if (!preflightItem(a, nowMs)) return;
                     sendActionCommand(a, nowMs);
                 }
                 return;
@@ -443,6 +448,49 @@ public final class ActionRuntime {
             a.observations.put(requestId, msg);
             if (a.observations.values().stream().noneMatch(v -> v == null)) evaluateVerification(a, nowMs);
         }
+    }
+
+    /**
+     * Precondition check before a mutating item/block action is sent: the requested item/block
+     * must actually be held in the selected hotbar slot (or off hand), otherwise the action is
+     * rejected without touching the world or consuming the wrong item.
+     */
+    private boolean preflightItem(Action a, long nowMs) {
+        if (!"use_item".equals(a.operationType) && !"place_block".equals(a.operationType)) return true;
+        String expected = "use_item".equals(a.operationType)
+                ? a.params.get("item").getAsString() : a.params.get("block").getAsString();
+        String hand = a.params.has("hand") ? a.params.get("hand").getAsString() : "main";
+        int slot;
+        if ("use_item".equals(a.operationType) && "off".equals(hand)) {
+            slot = 40;
+        } else {
+            slot = a.inventoryBefore != null && a.inventoryBefore.has("selectedSlot")
+                    ? a.inventoryBefore.get("selectedSlot").getAsInt() : -1;
+        }
+        String held = itemInSlot(a.inventoryBefore, slot);
+        if (expected.equals(held)) return true;
+        JsonObject details = new JsonObject();
+        details.addProperty("expectedItem", expected);
+        details.addProperty("hand", "use_item".equals(a.operationType) ? hand : "main");
+        details.addProperty("slot", slot);
+        details.addProperty("heldItem", held == null ? "" : held);
+        finish(a, State.REJECTED, "", "NOT_APPLICABLE", details,
+                TaskErrorCode.PRECONDITION_FAILED.name(),
+                "requested " + expected + " is not held in slot " + slot
+                        + " (held=" + (held == null ? "empty" : held) + ")", nowMs);
+        return false;
+    }
+
+    private static String itemInSlot(JsonObject inv, int slot) {
+        if (inv == null || slot < 0 || !inv.has("slots")) return null;
+        for (JsonElement e : inv.getAsJsonArray("slots")) {
+            JsonObject s = e.getAsJsonObject();
+            if (s.has("slot") && s.get("slot").getAsInt() == slot) {
+                if (s.has("itemId")) return s.get("itemId").getAsString();
+                if (s.has("id")) return s.get("id").getAsString();
+            }
+        }
+        return null;
     }
 
     private void beginVerification(Action a, long nowMs) {
@@ -672,6 +720,14 @@ public final class ActionRuntime {
         }
     }
 
+    /** Clears session-scoped caches after disconnect/world/dimension/reconnect; history stays bounded. */
+    public void invalidateSession() {
+        blockIds.clear();
+        seenRequestIds.clear();
+        pendingByRequest.clear();
+        obsKind.clear();
+    }
+
     private void finish(Action a, State state, String exec, String verification, JsonObject details,
                         String code, String message, long nowMs) {
         if (a.terminal()) return;
@@ -734,6 +790,7 @@ public final class ActionRuntime {
         o.addProperty("actionsFailed", failedCount);
         o.addProperty("actionsUnverified", unverifiedCount);
         o.addProperty("ignoredResults", ignoredResults);
+        o.addProperty("blockIdCache", blockIds.size());
         return o;
     }
 

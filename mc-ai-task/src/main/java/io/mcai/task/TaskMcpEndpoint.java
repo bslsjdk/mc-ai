@@ -28,6 +28,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
     public static final String SERVER_NAME = "mc-ai-task-service";
     private static final int MAX_BODY = 512 * 1024;
     private final TaskManager manager;
+    private final ObservationBroker observations;
     private final String token;
     private final java.util.function.Consumer<String> commandSink;
     private final boolean allowTestCommands;
@@ -37,19 +38,30 @@ public final class TaskMcpEndpoint implements AutoCloseable {
     private int port;
 
     public TaskMcpEndpoint(TaskManager manager) {
-        this(manager, randomToken(), null, false);
+        this(manager, null, randomToken(), null, false);
     }
 
     public TaskMcpEndpoint(TaskManager manager, String token) {
-        this(manager, token, null, false);
+        this(manager, null, token, null, false);
     }
 
     public TaskMcpEndpoint(TaskManager manager, java.util.function.Consumer<String> commandSink, boolean allowTestCommands) {
-        this(manager, randomToken(), commandSink, allowTestCommands);
+        this(manager, null, randomToken(), commandSink, allowTestCommands);
     }
 
     public TaskMcpEndpoint(TaskManager manager, String token, java.util.function.Consumer<String> commandSink, boolean allowTestCommands) {
+        this(manager, null, token, commandSink, allowTestCommands);
+    }
+
+    public TaskMcpEndpoint(TaskManager manager, ObservationBroker observations,
+                           java.util.function.Consumer<String> commandSink, boolean allowTestCommands) {
+        this(manager, observations, randomToken(), commandSink, allowTestCommands);
+    }
+
+    public TaskMcpEndpoint(TaskManager manager, ObservationBroker observations, String token,
+                           java.util.function.Consumer<String> commandSink, boolean allowTestCommands) {
         this.manager = manager;
+        this.observations = observations;
         this.token = token;
         this.commandSink = commandSink;
         this.allowTestCommands = allowTestCommands;
@@ -218,6 +230,14 @@ public final class TaskMcpEndpoint implements AutoCloseable {
         arr.add(tool("task.modify", "Replace program (optimistic expectedVersion).", modifySchema()));
         arr.add(tool("task.cancel", "Cancel a task (idempotent).", taskIdSchema()));
         arr.add(tool("task.get_result", "Get terminal result or current snapshot.", taskIdSchema()));
+        arr.add(tool("state.get", "Observe the latest real player/world state with freshness metadata.",
+                objectSchema(new JsonObject(), List.of())));
+        arr.add(tool("blocks.get", "Observe real blocks in a bounded box near the player.",
+                blocksSchema()));
+        arr.add(tool("entities.get", "Observe real nearby entities through a fresh snapshot.",
+                entitiesSchema()));
+        arr.add(tool("inventory.get", "Observe the real inventory snapshot (with optional timeoutMs).",
+                inventorySchema()));
         JsonObject out = new JsonObject();
         out.add("tools", arr);
         return out;
@@ -233,7 +253,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
 
     private JsonObject callTool(JsonObject params) {
         String name = params.has("name") && params.get("name").isJsonPrimitive() ? params.get("name").getAsString() : "";
-        if (!name.startsWith("task.")) {
+        if (!isAllowedTool(name)) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unknown tool", name);
         }
         JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
@@ -278,6 +298,10 @@ public final class TaskMcpEndpoint implements AutoCloseable {
             case "task.modify" -> manager.modify(requiredTaskId(params), params, now);
             case "task.cancel" -> manager.cancel(requiredTaskId(params), now);
             case "task.get_result" -> manager.getResult(requiredTaskId(params));
+            case "state.get" -> requireObservations().stateGet(now);
+            case "blocks.get" -> requireObservations().blocksGet(params);
+            case "entities.get" -> requireObservations().entitiesGet(params);
+            case "inventory.get" -> requireObservations().inventoryGet(params);
             case "client.command" -> clientCommand(params);
             case "service.metrics" -> serviceMetrics();
             default -> throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unknown method", method);
@@ -286,6 +310,10 @@ public final class TaskMcpEndpoint implements AutoCloseable {
 
     private JsonObject serviceMetrics() {
         JsonObject o = manager.serviceMetrics(System.currentTimeMillis());
+        if (observations != null) {
+            JsonObject om = observations.metrics();
+            for (var e : om.entrySet()) o.add(e.getKey(), e.getValue());
+        }
         Runtime rt = Runtime.getRuntime();
         o.addProperty("heapUsedBytes", rt.totalMemory() - rt.freeMemory());
         o.addProperty("heapCommittedBytes", rt.totalMemory());
@@ -357,6 +385,40 @@ public final class TaskMcpEndpoint implements AutoCloseable {
         props.add("expectedVersion", prop("integer"));
         props.add("program", prop("object"));
         return objectSchema(props, List.of("taskId", "expectedVersion", "program"));
+    }
+
+    private static boolean isAllowedTool(String name) {
+        return name.startsWith("task.") || "state.get".equals(name) || "blocks.get".equals(name)
+                || "entities.get".equals(name) || "inventory.get".equals(name);
+    }
+
+    private ObservationBroker requireObservations() {
+        if (observations == null) {
+            throw new TaskException(TaskErrorCode.NOT_READY, "observation API is not attached to this endpoint");
+        }
+        return observations;
+    }
+
+    private static JsonObject blocksSchema() {
+        JsonObject props = new JsonObject();
+        for (String key : new String[]{"minX", "minY", "minZ", "maxX", "maxY", "maxZ"}) {
+            props.add(key, prop("integer"));
+        }
+        props.add("timeoutMs", prop("integer"));
+        return objectSchema(props, List.of("minX", "minY", "minZ", "maxX", "maxY", "maxZ"));
+    }
+
+    private static JsonObject entitiesSchema() {
+        JsonObject props = new JsonObject();
+        props.add("radius", prop("integer"));
+        props.add("timeoutMs", prop("integer"));
+        return objectSchema(props, List.of());
+    }
+
+    private static JsonObject inventorySchema() {
+        JsonObject props = new JsonObject();
+        props.add("timeoutMs", prop("integer"));
+        return objectSchema(props, List.of());
     }
 
     private static JsonObject prop(String type) {
