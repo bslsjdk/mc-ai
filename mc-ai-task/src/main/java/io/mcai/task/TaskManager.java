@@ -166,7 +166,7 @@ public final class TaskManager {
                     "clientId=" + clientId + " sessionId=" + sessionId + " worldToken=" + worldToken + " dimension=" + dimension);
         }
         if (!host.controllable()) {
-            throw new TaskException(TaskErrorCode.NOT_READY, "player not controllable (screen open or takeover)");
+            throw new TaskException(TaskErrorCode.NOT_READY, "player not controllable (screen open)");
         }
         if (!host.blocksReady()) {
             throw new TaskException(TaskErrorCode.NOT_READY, "world blocks snapshot not ready after world/dimension change");
@@ -479,10 +479,6 @@ public final class TaskManager {
         dimension = host.dimension();
         worldToken = host.worldToken();
         sessionId = host.sessionId();
-    }
-
-    public synchronized void onPlayerTakeover(long nowMs) {
-        failAll(nowMs, TaskState.FAILED, TaskErrorCode.PLAYER_TAKEOVER, "player takeover (screen open / uncontrollable)");
     }
 
     public synchronized void shutdown(long nowMs) {

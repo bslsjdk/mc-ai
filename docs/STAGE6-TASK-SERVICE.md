@@ -36,11 +36,11 @@
   （active+queued）`FAILED/CLIENT_DISCONNECTED`，释放输入，清队列；服务继续可查询，
   不自动恢复旧任务。`onWorldChanged`/`onDimensionChanged` → 旧会话非终态
   `FAILED/WORLD_CHANGED` 或 `DIMENSION_CHANGED`，释放输入；新任务绑定新会话。
-  `onPlayerTakeover`（真实客户端 `!controllable`/screen open）→ 立即停止 active，
-  queued 失效/`FAILED/PLAYER_TAKEOVER`，释放输入；不永久断开 connected；屏幕仍打开时 submit 返回
-  NOT_READY，关闭后新任务可提交；可观测接管信号为
-  screen/controllable，手动移动未检测为已知限制。`onAgentDisconnect` 不影响任务
-  （HTTP 无状态）。客户端进程重启/桥断开后不自动恢复。shutdown 释放输入。
+  屏幕打开/`controllable=false` 仅作为可控制性门控：submit 返回 `NOT_READY`，真实客户端
+  MOVE 会因 screen open 失败并由正常执行失败路径处理；**不实现手动接管检测/事件**
+  （不生成 `PLAYER_TAKEOVER`，不会因打开界面而把 active/queued 任务置为接管终态）。
+  `onAgentDisconnect` 不影响任务（HTTP 无状态）。客户端进程重启/桥断开后不自动恢复。
+  shutdown 释放输入。
 - 快照字段：`protocolVersion, taskId, requestId, idempotencyKey, clientId,
   sessionId, worldToken, dimension, state, programVersion, feedbackSeq,
   currentStep, currentStepPath, progress{steps,completed,stepTicks,stackDepth},
@@ -93,16 +93,16 @@ AND, OR, NOT, ITERATION_AT_LEAST, VARIABLE_EQUALS, ENTITY_NEAR, VELOCITY_BELOW`�
 - 线程：bridge reader（阻塞 `client.read()`，可靠检测 EOF；不执行任务逻辑）+ 唯一主循环 tick 线程（每次 player_state tick 一次；空闲只 checkTimeouts）+ HTTP 固定 2 线程 executor + shutdown hook 线程；无每任务线程。
 - reader→主循环队列有界 4096（`LinkedBlockingQueue`），满时 reader 阻塞形成背压，不静默丢消息；world source 自身 resync/seq 机制仍可恢复世界状态。
 - 空闲 `checkTimeouts` 不修改 updatedAtMs/feedbackSeq（仅到点超时才终态变化）；仅 player_state tick 或控制操作改变反馈。
-- `client.command` 仅 `/rpc`、token 鉴权、`--allow-test-commands` 开启，白名单 open_inventory/close_screen，入队由主循环发送；未开启 TASK_STATE_INVALID；CI/test-only，不进 MCP tools。
+- `client.command` 仅 `/rpc`、token 鉴权、`--allow-test-commands` 开启，白名单仅 `close_screen`（用于维度切换后清理残留加载界面），入队由主循环发送；未开启 TASK_STATE_INVALID；CI/test-only，不进 MCP tools、不用于手动接管。
 
 
 ## 7. 1.21.1 真机证据与已知限制（head 036ffbc，run 53036612998）
-- E2E 全部 ok=true：auth_required、pause_resume_move（COMPLETED）、mcp_interface、modify_stale_and_apply（STALE_VERSION/version1/COMPLETED）、modify_paused_preserved、cancel（CANCELLED）、timeout（TIMEOUT）、idempotency（同 taskId/IDEMPOTENCY_CONFLICT）、queue_priority（onlyOne/order）、player_takeover（PLAYER_TAKEOVER）、dimension_switch（WORLD_CHANGED）、client_disconnect（CLIENT_DISCONNECTED、serviceAlive=true）；`TASK_E2E_OK`。
+- E2E 全部 ok=true（移除手动接管后为 11 场景）：auth_required、pause_resume_move（COMPLETED）、mcp_interface、modify_stale_and_apply（STALE_VERSION/version1/COMPLETED）、modify_paused_preserved、cancel（CANCELLED）、timeout（TIMEOUT）、idempotency（同 taskId/IDEMPOTENCY_CONFLICT）、queue_priority（onlyOne/order）、dimension_switch（WORLD_CHANGED）、client_disconnect（CLIENT_DISCONNECTED、serviceAlive=true）；`TASK_E2E_OK`。
 - 资源：service RSS 128.5MB、threads 27、CPU 12.5%（42s e2e 含启动）。
-- 限制：request_blocks 窗口 ±16 x / ±2 y / ±16 z（33×5×33=5445 ≤ BlockSampler 8192）；外部任务 MOVE 目标需在窗口内；takeover 仅检测 `controllable=false`/screen open（手动键盘移动未检测为已知限制）；client.command 为 CI/test-only；paused 期间不计 task timeout；桥断开后不自动重连/不恢复旧任务；单客户端同一时刻仅一个非终态控制任务；modify=整程序替换+重启解释器；仅支持已实现节点/条件，其它 UNSUPPORTED_*；不支持手动键盘移动检测。
+- 限制：request_blocks 窗口 ±16 x / ±2 y / ±16 z（33×5×33=5445 ≤ BlockSampler 8192）；外部任务 MOVE 目标需在窗口内；不实现手动接管检测（screen open/不可控仅作 submit NOT_READY 与真实 Move 失败门控，无 PLAYER_TAKEOVER）；client.command 仅 close_screen 且 CI/test-only；paused 期间不计 task timeout；桥断开后不自动重连/不恢复旧任务；单客户端同一时刻仅一个非终态控制任务；modify=整程序替换+重启解释器；仅支持已实现节点/条件，其它 UNSUPPORTED_*。
 
 ## 8. 最终三版本 + soak 证据（head 45029be，dispatch run 53038940391）
-- 1.21.1 job 164233350484 success（artifact 18360486047）：`TASK_E2E_OK`，12 场景全过（含 dimension 新会话 waitReady、disconnect serviceAlive=true）。
+- 1.21.1 job 164233350484 success（artifact 18360486047）：`TASK_E2E_OK`，12 场景全过（含 dimension 新会话 waitReady、disconnect serviceAlive=true）；该历史 12 场景包含已于后续提交移除的 player_takeover 场景。
 - 26.3 job 164233350801 success（artifact 18361195464）：`TASK_E2E_OK`。
 - 26.4.1 job 164233350777 success（artifact 18361825320）：`TASK_E2E_OK`。
 - soak 26.3 round1 job 164233350716 success（artifact 18360611196）、round2 job 164233350805 success（artifact 18360162049）：两轮均 `tasks=10 success=10 failed=0 exceptions=0 input_not_released=0 state_inconsistencies=0`。
@@ -110,3 +110,9 @@ AND, OR, NOT, ITERATION_AT_LEAST, VARIABLE_EQUALS, ENTITY_NEAR, VELOCITY_BELOW`�
   - r2：submit_avg 44.60ms p95 54ms、feedback_avg 97.90ms、completion_avg 5576.30ms；service_rss 65.7→226.5MB、threads 23→35、CPU delta 6450ms/59.7s；client RSS sleep ~1.41–1.46GB、threads 38/39→34/35。
 - Java CI（run 53038839557，head 45029be）：attempt1 整体仅 `client-memory-longrun-versions (26.3)` 失败，根因是既有 `GeoPathProgramProbe` round 40 在长时间 move 到 x=240.5 附近报 `move failed: recovery failed: PLAYER_STATE_UNSTABLE player moved while collecting the new snapshot`，随后 rendered cycle2 缺 failures=0/rounds 统计；该 probe 走 `GeoPathProgramRunner`/`GeoPathBridgeHost`，与 Stage6 TaskSession/BridgeHost tick 改动无关（同长稳中 task probe 多次通过、26.4.1 longrun 通过、其余 43 个 Java CI job success）。已对同 head 执行 `rerun-failed-jobs`（未放宽/删除测试），**attempt2 completed success**；此为既有长稳不稳定点，非 Stage6 失败。
 - PR #157 已合并：merge commit `40d20a2846bcce2269b641541a812d70843d02ac`（main HEAD）；三版本+两轮 soak run 53038940391 全 success。
+
+## 9. 2027-01-01 后续变更：移除手动接管检测
+- 用户决定不做「手动接管」：原实现只能以 `player_state.controllable=false`（打开界面）近似判断，手动键盘移动检测不到，语义不可靠。
+- 已移除：`PLAYER_TAKEOVER` 错误码、`TaskManager.onPlayerTakeover`、服务主循环的接通 takeover 回调、E2E `player_takeover` 场景与脚本 takeover 协调、`client.command` 的 `open_inventory` 入口。
+- 保留：屏幕打开/不可控时 submit 仍返回 `NOT_READY`；真实客户端 MOVE 在 screen open 时仍由 host 返回失败并走正常任务失败/释放输入路径；`client.command` 仅保留 `close_screen` 供维度场景测试清理残留界面（`--allow-test-commands`，不进 MCP工具）。
+- E2E 场景数由 12 变为 11；三版本结果以本次提交的新 CI/dispatch run 为准（历史 45029be 的 12 场景证据仍保留在上文，不冒充新 head 的验证）。

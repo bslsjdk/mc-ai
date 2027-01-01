@@ -181,8 +181,7 @@ class TaskManagerTest {
         m.onSessionStarted("c1", "s2", "w2", "minecraft:overworld");
         JsonObject c = m.submit(params("r4", "k4", WAIT2), 4);
         assertEquals("RUNNING", c.get("state").getAsString());
-        m.onPlayerTakeover(5);
-        assertEquals("PLAYER_TAKEOVER", m.get(c.get("taskId").getAsString()).getAsJsonObject("error").get("code").getAsString());
+        m.cancel(c.get("taskId").getAsString(), 5);
         m.onSessionStarted("c1", "s3", "w3", "minecraft:overworld");
         JsonObject d = m.submit(params("r5", "k5", WAIT2), 6);
         m.onWorldChanged(7);
@@ -286,17 +285,17 @@ class TaskManagerTest {
     }
 
     @Test
-    void takeoverReleasesInputAndAllowsNewTaskAfterScreenCloses() {
+    void screenOpenSubmitIsNotReadyWithoutTakeoverTerminal() {
         FakeHost host = new FakeHost();
         TaskManager m = new TaskManager(new TaskProgramParser(), host);
         String id = m.submit(params("r1", "k1", WAIT10), 0).get("taskId").getAsString();
         host.controllable = false;
-        assertThrows(TaskException.class, () -> m.submit(params("r2", "k2", WAIT2), 1));
-        m.onPlayerTakeover(2);
-        assertEquals("PLAYER_TAKEOVER", m.get(id).getAsJsonObject("error").get("code").getAsString());
-        assertTrue(m.get(id).get("needReplan").getAsBoolean());
-        assertTrue(host.releaseCount > 0);
+        TaskException e = assertThrows(TaskException.class, () -> m.submit(params("r2", "k2", WAIT2), 1));
+        assertEquals(TaskErrorCode.NOT_READY, e.code());
+        assertEquals("RUNNING", m.get(id).get("state").getAsString());
+        assertFalse(host.released, "screen open must not synthesize a takeover terminal state");
         host.controllable = true;
+        m.cancel(id, 2);
         JsonObject n = m.submit(params("r3", "k3", WAIT2), 3);
         assertEquals("RUNNING", n.get("state").getAsString());
     }

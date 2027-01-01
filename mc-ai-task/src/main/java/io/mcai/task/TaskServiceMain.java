@@ -175,7 +175,6 @@ public final class TaskServiceMain {
 
         String lastWorld = host.worldToken();
         String lastDimension = host.dimension();
-        boolean wasControllable = host.lastState() != null && host.lastState().controllable();
         boolean bridgeUp = true;
         long lastBlockReqAt = 0L;
         while (bridgeUp) {
@@ -244,13 +243,6 @@ public final class TaskServiceMain {
                             pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
                             lastBlockReqAt = now;
                         }
-                        if (!ps.controllable() && wasControllable) {
-                            manager.onPlayerTakeover(now);
-                            pendingBlockReq = "";
-                            host.setBlocksReady(false);
-                        } else if (ps.controllable() && !wasControllable) {
-                            if (!host.blocksReady()) pendingBlockReq = "";
-                        }
                         if (ps.controllable() && !host.blocksReady() && (pendingBlockReq.isEmpty() || now - lastBlockReqAt > 3000L)) {
                             int px = (int) Math.floor(ps.x());
                             int py = (int) Math.floor(ps.y());
@@ -259,7 +251,6 @@ public final class TaskServiceMain {
                             pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
                             lastBlockReqAt = now;
                         }
-                        wasControllable = ps.controllable();
                         // Exactly one session tick per real player_state message.
                         manager.tick(now);
                     }
