@@ -21,3 +21,7 @@
 - 保留 Stage6 旧语义：screen open（`host.controllable()==false`）时普通任务（Move/LookAt/SelectSlot/Break/Place/Use/Interact/Drop 及仅 WAIT）仍返回 `NOT_READY "player not controllable (screen open)"`；旧测试保持。
 - 新增：仅含屏幕/容器安全动作的程序可提交——动作节点只能是 `OPEN_INVENTORY/CLOSE_SCREEN/CLICK_SLOT/MOVE_ITEM/EQUIP_ITEM`（可用 WAIT/STOP/SEQUENCE/LOOP/NESTED_LOOP/CONDITIONAL/RETRY/FALLBACK/SUBROUTINE 包装，不允许 MOVE/LOOK_AT/非安全动作）；`ActionProgram.screenSafe()` 判定；这样外部 AI 可 open_inventory→container.get→分步提交 click/move/equip/close，不卡死。ActionRuntime 在屏幕打开时通过 BridgeHooks `releaseWhileScreenOpen` 执行这些命令（输入保持释放）。
 - 单测：`screenOpenAllowsOnlyContainerSafeActionPrograms`（WAIT/MOVE 仍 NOT_READY；CLOSE_SCREEN/CLICK_SLOT 可提交）；本地 mc-ai-task 48/48。probe `mission_inventory_actions` 已改为分步提交，需真机复验。
+
+## ATTACK_ENTITY（已实现待真机）
+- AST：`{"type":"ATTACK_ENTITY","entityId":5|"entityType":"minecraft:cow","timeoutMs":...}`；ActionRuntime 前置观察 inventory + entities（按 entityId/entityType 解析目标），发送真实 `action_attack {entityId}`；COMPLETED 后等 3 ticks 再 `request_entities`。
+- 后置：优先 entity `health`（EntitySampler 新增 optional health/maxHealth 反射，映射 `livingentity.getHealth/getMaxHealth`；读不到则缺失=不可观察）；healthAfter<healthBefore 或 alive true→false 才 VERIFIED；health 不可观察且仍 alive → `UNVERIFIED`（不把 attack COMPLETED 当命中）；目标消失也 `UNVERIFIED`（可能死亡也可能 despawn/unload，不证明死亡/掉落）；health 明确未下降/alive仍true -> MISMATCH；实体不在前置目标 -> REJECTED；3 次有界验证重试；取消/超时/非幂等复用。单测 `attackEntityVerifiesHealthDecreaseAndRejectsMissingEvidence`（49/49）；probe 新增 `mission_attack_entity`（cow before/after health 比较），待真机三版本验证；掉落物仅由 entities item 实体/观察另行验证，不把 ACK 当掉落证明。

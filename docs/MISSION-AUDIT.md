@@ -70,3 +70,7 @@
 - **三版本 full 全绿**：run `53214094907`（`mission/autonomy` @`ebb898a`）三 jobs success：1.21.1 art `18431900781`（timeOfDay=377/rain0/thunder0/peaceful）、26.3 art `18430689802`（timeOfDay=363）、26.4.1 art `18431970424`（timeOfDay=535）；三版本 `capabilities_get ok version=0.6.0 entries=17 swimRequestMode=false actions=5`（该次 probe 断言时 actions 仍为 5；后续 aff2e56 起 capabilities actions 更新为 11，待下一轮真机断言）、`container_get_open_closed ok`（closed open=false/size0→open open=true size46/containerId0→afterOpen=false）、Stage8 全部场景 `GEO_AUTONOMY_PROBE_OK/TASK_AUTONOMY_E2E_OK`。
 - 已验证：26.x `timeOfDay` clock 路径、GeoPath3D v0.6.0 pin/capabilities.get、1.21.1 回归、container.get/env 字段。
 - 尚未真机验证（仅本地单测/编译）：DROP_ITEM、OPEN_INVENTORY、CLOSE_SCREEN、CLICK_SLOT、MOVE_ITEM、EQUIP_ITEM、ATTACK_ENTITY、2x2 玩家背包合成/工作台/熔炉真实动作链、真实生存从零基准、reference client 真机运行、60min+ soak/客户端周期 RSS 采样；不得写已验证。
+
+## 8. mission 证据更新
+- 三版本 full run `53215146214`（@14893d4）三 jobs success：1.21.1 art 18431607254 timeOfDay=484、26.3 art 18431681403 timeOfDay=383、26.4.1 art 18430933517 timeOfDay=467；capabilities actions=11 真机断言通过。
+- 新动作 1.21.1 真机通过：run `53216877368`（@63dd3c1，job 164798234830，artifact 18431842629）`mission_inventory_actions ok=true`（open/logSlot40/chestSlot42/move2x2=true/takePlanks=true/planks=8/equip=true/close=true/drop=true/bread2→1/itemEntitySeen=true）；2x2 玩家背包合成/QUICK_MOVE/装备/关闭/丢弃真实链路首次真机通过；26.3/26.4.1 同场景待跑。ATTACK_ENTITY/health 后置仅本地测试，待真机，未写已验证。

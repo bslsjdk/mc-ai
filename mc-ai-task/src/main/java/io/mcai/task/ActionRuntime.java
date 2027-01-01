@@ -190,11 +190,13 @@ public final class ActionRuntime {
             a.verifyType = "pre";
             sendPreContainer(a, nowMs);
         } else if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
-                || "place_block".equals(a.operationType) || "drop_item".equals(a.operationType)) {
+                || "place_block".equals(a.operationType) || "drop_item".equals(a.operationType)
+                || "attack_entity".equals(a.operationType)) {
             a.stage = Stage.WAIT_VERIFY;
             a.verifyType = "pre";
             sendPreInventory(a, nowMs);
-            if ("interact_entity".equals(a.operationType) && !a.params.has("entityId")) {
+            if ("attack_entity".equals(a.operationType)
+                    || ("interact_entity".equals(a.operationType) && !a.params.has("entityId"))) {
                 sendPreEntities(a, nowMs);
             }
         } else {
@@ -239,6 +241,16 @@ public final class ActionRuntime {
                 cmd.addProperty("hand", hand);
                 if (holdTicks > 1) cmd.addProperty("ticks", holdTicks);
                 cmd.addProperty("item", p.get("item").getAsString());
+            }
+            case "attack_entity" -> {
+                Long entityId = resolveEntityId(a);
+                if (entityId == null) {
+                    finish(a, State.REJECTED, "", "NOT_APPLICABLE", null, TaskErrorCode.ACTION_REJECTED.name(),
+                            "entity not found for entityType " + p.get("entityType"), nowMs);
+                    return;
+                }
+                cmd.addProperty("type", "action_attack");
+                cmd.addProperty("entityId", entityId);
             }
             case "open_inventory" -> cmd.addProperty("type", "open_inventory");
             case "close_screen" -> cmd.addProperty("type", "close_screen");
@@ -471,7 +483,8 @@ public final class ActionRuntime {
                 a.clientAccepted = true;
                 a.executionResult = "COMPLETED";
                 if (isContainerPreOp(a.operationType) || "use_item".equals(a.operationType)
-                        || "interact_entity".equals(a.operationType) || "drop_item".equals(a.operationType)) {
+                        || "interact_entity".equals(a.operationType) || "drop_item".equals(a.operationType)
+                        || "attack_entity".equals(a.operationType)) {
                     a.stage = Stage.WAIT_VERIFY;
                     a.settleTicksRemaining = 3;
                     a.verifyNotBeforeMs = nowMs + 150L;
@@ -497,7 +510,8 @@ public final class ActionRuntime {
                 if ("inventory".equals(kind)) a.inventoryBefore = msg;
                 else if ("container".equals(kind)) a.containerBefore = msg;
                 else a.entitiesBefore = msg;
-                boolean needEntities = "interact_entity".equals(a.operationType) && !a.params.has("entityId");
+                boolean needEntities = "attack_entity".equals(a.operationType)
+                        || ("interact_entity".equals(a.operationType) && !a.params.has("entityId"));
                 boolean needContainer = isContainerPreOp(a.operationType);
                 boolean needInventory = !needContainer;
                 if ((!needInventory || a.inventoryBefore != null)
@@ -573,8 +587,8 @@ public final class ActionRuntime {
                 sendBlocksRequest(a, "ver", pos.get("x").getAsInt(), pos.get("y").getAsInt(), pos.get("z").getAsInt(), nowMs);
             }
             case "use_item", "drop_item" -> sendInventoryRequest(a, "ver", nowMs);
-            case "interact_entity" -> {
-                sendInventoryRequest(a, "ver", nowMs);
+            case "attack_entity", "interact_entity" -> {
+                if ("interact_entity".equals(a.operationType)) sendInventoryRequest(a, "ver", nowMs);
                 JsonObject req = new JsonObject();
                 req.addProperty("type", "request_entities");
                 req.addProperty("radius", 8);
@@ -679,6 +693,42 @@ public final class ActionRuntime {
                 ok = before != null && after != null && open && idOk && changed.size() > 0;
                 if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "container state did not change as expected"; }
             }
+            case "attack_entity" -> {
+                JsonObject before = a.entitiesBefore;
+                JsonObject after = lastObsFor(a, "entities");
+                Long target = a.params.has("entityId") ? a.params.get("entityId").getAsLong() : null;
+                if (target == null && before != null) {
+                    target = entityIdByType(before, a.params.has("entityType") ? a.params.get("entityType").getAsString() : "");
+                }
+                JsonObject b = target == null ? null : entityById(before, target);
+                JsonObject af = target == null ? null : entityById(after, target);
+                details.addProperty("entityId", target == null ? -1 : target);
+                details.addProperty("healthBefore", b != null && b.has("health") ? b.get("health").getAsFloat() : -1f);
+                details.addProperty("healthAfter", af != null && af.has("health") ? af.get("health").getAsFloat() : -1f);
+                details.addProperty("aliveBefore", b != null && b.has("alive") ? b.get("alive").getAsBoolean() : null);
+                details.addProperty("aliveAfter", af != null && af.has("alive") ? af.get("alive").getAsBoolean() : null);
+                if (target == null || b == null) {
+                    code = TaskErrorCode.ACTION_REJECTED.name(); msg = "attack target not observed before action"; ok = false;
+                } else if (after == null) {
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "entities evidence unavailable after attack"; ok = false;
+                } else if (af == null) {
+                    // Target disappeared after attack: could be death OR despawn/unload/out of radius; cannot prove death.
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "target not observable after attack (death/drop not proven)"; ok = false;
+                } else if (b.has("health") && af.has("health")) {
+                    float hb = b.get("health").getAsFloat(), ha = af.get("health").getAsFloat();
+                    boolean aliveAfter = !af.has("alive") || af.get("alive").getAsBoolean();
+                    ok = ha < hb || !aliveAfter;
+                    if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "target health did not decrease"; }
+                } else if (b.has("alive") && af.has("alive")
+                        && b.get("alive").getAsBoolean() && !af.get("alive").getAsBoolean()) {
+                    ok = true;
+                } else {
+                    // Health is not observable and target is still alive; do not claim a hit/death.
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name();
+                    msg = "target health/dead not observable on this version";
+                    ok = false;
+                }
+            }
             case "drop_item" -> {
                 JsonObject before = a.inventoryBefore;
                 JsonObject after = lastObsFor(a, "inventory");
@@ -754,7 +804,7 @@ public final class ActionRuntime {
         }
         boolean containerOp = isContainerPreOp(a.operationType);
         if (!ok && (("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
-                || "drop_item".equals(a.operationType)) && a.verifyAttempts < 5
+                || "drop_item".equals(a.operationType) || "attack_entity".equals(a.operationType)) && a.verifyAttempts < 3
                 || (containerOp && a.verifyAttempts < 3))) {
             // Bounded retry for inventory sync: wait 2 real player_state ticks and re-observe.
             a.verifyInFlight = false;
@@ -812,6 +862,29 @@ public final class ActionRuntime {
         int sid = states.get(idx).getAsInt();
         if (sid <= 0) return "minecraft:air";
         return blockIds.getOrDefault(sid, "unknown#" + sid);
+    }
+
+    private static JsonObject entityById(JsonObject snap, long id) {
+        if (snap == null || !snap.has("entities") || !snap.get("entities").isJsonArray()) return null;
+        for (JsonElement e : snap.getAsJsonArray("entities")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("entityId") && o.get("entityId").isJsonPrimitive()
+                    && o.get("entityId").getAsLong() == id) return o;
+        }
+        return null;
+    }
+
+    private static Long entityIdByType(JsonObject snap, String type) {
+        if (snap == null || !snap.has("entities") || !snap.get("entities").isJsonArray()) return null;
+        for (JsonElement e : snap.getAsJsonArray("entities")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("type") && type.equals(o.get("type").getAsString()) && o.has("entityId")) {
+                return o.get("entityId").getAsLong();
+            }
+        }
+        return null;
     }
 
     private static Map<Integer, String> containerSlots(JsonObject snap) {
@@ -935,7 +1008,7 @@ public final class ActionRuntime {
     private static boolean isSupported(String op) {
         return "select_slot".equals(op) || "break_block".equals(op) || "place_block".equals(op)
                 || "use_item".equals(op) || "interact_entity".equals(op) || "drop_item".equals(op)
-                || isContainerPreOp(op);
+                || isContainerPreOp(op) || "attack_entity".equals(op);
     }
 
     public JsonObject metrics() {

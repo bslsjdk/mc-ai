@@ -246,4 +246,53 @@ class Stage8ReliabilityTest {
         click.add("program", js("{\"root\":{\"type\":\"CLICK_SLOT\",\"slot\":0,\"clickType\":\"QUICK_MOVE\"}}"));
         assertTrue(m.submit(click, 0).has("taskId"));
     }
+
+    @Test
+    void attackEntityVerifiesHealthDecreaseAndRejectsMissingEvidence() {
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        ActionRuntime.Action a = rt.start("t1", 0, "attack_entity", js("{\"entityType\":\"minecraft:cow\"}"), 5000, 0);
+        JsonObject preInv = sent.stream().filter(m -> "request_inventory".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        JsonObject inv = inv(0, "minecraft:air"); inv.addProperty("requestId", preInv.get("requestId").getAsString());
+        rt.onMessage(inv, 1);
+        JsonObject preEnt = sent.stream().filter(m -> "request_entities".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        rt.onMessage(js("{\"type\":\"entities_snapshot\",\"requestId\":\"" + preEnt.get("requestId").getAsString()
+                + "\",\"entities\":[{\"entityId\":5,\"type\":\"minecraft:cow\",\"health\":10.0,\"alive\":true}]}"), 2);
+        JsonObject atk = sent.stream().filter(m -> "action_attack".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        assertEquals(5, atk.get("entityId").getAsInt());
+        JsonObject res = new JsonObject(); res.addProperty("type", "action_result");
+        res.addProperty("requestId", atk.get("requestId").getAsString()); res.addProperty("status", "COMPLETED");
+        rt.onMessage(res, 3);
+        for (int i = 0; i < 3; i++) { JsonObject ps = new JsonObject(); ps.addProperty("type", "player_state"); rt.onMessage(ps, 10 + i); }
+        JsonObject ver = sent.stream().filter(m -> "request_entities".equals(m.get("type").getAsString())).reduce((x, y) -> y).orElseThrow();
+        rt.onMessage(js("{\"type\":\"entities_snapshot\",\"requestId\":\"" + ver.get("requestId").getAsString()
+                + "\",\"entities\":[{\"entityId\":5,\"type\":\"minecraft:cow\",\"health\":9.0,\"alive\":true}]}"), 20);
+        assertEquals(ActionRuntime.State.COMPLETED, a.state);
+        assertEquals("VERIFIED", a.verificationState);
+        // unobservable health (no health field) must be UNVERIFIED, not verified
+        List<JsonObject> sent2 = new ArrayList<>();
+        ActionRuntime rt2 = new ActionRuntime(sent2::add);
+        ActionRuntime.Action b = rt2.start("t2", 0, "attack_entity", js("{\"entityType\":\"minecraft:cow\"}"), 5000, 0);
+        JsonObject pi2 = sent2.stream().filter(m -> "request_inventory".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        JsonObject inv2 = inv(0, "minecraft:air"); inv2.addProperty("requestId", pi2.get("requestId").getAsString()); rt2.onMessage(inv2, 1);
+        JsonObject pe2 = sent2.stream().filter(m -> "request_entities".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        rt2.onMessage(js("{\"type\":\"entities_snapshot\",\"requestId\":\"" + pe2.get("requestId").getAsString()
+                + "\",\"entities\":[{\"entityId\":5,\"type\":\"minecraft:cow\",\"alive\":true}]}"), 2);
+        JsonObject atk2 = sent2.stream().filter(m -> "action_attack".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        JsonObject res2 = new JsonObject(); res2.addProperty("type", "action_result");
+        res2.addProperty("requestId", atk2.get("requestId").getAsString()); res2.addProperty("status", "COMPLETED"); rt2.onMessage(res2, 3);
+        for (int i = 0; i < 3; i++) { JsonObject ps = new JsonObject(); ps.addProperty("type", "player_state"); rt2.onMessage(ps, 10 + i); }
+        int seenVer = (int) sent2.stream().filter(m -> "request_entities".equals(m.get("type").getAsString())).count();
+        for (int k = 0; k < 4 && !b.terminal(); k++) {
+            JsonObject lastVer = sent2.stream().filter(m -> "request_entities".equals(m.get("type").getAsString()))
+                    .reduce((x, y) -> y).orElseThrow();
+            rt2.onMessage(js("{\"type\":\"entities_snapshot\",\"requestId\":\"" + lastVer.get("requestId").getAsString()
+                    + "\",\"entities\":[{\"entityId\":5,\"type\":\"minecraft:cow\",\"alive\":true}]}"), 30 + k * 10);
+            for (int i = 0; i < 2 && !b.terminal(); i++) {
+                JsonObject ps = new JsonObject(); ps.addProperty("type", "player_state"); rt2.onMessage(ps, 40 + k * 10 + i);
+            }
+        }
+        assertEquals(ActionRuntime.State.FAILED, b.state);
+        assertEquals("UNVERIFIED", b.verificationState);
+    }
 }

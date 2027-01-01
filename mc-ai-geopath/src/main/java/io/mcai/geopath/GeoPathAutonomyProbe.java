@@ -1268,7 +1268,27 @@ public final class GeoPathAutonomyProbe {
         dropOk = "COMPLETED".equals(state(dropDone))
                 && "VERIFIED".equals(actionVerification(dropDone, "drop_item"))
                 && breadAfter == breadBefore - 1;
+        JsonObject cowBefore = findCow(observeEntities(8));
+        boolean attackOk = false;
+        float cowHealthBefore = -1f, cowHealthAfter = -1f;
+        if (cowBefore != null && cowBefore.has("entityId")) {
+            JsonObject atkNode = node("ATTACK_ENTITY");
+            atkNode.addProperty("entityType", "minecraft:cow"); atkNode.addProperty("timeoutMs", 15000L);
+            JsonObject atkTask = submit("mission-attack-cow-" + System.nanoTime(), programOf(atkNode), null, 20000L);
+            JsonObject atkDone = waitTerminal(taskId(atkTask), 15000L);
+            saveSnapshot("mission_attack_cow", atkDone);
+            Thread.sleep(300);
+            JsonObject cowAfter = findCow(observeEntities(8));
+            if (cowBefore.has("health")) cowHealthBefore = cowBefore.get("health").getAsFloat();
+            if (cowAfter != null && cowAfter.has("health")) cowHealthAfter = cowAfter.get("health").getAsFloat();
+            attackOk = "COMPLETED".equals(state(atkDone))
+                    && "VERIFIED".equals(actionVerification(atkDone, "attack_entity"))
+                    && cowHealthBefore > 0f && cowHealthAfter >= 0f && cowHealthAfter < cowHealthBefore;
+        }
         boolean actionsOk = openOk && craftMoveOk && craftTakeOk && equipOk && closeOk && dropOk;
+        scenario("mission_attack_entity", attackOk,
+                "cowBefore=" + cowBefore + " cowHealthBefore=" + cowHealthBefore
+                        + " cowHealthAfter=" + cowHealthAfter);
         scenario("mission_inventory_actions", actionsOk,
                 "open=" + openOk + " logSlot=" + logSlot + " chestSlot=" + chestSlot
                         + " move2x2=" + craftMoveOk + " resultBefore=" + resultBefore

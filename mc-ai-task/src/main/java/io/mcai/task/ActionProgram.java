@@ -43,6 +43,7 @@ public final class ActionProgram {
     public record InteractEntity(Long entityId, String entityType, String hand, JsonObject expect,
                                  boolean allowUnverified, long timeoutMs) implements Node { }
     public record DropItem(String item, Integer slot, boolean fullStack, long timeoutMs) implements Node { }
+    public record AttackEntity(Long entityId, String entityType, long timeoutMs) implements Node { }
     public record OpenInventory() implements Node { }
     public record CloseScreen() implements Node { }
     public record ClickSlot(int slot, int button, String clickType, long timeoutMs) implements Node { }
@@ -122,7 +123,7 @@ public final class ActionProgram {
     private static boolean isActionType(String raw) {
         return switch (raw.toUpperCase(java.util.Locale.ROOT)) {
             case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY", "DROP_ITEM",
-                 "OPEN_INVENTORY", "CLOSE_SCREEN", "CLICK_SLOT", "MOVE_ITEM", "EQUIP_ITEM" -> true;
+                 "OPEN_INVENTORY", "CLOSE_SCREEN", "CLICK_SLOT", "MOVE_ITEM", "EQUIP_ITEM", "ATTACK_ENTITY" -> true;
             default -> false;
         };
     }
@@ -225,6 +226,14 @@ public final class ActionProgram {
                         if (slot < 0 || slot > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..8");
                     }
                     yield new DropItem(item, slot, bool(o, "fullStack"), optTimeout(o));
+                }
+                case "ATTACK_ENTITY" -> {
+                    actions = true;
+                    Long id = o.has("entityId") ? TaskProgramParser.longVal(o, "entityId") : null;
+                    String etype = o.has("entityType") ? TaskProgramParser.str(o, "entityType") : "";
+                    if (id == null && etype.isBlank()) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "entityId or entityType required");
+                    if (id != null && id < 0) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "entityId must be >= 0");
+                    yield new AttackEntity(id, etype, optTimeout(o));
                 }
                 case "OPEN_INVENTORY" -> { actions = true; yield new OpenInventory(); }
                 case "CLOSE_SCREEN" -> { actions = true; yield new CloseScreen(); }
@@ -631,6 +640,12 @@ public final class ActionProgram {
                 p.addProperty("holdTicks", ui.holdTicks());
                 p.addProperty("allowUnverified", ui.allowUnverified());
                 return runAction(prim, "use_item", p, ui.timeoutMs(), nowMs);
+            }
+            if (n instanceof AttackEntity ae) {
+                JsonObject p = new JsonObject();
+                if (ae.entityId() != null) p.addProperty("entityId", ae.entityId());
+                else p.addProperty("entityType", ae.entityType());
+                return runAction(prim, "attack_entity", p, ae.timeoutMs(), nowMs);
             }
             if (n instanceof OpenInventory) return runAction(prim, "open_inventory", new JsonObject(), ActionProgram.DEFAULT_ACTION_TIMEOUT_MS, nowMs);
             if (n instanceof CloseScreen) return runAction(prim, "close_screen", new JsonObject(), ActionProgram.DEFAULT_ACTION_TIMEOUT_MS, nowMs);
