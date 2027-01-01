@@ -314,4 +314,21 @@ class TaskManagerTest {
         assertEquals("TIMEOUT", timed.getAsJsonObject("error").get("code").getAsString());
         assertTrue(host.releaseCount > 0);
     }
+
+    @Test
+    void actionTimeoutSetsTopLevelErrorCodeAndLastErrorCode() {
+        FakeHost host = new FakeHost();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host, 8, 8, 60_000L, 100_000L, 0, msg -> { });
+        JsonObject p = params("r1", "k1", "{\"root\":{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":-60,\"z\":2},\"timeoutMs\":100}}");
+        String id = m.submit(p, 0).get("taskId").getAsString();
+        m.tick(1); // interpreter starts BREAK_BLOCK action (timeoutMs=100)
+        m.checkTimeouts(200); // ActionRuntime times out; sends action_cancel
+        JsonObject done = m.tick(201);
+        assertEquals("FAILED", done.get("state").getAsString());
+        assertEquals("ACTION_TIMEOUT", done.get("errorCode").getAsString());
+        assertEquals("ACTION_TIMEOUT", done.get("lastErrorCode").getAsString());
+        assertEquals("ACTION_TIMEOUT", done.getAsJsonObject("error").get("code").getAsString());
+        assertEquals("ACTION_TIMEOUT", done.getAsJsonArray("actions").get(0).getAsJsonObject().get("errorCode").getAsString());
+        assertEquals("TIMEOUT", done.getAsJsonArray("actions").get(0).getAsJsonObject().get("operationState").getAsString());
+    }
 }
