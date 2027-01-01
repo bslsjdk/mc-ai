@@ -3271,10 +3271,10 @@ public final class BridgeHooks {
         }
         if (MAPPING.getProperty("level.clockManager") != null) {
             levelClockManager = clientLevelClass2.getMethod(required("level.clockManager"));
-            if (MAPPING.getProperty("level.registryAccess") != null) {
+            if (levelRegistryAccess == null && MAPPING.getProperty("level.registryAccess") != null) {
                 levelRegistryAccess = clientLevelClass2.getMethod(required("level.registryAccess"));
             }
-            Class<?> clockHolderClass = Class.forName("net.minecraft.core.Holder", false, loader);
+            Class<?> clockHolderClass = Class.forName(required("holder.class"), false, loader);
             for (Method m : levelClockManager.getReturnType().getMethods()) {
                 if (m.getName().equals(required("clockmanager.getInstance"))
                         && m.getParameterCount() == 1 && m.getParameterTypes()[0].isAssignableFrom(clockHolderClass)) {
@@ -3289,24 +3289,13 @@ public final class BridgeHooks {
             Class<?> wcClass = Class.forName(required("worldclocks.class"), false, loader);
             worldClocksOverworldKey = wcClass.getField(required("worldclocks.OVERWORLD")).get(null);
             if (MAPPING.getProperty("registry.getOrThrow") != null && levelRegistryAccess != null) {
-                for (String cn : new String[]{"net.minecraft.core.RegistryAccess",
-                        "net.minecraft.core.HolderGetter", "net.minecraft.core.HolderGetter$Provider",
-                        "net.minecraft.core.HolderLookup$Provider"}) {
-                    Class<?> probeClass;
-                    try {
-                        probeClass = Class.forName(cn, false, loader);
-                    } catch (Throwable ignored) {
-                        continue;
+                for (Method m : levelRegistryAccess.getReturnType().getMethods()) {
+                    if (m.getName().equals(required("registry.getOrThrow"))
+                            && m.getParameterCount() == 1
+                            && "ResourceKey".equals(m.getParameterTypes()[0].getSimpleName())) {
+                        registryGetOrThrow = m;
+                        break;
                     }
-                    for (Method m : probeClass.getMethods()) {
-                        if (m.getName().equals(required("registry.getOrThrow"))
-                                && m.getParameterCount() == 1
-                                && "net.minecraft.resources.ResourceKey".equals(m.getParameterTypes()[0].getName())) {
-                            registryGetOrThrow = m;
-                            break;
-                        }
-                    }
-                    if (registryGetOrThrow != null) break;
                 }
             }
             log("MC_AI_AGENT_ENV_DIAG dayTime=" + (levelGetDayTime != null)
