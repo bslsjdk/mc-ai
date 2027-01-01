@@ -67,3 +67,16 @@ mc-ai-task 混合 AST 解释器执行（仍复用同一 host/世界/导航/条�
 ## 5. 兼容性/版本
 - `protocolVersion` 保持 `1.0`（新增字段向后兼容）；旧客户端/旧请求/旧程序不需要改动。
 - 旧纯导航 AST 仍由 `ProgramCompiler.compile` 校验并走 `GeoPathTaskSession`；含操作节点由 mc-ai-task 混合解释器执行并以同一快照结构返回。
+
+
+## 6. 最终实现对齐（head 427066a，2027-01-01）
+- 五类节点参数/校验与 §1 一致（ActionProgram 解析；非法参数 INVALID_ARGUMENT，未知节点 UNSUPPORTED_NODE，未知条件 UNSUPPORTED_CONDITION；AST 上限 512 节点/深度 64/32 子例程）。
+- 旧纯导航 AST 仍由 `TaskProgramParser` + `ProgramCompiler` + `GeoPathTaskSession` 执行；含操作节点由 `ActionProgram.Execution` 混合解释器执行（复用 host/导航/ConditionEvaluator；Wait(2)=2 player_state tick；LookAt 60 tick 超时；Retry/Fallback 有界且失败码保留不被消息文本覆盖）。
+- 快照新增/实现：`currentAction`（in-flight 时 `operationState=RUNNING`）、`lastActionResult`、`actions[]`（同类型多次按时间保留，上限 32）、顶层 `errorCode`（与 `error.code` 同步、action 失败传播 Execution failureCode：`ACTION_TIMEOUT/ACTION_MISMATCH/ACTION_REJECTED/ACTION_UNVERIFIED` 等）、`lastErrorCode`、`lastErrorMessage`、`actionQueueLength`、`pendingActionId`、`metrics`。旧字段与 8 个 MCP tools 保持兼容；MCP `tools/call` 仅允许 `task.*`（`service.metrics` 仅 `/rpc`）。
+- 验证时序：`interact_entity`/`use_item` 在 action_result COMPLETED 后先等 3 个真实 player_state tick 或 150ms wall-clock（先到先触发），再发新鲜观察请求；不满足时有界重试最多 5 轮（每轮新 obs requestId 带 verifyAttempts，间隔 2 tick 或 100ms，wall-clock 由 ActionRuntime.tick/主循环推进），仍不满足才 `MISMATCH`/`UNVERIFIED`；超时仍 `TIMEOUT`。`select_slot`/`break_block`/`place_block` 立即验证新鲜 inventory/blocks snapshot。
+- 取消 wire：`action_cancel {type, requestId:"cancel-<actionId>", targetRequestId, action?}`；原请求 `FAILED+errorCode=CANCELLED` 映射 `ActionRuntime.State.CANCELLED`；cancel 自身 INSTANT `REJECTED/NOT_CANCELLABLE`；取消/超时/断开/世界/维度同时清理 pending/verification 并释放输入。
+- `service.metrics` `/rpc`（token；非 MCP）：`rssBytes,heapUsedBytes,heapCommittedBytes,threads,actionQueue,actionHistory,pending,requestIdCache,feedbackCount,tasks,activeTaskId,queueLength,actionsCompleted,actionsFailed,actionsUnverified,ignoredResults`。
+- 错误码补充：`ACTION_REJECTED, ACTION_FAILED, ACTION_TIMEOUT, ACTION_MISMATCH, ACTION_UNVERIFIED, ACTION_CANCELLED, ACTION_IN_FLIGHT, ACTION_NOT_FOUND, UNSUPPORTED_ACTION, ACTION_QUEUE_FULL`；维度变化优先 `DIMENSION_CHANGED`（同帧 world 也变时），仅 world 变 `WORLD_CHANGED`。
+- 已知限制：request_blocks 窗口 ±16x/±2y/±16z=5445；手动键盘移动不检测（takeover 仅 screen/controllable，Stage6 已按用户要求移除手动接管检测）；`client.command` 仅 `--allow-test-commands` 测试通道；`interact_entity` entityType 取最新 entities 快照首个匹配（多同类型不保证唯一）；`use_item` 消耗以 inventory 数量减少验证，料理/效果类不可观察时 UNVERIFIED，需 `allowUnverified:true` 才通过；`place_block` 目标格需在 ±16/±2/±16 窗口内；test-only 命令不替代真实操作。
+- 真机证据（仅已跑出的，不提前写未来）：1.21.1 多轮 run：select/break/place/use(milk_bucket)/timeout 顶层 ACTION_TIMEOUT/真实 DIMENSION_CHANGED/new_dimension/disconnect+service.metrics/pause 拒绝/取消/幂等 16/17 通过；唯一交互失败经定位为 B 探针 fixture 槽位错位（`give milk_bucket 2` 占两槽）非 A 代码，B `4a9403e` 改用 `item replace hotbar.2` 后待重跑；26.3/26.4.1 与 15min soak 结果待 B/lead 提供后再填。
+- 本地测试：`mc-ai-task` JUnit 33/33 通过（含 ActionRuntime 生命周期/验证/重试/超时/取消、ActionProgram 混合解释器语义、TaskManager action timeout 顶层码、fake-bridge 五类操作服务级 E2E、Stage6 既有测试不退化）。

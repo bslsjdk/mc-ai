@@ -118,3 +118,14 @@ failure; no PLAYER_TAKEOVER), request_blocks window ±16x/±2y/±16z (5445 <=819
 from timeout, no auto-reconnect, one non-terminal control task per client, modify=full program
 replacement, only implemented AST nodes/conditions, `client.command` test-only close_screen
 (disabled unless `--allow-test-commands`).
+
+
+## Stage 7 action runtime
+`mc-ai-task` adds a mixed AST interpreter and `ActionRuntime` for five game operations
+(`SELECT_SLOT`, `BREAK_BLOCK`, `PLACE_BLOCK`, `USE_ITEM`, `INTERACT_ENTITY`) on the existing single
+bridge reader/main-loop/service architecture, with real post-action snapshot verification (settle +
+bounded retry for inventory-based verification), bounded request/queue/history limits, top-level
+error codes, pause-in-flight rejection, action_cancel cleanup, dimension-priority `DIMENSION_CHANGED`,
+and `/rpc service.metrics`. Old navigation programs and the 8 Stage6 MCP tools remain compatible.
+See `docs/STAGE7-ACTION-API.md` / `docs/STAGE7-ACTION-RUNTIME.md`. Local `mc-ai-task` tests: 33/33;
+real 1.21.1 evidence is recorded in the runtime doc (26.x/soak pending).
