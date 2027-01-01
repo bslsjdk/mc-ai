@@ -31,6 +31,8 @@ class ObservationBrokerTest {
         broker.updateSession("c1", session, "w1", "minecraft:overworld", true, 1000);
         JsonObject p = new JsonObject();
         p.addProperty("type", "player_state"); p.addProperty("x", 10.5); p.addProperty("y", -60.0); p.addProperty("z", 20.5); p.addProperty("tick", 5);
+        p.addProperty("health", 17.5f); p.addProperty("foodLevel", 14); p.addProperty("timeOfDay", 6000L);
+        p.addProperty("rainLevel", 0.0f); p.addProperty("thunderLevel", 0.0f); p.addProperty("difficulty", "normal");
         broker.onMessage(p, 1000);
     }
     private JsonObject last(String type) {
@@ -55,6 +57,9 @@ class ObservationBrokerTest {
         assertTrue(st.get("connected").getAsBoolean());
         assertTrue(st.get("fresh").getAsBoolean());
         assertEquals(200, st.get("ageMs").getAsLong());
+        assertEquals(17.5f, st.getAsJsonObject("player").get("health").getAsFloat(), 0.001f);
+        assertEquals(6000L, st.getAsJsonObject("player").get("timeOfDay").getAsLong());
+        assertEquals("normal", st.getAsJsonObject("player").get("difficulty").getAsString());
         JsonObject stale = broker.stateGet(5000);
         assertFalse(stale.get("fresh").getAsBoolean());
     }

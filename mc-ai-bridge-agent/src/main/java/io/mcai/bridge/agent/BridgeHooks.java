@@ -290,6 +290,10 @@ public final class BridgeHooks {
     private static Constructor<?> vec3Ctor;
     private static Constructor<?> blockPosCtor;
     private static Method levelGetEntity;
+    private static Method levelGetDayTime;
+    private static Method levelGetRainLevel;
+    private static Method levelGetThunderLevel;
+    private static Method levelGetDifficulty;
     private static Field containerMenuField;
     private static Field containerMenuSlotsField;
     private static Method slotGetItem;
@@ -2980,6 +2984,30 @@ public final class BridgeHooks {
         } catch (Throwable failure) {
             // optional additive survival fields
         }
+        try {
+            if (activeClient != null) {
+                Object level = levelField.get(activeClient);
+                if (level != null) {
+                    if (levelGetDayTime != null) {
+                        state.addProperty("timeOfDay", ((Number) levelGetDayTime.invoke(level)).longValue());
+                    }
+                    if (levelGetRainLevel != null) {
+                        state.addProperty("rainLevel", ((Number) levelGetRainLevel.invoke(level, 1.0f)).floatValue());
+                    }
+                    if (levelGetThunderLevel != null) {
+                        state.addProperty("thunderLevel", ((Number) levelGetThunderLevel.invoke(level, 1.0f)).floatValue());
+                    }
+                    if (levelGetDifficulty != null) {
+                        Object difficulty = levelGetDifficulty.invoke(level);
+                        if (difficulty != null) {
+                            state.addProperty("difficulty", String.valueOf(difficulty).toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+            }
+        } catch (Throwable failure) {
+            // optional additive environment fields; absence means unknown (never fabricated)
+        }
         state.addProperty("sneaking", sneaking);
         state.addProperty("sprinting", sprinting);
         state.addProperty("eyeHeight", eyeHeight);
@@ -3209,6 +3237,18 @@ public final class BridgeHooks {
         vec3Ctor = vec3Class2.getConstructor(double.class, double.class, double.class);
         blockPosCtor = blockPosClass2.getConstructor(int.class, int.class, int.class);
         levelGetEntity = clientLevelClass2.getMethod(required("level.getEntity"), int.class);
+        if (MAPPING.getProperty("level.getDayTime") != null) {
+            levelGetDayTime = clientLevelClass2.getMethod(required("level.getDayTime"));
+        }
+        if (MAPPING.getProperty("level.getRainLevel") != null) {
+            levelGetRainLevel = clientLevelClass2.getMethod(required("level.getRainLevel"), float.class);
+        }
+        if (MAPPING.getProperty("level.getThunderLevel") != null) {
+            levelGetThunderLevel = clientLevelClass2.getMethod(required("level.getThunderLevel"), float.class);
+        }
+        if (MAPPING.getProperty("level.getDifficulty") != null) {
+            levelGetDifficulty = clientLevelClass2.getMethod(required("level.getDifficulty"));
+        }
         Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
         inventoryScreenClass = Class.forName(required("inventoryscreen.class"), false, loader);
         inventoryScreenCtor = inventoryScreenClass.getConstructor(playerClass2);

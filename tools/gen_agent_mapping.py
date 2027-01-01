@@ -530,6 +530,16 @@ def main():
 
     level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")
     put("level.class", level["obf"])
+    for key, cls, sig in [
+            ("level.getDayTime", need(classes, "net.minecraft.world.level.Level"), "long getDayTime()"),
+            ("level.getRainLevel", level, "float getRainLevel(float)"),
+            ("level.getThunderLevel", level, "float getThunderLevel(float)"),
+            ("level.getDifficulty", need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.Difficulty getDifficulty()")]:
+        found = try_pick(cls, sig)
+        if found is None and cls is not level:
+            found = try_pick(level, sig)
+        if found is not None:
+            put(key, found)
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
     put("level.getEntity", pick_args(level, "getEntity"))
