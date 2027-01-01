@@ -131,4 +131,46 @@ class ActionProgramTest {
         assertEquals(ActionProgram.Execution.State.FAILED, ex2.state());
         assertFalse(ex2.failedStep().isBlank());
     }
+
+    @Test
+    void propagatesActionFailureCodeNotMessageAndTimeout() {
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        ActionProgram.Execution ex = new ActionProgram.Execution(rt, "terr",
+                ActionProgram.parse(js("{\"root\":{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":0,\"z\":0}}}")));
+        Host host = new Host(); ex.start(); ex.tick(host, 0);
+        JsonObject cmd = sent.stream().filter(m -> "action_break".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        JsonObject res = new JsonObject(); res.addProperty("type", "action_result");
+        res.addProperty("requestId", cmd.get("requestId").getAsString());
+        res.addProperty("status", "FAILED"); res.addProperty("errorCode", "ACTION_MISMATCH");
+        res.addProperty("reason", "block mismatch: message text must not become code");
+        rt.onMessage(res, 1);
+        for (int i = 0; i < 5 && ex.state() == ActionProgram.Execution.State.RUNNING; i++) ex.tick(host, 2 + i);
+        assertEquals(ActionProgram.Execution.State.FAILED, ex.state());
+        assertEquals("ACTION_MISMATCH", ex.failureCode());
+        assertFalse("ACTION_MISMATCH".equals(ex.detail()));
+        // action timeout propagates ACTION_TIMEOUT, not message text
+        List<JsonObject> sent2 = new ArrayList<>();
+        ActionRuntime rt2 = new ActionRuntime(sent2::add);
+        ActionProgram.Execution ex2 = new ActionProgram.Execution(rt2, "ttimeout",
+                ActionProgram.parse(js("{\"root\":{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":0,\"z\":0},\"timeoutMs\":100}}")));
+        ex2.start(); ex2.tick(host, 0);
+        rt2.tick(200);
+        for (int i = 0; i < 5 && ex2.state() == ActionProgram.Execution.State.RUNNING; i++) ex2.tick(host, 201 + i);
+        assertEquals(ActionProgram.Execution.State.FAILED, ex2.state());
+        assertEquals("ACTION_TIMEOUT", ex2.failureCode());
+        // rejected code preserved too
+        List<JsonObject> sent3 = new ArrayList<>();
+        ActionRuntime rt3 = new ActionRuntime(sent3::add);
+        ActionProgram.Execution ex3 = new ActionProgram.Execution(rt3, "trej",
+                ActionProgram.parse(js("{\"root\":{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":0,\"z\":0}}}")));
+        ex3.start(); ex3.tick(host, 0);
+        JsonObject c3 = sent3.stream().filter(m -> "action_break".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        JsonObject r3 = new JsonObject(); r3.addProperty("type", "action_result");
+        r3.addProperty("requestId", c3.get("requestId").getAsString());
+        r3.addProperty("status", "REJECTED"); r3.addProperty("errorCode", "ACTION_REJECTED"); r3.addProperty("reason", "rejected message");
+        rt3.onMessage(r3, 1);
+        for (int i = 0; i < 5 && ex3.state() == ActionProgram.Execution.State.RUNNING; i++) ex3.tick(host, 2 + i);
+        assertEquals("ACTION_REJECTED", ex3.failureCode());
+    }
 }
