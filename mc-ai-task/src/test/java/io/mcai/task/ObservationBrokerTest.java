@@ -186,4 +186,23 @@ class ObservationBrokerTest {
         assertFalse(none.get("open").getAsBoolean());
         assertEquals(0, none.get("size").getAsInt());
     }
+
+    @Test
+    void capabilitiesGetIncludesGeoPath3dMatrixAndMcaiSurface() {
+        JsonObject c = broker.capabilitiesGet();
+        assertEquals("0.6.0", c.get("geopath3dVersion").getAsString());
+        JsonObject geo = c.getAsJsonObject("geopath3d");
+        assertTrue(geo.getAsJsonArray("entries").size() > 0);
+        assertTrue(geo.getAsJsonArray("supported").size() > 0);
+        java.util.Set<String> unsupported = new java.util.HashSet<>();
+        for (var e : geo.getAsJsonArray("unsupported")) unsupported.add(e.getAsString());
+        assertTrue(unsupported.contains("movement.swim"));
+        assertTrue(unsupported.contains("movement.climb"));
+        JsonObject modes = geo.getAsJsonObject("requestModeSupported");
+        assertTrue(modes.get("WALK").getAsBoolean());
+        assertTrue(modes.get("SPRINT").getAsBoolean());
+        assertTrue(modes.get("SNEAK").getAsBoolean());
+        assertFalse(modes.get("SWIM").getAsBoolean());
+        assertTrue(c.getAsJsonObject("mcai").getAsJsonArray("actions").size() == 5);
+    }
 }

@@ -48,8 +48,8 @@
 |---|---|---|---|
 | 真实生存模式综合任务 | 未实现 | Stage7/8 fixture 用 server 命令 `give`/`setblock`/`summon`/`effect` 构造场景（`run_geopath_task_action_probe.sh`/`run_geopath_autonomy_probe.sh`）；Stage8 Plan A/B 是单场景重规划 | 需要至少一个真实生存模式跨子目标任务（从空/基础背包开始，不用预置终局物资/作弊；可确定性种子/服务端初始环境，但玩家物品/进度需真实采集制作）；建议可控分段：采集木头→工作台→木镐→石镐→装备/食物/放置/容器使用→交付验证；下界/末地/末影龙为可选挑战/分段，若做不到如实说明 |
 | 长稳与客户端 RSS 周期采样 | 部分 | Stage8 30min soak run 53166521795（403/403、0 errors、elapsed 1803280ms、RSS 86→299MB、heap peak159.5MB、threads6→12、observations completed1526、reconnects0）；client RSS 仅首尾 | 需要 >=60min 或 2×30min 多轮 soak；客户端 RSS/heap/threads 周期采样（probe metrics 已有 server/client 首尾，需周期样本）；监控积压/缓存/重连/失败一致；长稳结果待 B/lead 真机跑 |
-| 版本能力矩阵 1.21.1/26.3/26.4.1 | 部分（Stage8 E2E 三版本已过） | Stage8 full run 53157657017 三版本 success；Stage8 soak 26.3；Stage6/7 回归三版本 success；文档 STAGE8-OBSERVATION-API/README 已记部分 | 需按最终能力矩阵列 supported/unsupported/unverified（新观察字段/新动作/26.3 主玩与 1.21.1/26.4.1 差异；反射可选字段缺失语义）；docs 有过时描述需修正（README/旧 STAGE 文档）；GeoPath3D 保持 v0.5.0 pin 未改；SWIM/CLIMB 仍不能未验声称支持 |
-| GeoPath3D 协作 | 已固定 | mc-ai `libs/geopath3d-0.5.0.jar`（Stage8 未升 pin）；B 改为仅写 GeoPath3D | A 不改 GeoPath3D；如需要 SWIM/CLIMB/载具/新 API 先与 lead 约定版本化契约；现有 SWIM/CLIMB 未验证 |
+| 版本能力矩阵 1.21.1/26.3/26.4.1 | 部分（Stage8 E2E 三版本已过） | Stage8 full run 53157657017 三版本 success；Stage8 soak 26.3；Stage6/7 回归三版本 success；文档 STAGE8-OBSERVATION-API/README 已记部分 | 需按最终能力矩阵列 supported/unsupported/unverified（新观察字段/新动作/26.3 主玩与 1.21.1/26.4.1 差异；反射可选字段缺失语义）；docs 有过时描述需修正（README/旧 STAGE 文档）；GeoPath3D pin 已升级 v0.6.0（SHA256 校验，能力矩阵 API；三版本真机回归待跑）；SWIM/CLIMB/载具仍 UNSUPPORTED，不声称支持 |
+| GeoPath3D 协作 | 已固定 | mc-ai pin 已升 v0.6.0（`geopath3d-0.6.0.jar` SHA256 校验）；B 改为仅写 GeoPath3D | A 不改 GeoPath3D；如需要 SWIM/CLIMB/载具/新 API 先与 lead 约定版本化契约；现有 SWIM/CLIMB 未验证 |
 
 ## 5. 第一优先实现顺序（基于缺口与依赖）
 1. **观察缺口（先低成本高收益）**：补 `state.get` 字段契约/缺失语义文档 + BridgeHooks 增加真实 timeOfDay/weather/difficulty（如版本可反射）并在 state.get 返回；新增 `container.get`（当前打开菜单/容器快照，未打开→NOT_READY/UNOBSERVABLE，字段 slots/containerId/size/enchantOptions，不把未知当空）及 `menu`/screen 可观察性；核对 inventory 装备/offhand/组件与 entities 字段并文档化；补 ObservationBroker/HTTP/fake-bridge 测试（有界/新鲜/范围/过期/容器未打开/超时）。

@@ -240,6 +240,8 @@ public final class TaskMcpEndpoint implements AutoCloseable {
                 inventorySchema()));
         arr.add(tool("container.get", "Observe the currently open container/menu snapshot (open=false when none).",
                 containerSchema()));
+        arr.add(tool("capabilities.get", "Query GeoPath3D capability matrix and mc-ai action/observation capabilities.",
+                objectSchema(new JsonObject(), List.of())));
         JsonObject out = new JsonObject();
         out.add("tools", arr);
         return out;
@@ -305,6 +307,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
             case "entities.get" -> requireObservations().entitiesGet(params);
             case "inventory.get" -> requireObservations().inventoryGet(params);
             case "container.get" -> requireObservations().containerGet(params);
+            case "capabilities.get" -> requireObservations().capabilitiesGet();
             case "client.command" -> clientCommand(params);
             case "service.metrics" -> serviceMetrics();
             default -> throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unknown method", method);
@@ -392,7 +395,8 @@ public final class TaskMcpEndpoint implements AutoCloseable {
 
     private static boolean isAllowedTool(String name) {
         return name.startsWith("task.") || "state.get".equals(name) || "blocks.get".equals(name)
-                || "entities.get".equals(name) || "inventory.get".equals(name) || "container.get".equals(name);
+                || "entities.get".equals(name) || "inventory.get".equals(name) || "container.get".equals(name)
+                || "capabilities.get".equals(name);
     }
 
     private ObservationBroker requireObservations() {

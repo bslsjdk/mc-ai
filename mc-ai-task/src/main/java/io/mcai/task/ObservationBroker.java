@@ -294,6 +294,56 @@ public final class ObservationBroker {
         return request("entities", "entities", req, waitMs);
     }
 
+    /** mc-ai capability query: GeoPath3D capability matrix + mc-ai action/observation/protocol surface. */
+    public JsonObject capabilitiesGet() {
+        JsonObject out = new JsonObject();
+        out.addProperty("protocolVersion", "1.0");
+        out.addProperty("geopath3dVersion", "0.6.0");
+        out.addProperty("mcaiVersion", "0.1.0");
+        io.geopath3d.api.CapabilityMatrix matrix = new io.geopath3d.api.GeoPath3D().capabilityMatrix();
+        JsonObject geo = new JsonObject();
+        JsonArray entries = new JsonArray();
+        JsonArray supported = new JsonArray();
+        JsonArray unverified = new JsonArray();
+        JsonArray unsupported = new JsonArray();
+        for (io.geopath3d.api.CapabilityEntry e : matrix.entries()) {
+            JsonObject je = new JsonObject();
+            je.addProperty("id", e.id());
+            je.addProperty("status", e.status().name());
+            je.addProperty("reason", e.reason() == null ? "" : e.reason());
+            entries.add(je);
+            switch (e.status()) {
+                case SUPPORTED -> supported.add(e.id());
+                case UNVERIFIED -> unverified.add(e.id());
+                case UNSUPPORTED -> unsupported.add(e.id());
+            }
+        }
+        geo.add("entries", entries);
+        geo.add("supported", supported);
+        geo.add("unverified", unverified);
+        geo.add("unsupported", unsupported);
+        JsonObject requestModes = new JsonObject();
+        for (io.geopath3d.api.MovementMode m : new io.geopath3d.api.MovementMode[]{
+                io.geopath3d.api.MovementMode.WALK, io.geopath3d.api.MovementMode.SPRINT,
+                io.geopath3d.api.MovementMode.SNEAK, io.geopath3d.api.MovementMode.SWIM,
+                io.geopath3d.api.MovementMode.CLIMB}) {
+            requestModes.addProperty(m.name(), matrix.requestModeSupported(m));
+        }
+        geo.add("requestModeSupported", requestModes);
+        out.add("geopath3d", geo);
+        JsonObject mcai = new JsonObject();
+        JsonArray actions = new JsonArray();
+        for (String a : List.of("select_slot", "break_block", "place_block", "use_item", "interact_entity")) actions.add(a);
+        mcai.add("actions", actions);
+        JsonArray obs = new JsonArray();
+        for (String o : List.of("state.get", "inventory.get", "entities.get", "blocks.get", "container.get")) obs.add(o);
+        mcai.add("observationTools", obs);
+        mcai.addProperty("taskTools", 8);
+        mcai.addProperty("testCommands", "rpc-only --allow-test-commands");
+        out.add("mcai", mcai);
+        return out;
+    }
+
     public JsonObject containerGet(JsonObject params) {
         JsonObject req = new JsonObject();
         if (params != null) {

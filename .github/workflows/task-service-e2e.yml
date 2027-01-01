@@ -81,11 +81,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -164,11 +164,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -238,11 +238,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -306,11 +306,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -392,11 +392,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -473,11 +473,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -544,11 +544,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -633,11 +633,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -717,11 +717,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs

@@ -2,9 +2,9 @@
 
 - 依赖方向：mc-ai 依赖固定版本的 GeoPath3D 制品；GeoPath3D 不依赖 mc-ai。
 - 唯一允许 `import io.geopath3d.*` 的模块：`mc-ai-geopath`（阶段 5 创建；本轮只记录依赖，不引入代码依赖）。
-- 制品来源：GitHub Release `v0.5.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.5.0，含扩展接口、SNEAK/SPRINT 能力表开放与 0.4.2–0.5.0 增量）；`v0.4.6`/`v0.4.5`/`v0.4.1`/`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
+- 当前 pin 制品来源：GitHub Release `v0.6.0`（https://github.com/bslsjdk/GeoPath3D/releases/tag/v0.6.0；历史 v0.5.0 及更早见下文版本记录）；`v0.4.6`/`v0.4.5`/`v0.4.1`/`v0.4.0`/`v0.3.9`/`v0.3.2`/`v0.3.1`/`v0.3.0`/`v0.2.0`/`v0.1.0` 为上一版制品
 - 发布基线：GeoPath3D `bootstrap` @ `5aacfe4483`（含契约 rev3 修订、旧 MC/Fabric 适配归档移除、release workflow）
-- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；jar MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.5.0`
+- 协议版本：`io.geopath3d.api.ProtocolVersion` MAJOR=1 / MINOR=0；当前 pin 制品 MANIFEST：`GeoPath3D-Protocol-Version: 1.0`、`Implementation-Version: 0.6.0`
 
 ## 固定制品与校验
 
@@ -220,3 +220,10 @@ sources.jar 仅用于对照公开接口，不复制 GeoPath3D 源码进 mc-ai。
 - 制品：`geopath3d-0.5.0.jar` 793,076 字节，SHA-256 `0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44`；sources SHA-256 `0645fddcc3c85323f92c8087dde4e8b7a9e2256fa3b99a7e4e74d67ec2224bb9`；tag `v0.5.0`（release commit `3a4ff9a` 复核通过后的发布）；协议 1.0。
 - 变更：`Capabilities.supportedMovementModes()` 加入 SPRINT、SNEAK；SWIM/CLIMB 仍 UNSUPPORTED；facade `PlannerRequestBuilder.mode(SPRINT|SNEAK)` 可用、SWIM/CLIMB 构造请求即拒绝。
 - mc-ai 侧 pin 升级 PR 验证：CI/README/build.gradle 切到 v0.5.0 并校验 SHA；本地 0.5.0 下 geopath 36/36 单测通过（含 capabilities 断言、facade mode(SPRINT|SNEAK)、SWIM/CLIMB 拒绝）；真实客户端全部 `geopath-*` 探针（含 mode probe 开表后断言）全绿，详见 `docs/STAGE5-GEOPATH-ADAPTER.md`「0.5.0 开表与 pin 升级」。
+
+
+## v0.6.0（能力矩阵 API，mission 升级 pin）
+- 发布：GeoPath3D bootstrap `bb6a740b92c838e84c864d434fc066cf12cfc94d`，tag `v0.6.0`，release run `53202312412` success；协议 1.0 addditive，entries 427。
+- 制品：`geopath3d-0.6.0.jar` 798,932 字节，SHA-256 `138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805`；sources 374,260 字节 SHA-256 `7239769f4ea57409e15f30ca009b1ef93f030360482a06a852e4696a642e67d5`；SHA256SUMS 一致；`Implementation-Version: 0.6.0`。
+- 新增 additive API：`GeoPath3D.capabilityMatrix()` / `CapabilityMatrix`（`SUPPORTED/UNVERIFIED/UNSUPPORTED`+reason、`requestModeSupported`、`movement()`、`entries()`）、`Capabilities.supportsRequestMode()/requestModeSupported()`；request-mode 仅 WALK/SPRINT/SNEAK；`movement.swim/climb/fly/lava`、`vehicle.boat/minecart/horse` = UNSUPPORTED+reason；未知 id Optional.empty；`PlannerRequestBuilder.mode` 只接受 request-mode（STEP_UP/JUMP/FALL/WAIT/STOP/LOOK_AT 抛 IAE，不静默降级）。
+- mc-ai pin：所有 Gradle/CI/workflow 下载与 SHA256 校验切到 v0.6.0（新 SHA）；新增 `capabilities.get` 观察/能力查询（/rpc+MCP）返回 GeoPath3D 能力矩阵 entries/supported/unverified/unsupported + mc-ai 动作/观察工具/协议/版本；旧 `Capabilities`/导航行为兼容；三版本真机回归待跑（先 26.3 主，随后 1.21.1/26.4.1），未跑前不写验证通过。
