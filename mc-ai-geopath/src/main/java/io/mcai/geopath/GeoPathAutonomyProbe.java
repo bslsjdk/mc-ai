@@ -750,6 +750,17 @@ public final class GeoPathAutonomyProbe {
         return rpc("container.get", new JsonObject());
     }
 
+    private static java.util.List<Integer> containerSlotsOf(JsonObject snap, String itemId) {
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        if (snap == null || !snap.has("slots") || !snap.get("slots").isJsonArray()) return out;
+        for (JsonElement e : snap.getAsJsonArray("slots")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("slot") && o.has("itemId") && itemId.equals(o.get("itemId").getAsString())) out.add(o.get("slot").getAsInt());
+        }
+        return out;
+    }
+
     private static int containerSlotOf(JsonObject snap, String itemId) {
         if (snap == null || !snap.has("slots") || !snap.get("slots").isJsonArray()) return -1;
         for (JsonElement e : snap.getAsJsonArray("slots")) {
@@ -1298,6 +1309,79 @@ public final class GeoPathAutonomyProbe {
                         + " drop=" + dropOk + " bread=" + breadBefore + "->" + breadAfter
                         + " itemEntitySeen=" + itemEntitySeen
                         + " actions=[" + verificationDetail(openDone) + "]");
+
+        // 5c) USE_BLOCK on placed crafting_table -> 3x3 wooden_pickaxe via real menu clicks -> QUICK_MOVE -> close
+        List<String> smFixture = new ArrayList<>(resetBase(bx, by, bz));
+        int tableX = bx + 1, tableY = by, tableZ = bz - 1;
+        smFixture.add("setblock " + tableX + " " + tableY + " " + tableZ + " minecraft:air");
+        smFixture.add("item replace entity Tester hotbar.4 with minecraft:crafting_table 1");
+        smFixture.add("item replace entity Tester inventory.0 with minecraft:oak_planks 1");
+        smFixture.add("item replace entity Tester inventory.1 with minecraft:oak_planks 1");
+        smFixture.add("item replace entity Tester inventory.2 with minecraft:oak_planks 1");
+        smFixture.add("item replace entity Tester inventory.3 with minecraft:stick 1");
+        smFixture.add("item replace entity Tester inventory.4 with minecraft:stick 1");
+        fixture(smFixture);
+        boolean useBlockOk = false, craft3x3Ok = false, takePickOk = false, close3x3Ok = false;
+        JsonObject placeTable = submit("mission-place-table-" + System.nanoTime(),
+                programOf(placeBlock(tableX, tableY, tableZ, "minecraft:crafting_table", "UP", 4, 15000L)), null, 20000L);
+        JsonObject placeTableDone = waitTerminal(taskId(placeTable), 15000L);
+        saveSnapshot("mission_place_crafting_table", placeTableDone);
+        JsonObject useNode = node("USE_BLOCK");
+        useNode.add("position", pos(tableX, tableY, tableZ));
+        useNode.addProperty("face", "UP"); useNode.addProperty("hand", "main"); useNode.addProperty("timeoutMs", 15000L);
+        JsonObject useTask = submit("mission-use-table-" + System.nanoTime(), programOf(useNode), null, 20000L);
+        JsonObject useDone = waitTerminal(taskId(useTask), 15000L);
+        saveSnapshot("mission_use_block", useDone);
+        JsonObject tableMenu = observeContainer();
+        int menuCid = tableMenu.has("containerId") ? tableMenu.get("containerId").getAsInt() : -1;
+        useBlockOk = "COMPLETED".equals(state(useDone))
+                && "VERIFIED".equals(actionVerification(useDone, "use_block"))
+                && tableMenu.has("open") && tableMenu.get("open").getAsBoolean() && menuCid != 0;
+        java.util.List<Integer> plankSlots = containerSlotsOf(tableMenu, "minecraft:oak_planks");
+        java.util.List<Integer> stickSlots = containerSlotsOf(tableMenu, "minecraft:stick");
+        if (useBlockOk && plankSlots.size() >= 3 && stickSlots.size() >= 2) {
+            java.util.List<JsonObject> moves = new java.util.ArrayList<>();
+            int[] targets = {1, 2, 3, 5, 8};
+            java.util.List<Integer> froms = new java.util.ArrayList<>();
+            froms.addAll(plankSlots.subList(0, 3)); froms.addAll(stickSlots.subList(0, 2));
+            for (int i = 0; i < 5; i++) {
+                JsonObject mv = node("MOVE_ITEM");
+                mv.addProperty("fromSlot", froms.get(i)); mv.addProperty("toSlot", targets[i]);
+                mv.addProperty("button", 0); mv.addProperty("timeoutMs", 15000L);
+                moves.add(mv);
+            }
+            JsonObject craftTask = submit("mission-3x3-craft-" + System.nanoTime(),
+                    programOf(seq(moves.toArray(new JsonObject[0]))), null, 30000L);
+            JsonObject craftDone = waitTerminal(taskId(craftTask), 25000L);
+            saveSnapshot("mission_3x3_craft", craftDone);
+            JsonObject ctCraft = observeContainer();
+            JsonObject res = slotByIndex(ctCraft, 0);
+            craft3x3Ok = "COMPLETED".equals(state(craftDone))
+                    && res != null && res.has("itemId") && "minecraft:wooden_pickaxe".equals(res.get("itemId").getAsString());
+            if (craft3x3Ok) {
+                JsonObject takeNode = node("CLICK_SLOT");
+                takeNode.addProperty("slot", 0); takeNode.addProperty("button", 0);
+                takeNode.addProperty("clickType", "QUICK_MOVE"); takeNode.addProperty("timeoutMs", 15000L);
+                JsonObject takeTask = submit("mission-3x3-take-" + System.nanoTime(), programOf(takeNode), null, 20000L);
+                JsonObject takeDone = waitTerminal(taskId(takeTask), 15000L);
+                saveSnapshot("mission_3x3_take", takeDone);
+                takePickOk = "COMPLETED".equals(state(takeDone))
+                        && "VERIFIED".equals(actionVerification(takeDone, "click_slot"))
+                        && invCount(observeInventory(), "minecraft:wooden_pickaxe") >= 1;
+            }
+            JsonObject closeNode = node("CLOSE_SCREEN");
+            JsonObject closeTask = submit("mission-3x3-close-" + System.nanoTime(), programOf(closeNode), null, 15000L);
+            JsonObject closeDone = waitTerminal(taskId(closeTask), 10000L);
+            JsonObject ctClosed = observeContainer();
+            close3x3Ok = "COMPLETED".equals(state(closeDone))
+                    && "VERIFIED".equals(actionVerification(closeDone, "close_screen"))
+                    && ctClosed.has("open") && !ctClosed.get("open").getAsBoolean();
+        }
+        boolean smOk = "COMPLETED".equals(state(placeTableDone)) && useBlockOk && craft3x3Ok && takePickOk && close3x3Ok;
+        scenario("mission_use_block_3x3_pickaxe", smOk,
+                "placeTable=" + state(placeTableDone) + " useBlock=" + useBlockOk + " menuCid=" + menuCid
+                        + " planksSlots=" + plankSlots + " sticksSlots=" + stickSlots
+                        + " craft3x3=" + craft3x3Ok + " takePick=" + takePickOk + " close=" + close3x3Ok);
 
         // 6) disconnect + auto reconnect: kill client, relaunch -> old task failed, service reconnects, observe/new task work
         fixture(resetBase(bx, by, bz));

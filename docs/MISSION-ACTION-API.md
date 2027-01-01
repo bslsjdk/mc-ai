@@ -28,3 +28,6 @@
 
 ## USE_BLOCK（打开工作台/熔炉/容器，已实现待真机）
 - AST：`{"type":"USE_BLOCK","position":{"x":..,"y":..,"z":..},"face":"UP|DOWN|...","hand":"main|off","timeoutMs":...}`；发送真实 `action_use {x,y,z,face,u=0.5,v=0.5,hand}`（BridgeHooks 按目标方块打开菜单，不消耗/放置物品）；前置 `request_container`；COMPLETED 等 3 ticks 再 `request_container`；要求 `open=true && containerId != 0`（区别于玩家背包 containerId=0）→ VERIFIED；否则 MISMATCH；容器观察不足 UNVERIFIED/重试；取消/超时/非幂等复用。用于 3x3 工作台/熔炉/箱子菜单开启（随后用 CLICK_SLOT/MOVE_ITEM/EQUIP/CLOSE_SCREEN 组合）。`capabilities_get.mcai.actions` 现为 13（含 attack_entity/use_block）；单测 `useBlockOpensContainerAndVerifiesMenu`，mc-ai-task 50/50；真机待跑，未写已验证。
+
+## USE_BLOCK 3x3 真机探针场景（新增，待跑）
+- AutonomyProbe 在 mission_attack_entity 后新增 `mission_use_block_3x3_pickaxe`：fixture resetBase + hotbar.4 crafting_table 1 + inventory.0/1/2 oak_planks 1 + inventory.3/4 stick 1（**仅动作语义验证夹具，不代表从零生存证据**）；PLACE_BLOCK 放 crafting_table 到 (bx+1,by,bz-1) → USE_BLOCK 打开菜单（验证 USE_BLOCK COMPLETED/VERIFIED 且 container open=true/containerId!=0）→ 按 container 快照动态找 3 planks+2 sticks 槽 → 5 个 MOVE_ITEM 放入 3x3 槽 1/2/3/5/8 → 结果槽 0 为 wooden_pickaxe → CLICK_SLOT QUICK_MOVE → inventory 有 wooden_pickaxe → CLOSE_SCREEN open=false；全部要求 COMPLETED/VERIFIED；真机结果未出前不写已验证。
