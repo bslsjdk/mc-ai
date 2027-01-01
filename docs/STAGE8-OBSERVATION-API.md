@@ -51,6 +51,6 @@ reader EOF → `onClientDisconnected`（旧任务 FAILED/`CLIENT_DISCONNECTED`�
 
 
 ## 8. 总任务增量：container.get（mission/autonomy）
-- 新增工具 `/rpc`+MCP `container.get {x?,y?,z?,timeoutMs?}`：经主循环 outbox 发 `request_container`，匹配 `container_snapshot`（requestId `obs-api-N`）；响应含 `open`（新加：当前是否打开容器/菜单，false 时 slots 为空不能当“空容器”）、`size`、`slots`（slot/itemId/count/components）、`containerId`（打开时）、`enchantOptions`（若适用）、`fresh/observedAtMs/clientId/sessionId/worldToken/dimension`。未打开时 `open=false` 明确可观察性语义，不伪造空容器。Agent `BridgeHooks.handleRequestContainer` 增加 additive `open` 字段；现有请求/响应向后兼容。
+- 新增工具 `/rpc`+MCP `container.get {x?,y?,z?,timeoutMs?}`：经主循环 outbox 发 `request_container`，匹配 `container_snapshot`（requestId `obs-api-N`）；响应含 `open`（新加：当前是否打开容器/菜单，false 时 slots 为空不能当“空容器”）、`size`、`slots`（slot/itemId/count/components）、`containerId`（打开时）、`enchantOptions`（若适用）、`fresh/observedAtMs/clientId/sessionId/worldToken/dimension`。未打开时 `open=false`、size=0、slots=[]（`open` 基于当前 screen 是否有菜单，不是 player.containerMenu 非空；Minecraft 无屏幕时 containerMenu 仍为 inventoryMenu，若不判断 screen 会把未打开误报 open=true）；不伪造空容器。Agent `BridgeHooks.handleRequestContainer` 增加 additive `open` 字段；现有请求/响应向后兼容。
 - 观察工具现共 5 个（state/inventory/entities/blocks/container）+ 8 任务工具（13 MCP tools）；本地 mc-ai-task 43/43。
 - 仍待：state 的 timeOfDay/weather/difficulty（agent 尚未发）、装备/offhand 枚举核对、真实客户端容器打开/关闭/配方动作验证。详见 `docs/MISSION-AUDIT.md` 优先级。

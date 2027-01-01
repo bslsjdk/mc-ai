@@ -2076,9 +2076,10 @@ public final class BridgeHooks {
 
     private static void handleRequestContainer(Object player, JsonObject command) throws Exception {
         Object menu = containerMenuField.get(player);
+        boolean open = activeClient != null && screenOf(activeClient) != null;
         JsonArray slots = new JsonArray();
         int size = 0;
-        if (menu != null) {
+        if (open && menu != null) {
             Object slotList = containerMenuSlotsField.get(menu);
             int index = 0;
             for (Object slot : (Iterable<?>) slotList) {
@@ -2106,11 +2107,11 @@ public final class BridgeHooks {
         if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
         if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
         snapshot.addProperty("size", size);
-        snapshot.addProperty("open", menu != null);
-        if (menu != null && containerMenuIdField != null) {
+        snapshot.addProperty("open", open);
+        if (open && menu != null && containerMenuIdField != null) {
             snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
         }
-        appendEnchantOptions(snapshot, menu);
+        if (open) appendEnchantOptions(snapshot, menu);
         snapshot.add("slots", slots);
         server.send(snapshot);
     }
