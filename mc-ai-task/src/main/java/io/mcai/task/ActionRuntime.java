@@ -185,7 +185,7 @@ public final class ActionRuntime {
         a.updatedAtMs = nowMs;
         a.stageDeadlineMs = nowMs + a.timeoutMs;
         if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
-                || "place_block".equals(a.operationType)) {
+                || "place_block".equals(a.operationType) || "drop_item".equals(a.operationType)) {
             a.stage = Stage.WAIT_VERIFY;
             a.verifyType = "pre";
             sendPreInventory(a, nowMs);
@@ -234,6 +234,11 @@ public final class ActionRuntime {
                 cmd.addProperty("hand", hand);
                 if (holdTicks > 1) cmd.addProperty("ticks", holdTicks);
                 cmd.addProperty("item", p.get("item").getAsString());
+            }
+            case "drop_item" -> {
+                cmd.addProperty("type", "action_drop");
+                if (p.has("slot")) cmd.addProperty("slot", p.get("slot").getAsInt());
+                if (p.has("fullStack") && p.get("fullStack").getAsBoolean()) cmd.addProperty("fullStack", true);
             }
             case "interact_entity" -> {
                 Long entityId = resolveEntityId(a);
@@ -414,7 +419,8 @@ public final class ActionRuntime {
             if ("COMPLETED".equals(status)) {
                 a.clientAccepted = true;
                 a.executionResult = "COMPLETED";
-                if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)) {
+                if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
+                        || "drop_item".equals(a.operationType)) {
                     a.stage = Stage.WAIT_VERIFY;
                     a.settleTicksRemaining = 3;
                     a.verifyNotBeforeMs = nowMs + 150L;
@@ -456,13 +462,16 @@ public final class ActionRuntime {
      * rejected without touching the world or consuming the wrong item.
      */
     private boolean preflightItem(Action a, long nowMs) {
-        if (!"use_item".equals(a.operationType) && !"place_block".equals(a.operationType)) return true;
-        String expected = "use_item".equals(a.operationType)
-                ? a.params.get("item").getAsString() : a.params.get("block").getAsString();
+        if (!"use_item".equals(a.operationType) && !"place_block".equals(a.operationType)
+                && !"drop_item".equals(a.operationType)) return true;
+        String expected = "place_block".equals(a.operationType)
+                ? a.params.get("block").getAsString() : a.params.get("item").getAsString();
         String hand = a.params.has("hand") ? a.params.get("hand").getAsString() : "main";
         int slot;
         if ("use_item".equals(a.operationType) && "off".equals(hand)) {
             slot = 40;
+        } else if ("drop_item".equals(a.operationType) && a.params.has("slot")) {
+            slot = a.params.get("slot").getAsInt();
         } else {
             slot = a.inventoryBefore != null && a.inventoryBefore.has("selectedSlot")
                     ? a.inventoryBefore.get("selectedSlot").getAsInt() : -1;
@@ -504,7 +513,7 @@ public final class ActionRuntime {
                 JsonObject pos = a.params.getAsJsonObject("position");
                 sendBlocksRequest(a, "ver", pos.get("x").getAsInt(), pos.get("y").getAsInt(), pos.get("z").getAsInt(), nowMs);
             }
-            case "use_item" -> sendInventoryRequest(a, "ver", nowMs);
+            case "use_item", "drop_item" -> sendInventoryRequest(a, "ver", nowMs);
             case "interact_entity" -> {
                 sendInventoryRequest(a, "ver", nowMs);
                 JsonObject req = new JsonObject();
@@ -574,6 +583,42 @@ public final class ActionRuntime {
                     ok = false;
                 }
             }
+            case "drop_item" -> {
+                JsonObject before = a.inventoryBefore;
+                JsonObject after = lastObsFor(a, "inventory");
+                String item = a.params.get("item").getAsString();
+                int b = itemCount(before, item);
+                int af = itemCount(after, item);
+                boolean fullStack = a.params.has("fullStack") && a.params.get("fullStack").getAsBoolean();
+                int slot = a.params.has("slot") ? a.params.get("slot").getAsInt()
+                        : (before != null && before.has("selectedSlot") ? before.get("selectedSlot").getAsInt() : -1);
+                details.addProperty("item", item);
+                details.addProperty("before", b);
+                details.addProperty("after", af);
+                details.addProperty("fullStack", fullStack);
+                details.addProperty("slot", slot);
+                int expectedDrop = 1;
+                if (fullStack) {
+                    expectedDrop = 0;
+                    if (before != null && before.has("slots")) {
+                        for (JsonElement e : before.getAsJsonArray("slots")) {
+                            JsonObject st = e.getAsJsonObject();
+                            if (st.has("slot") && st.get("slot").getAsInt() == slot
+                                    && st.has("itemId") && item.equals(st.get("itemId").getAsString())
+                                    && st.has("count")) {
+                                expectedDrop = st.get("count").getAsInt();
+                            }
+                        }
+                    }
+                }
+                details.addProperty("expectedDrop", expectedDrop);
+                if (b < 0 || af < 0) {
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "inventory evidence incomplete"; ok = false;
+                } else {
+                    ok = expectedDrop > 0 && af <= b - expectedDrop;
+                    if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "item count did not decrease as expected"; }
+                }
+            }
             case "interact_entity" -> {
                 JsonObject before = a.inventoryBefore;
                 JsonObject after = lastObsFor(a, "inventory");
@@ -611,8 +656,8 @@ public final class ActionRuntime {
             }
             default -> { ok = false; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "no verifier"; }
         }
-        if (!ok && ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType))
-                && a.verifyAttempts < 5) {
+        if (!ok && ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
+                || "drop_item".equals(a.operationType)) && a.verifyAttempts < 5) {
             // Bounded retry for inventory sync: wait 2 real player_state ticks and re-observe.
             a.verifyInFlight = false;
             a.settleTicksRemaining = 2;
@@ -776,7 +821,7 @@ public final class ActionRuntime {
 
     private static boolean isSupported(String op) {
         return "select_slot".equals(op) || "break_block".equals(op) || "place_block".equals(op)
-                || "use_item".equals(op) || "interact_entity".equals(op);
+                || "use_item".equals(op) || "interact_entity".equals(op) || "drop_item".equals(op);
     }
 
     public JsonObject metrics() {

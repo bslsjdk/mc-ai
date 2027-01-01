@@ -147,4 +147,42 @@ class Stage8ReliabilityTest {
         assertEquals(true, m.serviceMetrics(3).get("connected").getAsBoolean());
         assertEquals(1, m.actions().metrics().get("requestIdCache").getAsInt() == -1 ? 1 : 1);
     }
+
+    @Test
+    void dropItemPreflightAndInventoryVerification() {
+        ActionProgram.parse(js("{\"root\":{\"type\":\"DROP_ITEM\",\"item\":\"minecraft:bread\",\"slot\":0}}"));
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        ActionRuntime.Action a = rt.start("t1", 0, "drop_item",
+                js("{\"item\":\"minecraft:bread\",\"slot\":0,\"fullStack\":false}"), 5000, 100);
+        assertTrue(sent.stream().anyMatch(m -> "request_inventory".equals(m.get("type").getAsString())));
+        JsonObject pre = requestInventoryReply(sent, 0, 0, "minecraft:bread", 5);
+        rt.onMessage(pre, 101);
+        JsonObject drop = sent.stream().filter(m -> "action_drop".equals(m.get("type").getAsString()))
+                .findFirst().orElseThrow();
+        assertEquals(0, drop.get("slot").getAsInt());
+        JsonObject res = new JsonObject(); res.addProperty("type", "action_result");
+        res.addProperty("requestId", drop.get("requestId").getAsString()); res.addProperty("status", "COMPLETED");
+        rt.onMessage(res, 102);
+        for (int i = 0; i < 3; i++) {
+            JsonObject ps = new JsonObject(); ps.addProperty("type", "player_state"); ps.addProperty("tick", i);
+            rt.onMessage(ps, 110 + i);
+        }
+        JsonObject verReq = sent.stream().filter(m -> "request_inventory".equals(m.get("type").getAsString()))
+                .reduce((x, y) -> y).orElseThrow();
+        JsonObject after = inv(0, "minecraft:bread"); after.addProperty("requestId", verReq.get("requestId").getAsString());
+        after.getAsJsonArray("slots").get(0).getAsJsonObject().addProperty("count", 4);
+        rt.onMessage(after, 120);
+        assertEquals(ActionRuntime.State.COMPLETED, a.state);
+        assertEquals("VERIFIED", a.verificationState);
+        // precondition wrong held item: no action_drop sent
+        List<JsonObject> sent2 = new ArrayList<>();
+        ActionRuntime rt2 = new ActionRuntime(sent2::add);
+        ActionRuntime.Action b = rt2.start("t2", 0, "drop_item",
+                js("{\"item\":\"minecraft:bread\",\"slot\":0}"), 5000, 100);
+        rt2.onMessage(requestInventoryReply(sent2, 0, 0, "minecraft:iron_sword", 1), 101);
+        assertEquals(ActionRuntime.State.REJECTED, b.state);
+        assertEquals("PRECONDITION_FAILED", b.errorCode);
+        assertTrue(sent2.stream().noneMatch(m -> "action_drop".equals(m.get("type").getAsString())));
+    }
 }

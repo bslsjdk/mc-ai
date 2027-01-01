@@ -42,6 +42,7 @@ public final class ActionProgram {
     public record UseItem(String item, String hand, int holdTicks, boolean allowUnverified, long timeoutMs) implements Node { }
     public record InteractEntity(Long entityId, String entityType, String hand, JsonObject expect,
                                  boolean allowUnverified, long timeoutMs) implements Node { }
+    public record DropItem(String item, Integer slot, boolean fullStack, long timeoutMs) implements Node { }
 
     private final Node root;
     private final Map<String, Node> subs;
@@ -78,7 +79,7 @@ public final class ActionProgram {
 
     private static boolean isActionType(String raw) {
         return switch (raw.toUpperCase(java.util.Locale.ROOT)) {
-            case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY" -> true;
+            case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY", "DROP_ITEM" -> true;
             default -> false;
         };
     }
@@ -170,6 +171,17 @@ public final class ActionProgram {
                     int hold = o.has("holdTicks") ? TaskProgramParser.intVal(o, "holdTicks") : 1;
                     if (hold < 1 || hold > 200) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "holdTicks out of range 1..200");
                     yield new UseItem(item, hand, hold, bool(o, "allowUnverified"), optTimeout(o));
+                }
+                case "DROP_ITEM" -> {
+                    actions = true;
+                    String item = TaskProgramParser.str(o, "item");
+                    if (item.isBlank()) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "item required");
+                    Integer slot = null;
+                    if (o.has("slot")) {
+                        slot = TaskProgramParser.intVal(o, "slot");
+                        if (slot < 0 || slot > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..8");
+                    }
+                    yield new DropItem(item, slot, bool(o, "fullStack"), optTimeout(o));
                 }
                 case "INTERACT_ENTITY" -> {
                     actions = true;
@@ -544,6 +556,13 @@ public final class ActionProgram {
                 p.addProperty("holdTicks", ui.holdTicks());
                 p.addProperty("allowUnverified", ui.allowUnverified());
                 return runAction(prim, "use_item", p, ui.timeoutMs(), nowMs);
+            }
+            if (n instanceof DropItem di) {
+                JsonObject p = new JsonObject();
+                p.addProperty("item", di.item());
+                if (di.slot() != null) p.addProperty("slot", di.slot());
+                p.addProperty("fullStack", di.fullStack());
+                return runAction(prim, "drop_item", p, di.timeoutMs(), nowMs);
             }
             if (n instanceof InteractEntity ie) {
                 JsonObject p = new JsonObject();
