@@ -23,6 +23,7 @@ reader EOF → `onClientDisconnected`（旧任务 FAILED/`CLIENT_DISCONNECTED`�
 - Stage7 旧 AST/8 MCP tools/旧快照字段兼容；Stage6/7 既有 33 测试保留通过（本阶段新增观察/可靠性/重连测试后总计 42+，以源码/CI 为准）。
 
 ## 4. 已知限制
+- 其它已知限制/口径：`raceObs=OK` 不强制 STALE（并发观察 OK 或 STALE_OBSERVATION 均可，跨会话 STALE 由 fake-bridge 单测覆盖）；`WORLD_CHANGED`-only 真实客户端不可由命令单独触发，仅 fake-bridge 单测；soak 为单轮 30min；client RSS 仅首尾采样；`metrics.tasks` 为有界历史 32；前置失败 `PRECONDITION_FAILED` 与非幂等 `NON_IDEMPOTENT_RETRY` 已按新语义写入。
 - Stage7 语义变化（已文档化）：`USE_ITEM`/`PLACE_BLOCK` 手持不匹配现在在发送前被前置校验拒绝 `REJECTED/PRECONDITION_FAILED`（不再发送 action_use，也不再事后得到 `UNVERIFIED`/`ACTION_UNVERIFIED`）；Stage7 真机 `failure_wrong_item` 场景需按新语义断言，B 的 Stage7 回归探针按此跑；Stage7 其余场景/旧 AST/8 MCP tools 兼容保留。
 - 仅保留 screen/controllable 不可控状态；手动键盘移动接管检测已按用户要求移除；不自动恢复旧任务；无持久化；单客户端单控制任务；`client.command` 仅测试命令（--allow-test-commands）；`blocks.get` 需在跟踪窗口/体积限制内；观察 pending 上限 32、迟到忽略；`WORLD_CHANGED`-only 真实客户端不可由命令单独触发，仍以 fake-bridge 单测覆盖；Stage8 真机/长稳结果由 B 探针/lead 后续填入，未出前不宣称。
 
