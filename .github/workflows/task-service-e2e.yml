@@ -60,6 +60,11 @@ on:
         description: 'Stage8 soak seconds (>=1200 strict; default 1800)'
         required: false
         default: '1800'
+      mission_survival:
+        description: 'Run real survival-from-zero segmented probe instead of normal Stage8 E2E (dispatch with stage8_action=true)'
+        required: false
+        type: boolean
+        default: false
 concurrency:
   group: task-service-e2e-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
@@ -590,7 +595,7 @@ jobs:
               "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
               "${{ steps.env.outputs.mapping }}" \
               "$PWD/mc-ai-task/build/install/mc-ai-task/bin/mc-ai-task" \
-              "$RUNNER_TEMP/mcai-autonomy-e2e-1.21.1" e2e
+              "$RUNNER_TEMP/mcai-autonomy-e2e-1.21.1" "${{ inputs.mission_survival == true && 'survival' || 'e2e' }}"
       - name: Upload Stage7 action E2E artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -610,6 +615,8 @@ jobs:
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/service-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-client.jsonl
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-client.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/survival-client.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/survival-client.out
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/client-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/fixture.log
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/snapshots.log

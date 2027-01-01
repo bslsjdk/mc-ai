@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Real survival-from-zero segmented probe (public /rpc + /mcp HTTP only; no give/items/cheats).
+
+Environment setup (runner, before probe): normal survival world, clear Tester empty inventory,
+kill dropped items, time day/weather clear, and place an adjacent oak-log tree + stone blocks
+as deterministic WORLD fixture (no player items/XP/progress). All acquisition/crafting/placement
+uses real task actions via public HTTP. Segments: empty-hand logs -> pickup -> 2x2 planks ->
+sticks -> crafting_table -> place -> USE_BLOCK 3x3 -> wooden_pickaxe -> break stone/pickup ->
+stone_pickaxe -> furnace craft -> place/use furnace. Equipment/iron/deep mining/Nether not covered.
+"""
+import argparse, json, sys, time
+from mission_reference_client import Client
+
+
+def submit(c, key, nodes, timeout_ms=30000):
+    prog = {"root": nodes if isinstance(nodes, dict) and nodes.get("type") == "SEQUENCE" else {"type": "SEQUENCE", "steps": nodes}}
+    return submit_and_wait(c, key, key, prog, timeout_ms)
+
+
+def inv(c):
+    return c.mcp_tool("inventory.get", {})
+
+
+def container(c):
+    return c.rpc("container.get", {})
+
+
+def count(snap, item):
+    return sum(int(s.get("count", 0)) for s in snap.get("slots", []) if s.get("itemId") == item)
+
+
+def slot_of(snap, item, exclude=None):
+    for s in snap.get("slots", []):
+        if s.get("itemId") == item and s.get("slot") != exclude:
+            return s.get("slot")
+    return -1
+
+
+def act(c, key, node, timeout_ms=20000):
+    snap = submit(c, key, [node] if node.get("type") != "SEQUENCE" else node.get("steps"), timeout_ms)
+    if snap.get("state") != "COMPLETED":
+        raise RuntimeError("%s failed: %s %s" % (key, snap.get("state"), snap.get("errorCode") or snap.get("lastErrorCode")))
+    return snap
+
+
+def move(c, key, frm, to):
+    return act(c, key, {"type": "MOVE_ITEM", "fromSlot": frm, "toSlot": to, "button": 0, "timeoutMs": 15000})
+
+
+def click(c, key, slot, button=0, ctype="PICKUP"):
+    return act(c, key, {"type": "CLICK_SLOT", "slot": slot, "button": button, "clickType": ctype, "timeoutMs": 15000})
+
+
+def split_to_grid(c, key, item, targets):
+    """Pick the whole item stack, right-click one into each target grid slot, return remainder."""
+    menu = container(c)
+    src = slot_of(menu, item)
+    if src < 0:
+        raise RuntimeError("%s: no %s in container" % (key, item))
+    click(c, key + "-pick", src, 0, "PICKUP")
+    for i, t in enumerate(targets):
+        click(c, key + "-place%d" % i, t, 1, "PICKUP")
+    # return remainder if any remains in cursor: click source (if still has leftover it changes)
+    left = count(container(c), item)
+    before = inv(c)
+    # clicking empty source puts cursor remainder back; if cursor is empty this is a no-op -> skip by checking snapshot
+    menu2 = container(c)
+    if count(menu2, item) < left + len(targets):
+        click(c, key + "-return", src, 0, "PICKUP")
+
+
+def craft_take(c, key, item, slot_targets, expect_count=1):
+    split_to_grid(c, key + "-grid", item, slot_targets)
+    menu = container(c)
+    res = next((s for s in menu.get("slots", []) if s.get("slot") == 0), None)
+    if res is None or res.get("itemId") != item:
+        raise RuntimeError("%s: result slot is %s (expected %s)" % (key, res, item))
+    click(c, key + "-take", 0, 0, "QUICK_MOVE")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--api-endpoint", required=True)
+    ap.add_argument("--out", default="survival-client.jsonl")
+    ap.add_argument("--timeout", type=float, default=30.0)
+    args = ap.parse_args()
+    c = Client(args.api_endpoint, args.out, args.timeout)
+    started = time.time()
+    status = "OK"
+    segment = "init"
+    try:
+        st = observe(c, "state.get")
+        p = st.get("player") or {}
+        bx, by, bz = int(p.get("x", 0) // 1), int(p.get("y", 0) // 1), int(p.get("z", 0) // 1)
+        c.log("fixture_origin", bx=bx, by=by, bz=bz)
+        before = inv(c)
+        if any(int(s.get("count", 0)) > 0 for s in before.get("slots", [])):
+            raise RuntimeError("player inventory is not empty; survival-from-zero requires clear inventory")
+        # 1) empty-hand logs -> real drops -> pickup (adjacent fixture blocks at x+1, y..y+2)
+        segment = "logs"
+        for i in range(3):
+            act(c, "break-log-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": bx + 1, "y": by + i, "z": bz},
+                                         "face": "UP", "timeoutMs": 30000}, 35000)
+        deadline = time.time() + 15
+        while time.time() < deadline and count(inv(c), "minecraft:oak_log") < 3:
+            time.sleep(0.25)
+        if count(inv(c), "minecraft:oak_log") < 3:
+            raise RuntimeError("logs not picked up: %s" % inv(c))
+        c.log("segment_ok", segment="logs", logs=count(inv(c), "minecraft:oak_log"))
+        # open inventory screen for 2x2
+        segment = "planks"
+        act(c, "open-inv", {"type": "OPEN_INVENTORY"})
+        for i in range(3):
+            m = container(c)
+            log_slot = slot_of(m, "minecraft:oak_log")
+            if log_slot < 0: break
+            move(c, "log-to-grid-%d" % i, log_slot, 1)
+            click(c, "take-planks-%d" % i, 0, 0, "QUICK_MOVE")
+        if count(inv(c), "minecraft:oak_planks") < 12:
+            raise RuntimeError("2x2 planks failed: %s" % inv(c))
+        c.log("segment_ok", segment="planks", planks=count(inv(c), "minecraft:oak_planks"))
+        # sticks: two planks vertical in 2x2 (slots 1,3)
+        segment = "sticks"
+        split_to_grid(c, "sticks-grid", "minecraft:oak_planks", [1, 3])
+        res = next((s for s in container(c).get("slots", []) if s.get("slot") == 0), None)
+        if res is None or res.get("itemId") != "minecraft:stick":
+            raise RuntimeError("sticks result missing: %s" % res)
+        click(c, "take-sticks", 0, 0, "QUICK_MOVE")
+        if count(inv(c), "minecraft:stick") < 4:
+            raise RuntimeError("sticks craft failed")
+        c.log("segment_ok", segment="sticks", sticks=count(inv(c), "minecraft:stick"))
+        # crafting table: 4 planks in 2x2 (slots 1,2,3,4)
+        segment = "crafting_table"
+        split_to_grid(c, "table-grid", "minecraft:oak_planks", [1, 2, 3, 4])
+        res = next((s for s in container(c).get("slots", []) if s.get("slot") == 0), None)
+        if res is None or res.get("itemId") != "minecraft:crafting_table":
+            raise RuntimeError("crafting table result missing: %s" % res)
+        click(c, "take-table", 0, 0, "QUICK_MOVE")
+        act(c, "close-inv", {"type": "CLOSE_SCREEN"})
+        inv2 = inv(c)
+        table_hotbar = slot_of(inv2, "minecraft:crafting_table")
+        if table_hotbar < 0 or table_hotbar > 8:
+            # try to move from main inventory slot to hotbar via open inventory MOVE_ITEM
+            raise RuntimeError("crafting_table not in hotbar: %s" % table_hotbar)
+        act(c, "select-table", {"type": "SELECT_SLOT", "slot": table_hotbar})
+        table_x, table_y, table_z = bx, by, bz
+        act(c, "place-table", {"type": "PLACE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                               "block": "minecraft:crafting_table", "face": "UP", "timeoutMs": 20000}, 25000)
+        c.log("segment_ok", segment="crafting_table", placed=[table_x, table_y, table_z])
+        # 3x3 wooden pickaxe: planks 1,2,3; sticks 5,8
+        segment = "wooden_pickaxe"
+        act(c, "use-table-w", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                               "face": "UP", "hand": "main", "timeoutMs": 15000})
+        if count(inv(c), "minecraft:oak_planks") < 3 or count(inv(c), "minecraft:stick") < 2:
+            raise RuntimeError("insufficient materials for wooden pickaxe")
+        split_to_grid(c, "wp-grid", "minecraft:oak_planks", [1, 2, 3])
+        split_to_grid(c, "wp-sticks", "minecraft:stick", [5, 8])
+        res = next((s for s in container(c).get("slots", []) if s.get("slot") == 0), None)
+        if res is None or res.get("itemId") != "minecraft:wooden_pickaxe":
+            raise RuntimeError("wooden pickaxe result missing: %s" % res)
+        click(c, "take-wp", 0, 0, "QUICK_MOVE")
+        act(c, "close-wp", {"type": "CLOSE_SCREEN"})
+        if count(inv(c), "minecraft:wooden_pickaxe") < 1:
+            raise RuntimeError("wooden pickaxe not in inventory")
+        c.log("segment_ok", segment="wooden_pickaxe")
+        # 2) stone: select wooden pickaxe, break 12 adjacent stone blocks (fixture world) and pick up
+        segment = "stone"
+        wp_slot = next(i for i in range(9) if any(s.get("slot") == i and s.get("itemId") == "minecraft:wooden_pickaxe" for s in inv(c).get("slots", [])))
+        act(c, "select-wp", {"type": "SELECT_SLOT", "slot": wp_slot})
+        stone_coords = []
+        for y in range(0, 3):
+            stone_coords += [(bx - 1, by + y, bz), (bx, by + y, bz + 1), (bx, by + y, bz - 1), (bx + 1, by + 3 + y, bz)]
+        for i, (x, y, z) in enumerate(stone_coords):
+            act(c, "break-stone-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": x, "y": y, "z": z},
+                                          "face": "UP", "timeoutMs": 30000}, 35000)
+        deadline = time.time() + 15
+        while time.time() < deadline and count(inv(c), "minecraft:cobblestone") < 12:
+            time.sleep(0.25)
+        if count(inv(c), "minecraft:cobblestone") < 12:
+            raise RuntimeError("cobblestone pickup failed: %s" % inv(c))
+        c.log("segment_ok", segment="stone", cobblestone=count(inv(c), "minecraft:cobblestone"))
+        # stone pickaxe: 3 cobble + 2 sticks
+        segment = "stone_pickaxe"
+        act(c, "use-table-s", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                               "face": "UP", "hand": "main", "timeoutMs": 15000})
+        split_to_grid(c, "sp-grid", "minecraft:cobblestone", [1, 2, 3])
+        split_to_grid(c, "sp-sticks", "minecraft:stick", [5, 8])
+        res = next((s for s in container(c).get("slots", []) if s.get("slot") == 0), None)
+        if res is None or res.get("itemId") != "minecraft:stone_pickaxe":
+            raise RuntimeError("stone pickaxe result missing: %s" % res)
+        click(c, "take-sp", 0, 0, "QUICK_MOVE")
+        act(c, "close-sp", {"type": "CLOSE_SCREEN"})
+        if count(inv(c), "minecraft:stone_pickaxe") < 1:
+            raise RuntimeError("stone pickaxe not in inventory")
+        c.log("segment_ok", segment="stone_pickaxe")
+        # furnace: 8 cobble ring (1,2,3,4,6,7,8,9)
+        segment = "furnace"
+        act(c, "use-table-f", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                               "face": "UP", "hand": "main", "timeoutMs": 15000})
+        split_to_grid(c, "f-grid", "minecraft:cobblestone", [1, 2, 3, 4, 6, 7, 8, 9])
+        res = next((s for s in container(c).get("slots", []) if s.get("slot") == 0), None)
+        if res is None or res.get("itemId") != "minecraft:furnace":
+            raise RuntimeError("furnace result missing: %s" % res)
+        click(c, "take-furnace", 0, 0, "QUICK_MOVE")
+        act(c, "close-f", {"type": "CLOSE_SCREEN"})
+        if count(inv(c), "minecraft:furnace") < 1:
+            raise RuntimeError("furnace not in inventory")
+        c.log("segment_ok", segment="furnace")
+        observe(c, "state.get"); observe(c, "inventory.get")
+    except Exception as e:
+        status = "ERROR"
+        c.stats["errors"] += 1
+        c.log("error", segment=segment, message=str(e))
+        print("SURVIVAL_PROBE_ERROR segment=%s %s" % (segment, e), file=sys.stderr)
+    c.log("termination", status=status, elapsedMs=int((time.time() - started) * 1000), stats=c.stats)
+    print(json.dumps({"termination": status, "segment": segment, **c.stats}))
+    return 0 if status == "OK" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
