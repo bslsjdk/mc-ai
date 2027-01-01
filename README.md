@@ -132,6 +132,9 @@ three-version E2E run 53117016287: 1.21.1/26.3/26.4.1 all 17/17 TASK_ACTION_E2E_
 (artifacts 18391758580/18393210336/18392981186); 15.5min soak job 164483491993 success
 (artifact 18392828717): 159/159 tasks, 0 failures/exceptions/input_not_released/state_inconsistencies,
 RSS 81MB->282MB peak, threads 6->14, actionHistory max 32, requestIdCache max 460.
+Stage6 regression run 53119143612 (ref bfba175, stage7_action=false) all green. Full Java CI
+runs on the final branch head. Local mc-ai-task tests: 33/33 (ActionRuntimeTest 5, ActionProgramTest 5,
+TaskManagerTest 13, TaskProgramParserTest 4, TaskMcpEndpointTest 4, fake-bridge service tests 2).
 
 Stage 7 client fixture evidence and lessons: `tools/STAGE7-B-EVIDENCE.md` (milk_bucket stack=1 slot
 replacement, hunger/bread, interact settle/retry, in-flight `currentAction.clientAccepted`, dimension

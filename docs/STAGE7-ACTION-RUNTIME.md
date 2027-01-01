@@ -63,9 +63,9 @@
 ## 4. 最终实现状态（head 427066a）
 - 已实现：`ActionRuntime`（生命周期/队列/pending/requestId 缓存/取消/超时/settle+有界重试/唯一 obs requestId/有界历史32/队列64/seen 512+TTL 120s）；`ActionProgram` 混合 AST 解析+解释器（五类操作+全部旧节点）；`TaskManager` 接入（action 程序 tick/pause 拒绝 in-flight TASK_STATE_INVALID 保持 RUNNING/resume/cancel/modify/超时/断开/世界/维度清理、快照字段、顶层 errorCode/lastErrorCode、`onBridgeMessage`）；`TaskServiceMain` 唯一主循环路由（action/snapshot 消息同时进 ActionRuntime 与 host/source；actionOutbox 主循环发送；outbox 满抛 `ACTION_QUEUE_FULL` 不静默丢；初始 request_blocks 在首条 player_state 后立即发；维度优先 DIMENSION_CHANGED）；`TaskMcpEndpoint` `/rpc service.metrics`（token，非 MCP）。
 - 验证时序细节：use_item/interact_entity 在 action_result COMPLETED 后等 3 个 player_state tick 或 150ms wall-clock，再观察；失败在有界重试 5 轮内（每轮 2 tick/100ms、新 obs id 带 verifyAttempts）；`ActionRuntime.tick` 由 TaskManager.checkTimeouts/主循环推进 wall-clock，不阻塞、不无限等待；超时仍 TIMEOUT；MISMATCH/UNVERIFIED 不放宽为成功。
-- 测试：`mc-ai-task` 33/33（ActionRuntimeTest 6、ActionProgramTest 7、TaskManagerTest 11、TaskProgramParserTest 5、TaskMcpEndpointTest 4、TaskServiceFakeBridgeTest 1、TaskServiceActionFakeBridgeTest 1；具体以源码为准）。Stage6 既有 21+ 测试未删除/弱化。
-- 集成边界：不改 `mc-ai-geopath/src/**`、`mc-ai-bridge-agent/**`、`tools/**`、workflow；B 分支 `stage7/action-client` 定期 merge 保留 docs；不构建 GeoPath3D。
-- 真机/长稳：当前仅 1.21.1 逐轮结果（16/17，剩余 fixture 槽位错位由 B 4a9403e 修）；26.3/26.4.1 与 15min soak、完整 Java CI 待 B/lead 后续结果填入，不提前宣称。
+- 测试：`mc-ai-task` **33/33**（ActionRuntimeTest **5**、ActionProgramTest **5**、TaskManagerTest **13**、TaskProgramParserTest **4**、TaskMcpEndpointTest **4**、TaskServiceFakeBridgeTest **1**、TaskServiceActionFakeBridgeTest **1**）。Stage6 既有测试未删除/弱化。
+- 集成边界：**A 侧实现边界**不改 `mc-ai-geopath/src/**`、`mc-ai-bridge-agent/**`、`tools/**`、workflow；**B 侧另行合入**，最终 PR 包含 bridge-agent/geopath probe/tools/workflow 变更；**GeoPath3D 仓库未改**；B 分支 `stage7/action-client` 已 merge，保留 `docs/STAGE7-AUDIT.md` 与 A 文档。
+- 真机/长稳：最终三版本 E2E 全绿（§5：run `53117016287`，1.21.1/26.3/26.4.1 均 17/17 `TASK_ACTION_E2E_OK`）、15.5min soak 成功（§5：159/159 tasks、0 失败/异常/未释放/不一致）、Stage6 回归 run `53119143612` 全绿（§6）；仅完整 Java CI 以最终 head 为准（结果未出前不填未来结果）。
 
 
 ## 5. 1.21.1 最终真机证据（已跑出）
