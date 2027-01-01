@@ -164,3 +164,6 @@ Stage8 evidence (A 64a6a2c + B 3513409, integration 5e547ffb):
 - 30min soak run 53166521795 / job 164638704685 / artifact 18413911487 success: 403/403 tasks, 0 failed/exceptions/input_not_released/state_inconsistencies, replans=81 expected_planA_failures=81, obs_requests=1936 obs_errors=0, elapsed 1803280ms, phases 27/27+26/26+350/350, submit avg14.21ms p95 41ms, feedback 55.70ms, completion avg4619.25ms, RSS 86->299MB, threads 6->12, observations completed1526 failed0 timeout0 stale0 rejected0, reconnects0, blockIdCache5.
 - Stage7 regression run 53158547366 17/17 TASK_ACTION_E2E_OK (failure_wrong_item -> PRECONDITION_FAILED); Stage6 regression run 53159073351 all green.
 - Local mc-ai-task tests 42/42 (old 33 adapted + ObservationBrokerTest 4, Stage8ReliabilityTest 4, TaskServiceObservationReconnectFakeBridgeTest 1). Full Java CI on final head pending.
+
+B-side Stage8 evidence: `tools/STAGE8-B-EVIDENCE.md` (authoritative code tree `5e547ffb` = A `64a6a2c`
++ B `3513409`; later commits docs/evidence only).

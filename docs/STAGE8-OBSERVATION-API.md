@@ -42,3 +42,8 @@ reader EOF → `onClientDisconnected`（旧任务 FAILED/`CLIENT_DISCONNECTED`�
 - **Stage7 1.21.1 回归 success**：run `53158547366` / job `164613605536` / ref `stage8/autonomy` @`64a6a2c` / artifact `18409401744`：17/17 `TASK_ACTION_E2E_OK`；`failure_wrong_item` 已按新语义 FAILED + `PRECONDITION_FAILED`（use_item REJECTED/NOT_APPLICABLE），其余 Stage7 场景全 ok。
 - **Stage6 回归全绿**：run `53159073351` / ref `stage8/autonomy` @`64a6a2c`（stage7_action=false/stage8_action=false）：1.21.1 job `164615275430`、26.3 job `164615275056`、26.4.1 job `164615275316`、soak1 job `164615275331`、soak2 job `164615275280` 全 success；Stage8/7 jobs skipped。
 - 本地 `mc-ai-task` JUnit **42/42**（旧 33 适配 + ObservationBrokerTest 4、Stage8ReliabilityTest 4、TaskServiceObservationReconnectFakeBridgeTest 1）；完整 Java CI 以最终分支 head 为准（结果未出前不填）。
+
+
+## 7. B 证据与最终代码树
+- B 最终证据：`tools/STAGE8-B-EVIDENCE.md`（`stage8/client` `48cd869`，含三版本 E2E、自动重连、30min soak 数据、fixture 经验：milk_bucket stack1 槽位、掉落物清理、PlanA before/after、Wait/Observation 时序等）。
+- 权威代码树：integration `5e547ffb` = A `64a6a2c` + B `3513409`；之后提交仅 `docs/STAGE8-*`/`README`/`tools/STAGE8-B-EVIDENCE.md`/交接证据变化，无产品代码变化。最终完整 Java CI 以本分支最终 head 为准（结果未出前不填）。
