@@ -2453,6 +2453,8 @@ public final class BridgeHooks {
                         sendActionResult(command, "select_slot", "COMPLETED", 0, "", "", delta);
                         log("MC_AI_AGENT_SELECT_SLOT tick=" + tickCount + " slot=" + slot);
                     } catch (Throwable failure) {
+                        sendActionResult(command, "select_slot", "FAILED", 0,
+                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
                         log("MC_AI_AGENT_SELECT_SLOT_ERROR " + failure);
                     }
                 }
@@ -2580,9 +2582,12 @@ public final class BridgeHooks {
                         }
                         log("MC_AI_AGENT_USE_HOLD_STARTED tick=" + tickCount + " ticks=" + ticks + " hand=" + handName);
                     } catch (Throwable failure) {
-                        abortHeldUse(client, player, String.valueOf(failure), "INTERNAL_ERROR");
-                        sendActionResult(command, "action_use_hold", "FAILED", 0,
-                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                        String aborted = abortHeldUse(client, player, String.valueOf(failure), "INTERNAL_ERROR");
+                        String cmdReq = command.has("requestId") ? command.get("requestId").getAsString() : "";
+                        if (!cmdReq.isEmpty() && !cmdReq.equals(aborted)) {
+                            sendActionResult(command, "action_use_hold", "FAILED", 0,
+                                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                        }
                         log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);
                     }
                 }
