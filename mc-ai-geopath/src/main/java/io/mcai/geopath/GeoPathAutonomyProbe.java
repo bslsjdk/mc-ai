@@ -789,6 +789,7 @@ public final class GeoPathAutonomyProbe {
         }
         boolean toolsOk = toolNames.contains("state.get") && toolNames.contains("inventory.get")
                 && toolNames.contains("entities.get") && toolNames.contains("blocks.get")
+                && toolNames.contains("container.get")
                 && toolNames.contains("task.submit") && toolNames.contains("task.get");
         scenario("observation_tools_listed", toolsOk, "tools=" + toolNames);
 
@@ -830,6 +831,20 @@ public final class GeoPathAutonomyProbe {
                         + " player=" + obsPlayer(stObs) + " ageMs=" + stObs.get("ageMs")
                         + " fresh=" + stObs.get("fresh") + " connected=" + stObs.get("connected"));
 
+        boolean envOk = stPlayer.has("timeOfDay") && stPlayer.has("rainLevel")
+                && stPlayer.has("thunderLevel") && stPlayer.has("difficulty")
+                && stPlayer.get("timeOfDay").isJsonPrimitive()
+                && stPlayer.get("rainLevel").isJsonPrimitive()
+                && stPlayer.get("thunderLevel").isJsonPrimitive()
+                && stPlayer.get("difficulty").isJsonPrimitive()
+                && stPlayer.get("timeOfDay").getAsLong() >= 0 && stPlayer.get("timeOfDay").getAsLong() <= 24000
+                && stPlayer.get("rainLevel").getAsDouble() >= 0.0 && stPlayer.get("rainLevel").getAsDouble() <= 1.0
+                && stPlayer.get("thunderLevel").getAsDouble() >= 0.0 && stPlayer.get("thunderLevel").getAsDouble() <= 1.0
+                && !stPlayer.get("difficulty").getAsString().isBlank();
+        scenario("state_environment_values", envOk,
+                "timeOfDay=" + stPlayer.get("timeOfDay") + " rainLevel=" + stPlayer.get("rainLevel")
+                        + " thunderLevel=" + stPlayer.get("thunderLevel") + " difficulty=" + stPlayer.get("difficulty"));
+
         JsonObject invObs = observeInventory();
         JsonObject slot0 = slotByIndex(invObs, 0), slot1 = slotByIndex(invObs, 1);
         JsonObject slot2 = slotByIndex(invObs, 2), slot3 = slotByIndex(invObs, 3);
@@ -866,6 +881,56 @@ public final class GeoPathAutonomyProbe {
                 "breakTarget=" + stoneTok + " airRef=" + airTok + " placeBefore=" + placeTokBefore
                         + " cobbleRef=" + cobbleTok + " fresh=" + blkObs.get("fresh")
                         + " volume=" + ((bx + 4 - (bx - 1) + 1) * 3 * 8));
+
+        // container.get: open=false when no menu, open=true with inventory menu after open_inventory, back to false after close_screen
+        JsonObject cClosed = mcpTool("container.get", new JsonObject());
+        boolean cClosedOk = cClosed.has("open") && !cClosed.get("open").getAsBoolean()
+                && cClosed.has("slots") && cClosed.get("slots").isJsonArray()
+                && cClosed.has("size") && cClosed.get("size").getAsInt() == 0;
+        JsonObject openCmd = new JsonObject();
+        openCmd.addProperty("type", "open_inventory");
+        rpc("client.command", openCmd);
+        JsonObject cOpen = new JsonObject();
+        long cDeadline = System.currentTimeMillis() + 4000L;
+        while (System.currentTimeMillis() < cDeadline) {
+            Thread.sleep(150);
+            try {
+                JsonObject c = mcpTool("container.get", new JsonObject());
+                if (c.has("open") && c.get("open").getAsBoolean()) { cOpen = c; break; }
+            } catch (Exception ignored) {
+                // screen/command may still be settling
+            }
+        }
+        boolean cOpenOk = cOpen.has("open") && cOpen.get("open").getAsBoolean()
+                && cOpen.has("size") && cOpen.get("size").getAsInt() > 0
+                && cOpen.has("slots") && cOpen.get("slots").isJsonArray()
+                && cOpen.has("fresh") && cOpen.get("fresh").getAsBoolean()
+                && cOpen.has("containerId");
+        JsonObject closeCmd = new JsonObject();
+        closeCmd.addProperty("type", "close_screen");
+        rpc("client.command", closeCmd);
+        JsonObject cAfter = new JsonObject();
+        long cAfterDeadline = System.currentTimeMillis() + 4000L;
+        while (System.currentTimeMillis() < cAfterDeadline) {
+            Thread.sleep(150);
+            try {
+                JsonObject c = mcpTool("container.get", new JsonObject());
+                if (c.has("open") && !c.get("open").getAsBoolean()) {
+                    cAfter = c;
+                    JsonObject stNow = observeState();
+                    if (stNow.has("player") && stNow.getAsJsonObject("player").has("controllable")
+                            && stNow.getAsJsonObject("player").get("controllable").getAsBoolean()) break;
+                }
+            } catch (Exception ignored) {
+                // close/state may still be settling
+            }
+        }
+        boolean cAfterOk = cAfter.has("open") && !cAfter.get("open").getAsBoolean()
+                && cAfter.has("slots") && cAfter.get("slots").isJsonArray();
+        scenario("container_get_open_closed", cClosedOk && cOpenOk && cAfterOk,
+                "closed=" + cClosed + " openSize=" + (cOpen.has("size") ? cOpen.get("size") : "?")
+                        + " containerId=" + (cOpen.has("containerId") ? cOpen.get("containerId") : "?")
+                        + " afterOpen=" + (cAfter.has("open") ? cAfter.get("open") : "?"));
 
         // observation error semantics (RPC)
         String errNoToken = "";
