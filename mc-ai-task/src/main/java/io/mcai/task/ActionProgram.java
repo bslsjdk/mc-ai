@@ -268,7 +268,7 @@ public final class ActionProgram {
         }
         private final class PrimF implements Frame {
             final Node node; final String path;
-            long waitLeft = -1; boolean started; String actionId = ""; String selectActionId = "";
+            long waitLeft = -1; boolean started; int lookTicks; String actionId = ""; String selectActionId = "";
             PrimF(Node node, String path) { this.node = node; this.path = path; }
             public String path() { return path; }
         }
@@ -475,9 +475,9 @@ public final class ActionProgram {
                     // DONE
                     stack.pop();
                     stepsCompleted++;
-                    // mark fallback success: pop enclosing Fallback frame
-                    while (stack.peek() instanceof FallbackF fb) {
-                        if (fb.idx > 0) { stack.pop(); } else break;
+                    // successful alternative/retry body pops enclosing Fallback/Retry frames
+                    while (stack.peek() instanceof FallbackF || stack.peek() instanceof RetryF) {
+                        stack.pop();
                     }
                 }
             } catch (RuntimeException e) {
@@ -498,7 +498,7 @@ public final class ActionProgram {
                 if (prim.waitLeft <= 0) return StepOutcome.DONE;
                 prim.waitLeft--;
                 currentStep = childLabel(n, 0);
-                return StepOutcome.WAIT;
+                return prim.waitLeft <= 0 ? StepOutcome.DONE : StepOutcome.WAIT;
             }
             if (n instanceof Move m) {
                 GeoPathTaskSession.MoveStatus st = host.move(m.goal(), m.mode(), totalTicks);
@@ -508,7 +508,9 @@ public final class ActionProgram {
             }
             if (n instanceof LookAt l) {
                 if (!prim.started) { prim.started = true; host.lookAt(l.yaw(), l.pitch()); }
-                return host.lookSettled(l.yaw(), l.pitch()) ? StepOutcome.DONE : StepOutcome.WAIT;
+                if (host.lookSettled(l.yaw(), l.pitch())) return StepOutcome.DONE;
+                if (++prim.lookTicks > 60) { fail("look timeout", TaskErrorCode.ACTION_TIMEOUT.name()); return StepOutcome.FAIL; }
+                return StepOutcome.WAIT;
             }
             if (n instanceof SelectSlot s) {
                 return runAction(prim, "select_slot", json("slot", s.slot()), ActionProgram.DEFAULT_ACTION_TIMEOUT_MS, nowMs);
@@ -582,21 +584,30 @@ public final class ActionProgram {
             failedStep = path;
             while (!stack.isEmpty()) {
                 Frame top = stack.peek();
-                if (top instanceof RetryF r && r.attempts < r.max) {
+                if (top instanceof RetryF r) {
                     stack.pop();
-                    stack.push(new RetryF(r.max, r.body, r.path));
-                    return true;
+                    if (r.attempts < r.max) {
+                        r.attempts++;
+                        stack.push(new PrimF(r.body, r.path));
+                        state = State.RUNNING;
+                        return true;
+                    }
+                    continue;
                 }
-                if (top instanceof FallbackF f && f.idx < f.alts.size()) {
-                    return true;
+                if (top instanceof FallbackF f) {
+                    if (f.idx < f.alts.size()) {
+                        stack.push(new PrimF(f.alts.get(f.idx++), f.path));
+                        state = State.RUNNING;
+                        return true;
+                    }
+                    stack.pop();
+                    continue;
                 }
                 stack.pop();
             }
-            if (state != State.FAILED) {
-                state = State.FAILED;
-                if (detail.isBlank()) detail = "action failed";
-                if (failureCode.isBlank()) failureCode = TaskErrorCode.ACTION_FAILED.name();
-            }
+            state = State.FAILED;
+            if (failureCode.isBlank()) failureCode = TaskErrorCode.ACTION_FAILED.name();
+            if (detail.isBlank()) detail = "action failed";
             return false;
         }
 

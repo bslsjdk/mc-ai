@@ -86,4 +86,49 @@ class ActionProgramTest {
         assertEquals(ActionProgram.Execution.State.COMPLETED, ex.state());
         assertTrue(rt.get("a-1").terminal());
     }
+
+    @Test
+    void retryAndFallbackRecoverAndAllFailTerminal() {
+        // Retry: WAIT then action fail once (entity missing -> REJECTED), second attempt succeeds via other branch? use fallback instead
+        String json = "{\"root\":{\"type\":\"FALLBACK\",\"alternatives\":[{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":0,\"z\":0}},{\"type\":\"WAIT\",\"ticks\":1}]}}";
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        ActionProgram.Execution ex = new ActionProgram.Execution(rt, "tf", ActionProgram.parse(js(json)));
+        Host host = new Host(); ex.start();
+        ex.tick(host, 0);
+        JsonObject cmd = sent.stream().filter(m -> "action_break".equals(m.get("type").getAsString())).findFirst().orElseThrow();
+        JsonObject rej = new JsonObject();
+        rej.addProperty("type", "action_result"); rej.addProperty("requestId", cmd.get("requestId").getAsString());
+        rej.addProperty("status", "REJECTED"); rej.addProperty("errorCode", "NOT_FOUND");
+        rt.onMessage(rej, 1);
+        for (int i = 0; i < 5 && ex.state() == ActionProgram.Execution.State.RUNNING; i++) ex.tick(host, 2 + i);
+        assertEquals(ActionProgram.Execution.State.COMPLETED, ex.state());
+        // all fail -> FAILED with failedStep
+        String failJson = "{\"root\":{\"type\":\"RETRY\",\"maxAttempts\":2,\"body\":{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":0,\"z\":0}}}}";
+        List<JsonObject> sent2 = new ArrayList<>();
+        ActionRuntime rt2 = new ActionRuntime(sent2::add);
+        ActionProgram.Execution ex2 = new ActionProgram.Execution(rt2, "t2", ActionProgram.parse(js(failJson)));
+        ex2.start();
+        for (int i = 0; i < 10 && ex2.state() == ActionProgram.Execution.State.RUNNING; i++) {
+            ex2.tick(host, 10 + i);
+            for (JsonObject m : new ArrayList<>(sent2)) {
+                if (!m.has("type") || !"action_break".equals(m.get("type").getAsString())) continue;
+                if (rt2.get("a-1") != null && rt2.get("a-1").terminal() && rt2.get("a-2") == null) {
+                    // first action already answered below
+                }
+            }
+            if (rt2.get("a-1") != null && !rt2.get("a-1").terminal()) {
+                JsonObject r = new JsonObject(); r.addProperty("type", "action_result");
+                r.addProperty("requestId", rt2.get("a-1").requestId); r.addProperty("status", "REJECTED"); r.addProperty("errorCode", "NOT_FOUND");
+                rt2.onMessage(r, 10 + i);
+            }
+            if (rt2.get("a-2") != null && !rt2.get("a-2").terminal()) {
+                JsonObject r = new JsonObject(); r.addProperty("type", "action_result");
+                r.addProperty("requestId", rt2.get("a-2").requestId); r.addProperty("status", "REJECTED"); r.addProperty("errorCode", "NOT_FOUND");
+                rt2.onMessage(r, 10 + i);
+            }
+        }
+        assertEquals(ActionProgram.Execution.State.FAILED, ex2.state());
+        assertFalse(ex2.failedStep().isBlank());
+    }
 }

@@ -52,6 +52,9 @@ public final class TaskManager {
         final long createdAtMs;
         ProgramCompiler.CompiledProgram program;
         GeoPathTaskSession session;
+        ActionProgram actionProgram;
+        ActionProgram.Execution actionExec;
+        JsonObject lastActionResult;
         TaskState state = TaskState.CREATED;
         int programVersion;
         int sessionVersionBase;
@@ -102,6 +105,7 @@ public final class TaskManager {
 
     private final TaskProgramParser parser;
     private final TaskHost host;
+    private final ActionRuntime actions;
     private final int maxHistory;
     private final int maxTasks;
     private final long idempotencyTtlMs;
@@ -122,13 +126,20 @@ public final class TaskManager {
     private String dimension;
 
     public TaskManager(TaskProgramParser parser, TaskHost host) {
-        this(parser, host, 32, 64, 600_000L, DEFAULT_TIMEOUT_MS, 0);
+        this(parser, host, 32, 64, 600_000L, DEFAULT_TIMEOUT_MS, 0, msg -> { });
     }
 
     public TaskManager(TaskProgramParser parser, TaskHost host, int maxHistory, int maxTasks,
                        long idempotencyTtlMs, long defaultTimeoutMs, int maxStepTicks) {
+        this(parser, host, maxHistory, maxTasks, idempotencyTtlMs, defaultTimeoutMs, maxStepTicks, msg -> { });
+    }
+
+    public TaskManager(TaskProgramParser parser, TaskHost host, int maxHistory, int maxTasks,
+                       long idempotencyTtlMs, long defaultTimeoutMs, int maxStepTicks,
+                       java.util.function.Consumer<JsonObject> actionSender) {
         this.parser = parser;
         this.host = host;
+        this.actions = new ActionRuntime(actionSender);
         this.maxHistory = Math.max(1, maxHistory);
         this.maxTasks = Math.max(1, maxTasks);
         this.idempotencyTtlMs = Math.max(1, idempotencyTtlMs);
@@ -198,7 +209,9 @@ public final class TaskManager {
                 throw new TaskException(TaskErrorCode.INTERNAL_ERROR, "stored idempotent snapshot unreadable");
             }
         }
-        ProgramCompiler.CompiledProgram compiled = parser.parse(program);
+        boolean actionMode = ActionProgram.containsAction(program);
+        ProgramCompiler.CompiledProgram compiled = actionMode ? null : parser.parse(program);
+        ActionProgram actionProgram = actionMode ? ActionProgram.parse(program) : null;
         long nonTerminal = (active != null ? 1 : 0) + queue.size();
         if (nonTerminal >= maxTasks) {
             throw new TaskException(TaskErrorCode.CONFLICT, "task capacity reached", "maxTasks=" + maxTasks);
@@ -206,6 +219,7 @@ public final class TaskManager {
         String taskId = "t-" + (++taskSequence) + "-" + Long.toHexString(System.nanoTime() & 0xffffffL);
         Task task = new Task(taskId, requestId, key, reqClient, sessionId, worldToken, dimension,
                 priority, timeoutMs, stepTimeout, nowMs, compiled);
+        task.actionProgram = actionProgram;
         task.updatedAtMs = nowMs;
         tasks.put(taskId, task);
         task.feedbackSeq = 1;
@@ -255,8 +269,16 @@ public final class TaskManager {
         Task t = require(taskId);
         if (t.terminal()) throw new TaskException(TaskErrorCode.TASK_ALREADY_TERMINAL, "task already terminal", t.state.name());
         if (t == active && t.state == TaskState.RUNNING) {
+            if (t.actionExec != null && actions.hasInFlight(t.taskId)) {
+                throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "action in flight; cannot pause safely",
+                        "actionId=" + (actions.activeForTask(t.taskId) == null ? "" : actions.activeForTask(t.taskId).actionId));
+            }
             accumulateActive(t, nowMs);
-            t.session.pause();
+            if (t.actionExec != null) {
+                if (!t.actionExec.pause(host)) throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "cannot pause execution");
+            } else {
+                t.session.pause();
+            }
             host.releaseInput();
             t.state = TaskState.PAUSED;
             t.needReplan = false;
@@ -272,7 +294,7 @@ public final class TaskManager {
         if (t.terminal()) throw new TaskException(TaskErrorCode.TASK_ALREADY_TERMINAL, "task already terminal", t.state.name());
         if (t != active && t.state == TaskState.QUEUED) throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "task is queued");
         if (t.state != TaskState.PAUSED) throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "task is not paused", t.state.name());
-        t.session.resume();
+        if (t.actionExec != null) t.actionExec.resume(); else t.session.resume();
         t.state = TaskState.RUNNING;
         t.activeStartedMs = nowMs;
         t.needReplan = false;
@@ -287,7 +309,12 @@ public final class TaskManager {
         if (t.terminal()) throw new TaskException(TaskErrorCode.TASK_ALREADY_TERMINAL, "task already terminal", t.state.name());
         if (t == active) {
             if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
-            t.session.cancel();
+            if (t.actionProgram != null) {
+                if (t.actionExec != null) t.actionExec.cancel(host);
+                actions.cancelTask(t.taskId, nowMs);
+            } else {
+                t.session.cancel();
+            }
             host.releaseInput();
             finish(t, TaskState.CANCELLED, nowMs, null, null, null);
             active = null;
@@ -316,7 +343,35 @@ public final class TaskManager {
         if (!params.has("program") || !params.get("program").isJsonObject()) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "program object required");
         }
-        ProgramCompiler.CompiledProgram compiled = parser.parse(params.getAsJsonObject("program"));
+        JsonObject newProgramJson = params.getAsJsonObject("program");
+        boolean newActionMode = ActionProgram.containsAction(newProgramJson);
+        if (t.actionProgram != null || newActionMode) {
+            if (t.actionProgram == null || !newActionMode) {
+                throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "cannot switch between navigation and action program modes");
+            }
+            ActionProgram newActionProgram = ActionProgram.parse(newProgramJson);
+            if (actions.hasInFlight(t.taskId)) {
+                throw new TaskException(TaskErrorCode.TASK_STATE_INVALID, "action in flight; cannot modify safely");
+            }
+            if (t == active && t.actionExec != null) {
+                boolean wasPaused = t.state == TaskState.PAUSED;
+                boolean ok = t.actionExec.modify(newActionProgram, expectedVersion, host);
+                if (!ok) throw new TaskException(TaskErrorCode.STALE_VERSION, "action executor rejected modify");
+                t.actionProgram = newActionProgram;
+                t.programVersion = t.actionExec.version();
+                t.state = wasPaused ? TaskState.PAUSED : TaskState.RUNNING;
+                if (wasPaused) t.needReplan = false;
+                t.currentStep = t.actionExec.currentStep();
+                t.trail = t.actionExec.currentStepPath();
+                touch(t, nowMs);
+                return snapshot(t);
+            }
+            t.actionProgram = newActionProgram;
+            t.programVersion = currentVersion + 1;
+            touch(t, nowMs);
+            return snapshot(t);
+        }
+        ProgramCompiler.CompiledProgram compiled = parser.parse(newProgramJson);
         if (t == active && t.session != null) {
             boolean wasPaused = t.state == TaskState.PAUSED;
             int sessionExpected = t.programVersion - t.sessionVersionBase;
@@ -361,6 +416,7 @@ public final class TaskManager {
     /** Wall-clock deadline check only; never advances the interpreter (called while idle). */
     public synchronized JsonObject checkTimeouts(long nowMs) {
         setNow(nowMs);
+        actions.tick(nowMs);
         Task t = active;
         if (t == null || t.terminal() || t.state != TaskState.RUNNING) return null;
         if (t.timeoutMs > 0 && activeElapsed(t, nowMs) >= t.timeoutMs) {
@@ -388,6 +444,7 @@ public final class TaskManager {
             timeout(t, nowMs);
             return snapshot(t);
         }
+        if (t.actionProgram != null) return tickAction(t, nowMs);
         try {
             long beforeTicks = t.totalTicks;
             long beforeSteps = t.stepsCompleted;
@@ -463,6 +520,97 @@ public final class TaskManager {
         }
     }
 
+    private JsonObject tickAction(Task t, long nowMs) {
+        ActionProgram.Execution ex = t.actionExec;
+        if (ex == null) {
+            JsonObject err = error(TaskErrorCode.EXECUTOR_ERROR, "action executor missing", "");
+            finish(t, TaskState.FAILED, nowMs, null, err, t.currentStep);
+            host.releaseInput();
+            active = null;
+            startNext(nowMs);
+            return snapshot(t);
+        }
+        try {
+            ActionProgram.Execution.Result r = ex.tick(host, nowMs);
+            t.totalTicks++;
+            t.updatedAtMs = nowMs;
+            t.trail = ex.currentStepPath() == null ? "" : ex.currentStepPath();
+            t.currentStep = ex.currentStep() == null ? "" : ex.currentStep();
+            t.stepsCompleted = ex.stepsCompleted();
+            t.currentStepTicks = ex.currentStepTicks();
+            t.stackDepth = ex.stackDepth();
+            if (ex.lastAction() != null) t.lastActionResult = ex.lastAction().toJson();
+            if (t.stepTimeoutTicks > 0 && t.currentStepTicks > t.stepTimeoutTicks) {
+                timeout(t, nowMs);
+                return snapshot(t);
+            }
+            if (r.state() == ActionProgram.Execution.State.COMPLETED) {
+                accumulateActive(t, nowMs);
+                JsonObject res = new JsonObject();
+                res.addProperty("state", "COMPLETED");
+                res.addProperty("detail", r.detail());
+                finish(t, TaskState.COMPLETED, nowMs, res, null, null);
+                host.releaseInput();
+                active = null;
+                activeState = TaskState.CREATED;
+                startNext(nowMs);
+                return snapshot(t);
+            }
+            if (r.state() == ActionProgram.Execution.State.FAILED) {
+                accumulateActive(t, nowMs);
+                String codeName = r.failureCode() == null || r.failureCode().isBlank()
+                        ? TaskErrorCode.ACTION_FAILED.name() : r.failureCode();
+                TaskErrorCode code;
+                try { code = TaskErrorCode.valueOf(codeName); } catch (IllegalArgumentException e) { code = TaskErrorCode.ACTION_FAILED; }
+                JsonObject err = error(code, r.detail() == null ? "action task failed" : r.detail(), r.failureCode());
+                err.addProperty("step", r.failedStep());
+                finish(t, TaskState.FAILED, nowMs, null, err, r.failedStep());
+                host.releaseInput();
+                active = null;
+                activeState = TaskState.CREATED;
+                startNext(nowMs);
+                return snapshot(t);
+            }
+            if (r.state() == ActionProgram.Execution.State.CANCELLED) {
+                accumulateActive(t, nowMs);
+                finish(t, TaskState.CANCELLED, nowMs, null, null, null);
+                host.releaseInput();
+                active = null;
+                activeState = TaskState.CREATED;
+                startNext(nowMs);
+                return snapshot(t);
+            }
+            t.feedbackSeq++;
+            activeState = t.state;
+            return snapshot(t);
+        } catch (RuntimeException e) {
+            accumulateActive(t, nowMs);
+            JsonObject err = error(TaskErrorCode.EXECUTOR_ERROR, "action executor error", String.valueOf(e));
+            finish(t, TaskState.FAILED, nowMs, null, err, t.currentStep);
+            host.releaseInput();
+            active = null;
+            activeState = TaskState.CREATED;
+            startNext(nowMs);
+            return snapshot(t);
+        }
+    }
+
+    public synchronized void onBridgeMessage(JsonObject msg, long nowMs) {
+        actions.onMessage(msg, nowMs);
+        actions.tick(nowMs);
+    }
+
+    public ActionRuntime actions() { return actions; }
+
+    public synchronized JsonObject serviceMetrics(long nowMs) {
+        JsonObject o = actions.metrics();
+        Object tasksCount = new com.google.gson.JsonPrimitive(tasks.size());
+        o.add("tasks", (com.google.gson.JsonElement) tasksCount);
+        o.addProperty("activeTaskId", active == null ? "" : active.taskId);
+        o.addProperty("queueLength", queue.size());
+        return o;
+    }
+
     public synchronized void onClientDisconnected(long nowMs) {
         failAll(nowMs, TaskState.FAILED, TaskErrorCode.CLIENT_DISCONNECTED, "client disconnected");
         connected = false;
@@ -492,6 +640,7 @@ public final class TaskManager {
 
     private void failAll(long nowMs, TaskState terminal, TaskErrorCode code, String message) {
         setNow(nowMs);
+        actions.cancelAll(nowMs);
         List<Task> all = new ArrayList<>();
         if (active != null && !active.terminal()) all.add(active);
         all.addAll(queue);
@@ -512,7 +661,10 @@ public final class TaskManager {
 
     private void timeout(Task t, long nowMs) {
         if (t.state == TaskState.RUNNING) accumulateActive(t, nowMs);
-        if (t.session != null) {
+        actions.cancelTask(t.taskId, nowMs);
+        if (t.actionExec != null) {
+            try { t.actionExec.cancel(host); } catch (RuntimeException ignored) { }
+        } else if (t.session != null) {
             try { t.session.cancel(); } catch (RuntimeException ignored) { }
         }
         JsonObject err = error(TaskErrorCode.TIMEOUT, "task timed out", t.stepTimeoutTicks > 0 && t.stepTicks > t.stepTimeoutTicks ? "stepTimeoutTicks" : "timeoutMs");
@@ -542,6 +694,23 @@ public final class TaskManager {
     }
 
     private void startTask(Task t, long nowMs) {
+        if (t.actionProgram != null) {
+            t.actionExec = new ActionProgram.Execution(actions, t.taskId, t.actionProgram);
+            t.actionExec.start();
+            t.programVersion = t.actionExec.version();
+            t.state = TaskState.RUNNING;
+            t.startedAtMs = nowMs;
+            t.activeStartedMs = nowMs;
+            t.activeElapsedMs = 0;
+            t.trail = t.actionExec.currentStepPath();
+            t.currentStep = t.actionExec.currentStep();
+            t.stepTicks = 0;
+            t.updatedAtMs = nowMs;
+            t.feedbackSeq++;
+            active = t;
+            activeState = t.state;
+            return;
+        }
         if (t.session == null) t.session = new GeoPathTaskSession(t.program);
         t.sessionVersionBase = t.programVersion;
         t.session.start();
@@ -647,15 +816,18 @@ public final class TaskManager {
         o.addProperty("worldToken", t.worldToken);
         o.addProperty("dimension", t.dimension);
         o.addProperty("state", t.state.name());
-        int version = t == active && t.session != null ? t.sessionVersionBase + t.session.version() : t.programVersion;
+        int version = t == active && t.session != null && t.actionProgram == null
+                ? t.sessionVersionBase + t.session.version() : t.programVersion;
         o.addProperty("programVersion", version);
         o.addProperty("feedbackSeq", t.feedbackSeq);
         String trail = t.trail;
         String current = t.currentStep;
+        int versionField = t == active && t.session != null ? t.sessionVersionBase + t.session.version() : t.programVersion;
+        if (t.actionProgram != null) versionField = t.programVersion;
         long stepsCompleted = t.stepsCompleted;
         long stepTicks = t.stepTicks;
         int stackDepth = t.stackDepth;
-        if (t == active && t.session != null) {
+        if (t == active && t.session != null && t.actionProgram == null) {
             GeoPathTaskSession.Progress pr = t.session.progress();
             trail = pr.currentStepPath() == null ? "" : pr.currentStepPath();
             current = pr.currentStep();
@@ -700,6 +872,17 @@ public final class TaskManager {
             if (queue.get(i) == t) pos = i + 1;
         }
         if (pos > 0) o.addProperty("queuePosition", pos); else o.add("queuePosition", JsonNull.INSTANCE);
+        JsonObject currentAction = t == active && t.actionExec != null ? actions.currentActionJson(t.taskId) : null;
+        o.add("currentAction", currentAction == null ? JsonNull.INSTANCE : currentAction);
+        o.add("lastActionResult", t.lastActionResult == null ? JsonNull.INSTANCE : t.lastActionResult);
+        o.add("actions", actions.actionsJson(t.taskId));
+        String errCode = t.error != null && t.error.has("code") ? t.error.get("code").getAsString() : "";
+        o.addProperty("errorCode", errCode);
+        o.addProperty("lastErrorCode", errCode);
+        o.addProperty("lastErrorMessage", t.error != null && t.error.has("message") ? t.error.get("message").getAsString() : "");
+        o.addProperty("actionQueueLength", actions.queueLength());
+        o.add("pendingActionId", currentAction == null ? JsonNull.INSTANCE : currentAction.get("actionId"));
+        o.add("metrics", actions.metrics());
         return o;
     }
 
