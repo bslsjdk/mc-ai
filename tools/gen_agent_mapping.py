@@ -533,7 +533,6 @@ def main():
     level_base = need(classes, "net.minecraft.world.level.Level")
     level_accessor = classes.get("net.minecraft.world.level.LevelAccessor")
     for key, cls, sig in [
-            ("level.getDayTime", level_base, "long getDayTime()"),
             ("level.getRainLevel", level_base, "float getRainLevel(float)"),
             ("level.getThunderLevel", level_base, "float getThunderLevel(float)"),
             ("level.getDifficulty", level_accessor if level_accessor is not None else level_base,
@@ -545,6 +544,18 @@ def main():
             found = try_pick(level_base, sig)
         if found is not None:
             put(key, found)
+    # day time: 1.21.1 has Level.getDayTime(); 26.x may only expose LevelAccessor.dayTime().
+    day_classes = [level_base, level, level_accessor] if level_accessor is not None else [level_base, level]
+    day_found = None
+    for sig in ("long getDayTime()", "long dayTime()"):
+        for cls in day_classes:
+            day_found = try_pick(cls, sig)
+            if day_found is not None:
+                break
+        if day_found is not None:
+            break
+    if day_found is not None:
+        put("level.getDayTime", day_found)
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
     put("level.getEntity", pick_args(level, "getEntity"))
