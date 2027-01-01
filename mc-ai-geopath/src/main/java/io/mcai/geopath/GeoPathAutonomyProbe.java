@@ -858,7 +858,10 @@ public final class GeoPathAutonomyProbe {
                 && capsModes.has("WALK") && capsModes.get("WALK").getAsBoolean()
                 && capsModes.has("SWIM") && !capsModes.get("SWIM").getAsBoolean()
                 && caps.has("mcai") && caps.getAsJsonObject("mcai").has("actions")
-                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").size() >= 5;
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").size() >= 11
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").toString().contains("drop_item")
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").toString().contains("open_inventory")
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").toString().contains("click_slot");
         scenario("capabilities_get", capsOk,
                 "version=" + caps.get("geopath3dVersion") + " entries="
                         + (capsGeo.has("entries") ? capsGeo.getAsJsonArray("entries").size() : "?")

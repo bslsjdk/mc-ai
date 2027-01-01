@@ -12,4 +12,4 @@
 - `CLICK_SLOT {slot 0..255, button 0..8=0, clickType=PICKUP|QUICK_MOVE|SWAP|THROW|QUICK_CRAFT|PICKUP_ALL|CLONE, timeoutMs?}`：发 `click_container_slot`；前置 container 快照，完成后等 3 ticks 再看 container，要求 open=true、containerId 不变、slots 确有变化（changedSlots 记录）；无变化 MISMATCH，观察不足 UNVERIFIED；最多 3 次验证重试。
 - `MOVE_ITEM {fromSlot,toSlot,button?,timeoutMs?}`：发 `inventory_move`；同样容器前后快照验证 changedSlots>0。
 - `EQUIP_ITEM {slot,armorSlot,button?,timeoutMs?}`：发 `inventory_equip`；同样容器前后快照验证 changedSlots>0。
-- 语义：`open=true,size=46,containerId=0` 表示玩家背包屏幕（`open_inventory`）；容器/工作台打开时对应容器菜单；`open=false,size=0,slots=[]` 表示无屏幕，不伪造空容器（见 STAGE8-OBSERVATION-API）。真机 2x2 合成/3x3/熔炉探针与 ATTACK/生存从零链待跑；本地 mc-ai-task 47/47、agent 边界 token 扫描 0 命中。
+- 语义：`open=true,size=46,containerId=0` 表示玩家背包屏幕（`open_inventory`）；容器/工作台打开时对应容器菜单；`open=false,size=0,slots=[]` 表示无屏幕，不伪造空容器（见 STAGE8-OBSERVATION-API）。`capabilities.get` 的 `mcai.actions` 已更新为 11 个（含 drop_item/open_inventory/close_screen/click_slot/move_item/equip_item）；真机 2x2 合成/3x3/熔炉探针与 ATTACK/生存从零链待跑；本地 mc-ai-task 47/47、agent 边界 token 扫描 0 命中。

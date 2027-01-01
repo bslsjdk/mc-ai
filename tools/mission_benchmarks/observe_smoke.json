@@ -1,0 +1,8 @@
+{"name": "observe_smoke", "description": "Model-independent observation benchmark: capabilities, state, inventory, entities, blocks, container, metrics; no world mutation.", "steps": [
+  {"call": "capabilities.get", "params": {}},
+  {"observe": "state.get"},
+  {"observe": "inventory.get"},
+  {"observe": "entities.get", "arguments": {"radius": 8}},
+  {"observe": "container.get"},
+  {"call": "service.metrics", "params": {}}
+]}

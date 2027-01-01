@@ -333,7 +333,8 @@ public final class ObservationBroker {
         out.add("geopath3d", geo);
         JsonObject mcai = new JsonObject();
         JsonArray actions = new JsonArray();
-        for (String a : List.of("select_slot", "break_block", "place_block", "use_item", "interact_entity")) actions.add(a);
+        for (String a : List.of("select_slot", "break_block", "place_block", "use_item", "interact_entity",
+                "drop_item", "open_inventory", "close_screen", "click_slot", "move_item", "equip_item")) actions.add(a);
         mcai.add("actions", actions);
         JsonArray obs = new JsonArray();
         for (String o : List.of("state.get", "inventory.get", "entities.get", "blocks.get", "container.get")) obs.add(o);
