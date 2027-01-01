@@ -64,3 +64,9 @@
 - 下界/末地/末影龙完整通关受模型能力/世界随机/时长影响；先交可重复真实生存分段任务，如未完整通关如实标注。
 - GeoPath3D 新运动能力（SWIM/CLIMB/载具）需 B 在 GeoPath3D 实现/发布新版本并 pin 证据；A 不自行升级。
 - 真实客户端三版本/长稳/最终 CI 由 lead 协调触发与核对；本审计先给基线，不以计划冒充实测。
+
+
+## 7. 真机证据（mission，截至 aff2e56 前代码树）
+- **三版本 full 全绿**：run `53214094907`（`mission/autonomy` @`ebb898a`）三 jobs success：1.21.1 art `18431900781`（timeOfDay=377/rain0/thunder0/peaceful）、26.3 art `18430689802`（timeOfDay=363）、26.4.1 art `18431970424`（timeOfDay=535）；三版本 `capabilities_get ok version=0.6.0 entries=17 swimRequestMode=false actions=5`（该次 probe 断言时 actions 仍为 5；后续 aff2e56 起 capabilities actions 更新为 11，待下一轮真机断言）、`container_get_open_closed ok`（closed open=false/size0→open open=true size46/containerId0→afterOpen=false）、Stage8 全部场景 `GEO_AUTONOMY_PROBE_OK/TASK_AUTONOMY_E2E_OK`。
+- 已验证：26.x `timeOfDay` clock 路径、GeoPath3D v0.6.0 pin/capabilities.get、1.21.1 回归、container.get/env 字段。
+- 尚未真机验证（仅本地单测/编译）：DROP_ITEM、OPEN_INVENTORY、CLOSE_SCREEN、CLICK_SLOT、MOVE_ITEM、EQUIP_ITEM、ATTACK_ENTITY、2x2 玩家背包合成/工作台/熔炉真实动作链、真实生存从零基准、reference client 真机运行、60min+ soak/客户端周期 RSS 采样；不得写已验证。
