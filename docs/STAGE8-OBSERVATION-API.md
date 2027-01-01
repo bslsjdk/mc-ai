@@ -48,3 +48,9 @@ reader EOF → `onClientDisconnected`（旧任务 FAILED/`CLIENT_DISCONNECTED`�
 ## 7. B 证据与最终代码树
 - B 最终证据：`tools/STAGE8-B-EVIDENCE.md`（`stage8/client` `48cd869`，含三版本 E2E、自动重连、30min soak 数据、fixture 经验：milk_bucket stack1 槽位、掉落物清理、PlanA before/after、Wait/Observation 时序等）。
 - 权威代码树：integration `5e547ffb` = A `64a6a2c` + B `3513409`；之后提交仅 `docs/STAGE8-*`/`README`/`tools/STAGE8-B-EVIDENCE.md`/交接证据变化，无产品代码变化。最终完整 Java CI 以本分支最终 head 为准（结果未出前不填）。
+
+
+## 8. 总任务增量：container.get（mission/autonomy）
+- 新增工具 `/rpc`+MCP `container.get {x?,y?,z?,timeoutMs?}`：经主循环 outbox 发 `request_container`，匹配 `container_snapshot`（requestId `obs-api-N`）；响应含 `open`（新加：当前是否打开容器/菜单，false 时 slots 为空不能当“空容器”）、`size`、`slots`（slot/itemId/count/components）、`containerId`（打开时）、`enchantOptions`（若适用）、`fresh/observedAtMs/clientId/sessionId/worldToken/dimension`。未打开时 `open=false` 明确可观察性语义，不伪造空容器。Agent `BridgeHooks.handleRequestContainer` 增加 additive `open` 字段；现有请求/响应向后兼容。
+- 观察工具现共 5 个（state/inventory/entities/blocks/container）+ 8 任务工具（13 MCP tools）；本地 mc-ai-task 43/43。
+- 仍待：state 的 timeOfDay/weather/difficulty（agent 尚未发）、装备/offhand 枚举核对、真实客户端容器打开/关闭/配方动作验证。详见 `docs/MISSION-AUDIT.md` 优先级。

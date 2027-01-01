@@ -186,7 +186,8 @@ public final class ObservationBroker {
             }
             if ("inventory_snapshot".equals(type) && "inventory".equals(p.kind)
                     || "blocks_snapshot".equals(type) && "blocks".equals(p.kind)
-                    || "entities_snapshot".equals(type) && "entities".equals(p.kind)) {
+                    || "entities_snapshot".equals(type) && "entities".equals(p.kind)
+                    || "container_snapshot".equals(type) && "container".equals(p.kind)) {
                 pending.remove(requestId);
                 completeSnapshot(p, msg, nowMs);
                 return;
@@ -291,6 +292,17 @@ public final class ObservationBroker {
         req.addProperty("radius", radius);
         long waitMs = timeoutMs(params);
         return request("entities", "entities", req, waitMs);
+    }
+
+    public JsonObject containerGet(JsonObject params) {
+        JsonObject req = new JsonObject();
+        if (params != null) {
+            if (params.has("x")) req.addProperty("x", intReq(params, "x"));
+            if (params.has("y")) req.addProperty("y", intReq(params, "y"));
+            if (params.has("z")) req.addProperty("z", intReq(params, "z"));
+        }
+        long waitMs = timeoutMs(params);
+        return request("container", "container", req, waitMs);
     }
 
     public JsonObject blocksGet(JsonObject params) {

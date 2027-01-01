@@ -2102,6 +2102,7 @@ public final class BridgeHooks {
         if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
         if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
         snapshot.addProperty("size", size);
+        snapshot.addProperty("open", menu != null);
         if (menu != null && containerMenuIdField != null) {
             snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
         }

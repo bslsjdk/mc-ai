@@ -152,4 +152,33 @@ class ObservationBrokerTest {
                 "observationsTimedOut", "observationsStale", "observationsIgnored", "observationsRejected",
                 "observationsMaxPending", "observationConnected")) assertTrue(broker.metrics().has(k), k);
     }
+
+    @Test
+    void containerGetOpenAndUnopenedSemantics() throws Exception {
+        ready("s1");
+        Future<JsonObject> f = pool.submit(() -> broker.containerGet(new JsonObject()));
+        while (last("request_container") == null) Thread.sleep(10);
+        String rid = last("request_container").get("requestId").getAsString();
+        assertTrue(rid.startsWith("obs-api-"));
+        JsonObject snap = js("{\"type\":\"container_snapshot\",\"requestId\":\"" + rid
+                + "\",\"size\":3,\"open\":true,\"slots\":[{\"slot\":0,\"itemId\":\"minecraft:iron_ingot\",\"count\":2}]}");
+        broker.onMessage(snap, 1500);
+        JsonObject got = f.get(2, TimeUnit.SECONDS);
+        assertTrue(got.get("open").getAsBoolean());
+        assertEquals(3, got.get("size").getAsInt());
+        assertTrue(got.get("fresh").getAsBoolean());
+        Future<JsonObject> closed = pool.submit(() -> broker.containerGet(new JsonObject()));
+        long deadline = System.currentTimeMillis() + 2000;
+        while (System.currentTimeMillis() < deadline) {
+            JsonObject req = last("request_container");
+            if (req != null && !req.get("requestId").getAsString().equals(rid)) break;
+            Thread.sleep(10);
+        }
+        String rid2 = last("request_container").get("requestId").getAsString();
+        broker.onMessage(js("{\"type\":\"container_snapshot\",\"requestId\":\"" + rid2
+                + "\",\"size\":0,\"open\":false,\"slots\":[]}"), 1600);
+        JsonObject none = closed.get(2, TimeUnit.SECONDS);
+        assertFalse(none.get("open").getAsBoolean());
+        assertEquals(0, none.get("size").getAsInt());
+    }
 }

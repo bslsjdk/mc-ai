@@ -238,6 +238,8 @@ public final class TaskMcpEndpoint implements AutoCloseable {
                 entitiesSchema()));
         arr.add(tool("inventory.get", "Observe the real inventory snapshot (with optional timeoutMs).",
                 inventorySchema()));
+        arr.add(tool("container.get", "Observe the currently open container/menu snapshot (open=false when none).",
+                containerSchema()));
         JsonObject out = new JsonObject();
         out.add("tools", arr);
         return out;
@@ -302,6 +304,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
             case "blocks.get" -> requireObservations().blocksGet(params);
             case "entities.get" -> requireObservations().entitiesGet(params);
             case "inventory.get" -> requireObservations().inventoryGet(params);
+            case "container.get" -> requireObservations().containerGet(params);
             case "client.command" -> clientCommand(params);
             case "service.metrics" -> serviceMetrics();
             default -> throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unknown method", method);
@@ -389,7 +392,7 @@ public final class TaskMcpEndpoint implements AutoCloseable {
 
     private static boolean isAllowedTool(String name) {
         return name.startsWith("task.") || "state.get".equals(name) || "blocks.get".equals(name)
-                || "entities.get".equals(name) || "inventory.get".equals(name);
+                || "entities.get".equals(name) || "inventory.get".equals(name) || "container.get".equals(name);
     }
 
     private ObservationBroker requireObservations() {
@@ -397,6 +400,13 @@ public final class TaskMcpEndpoint implements AutoCloseable {
             throw new TaskException(TaskErrorCode.NOT_READY, "observation API is not attached to this endpoint");
         }
         return observations;
+    }
+
+    private static JsonObject containerSchema() {
+        JsonObject props = new JsonObject();
+        props.add("x", prop("integer")); props.add("y", prop("integer")); props.add("z", prop("integer"));
+        props.add("timeoutMs", prop("integer"));
+        return objectSchema(props, List.of());
     }
 
     private static JsonObject blocksSchema() {
