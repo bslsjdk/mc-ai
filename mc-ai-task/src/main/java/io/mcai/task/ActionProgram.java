@@ -377,7 +377,7 @@ public final class ActionProgram {
                     if (top == null) { state = State.COMPLETED; detail = "program complete"; currentStep = "COMPLETED"; return result(); }
                     if (top instanceof SeqF seq) {
                         if (seq.idx >= seq.steps.size()) { stack.pop(); continue; }
-                        Node child = seq.steps.get(seq.idx);
+                        Node child = seq.steps.get(seq.idx++);
                         String childPath = seq.path.isEmpty() ? childLabel(child, 0) : seq.path + "/" + childLabel(child, seq.idx);
                         stack.push(new PrimF(child, childPath));
                         continue;
