@@ -5,3 +5,11 @@
 - 语义：先观察 `inventory.get` 做前置（`slot` 省略时用 selectedSlot；该槽位必须确实是 `item`，否则 `REJECTED/PRECONDITION_FAILED`，不发送 `action_drop`）；随后发送真实 `action_drop {slot?,fullStack?}`；`COMPLETED` 后等待 3 个 player_state tick 并观察 inventory；非 fullStack 要求 item 总数减少 >=1，fullStack 要求减少 >= 前置该槽位堆叠数；证据不足 `UNVERIFIED`，数量不对 `MISMATCH`（库存同步可重试最多5次）；取消/超时/非幂等重试规则沿用 ActionRuntime（TIMEOUT/FAILED/CANCELLED 记歧义签名，Retry/Fallback 同签名 `NON_IDEMPOTENT_RETRY`）。`action_drop` 带 slot 时 BridgeHooks 会选中该快捷栏槽位（真实副作用）；前置失败不发送。
 - 测试：`Stage8ReliabilityTest.dropItemPreflightAndInventoryVerification`（正确前置发送+完成后 inventory 5→4 VERIFIED；错槽位 REJECTED/PRECONDITION_FAILED 不发 action_drop）；parser 验证。真实客户端验证待做（空手/手持 log 采集、掉落物观察/拾取、2x2 合成链）。
 - 后续：OPEN_INVENTORY/CLICK_SLOT/CLOSE_SCREEN（2x2 合成/容器）、MOVE/EQUIP、ATTACK_ENTITY（真实 health/dead/掉落后置）、CRAFT/SMELT/TRADE；均复用 ActionRuntime 前置/后置/取消/非幂等。
+
+## 容器/背包动作（已实现待真机）
+- `OPEN_INVENTORY {}`：发 `open_inventory`（BridgeHooks 新增 requestId ack）；前置 `request_container`，完成后等 3 ticks 再 `request_container`，验证 `open=true`；失败/超时复用 ActionRuntime。
+- `CLOSE_SCREEN {}`：发 `close_screen`（加 requestId ack）；完成等 3 ticks 后 `request_container`，验证 `open=false`。
+- `CLICK_SLOT {slot 0..255, button 0..8=0, clickType=PICKUP|QUICK_MOVE|SWAP|THROW|QUICK_CRAFT|PICKUP_ALL|CLONE, timeoutMs?}`：发 `click_container_slot`；前置 container 快照，完成后等 3 ticks 再看 container，要求 open=true、containerId 不变、slots 确有变化（changedSlots 记录）；无变化 MISMATCH，观察不足 UNVERIFIED；最多 3 次验证重试。
+- `MOVE_ITEM {fromSlot,toSlot,button?,timeoutMs?}`：发 `inventory_move`；同样容器前后快照验证 changedSlots>0。
+- `EQUIP_ITEM {slot,armorSlot,button?,timeoutMs?}`：发 `inventory_equip`；同样容器前后快照验证 changedSlots>0。
+- 语义：`open=true,size=46,containerId=0` 表示玩家背包屏幕（`open_inventory`）；容器/工作台打开时对应容器菜单；`open=false,size=0,slots=[]` 表示无屏幕，不伪造空容器（见 STAGE8-OBSERVATION-API）。真机 2x2 合成/3x3/熔炉探针与 ATTACK/生存从零链待跑；本地 mc-ai-task 47/47、agent 边界 token 扫描 0 命中。
