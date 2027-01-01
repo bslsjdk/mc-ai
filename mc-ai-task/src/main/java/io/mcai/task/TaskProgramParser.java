@@ -87,7 +87,7 @@ public final class TaskProgramParser {
         };
     }
 
-    private Condition parseCondition(JsonObject o, int depth) {
+    static Condition parseCondition(JsonObject o, int depth) {
         if (depth > MAX_DEPTH) throw new TaskException(TaskErrorCode.PROGRAM_INVALID, "condition depth exceeded", "max=" + MAX_DEPTH);
         String type = str(o, "type").toUpperCase(java.util.Locale.ROOT);
         return switch (type) {
@@ -118,7 +118,7 @@ public final class TaskProgramParser {
         };
     }
 
-    private GoalSpec parseGoal(JsonObject o) {
+    static GoalSpec parseGoal(JsonObject o) {
         String type = str(o, "type").toUpperCase(java.util.Locale.ROOT);
         return switch (type) {
             case "WORLD_POSITION" -> new GoalSpec.WorldPosition(
@@ -128,7 +128,7 @@ public final class TaskProgramParser {
         };
     }
 
-    private static MovementMode parseMode(String raw) {
+    static MovementMode parseMode(String raw) {
         return switch (raw == null || raw.isBlank() ? "WALK" : raw.toUpperCase(java.util.Locale.ROOT)) {
             case "WALK" -> MovementMode.WALK;
             case "SPRINT" -> MovementMode.SPRINT;
@@ -156,42 +156,42 @@ public final class TaskProgramParser {
         return out;
     }
 
-    private static JsonObject obj(JsonObject o, String key) {
+    static JsonObject obj(JsonObject o, String key) {
         if (!o.has(key) || !o.get(key).isJsonObject()) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "missing object field: " + key);
         }
         return o.getAsJsonObject(key);
     }
 
-    private static JsonArray arr(JsonObject o, String key) {
+    static JsonArray arr(JsonObject o, String key) {
         if (!o.has(key) || !o.get(key).isJsonArray()) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "missing array field: " + key);
         }
         return o.getAsJsonArray(key);
     }
 
-    private static String str(JsonObject o, String key) {
+    static String str(JsonObject o, String key) {
         if (!o.has(key) || !o.get(key).isJsonPrimitive()) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "missing string field: " + key);
         }
         return o.get(key).getAsString();
     }
 
-    private static int intVal(JsonObject o, String key) {
+    static int intVal(JsonObject o, String key) {
         if (!o.has(key) || !o.get(key).isJsonPrimitive()) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "missing int field: " + key);
         }
         return o.get(key).getAsInt();
     }
 
-    private static long longVal(JsonObject o, String key) {
+    static long longVal(JsonObject o, String key) {
         if (!o.has(key) || !o.get(key).isJsonPrimitive()) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "missing long field: " + key);
         }
         return o.get(key).getAsLong();
     }
 
-    private static double dblVal(JsonObject o, String key) {
+    static double dblVal(JsonObject o, String key) {
         if (!o.has(key) || !o.get(key).isJsonPrimitive()) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "missing number field: " + key);
         }

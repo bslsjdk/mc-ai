@@ -112,6 +112,13 @@ public final class TaskServiceMain {
         host.applyMessage(firstPlayerMsg);
         java.util.concurrent.atomic.AtomicLong blockReqSeq = new java.util.concurrent.atomic.AtomicLong();
         String pendingBlockReq = "";
+        if (host.lastState() != null && host.lastState().controllable()) {
+            int px = (int) Math.floor(host.lastState().x());
+            int py = (int) Math.floor(host.lastState().y());
+            int pz = (int) Math.floor(host.lastState().z());
+            host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+            pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+        }
         boolean snapshotSeen = false;
         long initialDeadline = System.currentTimeMillis() + 60_000L;
         while (!snapshotSeen) {
@@ -151,8 +158,15 @@ public final class TaskServiceMain {
                 }
             }
         }
+        BlockingQueue<JsonObject> actionOutbox = new LinkedBlockingQueue<>(4096);
+        java.util.function.Consumer<JsonObject> actionSender = msg -> {
+            if (!actionOutbox.offer(msg)) {
+                // Never silently drop a command: surface as ACTION_QUEUE_FULL so the action fails explicitly.
+                throw new TaskException(TaskErrorCode.ACTION_QUEUE_FULL, "action outbox full");
+            }
+        };
         TaskManager manager = new TaskManager(new TaskProgramParser(), host, maxHistory, maxTasks,
-                idemTtl, defaultTimeout, maxStepTicks);
+                idemTtl, defaultTimeout, maxStepTicks, actionSender);
         BlockingQueue<String> testCommands = new LinkedBlockingQueue<>();
         TaskMcpEndpoint api = new TaskMcpEndpoint(manager, testCommands::offer, allowTestCommands);
         api.start();
@@ -195,6 +209,15 @@ public final class TaskServiceMain {
                     break;
                 }
             }
+            JsonObject outMsg;
+            while (bridgeUp && (outMsg = actionOutbox.poll()) != null) {
+                try {
+                    client.send(outMsg);
+                } catch (IOException e) {
+                    item = EOF;
+                    break;
+                }
+            }
             if (item == EOF) {
                 manager.onClientDisconnected(now);
                 System.err.println("MC_AI_TASK_SERVICE_BRIDGE_DISCONNECTED (HTTP still queryable; no auto reconnect)");
@@ -204,6 +227,7 @@ public final class TaskServiceMain {
             if (item != null) {
                 JsonObject msg = (JsonObject) item;
                 host.applyMessage(msg);
+                manager.onBridgeMessage(msg, now);
                 String type = msg.has("type") ? msg.get("type").getAsString() : "";
                 if ("blocks_snapshot".equals(type)) {
                     String rid = msg.has("requestId") && msg.get("requestId").isJsonPrimitive() ? msg.get("requestId").getAsString() : "";
@@ -217,11 +241,14 @@ public final class TaskServiceMain {
                     if (ps != null) {
                         String world = host.worldToken();
                         String dim = host.dimension();
-                        if (!Objects.equals(lastWorld, world)) {
+                        boolean worldChanged = !Objects.equals(lastWorld, world);
+                        boolean dimChanged = !Objects.equals(lastDimension, dim);
+                        if (dimChanged) {
                             lastWorld = world;
+                            lastDimension = dim;
                             host.setSessionId("session-" + sessionSeq.incrementAndGet());
                             host.setBlocksReady(false);
-                            manager.onWorldChanged(now);
+                            manager.onDimensionChanged(now);
                             manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
                             int px = (int) Math.floor(ps.x());
                             int py = (int) Math.floor(ps.y());
@@ -229,12 +256,11 @@ public final class TaskServiceMain {
                             host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
                             pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
                             lastBlockReqAt = now;
-                        }
-                        if (!Objects.equals(lastDimension, dim)) {
-                            lastDimension = dim;
+                        } else if (worldChanged) {
+                            lastWorld = world;
                             host.setSessionId("session-" + sessionSeq.incrementAndGet());
                             host.setBlocksReady(false);
-                            manager.onDimensionChanged(now);
+                            manager.onWorldChanged(now);
                             manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
                             int px = (int) Math.floor(ps.x());
                             int py = (int) Math.floor(ps.y());

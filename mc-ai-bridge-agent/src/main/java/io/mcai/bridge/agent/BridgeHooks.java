@@ -586,8 +586,9 @@ public final class BridgeHooks {
                         }
                     } catch (Throwable failure) {
                         log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);
+                        abortHeldUse(client, player, String.valueOf(failure), "INTERNAL_ERROR");
                     }
-                    holdUseTicks--;
+                    if (holdUseTicks > 0) holdUseTicks--;
                     if (holdUseTicks == 0) {
                         setHoldKey(client, false);
                         try {
@@ -616,32 +617,17 @@ public final class BridgeHooks {
                             holdUseRequestId = "";
                             holdUseActionName = "action_use_hold";
                         }
+                        holdUseCount = 0;
+                        holdUseHand = null;
                     }
                 }
             } else {
-                if (holdUseTicks > 0) {
-                    holdUseTicks = 0;
-                    setHoldKey(client, false);
-                    if (!holdUseRequestId.isEmpty()) {
-                        JsonObject aborted = new JsonObject();
-                        aborted.addProperty("requestId", holdUseRequestId);
-                        sendActionResult(aborted, holdUseActionName, "FAILED", 0,
-                                "screen opened during held use", "CANCELLED", new JsonObject());
-                        holdUseRequestId = "";
-                        holdUseActionName = "action_use_hold";
-                    }
+                if (holdUseTicks > 0 || !holdUseRequestId.isEmpty()) {
+                    abortHeldUse(client, player, "screen opened during held use", "CANCELLED");
                     log("MC_AI_AGENT_USE_HOLD_ABORTED tick=" + tickCount + " reason=screen-open");
                 }
-                if (breaking) {
-                    try {
-                        Object gameMode = gameModeField.get(client);
-                        if (gameMode != null) gameModeStopDestroy.invoke(gameMode);
-                    } catch (Throwable ignored) {
-                        // best-effort abort
-                    }
-                    breaking = false;
-                    breakPos = null;
-                    breakFace = null;
+                if (breaking || (activeBreakRequestId != null && !activeBreakRequestId.isEmpty())) {
+                    cancelActiveBreak(client, "screen opened during block break", "CANCELLED");
                     log("MC_AI_AGENT_BREAK_ABORTED tick=" + tickCount + " reason=screen-open");
                 }
                 releaseWhileScreenOpen(client, player);
@@ -828,15 +814,8 @@ public final class BridgeHooks {
         if (requestId == null || requestId.isEmpty()) {
             return;
         }
-        JsonObject result = new JsonObject();
-        result.addProperty("type", "action_result");
-        result.addProperty("requestId", requestId);
-        result.addProperty("action", action);
-        result.addProperty("status", status);
-        result.addProperty("ticks", Math.max(0, ticks));
-        if (reason != null && !reason.isEmpty()) result.addProperty("reason", reason);
-        if (errorCode != null && !errorCode.isEmpty()) result.addProperty("errorCode", errorCode);
-        result.add("stateDelta", stateDelta == null ? new JsonObject() : stateDelta);
+        JsonObject result = ActionReceipts.result(requestId, action, status, ticks,
+                reason, errorCode, stateDelta);
         try {
             server.send(result);
         } catch (Throwable failure) {
@@ -847,7 +826,7 @@ public final class BridgeHooks {
                 sendOperationResult(requestId, outerOperationName, "VERIFIED", true,
                         reason == null ? "" : reason, null, stateDelta);
                 clearOuterOperation();
-            } else if ("FAILED".equals(status)) {
+            } else if ("FAILED".equals(status) || "CANCELLED".equals(status)) {
                 String code = errorCode == null || errorCode.isEmpty() ? "ACTION_FAILED" : errorCode;
                 sendOperationResult(requestId, outerOperationName, "FAILED", false,
                         reason == null ? "" : reason, operationError(code, reason), stateDelta);
@@ -860,6 +839,116 @@ public final class BridgeHooks {
                 clearOuterOperation();
             }
         }
+    }
+
+    private static JsonObject blockDeltaEvidence(Object state) {
+        JsonObject delta = new JsonObject();
+        if (breakBeforeBlockId != null && !breakBeforeBlockId.isEmpty()) {
+            delta.addProperty("beforeBlockId", breakBeforeBlockId);
+        }
+        if (state != null) {
+            try {
+                delta.addProperty("afterBlockId", blockId(state));
+            } catch (Throwable ignored) {
+                // best effort
+            }
+        }
+        if (breakPos != null) {
+            try {
+                JsonObject posJson = new JsonObject();
+                posJson.addProperty("x", (Integer) vec3iGetX.invoke(breakPos));
+                posJson.addProperty("y", blockPosY(breakPos));
+                posJson.addProperty("z", (Integer) vec3iGetZ.invoke(breakPos));
+                delta.add("pos", posJson);
+            } catch (Throwable ignored) {
+                // pos evidence is best-effort
+            }
+        }
+        return delta;
+    }
+
+    /** Stops an in-flight block break, emits its terminal result, and clears all break state. */
+    private static String cancelActiveBreak(Object client, String reason, String errorCode) {
+        String req = activeBreakRequestId == null ? "" : activeBreakRequestId;
+        String action = activeBreakAction == null || activeBreakAction.isEmpty()
+                ? "action_break" : activeBreakAction;
+        JsonObject delta = new JsonObject();
+        try {
+            Object gameMode = gameModeField.get(client);
+            if (gameMode != null && gameModeStopDestroy != null) gameModeStopDestroy.invoke(gameMode);
+        } catch (Throwable ignored) {
+            // best-effort abort
+        }
+        Object level = null;
+        try {
+            level = levelField.get(client);
+        } catch (Throwable ignored) {
+        }
+        Object state = null;
+        if (level != null && breakPos != null) {
+            try {
+                state = getBlockState.invoke(level, breakPos);
+            } catch (Throwable ignored) {
+            }
+        }
+        delta = blockDeltaEvidence(state);
+        int elapsed = breakStartTick > 0 ? (int) Math.max(0L, tickCount - breakStartTick) : 0;
+        breaking = false;
+        breakPos = null;
+        breakFace = null;
+        breakTicks = 0;
+        activeBreakRequestId = null;
+        activeBreakAction = "";
+        breakBeforeBlockId = "";
+        if (!req.isEmpty()) {
+            JsonObject cmd = new JsonObject();
+            cmd.addProperty("requestId", req);
+            sendActionResult(cmd, action, "FAILED", elapsed, reason, errorCode, delta);
+        }
+        return req;
+    }
+
+    private static JsonObject heldUseDelta(Object player) {
+        JsonObject delta = new JsonObject();
+        delta.addProperty("calls", holdUseCount);
+        String using = "false";
+        if (player != null && localPlayerIsUsingItem != null) {
+            using = safeBool(localPlayerIsUsingItem, player);
+        }
+        delta.addProperty("using", using);
+        delta.addProperty("released", true);
+        return delta;
+    }
+
+    /** Releases the synthetic use key/use state, emits the hold terminal result and clears it. */
+    private static String abortHeldUse(Object client, Object player, String reason, String errorCode) {
+        String req = holdUseRequestId == null ? "" : holdUseRequestId;
+        String action = holdUseActionName == null || holdUseActionName.isEmpty()
+                ? "action_use_hold" : holdUseActionName;
+        JsonObject delta = heldUseDelta(player);
+        try {
+            setHoldKey(client, false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Object gm = gameModeField.get(client);
+            if (gameModeReleaseUsing != null && gm != null) {
+                gameModeReleaseUsing.invoke(gm, player);
+            }
+        } catch (Throwable ignored) {
+            // best-effort release
+        }
+        holdUseTicks = 0;
+        holdUseCount = 0;
+        holdUseHand = null;
+        holdUseRequestId = "";
+        holdUseActionName = "action_use_hold";
+        if (!req.isEmpty()) {
+            JsonObject cmd = new JsonObject();
+            cmd.addProperty("requestId", req);
+            sendActionResult(cmd, action, "FAILED", 0, reason, errorCode, delta);
+        }
+        return req;
     }
 
     private static void clearOuterOperation() {
@@ -2083,6 +2172,7 @@ public final class BridgeHooks {
                     }
                 }
                 case "action_use" -> {
+                    try {
                     String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
                     Object hand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
                     Object gameMode = gameModeField.get(client);
@@ -2243,6 +2333,11 @@ public final class BridgeHooks {
                         sendActionResult(command, "action_use", "COMPLETED", 0,
                                 "useItem result=" + result + " ray=" + ray, "", new JsonObject());
                     }
+                    } catch (Throwable failure) {
+                        sendActionResult(command, "action_use", "FAILED", 0,
+                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                        log("MC_AI_AGENT_USE_ERROR " + failure);
+                    }
                 }
                 case "action_attack" -> {
                     Object gameMode = gameModeField.get(client);
@@ -2264,22 +2359,44 @@ public final class BridgeHooks {
                 case "action_break" -> {
                     try {
                         if (!command.has("x") || !command.has("y") || !command.has("z")) {
+                            sendActionResult(command, "action_break", "REJECTED", 0,
+                                    "missing x/y/z", "INVALID_ARGUMENT", new JsonObject());
                             log("MC_AI_AGENT_BREAK_ERROR missing xyz");
+                            break;
+                        }
+                        if (breaking) {
+                            JsonObject busyDelta = new JsonObject();
+                            busyDelta.addProperty("activeRequestId",
+                                    activeBreakRequestId == null ? "" : activeBreakRequestId);
+                            sendActionResult(command, "action_break", "REJECTED", 0,
+                                    "another block break is already in progress", "BUSY", busyDelta);
+                            log("MC_AI_AGENT_BREAK_REJECTED reason=busy active=" + activeBreakRequestId);
                             break;
                         }
                         Object pos = blockPosCtor.newInstance(command.get("x").getAsInt(),
                                 command.get("y").getAsInt(), command.get("z").getAsInt());
                         Object face = directionFor(command.has("face") ? command.get("face").getAsString() : "up");
                         Object level = levelField.get(client);
-                        boolean air = level != null && (Boolean) blockStateIsAir.invoke(getBlockState.invoke(level, pos));
+                        if (level == null) {
+                            sendActionResult(command, "action_break", "REJECTED", 0,
+                                    "world not joined", "WORLD_NOT_JOINED", new JsonObject());
+                            log("MC_AI_AGENT_BREAK_ERROR world not joined");
+                            break;
+                        }
+                        boolean air = (Boolean) blockStateIsAir.invoke(getBlockState.invoke(level, pos));
                         if (air) {
+                            JsonObject airDelta = new JsonObject();
+                            airDelta.addProperty("pos", command.get("x").getAsInt() + "," + command.get("y").getAsInt() + "," + command.get("z").getAsInt());
+                            airDelta.addProperty("afterBlockId", "minecraft:air");
+                            sendActionResult(command, "action_break", "REJECTED", 0,
+                                    "target is air", "TARGET_AIR", airDelta);
                             log("MC_AI_AGENT_BREAK_SKIP tick=" + tickCount + " reason=air pos="
                                     + command.get("x").getAsInt() + "," + command.get("y").getAsInt() + ","
                                     + command.get("z").getAsInt());
                             break;
                         }
                         Object gameMode = gameModeField.get(client);
-                        Object stateBefore = level == null ? null : getBlockState.invoke(level, pos);
+                        Object stateBefore = getBlockState.invoke(level, pos);
                         breakBeforeBlockId = stateBefore == null ? "" : blockId(stateBefore);
                         boolean started = (Boolean) gameModeStartDestroy.invoke(gameMode, pos, face);
                         breaking = true;
@@ -2298,9 +2415,24 @@ public final class BridgeHooks {
                                 + (command.has("face") ? command.get("face").getAsString() : "up")
                                 + " started=" + started);
                     } catch (Throwable failure) {
+                        boolean hadActive = activeBreakRequestId != null && !activeBreakRequestId.isEmpty();
+                        String failedId = activeBreakRequestId;
+                        String failedAction = activeBreakAction == null || activeBreakAction.isEmpty()
+                                ? "action_break" : activeBreakAction;
                         breaking = false;
                         breakPos = null;
                         breakFace = null;
+                        activeBreakRequestId = null;
+                        activeBreakAction = "";
+                        if (hadActive && (command.get("requestId") == null
+                                || !failedId.equals(command.get("requestId").getAsString()))) {
+                            JsonObject oldCmd = new JsonObject();
+                            oldCmd.addProperty("requestId", failedId);
+                            sendActionResult(oldCmd, failedAction, "FAILED", 0,
+                                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                        }
+                        sendActionResult(command, "action_break", "FAILED", 0,
+                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
                         log("MC_AI_AGENT_BREAK_ERROR " + failure);
                     }
                 }
@@ -2321,6 +2453,8 @@ public final class BridgeHooks {
                         sendActionResult(command, "select_slot", "COMPLETED", 0, "", "", delta);
                         log("MC_AI_AGENT_SELECT_SLOT tick=" + tickCount + " slot=" + slot);
                     } catch (Throwable failure) {
+                        sendActionResult(command, "select_slot", "FAILED", 0,
+                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
                         log("MC_AI_AGENT_SELECT_SLOT_ERROR " + failure);
                     }
                 }
@@ -2380,13 +2514,26 @@ public final class BridgeHooks {
                             break;
                         }
                         if (!command.has("entityId")) {
+                            sendActionResult(command, "action_interact", "REJECTED", 0,
+                                    "missing entityId", "INVALID_ARGUMENT", new JsonObject());
                             log("MC_AI_AGENT_INTERACT_ERROR missing entityId");
                             break;
                         }
+                        int entityId = command.get("entityId").getAsInt();
                         Object level = levelField.get(client);
-                        Object entity = level == null ? null : levelGetEntity.invoke(level, command.get("entityId").getAsInt());
+                        if (level == null) {
+                            sendActionResult(command, "action_interact", "FAILED", 0,
+                                    "world not joined", "WORLD_NOT_JOINED", new JsonObject());
+                            log("MC_AI_AGENT_INTERACT_ERROR world not joined");
+                            break;
+                        }
+                        Object entity = levelGetEntity.invoke(level, entityId);
                         if (entity == null) {
-                            log("MC_AI_AGENT_INTERACT_SKIP reason=entity-missing id=" + command.get("entityId").getAsInt());
+                            JsonObject missing = new JsonObject();
+                            missing.addProperty("entityId", entityId);
+                            sendActionResult(command, "action_interact", "REJECTED", 0,
+                                    "entity not found", "NOT_FOUND", missing);
+                            log("MC_AI_AGENT_INTERACT_SKIP reason=entity-missing id=" + entityId);
                             break;
                         }
                         String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
@@ -2399,14 +2546,16 @@ public final class BridgeHooks {
                             result = gameModeInteract.invoke(gameModeField.get(client), player, entity, hand);
                         }
                         JsonObject delta = new JsonObject();
-                        delta.addProperty("entityId", command.get("entityId").getAsInt());
+                        delta.addProperty("entityId", entityId);
                         delta.addProperty("hand", handName);
                         delta.addProperty("result", String.valueOf(result));
                         sendActionResult(command, "action_interact", "COMPLETED", 0,
                                 "interact result=" + result, "", delta);
                         log("MC_AI_AGENT_INTERACT tick=" + tickCount + " entityId="
-                                + command.get("entityId").getAsInt() + " hand=" + handName + " result=" + result);
+                                + entityId + " hand=" + handName + " result=" + result);
                     } catch (Throwable failure) {
+                        sendActionResult(command, "action_interact", "FAILED", 0,
+                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
                         log("MC_AI_AGENT_INTERACT_ERROR " + failure);
                     }
                 }
@@ -2415,6 +2564,9 @@ public final class BridgeHooks {
                         int ticks = command.has("ticks") ? command.get("ticks").getAsInt() : 40;
                         if (ticks < 1) ticks = 1;
                         if (ticks > 200) ticks = 200;
+                        if (holdUseTicks > 0 || !holdUseRequestId.isEmpty()) {
+                            abortHeldUse(client, player, "superseded by new action_use_hold", "CANCELLED");
+                        }
                         String handName = command.has("hand") ? command.get("hand").getAsString() : "main";
                         holdUseHand = "off".equalsIgnoreCase(handName) ? offHand : mainHand;
                         holdUseTicks = ticks;
@@ -2430,7 +2582,65 @@ public final class BridgeHooks {
                         }
                         log("MC_AI_AGENT_USE_HOLD_STARTED tick=" + tickCount + " ticks=" + ticks + " hand=" + handName);
                     } catch (Throwable failure) {
+                        String aborted = abortHeldUse(client, player, String.valueOf(failure), "INTERNAL_ERROR");
+                        String cmdReq = command.has("requestId") ? command.get("requestId").getAsString() : "";
+                        if (!cmdReq.isEmpty() && !cmdReq.equals(aborted)) {
+                            sendActionResult(command, "action_use_hold", "FAILED", 0,
+                                    String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                        }
                         log("MC_AI_AGENT_USE_HOLD_ERROR " + failure);
+                    }
+                }
+                case "action_cancel" -> {
+                    try {
+                        String targetRequestId = command.has("targetRequestId")
+                                ? command.get("targetRequestId").getAsString() : "";
+                        String requestedAction = command.has("action")
+                                ? command.get("action").getAsString() : "";
+                        String canonical = ActionReceipts.canonicalAction(requestedAction);
+                        boolean nonCancellable = !requestedAction.isEmpty()
+                                && !ActionReceipts.cancellableAction(requestedAction);
+                        if (nonCancellable) {
+                            JsonObject delta = new JsonObject();
+                            delta.addProperty("action", requestedAction);
+                            delta.addProperty("wasRunning", false);
+                            sendActionResult(command, "action_cancel", "REJECTED", 0,
+                                    "action " + requestedAction + " is instantaneous and cannot be cancelled",
+                                    "NOT_CANCELLABLE", delta);
+                            log("MC_AI_AGENT_CANCEL_REJECTED action=" + requestedAction + " reason=not-cancellable");
+                            break;
+                        }
+                        boolean breakMatches = breaking && !"action_use_hold".equals(canonical)
+                                && (targetRequestId.isEmpty()
+                                || targetRequestId.equals(activeBreakRequestId));
+                        boolean holdActive = holdUseTicks > 0 || !holdUseRequestId.isEmpty();
+                        boolean holdMatches = holdActive && !"action_break".equals(canonical)
+                                && (targetRequestId.isEmpty()
+                                || targetRequestId.equals(holdUseRequestId));
+                        String cancelledIds = "";
+                        if (breakMatches) {
+                            String id = cancelActiveBreak(client, "cancelled by action_cancel", "CANCELLED");
+                            if (!id.isEmpty()) cancelledIds = id;
+                        }
+                        if (holdMatches) {
+                            String id = abortHeldUse(client, player, "cancelled by action_cancel", "CANCELLED");
+                            if (!id.isEmpty()) cancelledIds = cancelledIds.isEmpty() ? id : cancelledIds + "," + id;
+                        }
+                        JsonObject delta = new JsonObject();
+                        delta.addProperty("wasRunning", breakMatches || holdMatches);
+                        if (!requestedAction.isEmpty()) delta.addProperty("action", requestedAction);
+                        if (!targetRequestId.isEmpty()) delta.addProperty("targetRequestId", targetRequestId);
+                        if (!cancelledIds.isEmpty()) delta.addProperty("cancelledRequestId", cancelledIds);
+                        sendActionResult(command, "action_cancel", "COMPLETED", 0, "", "", delta);
+                        log("MC_AI_AGENT_CANCEL tick=" + tickCount
+                                + " targetRequestId=" + targetRequestId
+                                + " action=" + requestedAction
+                                + " break=" + breakMatches + " hold=" + holdMatches
+                                + " cancelled=" + cancelledIds);
+                    } catch (Throwable failure) {
+                        sendActionResult(command, "action_cancel", "FAILED", 0,
+                                String.valueOf(failure), "INTERNAL_ERROR", new JsonObject());
+                        log("MC_AI_AGENT_CANCEL_ERROR " + failure);
                     }
                 }
                 case "move_item", "inventory_move", "inventory_equip" ->
@@ -2476,12 +2686,17 @@ public final class BridgeHooks {
 
     /** Advance the client-side block-breaking prediction started by {@code action_break}. */
     private static void tickBlockBreak(Object client, Object currentLevel, Object player) {
-        if (!breaking || currentLevel == null || breakPos == null) {
+        if (!breaking && (activeBreakRequestId == null || activeBreakRequestId.isEmpty())) {
             return;
         }
         try {
+            if (currentLevel == null || breakPos == null) {
+                cancelActiveBreak(client, "world unavailable while breaking", "WORLD_NOT_JOINED");
+                return;
+            }
             Object gameMode = gameModeField.get(client);
             if (gameMode == null) {
+                cancelActiveBreak(client, "game mode unavailable while breaking", "INTERNAL_ERROR");
                 return;
             }
             gameModeContinueDestroy.invoke(gameMode, breakPos, breakFace);
@@ -2505,36 +2720,29 @@ public final class BridgeHooks {
                     watchBreakPos = breakPos;
                     watchBreakTicks = 0;
                 }
-                if (activeBreakRequestId != null && !activeBreakRequestId.isEmpty()) {
-                    JsonObject delta = new JsonObject();
-                    String afterId = blockId(state);
-                    delta.addProperty("beforeBlockId", breakBeforeBlockId);
-                    delta.addProperty("afterBlockId", afterId);
-                    JsonObject posJson = new JsonObject();
-                    try {
-                        posJson.addProperty("x", (Integer) vec3iGetX.invoke(breakPos));
-                        posJson.addProperty("y", blockPosY(breakPos));
-                        posJson.addProperty("z", (Integer) vec3iGetZ.invoke(breakPos));
-                    } catch (Throwable ignored) {
-                        // pos evidence is best-effort
-                    }
-                    delta.add("pos", posJson);
-                    JsonObject cmd = new JsonObject();
-                    cmd.addProperty("requestId", activeBreakRequestId);
-                    sendActionResult(cmd, activeBreakAction, air ? "COMPLETED" : "FAILED",
-                            (int) Math.max(0L, tickCount - breakStartTick), air ? "" : "block did not become air",
-                            air ? "" : "TIMEOUT", delta);
-                }
+                String req = activeBreakRequestId == null ? "" : activeBreakRequestId;
+                String action = activeBreakAction == null || activeBreakAction.isEmpty()
+                        ? "action_break" : activeBreakAction;
+                JsonObject delta = blockDeltaEvidence(state);
+                int elapsed = (int) Math.max(0L, tickCount - breakStartTick);
                 breaking = false;
                 breakPos = null;
                 breakFace = null;
+                breakTicks = 0;
                 activeBreakRequestId = null;
+                activeBreakAction = "";
+                breakBeforeBlockId = "";
+                if (!req.isEmpty()) {
+                    JsonObject cmd = new JsonObject();
+                    cmd.addProperty("requestId", req);
+                    sendActionResult(cmd, action, air ? "COMPLETED" : "FAILED",
+                            elapsed, air ? "" : "block did not become air",
+                            air ? "" : "TIMEOUT", delta);
+                }
             }
         } catch (Throwable failure) {
+            cancelActiveBreak(client, String.valueOf(failure), "INTERNAL_ERROR");
             log("MC_AI_AGENT_BREAK_ERROR " + failure);
-            breaking = false;
-            breakPos = null;
-            breakFace = null;
         }
     }
 

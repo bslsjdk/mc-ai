@@ -233,6 +233,9 @@ public final class TaskMcpEndpoint implements AutoCloseable {
 
     private JsonObject callTool(JsonObject params) {
         String name = params.has("name") && params.get("name").isJsonPrimitive() ? params.get("name").getAsString() : "";
+        if (!name.startsWith("task.")) {
+            throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unknown tool", name);
+        }
         JsonObject args = params.has("arguments") && params.get("arguments").isJsonObject()
                 ? params.getAsJsonObject("arguments") : new JsonObject();
         JsonObject result = new JsonObject();
@@ -276,8 +279,30 @@ public final class TaskMcpEndpoint implements AutoCloseable {
             case "task.cancel" -> manager.cancel(requiredTaskId(params), now);
             case "task.get_result" -> manager.getResult(requiredTaskId(params));
             case "client.command" -> clientCommand(params);
+            case "service.metrics" -> serviceMetrics();
             default -> throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unknown method", method);
         };
+    }
+
+    private JsonObject serviceMetrics() {
+        JsonObject o = manager.serviceMetrics(System.currentTimeMillis());
+        Runtime rt = Runtime.getRuntime();
+        o.addProperty("heapUsedBytes", rt.totalMemory() - rt.freeMemory());
+        o.addProperty("heapCommittedBytes", rt.totalMemory());
+        o.addProperty("threads", Thread.activeCount());
+        long rss = -1;
+        try {
+            for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of("/proc/self/status"))) {
+                if (line.startsWith("VmRSS:")) {
+                    rss = Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024L;
+                    break;
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // non-Linux/unreadable -> -1
+        }
+        o.addProperty("rssBytes", rss);
+        return o;
     }
 
     private JsonObject clientCommand(JsonObject params) {

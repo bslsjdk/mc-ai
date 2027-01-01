@@ -118,3 +118,30 @@ failure; no PLAYER_TAKEOVER), request_blocks window ±16x/±2y/±16z (5445 <=819
 from timeout, no auto-reconnect, one non-terminal control task per client, modify=full program
 replacement, only implemented AST nodes/conditions, `client.command` test-only close_screen
 (disabled unless `--allow-test-commands`).
+
+
+## Stage 7 action runtime
+`mc-ai-task` adds a mixed AST interpreter and `ActionRuntime` for five game operations
+(`SELECT_SLOT`, `BREAK_BLOCK`, `PLACE_BLOCK`, `USE_ITEM`, `INTERACT_ENTITY`) on the existing single
+bridge reader/main-loop/service architecture, with real post-action snapshot verification (settle +
+bounded retry for inventory-based verification), bounded request/queue/history limits, top-level
+error codes, pause-in-flight rejection, action_cancel cleanup, dimension-priority `DIMENSION_CHANGED`,
+and `/rpc service.metrics`. Old navigation programs and the 8 Stage6 MCP tools remain compatible.
+See `docs/STAGE7-ACTION-API.md` / `docs/STAGE7-ACTION-RUNTIME.md`. Local `mc-ai-task` tests: 33/33;
+three-version E2E run 53117016287: 1.21.1/26.3/26.4.1 all 17/17 TASK_ACTION_E2E_OK
+(artifacts 18391758580/18393210336/18392981186); 15.5min soak job 164483491993 success
+(artifact 18392828717): 159/159 tasks, 0 failures/exceptions/input_not_released/state_inconsistencies,
+RSS 81MB->282MB peak, threads 6->14, actionHistory max 32, requestIdCache max 460.
+Stage6 regression run 53119143612 (ref bfba175, stage7_action=false) all green. Full Java CI
+runs on the final branch head. Local mc-ai-task tests: 33/33 (ActionRuntimeTest 5, ActionProgramTest 5,
+TaskManagerTest 13, TaskProgramParserTest 4, TaskMcpEndpointTest 4, fake-bridge service tests 2).
+
+Stage 7 client fixture evidence and lessons: `tools/STAGE7-B-EVIDENCE.md` (milk_bucket stack=1 slot
+replacement, hunger/bread, interact settle/retry, in-flight `currentAction.clientAccepted`, dimension
+effects→tp→fill→close_screen).
+
+Stage 7 Stage6 regression: run 53119143612 (ref bfba175, stage7_action=false) all green
+(1.21.1 job 164490200491, 26.3 job 164490200375, 26.4.1 job 164490200171, soak round1
+164490200389, round2 164490200413; Stage7 jobs skipped). Authoritative code head:
+bfba175 = A 427066a + B 4a9403e; later commits are docs/evidence only. Final full Java CI
+runs on the final branch head.
