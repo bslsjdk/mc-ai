@@ -538,6 +538,12 @@ public final class GeoPathActionProbe {
         return true;
     }
 
+    private static String actionErrorCode(JsonObject snap, String operationType) {
+        JsonObject a = actionsByType(snap).get(operationType);
+        if (a == null || !a.has("errorCode") || a.get("errorCode").isJsonNull()) return "";
+        return a.get("errorCode").getAsString();
+    }
+
     private static String verificationDetail(JsonObject snap) {
         Map<String, JsonObject> as = actionsByType(snap);
         StringBuilder sb = new StringBuilder();
@@ -573,7 +579,12 @@ public final class GeoPathActionProbe {
                 JsonObject ca = last.getAsJsonObject("currentAction");
                 String ot = ca.has("operationType") ? ca.get("operationType").getAsString() : "";
                 String os = ca.has("operationState") ? ca.get("operationState").getAsString() : "";
-                if ((operationType == null || operationType.equals(ot)) && "RUNNING".equals(os)) return last;
+                boolean accepted = ca.has("clientAccepted") && ca.get("clientAccepted").isJsonPrimitive()
+                        && ca.get("clientAccepted").getAsBoolean();
+                boolean hasResult = ca.has("executionResult") && !ca.get("executionResult").isJsonNull()
+                        && !ca.get("executionResult").getAsString().isBlank();
+                if ((operationType == null || operationType.equals(ot)) && "RUNNING".equals(os)
+                        && (accepted || hasResult)) return last;
             }
             Thread.sleep(60);
         }
@@ -617,7 +628,7 @@ public final class GeoPathActionProbe {
                 selectSlot(1),
                 placeBlock(placeX, placeY, placeZ, "minecraft:cobblestone", "UP", 1, 15000L),
                 selectSlot(2),
-                useItem("minecraft:bread", "main", 1, 15000L),
+                useItem("minecraft:bread", "main", 40, 20000L),
                 selectSlot(3),
                 interactEntity(null, "minecraft:cow", "main", expectMilk, 15000L));
         String mainKey = "action-main-" + System.nanoTime();
@@ -833,11 +844,13 @@ public final class GeoPathActionProbe {
         JsonObject timeoutDone = waitTerminal(taskId(timeoutTask), 12000L);
         saveSnapshot("action_timeout", timeoutDone);
         String toCode = errorCode(timeoutDone);
+        String toActionCode = actionErrorCode(timeoutDone, "break_block");
         boolean timeoutOk = "FAILED".equals(state(timeoutDone))
                 && (toCode.contains("TIMEOUT") || lastErrorCode(timeoutDone).contains("TIMEOUT"))
                 && !"VERIFIED".equals(actionVerification(timeoutDone, "break_block"));
         scenario("action_timeout", timeoutOk,
                 "state=" + state(timeoutDone) + " errorCode=" + toCode
+                        + " actionErrorCode=" + toActionCode
                         + " actions=[" + verificationDetail(timeoutDone) + "]");
 
         // 8) idempotency with action AST
@@ -1027,7 +1040,7 @@ public final class GeoPathActionProbe {
                             selectSlot(1),
                             placeBlock(bx + 2, by, bz + 2, "minecraft:cobblestone", "UP", 1, 15000L),
                             selectSlot(2),
-                            useItem("minecraft:bread", "main", 1, 15000L),
+                            useItem("minecraft:bread", "main", 40, 20000L),
                             selectSlot(3),
                             interactEntity(null, "minecraft:cow", "main", expectMilk, 15000L));
                 } else {
@@ -1037,7 +1050,7 @@ public final class GeoPathActionProbe {
                             selectSlot(1),
                             placeBlock(bx + 2, by, bz + 2, "minecraft:cobblestone", "UP", 1, 15000L),
                             selectSlot(2),
-                            useItem("minecraft:bread", "main", 1, 15000L),
+                            useItem("minecraft:bread", "main", 40, 20000L),
                             selectSlot(3),
                             interactEntity(null, "minecraft:cow", "main", expectMilk, 15000L));
                 }
