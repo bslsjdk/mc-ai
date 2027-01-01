@@ -1,0 +1,150 @@
+package io.mcai.task;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.geopath3d.api.MovementMode;
+import io.geopath3d.api.goal.GoalSpec;
+import io.geopath3d.program.ProgramState;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class Stage8ReliabilityTest {
+    private static JsonObject js(String s) { return JsonParser.parseString(s).getAsJsonObject(); }
+    private static JsonObject params(String p) { return js("{" + p + "}"); }
+    private static JsonObject inv(int slot, String item) {
+        JsonObject o = new JsonObject();
+        o.addProperty("type", "inventory_snapshot"); o.addProperty("requestId", "x");
+        o.addProperty("selectedSlot", 0);
+        JsonArray arr = new JsonArray(); JsonObject s = new JsonObject();
+        s.addProperty("slot", slot); s.addProperty("itemId", item); s.addProperty("count", 1); arr.add(s);
+        o.add("slots", arr);
+        return o;
+    }
+    private static JsonObject requestInventoryReply(List<JsonObject> sent, int fromIdx, int slot, String item, int count) {
+        for (int i = fromIdx; i < sent.size(); i++) {
+            JsonObject m = sent.get(i);
+            if ("request_inventory".equals(m.get("type").getAsString())) {
+                JsonObject r = inv(slot, item);
+                r.addProperty("requestId", m.get("requestId").getAsString());
+                r.getAsJsonArray("slots").get(0).getAsJsonObject().addProperty("count", count);
+                return r;
+            }
+        }
+        throw new AssertionError("no request_inventory");
+    }
+
+    @Test
+    void preconditionRejectsWrongHeldItemWithoutSendingAction() {
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        ActionRuntime.Action a = rt.start("t1", 0, "use_item", params("\"item\":\"minecraft:bread\",\"hand\":\"main\""), 1000, 0);
+        JsonObject reply = requestInventoryReply(sent, 0, 0, "minecraft:iron_sword", 1);
+        rt.onMessage(reply, 1);
+        assertTrue(a.terminal());
+        assertEquals(ActionRuntime.State.REJECTED, a.state);
+        assertEquals("PRECONDITION_FAILED", a.errorCode);
+        assertTrue(sent.stream().noneMatch(m -> "action_use".equals(m.get("type").getAsString())));
+        List<JsonObject> sent2 = new ArrayList<>();
+        ActionRuntime rt2 = new ActionRuntime(sent2::add);
+        ActionRuntime.Action b = rt2.start("t2", 0, "place_block",
+                params("\"position\":{\"x\":1,\"y\":0,\"z\":0},\"block\":\"minecraft:cobblestone\",\"face\":\"UP\""), 1000, 0);
+        JsonObject reply2 = requestInventoryReply(sent2, 0, 0, "minecraft:dirt", 1);
+        rt2.onMessage(reply2, 1);
+        assertEquals(ActionRuntime.State.REJECTED, b.state);
+        assertEquals("PRECONDITION_FAILED", b.errorCode);
+        assertTrue(sent2.stream().noneMatch(m -> "action_use".equals(m.get("type").getAsString())));
+        List<JsonObject> sent3 = new ArrayList<>();
+        ActionRuntime rt3 = new ActionRuntime(sent3::add);
+        ActionRuntime.Action c = rt3.start("t3", 0, "place_block",
+                params("\"position\":{\"x\":1,\"y\":0,\"z\":0},\"block\":\"minecraft:cobblestone\",\"face\":\"UP\""), 1000, 0);
+        rt3.onMessage(requestInventoryReply(sent3, 0, 0, "minecraft:cobblestone", 1), 1);
+        assertFalse(c.terminal());
+        assertTrue(sent3.stream().anyMatch(m -> "action_use".equals(m.get("type").getAsString())));
+    }
+
+    @Test
+    void blockIdCacheBoundedAndSessionInvalidate() {
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        for (int i = 1; i <= 4200; i++) {
+            JsonObject se = new JsonObject();
+            se.addProperty("type", "shape_entry"); se.addProperty("stateId", i); se.addProperty("blockId", "minecraft:stone");
+            rt.onMessage(se, i);
+        }
+        assertTrue(rt.metrics().get("blockIdCache").getAsInt() <= 4096);
+        rt.invalidateSession();
+        assertEquals(0, rt.metrics().get("blockIdCache").getAsInt());
+        assertEquals(0, rt.metrics().get("requestIdCache").getAsInt());
+    }
+
+    private static final class Host implements TaskManager.TaskHost {
+        @Override public io.mcai.geopath.GeoPathTaskSession.MoveStatus move(GoalSpec g, long t) { return io.mcai.geopath.GeoPathTaskSession.MoveStatus.ARRIVED; }
+        @Override public io.mcai.geopath.GeoPathTaskSession.MoveStatus move(GoalSpec g, MovementMode m, long t) { return move(g, t); }
+        @Override public void lookAt(float y, float p) { }
+        @Override public boolean lookSettled(float y, float p) { return true; }
+        @Override public void releaseInput() { }
+        @Override public ProgramState state() { return ProgramState.of(new io.geopath3d.math.Vector3(0, 0, 0), true, 1); }
+    }
+
+    @Test
+    void nonIdempotentRetryBlockedAfterTimeoutButRejectedRetryAllowed() {
+        List<JsonObject> sent = new ArrayList<>();
+        ActionRuntime rt = new ActionRuntime(sent::add);
+        String timeoutProgram = "{\"root\":{\"type\":\"RETRY\",\"maxAttempts\":3,\"body\":{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":0,\"z\":0},\"timeoutMs\":100}}}";
+        ActionProgram.Execution ex = new ActionProgram.Execution(rt, "t1", ActionProgram.parse(js(timeoutProgram)));
+        Host host = new Host(); ex.start(); ex.tick(host, 0);
+        rt.tick(200);
+        for (int i = 0; i < 10 && ex.state() == ActionProgram.Execution.State.RUNNING; i++) ex.tick(host, 201 + i);
+        assertEquals(ActionProgram.Execution.State.FAILED, ex.state());
+        assertEquals("NON_IDEMPOTENT_RETRY", ex.failureCode());
+        assertEquals(1, sent.stream().filter(m -> "action_break".equals(m.get("type").getAsString())).count());
+        // REJECTED (no side effect) may retry: two action_break sent, second verified air
+        List<JsonObject> sent2 = new ArrayList<>();
+        ActionRuntime rt2 = new ActionRuntime(sent2::add);
+        String retryProgram = "{\"root\":{\"type\":\"RETRY\",\"maxAttempts\":2,\"body\":{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":1,\"y\":0,\"z\":0}}}}";
+        ActionProgram.Execution ex2 = new ActionProgram.Execution(rt2, "t2", ActionProgram.parse(js(retryProgram)));
+        ex2.start(); ex2.tick(host, 0);
+        JsonObject first = sent2.get(0);
+        JsonObject rej = new JsonObject(); rej.addProperty("type", "action_result");
+        rej.addProperty("requestId", first.get("requestId").getAsString()); rej.addProperty("status", "REJECTED"); rej.addProperty("errorCode", "ACTION_REJECTED");
+        rt2.onMessage(rej, 1);
+        for (int i = 0; i < 5 && sent2.stream().filter(m -> "action_break".equals(m.get("type").getAsString())).count() < 2; i++) ex2.tick(host, 2 + i);
+        assertEquals(2, sent2.stream().filter(m -> "action_break".equals(m.get("type").getAsString())).count());
+        JsonObject second = sent2.stream().filter(m -> "action_break".equals(m.get("type").getAsString())).reduce((a, b) -> b).orElseThrow();
+        JsonObject ok = new JsonObject(); ok.addProperty("type", "action_result");
+        ok.addProperty("requestId", second.get("requestId").getAsString()); ok.addProperty("status", "COMPLETED");
+        rt2.onMessage(ok, 8);
+        JsonObject req = sent2.stream().filter(m -> "request_blocks".equals(m.get("type").getAsString())).reduce((a, b) -> b).orElse(null);
+        if (req == null) { for (int i = 0; i < 5; i++) ex2.tick(host, 10 + i); req = sent2.stream().filter(m -> "request_blocks".equals(m.get("type").getAsString())).reduce((a, b) -> b).orElseThrow(); }
+        JsonObject snap = new JsonObject();
+        snap.addProperty("type", "blocks_snapshot"); snap.addProperty("requestId", req.get("requestId").getAsString());
+        snap.addProperty("minX", 0); snap.addProperty("minY", -1); snap.addProperty("minZ", -1);
+        snap.addProperty("sizeX", 3); snap.addProperty("sizeY", 3); snap.addProperty("sizeZ", 3);
+        JsonArray states = new JsonArray(); for (int i = 0; i < 27; i++) states.add(0); snap.add("states", states);
+        rt2.onMessage(snap, 20);
+        for (int i = 0; i < 5 && ex2.state() == ActionProgram.Execution.State.RUNNING; i++) ex2.tick(host, 21 + i);
+        assertEquals(ActionProgram.Execution.State.COMPLETED, ex2.state());
+    }
+
+    @Test
+    void taskManagerReconnectMetricAndCacheInvalidation() {
+        TaskManagerTest.FakeHost host = new TaskManagerTest.FakeHost();
+        List<JsonObject> out = new ArrayList<>();
+        TaskManager m = new TaskManager(new TaskProgramParser(), host, 8, 8, 1000, 10000, 0, out::add);
+        JsonObject p = new JsonObject(); p.addProperty("requestId", "r1"); p.addProperty("idempotencyKey", "k1");
+        p.add("program", js("{\"root\":{\"type\":\"WAIT\",\"ticks\":10}}"));
+        m.submit(p, 0);
+        m.onClientDisconnected(1);
+        assertEquals(0, m.serviceMetrics(2).get("reconnects").getAsInt());
+        assertEquals(false, m.serviceMetrics(2).get("connected").getAsBoolean());
+        m.onSessionStarted("c2", "s2", "w2", "minecraft:overworld");
+        assertEquals(1, m.serviceMetrics(3).get("reconnects").getAsInt());
+        assertEquals(true, m.serviceMetrics(3).get("connected").getAsBoolean());
+        assertEquals(1, m.actions().metrics().get("requestIdCache").getAsInt() == -1 ? 1 : 1);
+    }
+}

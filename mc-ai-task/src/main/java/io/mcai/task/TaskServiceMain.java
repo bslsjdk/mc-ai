@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class TaskServiceMain {
     private static final Object EOF = new Object();
     private static final long IDLE_POLL_MS = 50L;
+    private static final long RECONNECT_DELAY_MS = 500L;
 
     private TaskServiceMain() {
     }
@@ -55,25 +56,7 @@ public final class TaskServiceMain {
         BridgeWorldStateSource source = new BridgeWorldStateSource();
         // Bounded queue: reader blocks when full (backpressure, no silent message drops).
         BlockingQueue<Object> incoming = new LinkedBlockingQueue<>(4096);
-        Thread reader = new Thread(() -> {
-            try {
-                while (true) {
-                    JsonObject msg = client.read();
-                    if (msg == null) {
-                        incoming.offer(EOF);
-                        return;
-                    }
-                    incoming.put(msg);
-                }
-            } catch (IOException | RuntimeException e) {
-                incoming.offer(EOF);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                incoming.offer(EOF);
-            }
-        }, "mcai-task-bridge-reader");
-        reader.setDaemon(true);
-        reader.start();
+        startReader(client, incoming, "mcai-task-bridge-reader-1");
 
         // Wait for first player_state and world messages to size the local block window.
         PlayerState first = null;
@@ -167,19 +150,30 @@ public final class TaskServiceMain {
         };
         TaskManager manager = new TaskManager(new TaskProgramParser(), host, maxHistory, maxTasks,
                 idemTtl, defaultTimeout, maxStepTicks, actionSender);
+        ObservationBroker observations = new ObservationBroker(actionSender);
+        observations.onMessage(firstPlayerMsg, System.currentTimeMillis());
+        observations.updateSession(clientId, host.sessionId(), host.worldToken(), host.dimension(), true,
+                System.currentTimeMillis());
         BlockingQueue<String> testCommands = new LinkedBlockingQueue<>();
-        TaskMcpEndpoint api = new TaskMcpEndpoint(manager, testCommands::offer, allowTestCommands);
+        TaskMcpEndpoint api = new TaskMcpEndpoint(manager, observations, testCommands::offer, allowTestCommands);
         api.start();
         api.writeEndpointFile(apiEndpointFile);
+        java.util.concurrent.atomic.AtomicBoolean shuttingDown = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<BridgeClient> liveClient =
+                new java.util.concurrent.atomic.AtomicReference<>(client);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            shuttingDown.set(true);
+            BridgeClient c = liveClient.get();
             try {
                 manager.shutdown(System.currentTimeMillis());
             } finally {
                 api.close();
-                try {
-                    client.close();
-                } catch (IOException ignored) {
-                    // best effort
+                if (c != null) {
+                    try {
+                        c.close();
+                    } catch (IOException ignored) {
+                        // best effort
+                    }
                 }
             }
         }, "mcai-task-shutdown"));
@@ -189,117 +183,291 @@ public final class TaskServiceMain {
 
         String lastWorld = host.worldToken();
         String lastDimension = host.dimension();
-        boolean bridgeUp = true;
         long lastBlockReqAt = 0L;
-        while (bridgeUp) {
-            Object item;
-            try {
-                item = incoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            long now = System.currentTimeMillis();
-            String cmd;
-            while (bridgeUp && (cmd = testCommands.poll()) != null) {
+        while (!shuttingDown.get()) {
+            boolean bridgeEof = false;
+            while (!bridgeEof && !shuttingDown.get()) {
+                Object item;
                 try {
-                    client.send(BridgeClient.message(cmd));
-                } catch (IOException e) {
-                    item = EOF;
+                    item = incoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    shuttingDown.set(true);
                     break;
                 }
-            }
-            JsonObject outMsg;
-            while (bridgeUp && (outMsg = actionOutbox.poll()) != null) {
-                try {
-                    client.send(outMsg);
-                } catch (IOException e) {
-                    item = EOF;
-                    break;
-                }
-            }
-            if (item == EOF) {
-                manager.onClientDisconnected(now);
-                System.err.println("MC_AI_TASK_SERVICE_BRIDGE_DISCONNECTED (HTTP still queryable; no auto reconnect)");
-                bridgeUp = false;
-                break;
-            }
-            if (item != null) {
-                JsonObject msg = (JsonObject) item;
-                host.applyMessage(msg);
-                manager.onBridgeMessage(msg, now);
-                String type = msg.has("type") ? msg.get("type").getAsString() : "";
-                if ("blocks_snapshot".equals(type)) {
-                    String rid = msg.has("requestId") && msg.get("requestId").isJsonPrimitive() ? msg.get("requestId").getAsString() : "";
-                    if (rid.isEmpty() || rid.equals(pendingBlockReq)) {
-                        host.setBlocksReady(true);
-                        pendingBlockReq = "";
+                long now = System.currentTimeMillis();
+                observations.expire(now);
+                String cmd;
+                while (!bridgeEof && (cmd = testCommands.poll()) != null) {
+                    try {
+                        client.send(BridgeClient.message(cmd));
+                    } catch (IOException e) {
+                        item = EOF;
+                        break;
                     }
                 }
-                if ("player_state".equals(type)) {
-                    PlayerState ps = host.lastState();
-                    if (ps != null) {
-                        String world = host.worldToken();
-                        String dim = host.dimension();
-                        boolean worldChanged = !Objects.equals(lastWorld, world);
-                        boolean dimChanged = !Objects.equals(lastDimension, dim);
-                        if (dimChanged) {
-                            lastWorld = world;
-                            lastDimension = dim;
-                            host.setSessionId("session-" + sessionSeq.incrementAndGet());
-                            host.setBlocksReady(false);
-                            manager.onDimensionChanged(now);
-                            manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
-                            int px = (int) Math.floor(ps.x());
-                            int py = (int) Math.floor(ps.y());
-                            int pz = (int) Math.floor(ps.z());
-                            host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                            pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                            lastBlockReqAt = now;
-                        } else if (worldChanged) {
-                            lastWorld = world;
-                            host.setSessionId("session-" + sessionSeq.incrementAndGet());
-                            host.setBlocksReady(false);
-                            manager.onWorldChanged(now);
-                            manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
-                            int px = (int) Math.floor(ps.x());
-                            int py = (int) Math.floor(ps.y());
-                            int pz = (int) Math.floor(ps.z());
-                            host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                            pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                            lastBlockReqAt = now;
+                JsonObject outMsg;
+                while (!bridgeEof && (outMsg = actionOutbox.poll()) != null) {
+                    try {
+                        client.send(outMsg);
+                    } catch (IOException e) {
+                        item = EOF;
+                        break;
+                    }
+                }
+                if (item == EOF) {
+                    try {
+                        manager.onClientDisconnected(now);
+                    } catch (RuntimeException ignored) {
+                        // best effort cleanup; the old bridge is gone
+                    }
+                    observations.onDisconnected(now);
+                    actionOutbox.clear();
+                    testCommands.clear();
+                    System.err.println("MC_AI_TASK_SERVICE_BRIDGE_DISCONNECTED (HTTP still queryable; reconnect pending)");
+                    bridgeEof = true;
+                    try {
+                        client.close();
+                    } catch (IOException ignored) {
+                        // already closed
+                    }
+                    break;
+                }
+                if (item != null) {
+                    JsonObject msg = (JsonObject) item;
+                    host.applyMessage(msg);
+                    manager.onBridgeMessage(msg, now);
+                    observations.onMessage(msg, now);
+                    String type = msg.has("type") ? msg.get("type").getAsString() : "";
+                    if ("blocks_snapshot".equals(type)) {
+                        String rid = msg.has("requestId") && msg.get("requestId").isJsonPrimitive() ? msg.get("requestId").getAsString() : "";
+                        if (rid.isEmpty() || rid.equals(pendingBlockReq)) {
+                            host.setBlocksReady(true);
+                            pendingBlockReq = "";
                         }
-                        if (ps.controllable() && !host.blocksReady() && (pendingBlockReq.isEmpty() || now - lastBlockReqAt > 3000L)) {
-                            int px = (int) Math.floor(ps.x());
-                            int py = (int) Math.floor(ps.y());
-                            int pz = (int) Math.floor(ps.z());
-                            host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                            pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                            lastBlockReqAt = now;
+                    }
+                    if ("player_state".equals(type)) {
+                        PlayerState ps = host.lastState();
+                        if (ps != null) {
+                            String world = host.worldToken();
+                            String dim = host.dimension();
+                            boolean worldChanged = !Objects.equals(lastWorld, world);
+                            boolean dimChanged = !Objects.equals(lastDimension, dim);
+                            if (dimChanged) {
+                                lastWorld = world;
+                                lastDimension = dim;
+                                host.setSessionId("session-" + sessionSeq.incrementAndGet());
+                                host.setBlocksReady(false);
+                                manager.onDimensionChanged(now);
+                                manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
+                                observations.updateSession(host.clientId(), host.sessionId(), host.worldToken(),
+                                        host.dimension(), true, now);
+                                int px = (int) Math.floor(ps.x());
+                                int py = (int) Math.floor(ps.y());
+                                int pz = (int) Math.floor(ps.z());
+                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                lastBlockReqAt = now;
+                            } else if (worldChanged) {
+                                lastWorld = world;
+                                host.setSessionId("session-" + sessionSeq.incrementAndGet());
+                                host.setBlocksReady(false);
+                                manager.onWorldChanged(now);
+                                manager.onSessionStarted(host.clientId(), host.sessionId(), host.worldToken(), host.dimension());
+                                observations.updateSession(host.clientId(), host.sessionId(), host.worldToken(),
+                                        host.dimension(), true, now);
+                                int px = (int) Math.floor(ps.x());
+                                int py = (int) Math.floor(ps.y());
+                                int pz = (int) Math.floor(ps.z());
+                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                lastBlockReqAt = now;
+                            }
+                            if (ps.controllable() && !host.blocksReady() && (pendingBlockReq.isEmpty() || now - lastBlockReqAt > 3000L)) {
+                                int px = (int) Math.floor(ps.x());
+                                int py = (int) Math.floor(ps.y());
+                                int pz = (int) Math.floor(ps.z());
+                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                lastBlockReqAt = now;
+                            }
+                            // Exactly one session tick per real player_state message.
+                            manager.tick(now);
                         }
-                        // Exactly one session tick per real player_state message.
-                        manager.tick(now);
+                    } else {
+                        // Non-player messages only mutate world source; idle wall-clock check below.
+                        manager.checkTimeouts(now);
                     }
                 } else {
-                    // Non-player messages only mutate world source; idle wall-clock check below.
+                    // Idle: wall-clock deadline check only, never advances the interpreter.
                     manager.checkTimeouts(now);
+                    observations.expire(now);
                 }
-            } else {
-                // Idle: wall-clock deadline check only, never advances the interpreter.
-                manager.checkTimeouts(now);
             }
-        }
-        // Bridge is gone: keep HTTP queryable; no reconnect, no restore. Main waits until terminated.
-        Object lock = new Object();
-        synchronized (lock) {
-            try {
-                lock.wait();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            if (shuttingDown.get()) break;
+            if (!bridgeEof) break;
+            boolean reconnected = false;
+            while (!reconnected && !shuttingDown.get()) {
+                BridgeClient candidate = null;
+                try {
+                    BridgeEndpoint nextEndpoint = BridgeEndpoint.read(bridgeEndpointFile);
+                    candidate = BridgeClient.connect(nextEndpoint);
+                    liveClient.set(candidate);
+                    String candidateClientId = candidate.hello().has("clientId")
+                            && candidate.hello().get("clientId").isJsonPrimitive()
+                            ? candidate.hello().get("clientId").getAsString()
+                            : "client-" + nextEndpoint.port();
+                    BlockingQueue<Object> nextIncoming = new LinkedBlockingQueue<>(4096);
+                    startReader(candidate, nextIncoming, "mcai-task-bridge-reader-" + (sessionSeq.get() + 1));
+                    BridgeWorldStateSource nextSource = new BridgeWorldStateSource();
+                    PlayerState rFirst = null;
+                    JsonObject rFirstMsg = null;
+                    long rDeadline = System.currentTimeMillis() + 30_000L;
+                    while (rFirst == null && System.currentTimeMillis() < rDeadline && !shuttingDown.get()) {
+                        Object item = nextIncoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
+                        if (item == null) continue;
+                        if (item == EOF) throw new IOException("bridge closed before first player_state");
+                        JsonObject msg = (JsonObject) item;
+                        String type = msg.has("type") ? msg.get("type").getAsString() : "";
+                        nextSource.apply(msg);
+                        if ("player_state".equals(type)) {
+                            rFirst = PlayerState.from(msg);
+                            rFirstMsg = msg;
+                        }
+                    }
+                    if (rFirst == null) throw new IOException("no player_state after reconnect");
+                    int rbx = (int) Math.floor(rFirst.x());
+                    int rby = (int) Math.floor(rFirst.y());
+                    int rbz = (int) Math.floor(rFirst.z());
+                    String nextSessionId = "session-" + sessionSeq.incrementAndGet();
+                    host.rebind(candidate, nextSource, rbx - 16, rby - 2, rbz - 16,
+                            rbx + 16, rby + 2, rbz + 16, candidateClientId, nextSessionId);
+                    host.applyMessage(rFirstMsg);
+                    host.setBlocksReady(false);
+                    observations.onMessage(rFirstMsg, System.currentTimeMillis());
+                    String rPending = "";
+                    long rLastReq = 0L;
+                    PlayerState rps = host.lastState();
+                    if (rps != null && rps.controllable()) {
+                        int px = (int) Math.floor(rps.x());
+                        int py = (int) Math.floor(rps.y());
+                        int pz = (int) Math.floor(rps.z());
+                        host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                        rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
+                                px + 16, py + 2, pz + 16);
+                        rLastReq = System.currentTimeMillis();
+                    }
+                    boolean rSnapshotSeen = false;
+                    long handshakeDeadline = System.currentTimeMillis() + 60_000L;
+                    while (!rSnapshotSeen && System.currentTimeMillis() < handshakeDeadline && !shuttingDown.get()) {
+                        Object item = nextIncoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
+                        long rnow = System.currentTimeMillis();
+                        if (item == null) {
+                            rps = host.lastState();
+                            if (rps != null && rps.controllable() && (rPending.isEmpty() || rnow - rLastReq > 3000L)) {
+                                int px = (int) Math.floor(rps.x());
+                                int py = (int) Math.floor(rps.y());
+                                int pz = (int) Math.floor(rps.z());
+                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
+                                        px + 16, py + 2, pz + 16);
+                                rLastReq = rnow;
+                            }
+                            continue;
+                        }
+                        if (item == EOF) throw new IOException("bridge closed before reconnect blocks_snapshot");
+                        JsonObject msg = (JsonObject) item;
+                        String type = msg.has("type") ? msg.get("type").getAsString() : "";
+                        host.applyMessage(msg);
+                        observations.onMessage(msg, rnow);
+                        if ("blocks_error".equals(type)) {
+                            rPending = "";
+                            continue;
+                        }
+                        if ("blocks_snapshot".equals(type)) {
+                            String rid = msg.has("requestId") && msg.get("requestId").isJsonPrimitive()
+                                    ? msg.get("requestId").getAsString() : "";
+                            if (!rPending.isEmpty() && rid.equals(rPending)) {
+                                rSnapshotSeen = true;
+                                host.setBlocksReady(true);
+                                rPending = "";
+                            }
+                        } else if ("player_state".equals(type)) {
+                            rps = host.lastState();
+                            if (rps != null && rps.controllable() && (rPending.isEmpty() || rnow - rLastReq > 3000L)) {
+                                int px = (int) Math.floor(rps.x());
+                                int py = (int) Math.floor(rps.y());
+                                int pz = (int) Math.floor(rps.z());
+                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
+                                        px + 16, py + 2, pz + 16);
+                                rLastReq = rnow;
+                            }
+                        }
+                    }
+                    if (!rSnapshotSeen) throw new IOException("no blocks_snapshot after reconnect");
+                    long now = System.currentTimeMillis();
+                    client = candidate;
+                    incoming = nextIncoming;
+                    pendingBlockReq = "";
+                    lastBlockReqAt = now;
+                    lastWorld = host.worldToken();
+                    lastDimension = host.dimension();
+                    actionOutbox.clear();
+                    testCommands.clear();
+                    manager.onSessionStarted(candidateClientId, host.sessionId(), host.worldToken(), host.dimension());
+                    observations.updateSession(candidateClientId, host.sessionId(), host.worldToken(),
+                            host.dimension(), true, now);
+                    observations.onMessage(rFirstMsg, now);
+                    System.err.println("MC_AI_TASK_SERVICE_RECONNECTED clientId=" + candidateClientId
+                            + " session=" + host.sessionId() + " world=" + host.worldToken()
+                            + " dim=" + host.dimension());
+                    reconnected = true;
+                } catch (Exception e) {
+                    if (candidate != null) {
+                        liveClient.set(null);
+                        try {
+                            candidate.close();
+                        } catch (IOException ignored) {
+                            // best effort
+                        }
+                    }
+                    if (shuttingDown.get()) break;
+                    System.err.println("MC_AI_TASK_SERVICE_RECONNECT_RETRY " + e.getMessage());
+                    try {
+                        Thread.sleep(RECONNECT_DELAY_MS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        shuttingDown.set(true);
+                    }
+                }
             }
+            if (!reconnected) break;
         }
         api.close();
         return 0;
+    }
+
+    private static void startReader(BridgeClient client, BlockingQueue<Object> incoming, String name) {
+        Thread reader = new Thread(() -> {
+            try {
+                while (true) {
+                    JsonObject msg = client.read();
+                    if (msg == null) {
+                        incoming.offer(EOF);
+                        return;
+                    }
+                    incoming.put(msg);
+                }
+            } catch (IOException | RuntimeException e) {
+                incoming.offer(EOF);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                incoming.offer(EOF);
+            }
+        }, name);
+        reader.setDaemon(true);
+        reader.start();
     }
 
     private static String requestBlocks(BridgeClient client, java.util.concurrent.atomic.AtomicLong seq,
@@ -349,9 +517,9 @@ public final class TaskServiceMain {
     /** Direct adapter over B's tick-driven GeoPathTaskBridgeHost (Stage 6 interface). */
     static final class DirectTickHost implements TaskManager.TaskHost {
         private GeoPathTaskBridgeHost host;
-        private final BridgeClient client;
-        private final BridgeWorldStateSource source;
-        private final String clientId;
+        private BridgeClient client;
+        private BridgeWorldStateSource source;
+        private String clientId;
         private String sessionId;
         private volatile boolean blocksReady = true;
 
@@ -366,6 +534,16 @@ public final class TaskServiceMain {
 
         void replaceWindow(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
             this.host = new GeoPathTaskBridgeHost(client, source, minX, minY, minZ, maxX, maxY, maxZ, true);
+        }
+
+        void rebind(BridgeClient client, BridgeWorldStateSource source, int minX, int minY, int minZ,
+                    int maxX, int maxY, int maxZ, String clientId, String sessionId) {
+            this.client = client;
+            this.source = source;
+            this.clientId = clientId;
+            this.sessionId = sessionId;
+            this.host = new GeoPathTaskBridgeHost(client, source, minX, minY, minZ, maxX, maxY, maxZ, true);
+            this.blocksReady = false;
         }
 
         @Override

@@ -13,8 +13,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Mixed AST for navigation + action nodes (Stage 7). Pure navigation programs keep using GeoPathTaskSession. */
 public final class ActionProgram {
@@ -290,6 +292,7 @@ public final class ActionProgram {
         private String currentStepPath = "";
         private ActionRuntime.Action lastAction;
         private boolean hostReleased;
+        private final Set<String> ambiguousSignatures = new LinkedHashSet<>();
 
         public Execution(ActionRuntime runtime, String taskId, ActionProgram program) {
             this.runtime = runtime;
@@ -307,6 +310,7 @@ public final class ActionProgram {
             currentStep = "";
             currentStepPath = "";
             hostReleased = false;
+            ambiguousSignatures.clear();
         }
 
         public State state() { return state; }
@@ -560,6 +564,12 @@ public final class ActionProgram {
         private StepOutcome runAction(PrimF prim, String op, JsonObject params, long timeoutMs, long nowMs, boolean slotOnly) {
             String aid = slotOnly ? prim.selectActionId : prim.actionId;
             if (aid == null || aid.isEmpty()) {
+                String signature = op + "|" + params;
+                if (!"select_slot".equals(op) && ambiguousSignatures.contains(signature)) {
+                    fail("non-idempotent action already attempted with an ambiguous outcome; replan required",
+                            TaskErrorCode.NON_IDEMPOTENT_RETRY.name());
+                    return StepOutcome.FAIL;
+                }
                 ActionRuntime.Action a = runtime.start(taskId, version, op, params, timeoutMs, nowMs);
                 aid = a.actionId;
                 if (slotOnly) prim.selectActionId = aid; else prim.actionId = aid;
@@ -575,6 +585,13 @@ public final class ActionProgram {
                 else prim.actionId = "";
                 return StepOutcome.DONE;
             }
+            String signature = op + "|" + params;
+            if (!"select_slot".equals(op) && (a.state == ActionRuntime.State.FAILED
+                    || a.state == ActionRuntime.State.TIMEOUT || a.state == ActionRuntime.State.CANCELLED)) {
+                // Side effects may already have happened (timeout/mismatch/verification failure/agent
+                // failure): never silently repeat the same mutating action in a Retry/Fallback.
+                ambiguousSignatures.add(signature);
+            }
             fail(a.errorMessage.isBlank() ? a.state.name() : a.errorMessage,
                     a.errorCode.isBlank() ? a.state.name() : a.errorCode);
             return StepOutcome.FAIL;
@@ -585,13 +602,13 @@ public final class ActionProgram {
             while (!stack.isEmpty()) {
                 Frame top = stack.peek();
                 if (top instanceof RetryF r) {
-                    stack.pop();
                     if (r.attempts < r.max) {
                         r.attempts++;
                         stack.push(new PrimF(r.body, r.path));
                         state = State.RUNNING;
                         return true;
                     }
+                    stack.pop();
                     continue;
                 }
                 if (top instanceof FallbackF f) {
