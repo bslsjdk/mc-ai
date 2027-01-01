@@ -128,4 +128,5 @@ bounded retry for inventory-based verification), bounded request/queue/history l
 error codes, pause-in-flight rejection, action_cancel cleanup, dimension-priority `DIMENSION_CHANGED`,
 and `/rpc service.metrics`. Old navigation programs and the 8 Stage6 MCP tools remain compatible.
 See `docs/STAGE7-ACTION-API.md` / `docs/STAGE7-ACTION-RUNTIME.md`. Local `mc-ai-task` tests: 33/33;
-real 1.21.1 evidence is recorded in the runtime doc (26.x/soak pending).
+real 1.21.1 final evidence: run 53116685254 (17/17, TASK_ACTION_E2E_OK, artifact 18391494123);
+26.x/soak results pending (run 53117016287).

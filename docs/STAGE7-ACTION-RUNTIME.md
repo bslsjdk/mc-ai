@@ -69,7 +69,8 @@
 
 
 ## 5. 1.21.1 最终真机证据（已跑出）
-- run `53116685254` / integration `bfba175` = A `427066a` + B `4a9403e`（file replace 精确槽位修正）；job `164482460083` success，artifacts 确认 **TASK_ACTION_E2E_OK**（17/17 全过）。
-- 覆盖：五类操作组合任务（select_slot/break_block/place_block/use_item milk_bucket/interact_entity cow expect milk_bucket）、验证失败/UNVERIFIED（占用格 place MISMATCH、错物品 UNVERIFIED）、break air/缺实体/错物品、pause/resume、in-flight pause 拒绝 TASK_STATE_INVALID 且保持 RUNNING、in-flight break/use_hold cancel 与 action_cancel 清理、after-cancel 新任务、idempotency、action timeout 顶层 `ACTION_TIMEOUT`、真实跨维度精确 `FAILED/DIMENSION_CHANGED` + 新维度任务、client disconnect `FAILED/CLIENT_DISCONNECTED` 且 `service.metrics` 仍可查、真实客户端日志 `MC_AI_AGENT_CANCEL`。
-- 时序修复验证：interact/use_item 的 settle(3 player_state tick 或 150ms)+有界重试在真机生效；interact gain=0 根因是 B fixture `give milk_bucket 2` 槽位错位（非 A 代码），B `4a9403e` 修正槽位后全过。
-- 26.3/26.4.1 + 15min soak + Stage6 回归与完整 Java CI：**待 B/lead 后续结果填入，不提前宣称**。
+- run `53116685254` / integration `bfba175` = A `427066a` + B `4a9403e`；job `164482460083` success；artifact `18391494123`；`GEO_ACTION_PROBE_OK` / `TASK_ACTION_E2E_OK`，**17/17 全过**。
+- `main_combined_mcp` COMPLETED：select_slot / break_block / place_block 全 VERIFIED；`use_item` milk_bucket **1→0 VERIFIED**；`interact_entity` cow **milk_bucket gain 1 VERIFIED**；`actions=9`；`get_result complete=true`。
+- 其它场景：top-level `ACTION_TIMEOUT`；真实跨维度精确 `FAILED/DIMENSION_CHANGED` + 新维度任务；disconnect `FAILED/CLIENT_DISCONNECTED` 且 `service.metrics` 可查；pause/resume、in-flight pause 拒绝 `TASK_STATE_INVALID`；in-flight break/use_hold cancel 且 client 日志 **`MC_AI_AGENT_CANCEL` 4 行**；break air/缺实体/错物品、占用格 place MISMATCH、after-cancel 新任务、idempotency 全过。
+- 纠错过程：早期 1.21.1 为 16/17，唯一失败 interact gain=0 经定位是 B fixture `give milk_bucket 2` 导致 stack1 占两槽、空桶被挤到 slot4；B `4a9403e` 改 `item replace entity Tester hotbar.N` 精确槽位后最终 17/17 全过（非 A 代码/验证问题）；A 的 settle+重试保留。
+- 26.3/26.4.1 + 15min soak（B dispatch run `53117016287`，integration `bfba175`）与 Stage6 回归、完整 Java CI：**结果未出，不提前填写/宣称**。
