@@ -482,7 +482,7 @@ public final class GeoPathActionProbe {
         cmds.add("clear Tester");
         cmds.add("give Tester minecraft:iron_pickaxe 1");
         cmds.add("give Tester minecraft:cobblestone 64");
-        cmds.add("give Tester minecraft:bread 8");
+        cmds.add("give Tester minecraft:milk_bucket 2");
         cmds.add("give Tester minecraft:bucket 1");
         cmds.add("setblock " + (bx + 2) + " " + by + " " + bz + " minecraft:stone");
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz + 2) + " minecraft:air");
@@ -636,7 +636,7 @@ public final class GeoPathActionProbe {
                 placeBlock(placeX, placeY, placeZ, "minecraft:cobblestone", "UP", 1, 15000L),
                 selectSlot(2),
                 lookAt(0f, -90f),
-                useItem("minecraft:bread", "main", 40, 20000L),
+                useItem("minecraft:milk_bucket", "main", 40, 20000L),
                 selectSlot(3),
                 lookAt(0f, 0f),
                 interactEntity(null, "minecraft:cow", "main", expectMilk, 15000L));
@@ -832,7 +832,7 @@ public final class GeoPathActionProbe {
         // 6) in-flight use_hold cancel via task.cancel -> action_cancel
         fixture(resetBase(bx, by, bz));
         JsonObject cancelHoldTask = submit("action-cancel-hold-" + System.nanoTime(), programOf(seq(
-                selectSlot(2), lookAt(0f, -90f), useItem("minecraft:bread", "main", 200, 30000L))), null, 35000L);
+                selectSlot(2), lookAt(0f, -90f), useItem("minecraft:milk_bucket", "main", 200, 30000L))), null, 35000L);
         String chId = taskId(cancelHoldTask);
         JsonObject chRunning = waitActionRunning(chId, "use_item", 8000);
         JsonObject chCancel = cancelTask(chId);
@@ -886,7 +886,7 @@ public final class GeoPathActionProbe {
         // Script grants effects, teleports to a safe nether platform, fills after tp and closes
         // residual loading screen via the test-only client.command (not an operation result).
         fixture(resetBase(bx, by, bz));
-        JsonObject dimRoot = seq(selectSlot(2), lookAt(0f, -90f), useItem("minecraft:bread", "main", 200, 30000L));
+        JsonObject dimRoot = seq(selectSlot(2), lookAt(0f, -90f), useItem("minecraft:milk_bucket", "main", 200, 30000L));
         JsonObject dimTask = submit("action-dimension-" + System.nanoTime(), programOf(dimRoot), null, 35000L);
         String dimId = taskId(dimTask);
         JsonObject dimRunning = waitActionRunning(dimId, "use_item", 8000);
@@ -927,7 +927,7 @@ public final class GeoPathActionProbe {
         // 10) disconnect with an in-flight action
         fixture(resetBase(bx, by, bz));
         JsonObject dcTask = submit("action-disconnect-" + System.nanoTime(), programOf(seq(
-                selectSlot(2), lookAt(0f, -90f), useItem("minecraft:bread", "main", 200, 30000L))), null, 35000L);
+                selectSlot(2), lookAt(0f, -90f), useItem("minecraft:milk_bucket", "main", 200, 30000L))), null, 35000L);
         String dcId = taskId(dcTask);
         waitActionRunning(dcId, "use_item", 8000);
         System.out.println("GEO_ACTION_PROBE_DISCONNECT_READY task=" + dcId);
@@ -1050,7 +1050,7 @@ public final class GeoPathActionProbe {
                             placeBlock(bx + 2, by, bz + 2, "minecraft:cobblestone", "UP", 1, 15000L),
                             selectSlot(2),
                             lookAt(0f, -90f),
-                            useItem("minecraft:bread", "main", 40, 20000L),
+                            useItem("minecraft:milk_bucket", "main", 40, 20000L),
                             selectSlot(3),
                             lookAt(0f, 0f),
                             interactEntity(null, "minecraft:cow", "main", expectMilk, 15000L));
@@ -1062,7 +1062,7 @@ public final class GeoPathActionProbe {
                             placeBlock(bx + 2, by, bz + 2, "minecraft:cobblestone", "UP", 1, 15000L),
                             selectSlot(2),
                             lookAt(0f, -90f),
-                            useItem("minecraft:bread", "main", 40, 20000L),
+                            useItem("minecraft:milk_bucket", "main", 40, 20000L),
                             selectSlot(3),
                             lookAt(0f, 0f),
                             interactEntity(null, "minecraft:cow", "main", expectMilk, 15000L));
