@@ -344,25 +344,64 @@ public final class TaskServiceMain {
                             rbx + 16, rby + 2, rbz + 16, candidateClientId, nextSessionId);
                     host.applyMessage(rFirstMsg);
                     host.setBlocksReady(false);
-                    String rPending = requestBlocks(candidate, blockReqSeq, rbx - 16, rby - 2, rbz - 16,
-                            rbx + 16, rby + 2, rbz + 16);
+                    observations.onMessage(rFirstMsg, System.currentTimeMillis());
+                    String rPending = "";
+                    long rLastReq = 0L;
+                    PlayerState rps = host.lastState();
+                    if (rps != null && rps.controllable()) {
+                        int px = (int) Math.floor(rps.x());
+                        int py = (int) Math.floor(rps.y());
+                        int pz = (int) Math.floor(rps.z());
+                        host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                        rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
+                                px + 16, py + 2, pz + 16);
+                        rLastReq = System.currentTimeMillis();
+                    }
                     boolean rSnapshotSeen = false;
                     long handshakeDeadline = System.currentTimeMillis() + 60_000L;
                     while (!rSnapshotSeen && System.currentTimeMillis() < handshakeDeadline && !shuttingDown.get()) {
                         Object item = nextIncoming.poll(IDLE_POLL_MS, TimeUnit.MILLISECONDS);
-                        if (item == null) continue;
+                        long rnow = System.currentTimeMillis();
+                        if (item == null) {
+                            rps = host.lastState();
+                            if (rps != null && rps.controllable() && (rPending.isEmpty() || rnow - rLastReq > 3000L)) {
+                                int px = (int) Math.floor(rps.x());
+                                int py = (int) Math.floor(rps.y());
+                                int pz = (int) Math.floor(rps.z());
+                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
+                                        px + 16, py + 2, pz + 16);
+                                rLastReq = rnow;
+                            }
+                            continue;
+                        }
                         if (item == EOF) throw new IOException("bridge closed before reconnect blocks_snapshot");
                         JsonObject msg = (JsonObject) item;
                         String type = msg.has("type") ? msg.get("type").getAsString() : "";
                         host.applyMessage(msg);
-                        if ("blocks_error".equals(type)) throw new IOException("blocks_error: " + msg);
+                        observations.onMessage(msg, rnow);
+                        if ("blocks_error".equals(type)) {
+                            rPending = "";
+                            continue;
+                        }
                         if ("blocks_snapshot".equals(type)) {
                             String rid = msg.has("requestId") && msg.get("requestId").isJsonPrimitive()
                                     ? msg.get("requestId").getAsString() : "";
-                            if (rid.isEmpty() || rid.equals(rPending)) {
+                            if (!rPending.isEmpty() && rid.equals(rPending)) {
                                 rSnapshotSeen = true;
                                 host.setBlocksReady(true);
                                 rPending = "";
+                            }
+                        } else if ("player_state".equals(type)) {
+                            rps = host.lastState();
+                            if (rps != null && rps.controllable() && (rPending.isEmpty() || rnow - rLastReq > 3000L)) {
+                                int px = (int) Math.floor(rps.x());
+                                int py = (int) Math.floor(rps.y());
+                                int pz = (int) Math.floor(rps.z());
+                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
+                                        px + 16, py + 2, pz + 16);
+                                rLastReq = rnow;
                             }
                         }
                     }

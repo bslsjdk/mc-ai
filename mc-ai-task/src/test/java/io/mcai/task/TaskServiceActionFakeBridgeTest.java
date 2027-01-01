@@ -160,7 +160,9 @@ class TaskServiceActionFakeBridgeTest {
                         }
                     }
                 }
-            } catch (Exception e) { failure.compareAndSet(null, e); }
+            } catch (Exception e) {
+                if (running.get()) failure.compareAndSet(null, e);
+            }
         }, "fake-bridge-action");
         bridge.setDaemon(true);
         bridge.start();
@@ -175,7 +177,9 @@ class TaskServiceActionFakeBridgeTest {
                 + "{\"type\":\"SELECT_SLOT\",\"slot\":0},"
                 + "{\"type\":\"BREAK_BLOCK\",\"position\":{\"x\":3,\"y\":-60,\"z\":2},\"face\":\"UP\"},"
                 + "{\"type\":\"PLACE_BLOCK\",\"position\":{\"x\":3,\"y\":-60,\"z\":4},\"block\":\"minecraft:cobblestone\",\"face\":\"UP\",\"slot\":1},"
+                + "{\"type\":\"SELECT_SLOT\",\"slot\":2},"
                 + "{\"type\":\"USE_ITEM\",\"item\":\"minecraft:bread\",\"hand\":\"main\",\"holdTicks\":1},"
+                + "{\"type\":\"SELECT_SLOT\",\"slot\":3},"
                 + "{\"type\":\"INTERACT_ENTITY\",\"entityId\":5,\"hand\":\"main\",\"expect\":{\"itemGain\":{\"minecraft:milk_bucket\":1}},"
                 + "\"timeoutMs\":15000}"
                 + "]}}";

@@ -602,13 +602,13 @@ public final class ActionProgram {
             while (!stack.isEmpty()) {
                 Frame top = stack.peek();
                 if (top instanceof RetryF r) {
-                    stack.pop();
                     if (r.attempts < r.max) {
                         r.attempts++;
                         stack.push(new PrimF(r.body, r.path));
                         state = State.RUNNING;
                         return true;
                     }
+                    stack.pop();
                     continue;
                 }
                 if (top instanceof FallbackF f) {

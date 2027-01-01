@@ -145,3 +145,12 @@ Stage 7 Stage6 regression: run 53119143612 (ref bfba175, stage7_action=false) al
 164490200389, round2 164490200413; Stage7 jobs skipped). Authoritative code head:
 bfba175 = A 427066a + B 4a9403e; later commits are docs/evidence only. Final full Java CI
 runs on the final branch head.
+
+## Stage 8 autonomy
+Observation APIs (`state.get`, `inventory.get`, `entities.get`, `blocks.get`) on `/rpc`+MCP, bounded
+pending/timeouts with `STALE_OBSERVATION`/`CLIENT_DISCONNECTED`, automatic bridge reconnect (old
+tasks failed `CLIENT_DISCONNECTED`, new session, old tasks never restored), `USE_ITEM`/`PLACE_BLOCK`
+held-item preconditions (`PRECONDITION_FAILED`, no action sent), non-idempotent retry guard
+(`NON_IDEMPOTENT_RETRY`), bounded blockId cache/session invalidation. See
+`docs/STAGE8-AUTONOMY.md` and `docs/STAGE8-OBSERVATION-API.md`. Stage8 real-client/soak evidence
+pending (B probe/workflow); Stage6/7 regression and old 33 tests preserved.

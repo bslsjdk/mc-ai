@@ -69,6 +69,7 @@ public final class ObservationBroker {
     private final Consumer<JsonObject> sender;
     private final AtomicLong sequence = new AtomicLong();
     private final Map<String, Pending> pending = new LinkedHashMap<>();
+    private final Map<Integer, String> blockIds = new LinkedHashMap<>();
     private volatile Session session = Session.EMPTY;
     private volatile JsonObject latestPlayer;
     private volatile long latestPlayerAtMs = -1L;
@@ -101,6 +102,7 @@ public final class ObservationBroker {
                     && previous.dimension().equals(next.dimension()))) {
                 for (Pending p : pending.values()) invalidated.add(p);
                 pending.clear();
+                blockIds.clear();
             }
             this.session = next;
         }
@@ -122,6 +124,7 @@ public final class ObservationBroker {
             session = disconnected;
             pendingCopy = new ArrayList<>(pending.values());
             pending.clear();
+            blockIds.clear();
         }
         for (Pending p : pendingCopy) {
             failed++;
@@ -153,6 +156,15 @@ public final class ObservationBroker {
     public void onMessage(JsonObject msg, long nowMs) {
         String type = msg.has("type") && msg.get("type").isJsonPrimitive()
                 ? msg.get("type").getAsString() : "";
+        if ("shape_entry".equals(type) && msg.has("stateId") && msg.has("blockId")) {
+            synchronized (blockIds) {
+                blockIds.put(msg.get("stateId").getAsInt(), msg.get("blockId").getAsString());
+                while (blockIds.size() > 4096) {
+                    blockIds.remove(blockIds.keySet().iterator().next());
+                }
+            }
+            return;
+        }
         if ("player_state".equals(type)) {
             latestPlayer = msg.deepCopy();
             latestPlayerAtMs = nowMs;
@@ -200,6 +212,38 @@ public final class ObservationBroker {
             return;
         }
         JsonObject result = msg.deepCopy();
+        if ("blocks".equals(p.kind)) {
+            JsonObject names = new JsonObject();
+            Map<Integer, String> snapshotMap;
+            synchronized (blockIds) {
+                snapshotMap = new LinkedHashMap<>(blockIds);
+                for (Map.Entry<Integer, String> e : snapshotMap.entrySet()) {
+                    names.addProperty(String.valueOf(e.getKey()), e.getValue());
+                }
+            }
+            result.add("blockIds", names);
+            if (result.has("minX") && result.has("minY") && result.has("minZ")
+                    && result.has("sizeX") && result.has("sizeY") && result.has("sizeZ") && result.has("states")) {
+                int minX = result.get("minX").getAsInt(), minY = result.get("minY").getAsInt(), minZ = result.get("minZ").getAsInt();
+                int sx = result.get("sizeX").getAsInt(), sy = result.get("sizeY").getAsInt(), sz = result.get("sizeZ").getAsInt();
+                JsonArray states = result.getAsJsonArray("states");
+                JsonArray blocks = new JsonArray();
+                int idx = 0;
+                for (int y = minY; y < minY + sy; y++) {
+                    for (int z = minZ; z < minZ + sz; z++) {
+                        for (int x = minX; x < minX + sx; x++) {
+                            int sid = idx < states.size() ? states.get(idx).getAsInt() : 0;
+                            idx++;
+                            String id = sid <= 0 ? "minecraft:air" : snapshotMap.getOrDefault(sid, "unknown#" + sid);
+                            JsonObject b = new JsonObject();
+                            b.addProperty("x", x); b.addProperty("y", y); b.addProperty("z", z); b.addProperty("blockId", id);
+                            blocks.add(b);
+                        }
+                    }
+                }
+                result.add("blocks", blocks);
+            }
+        }
         result.addProperty("observedAtMs", nowMs);
         result.addProperty("clientId", p.clientId);
         result.addProperty("sessionId", p.sessionId);
@@ -367,6 +411,9 @@ public final class ObservationBroker {
         o.addProperty("observationsRejected", rejected);
         o.addProperty("observationsMaxPending", maxPendingSeen);
         o.addProperty("observationConnected", session.connected());
+        synchronized (blockIds) {
+            o.addProperty("observationBlockIdCache", blockIds.size());
+        }
         return o;
     }
 

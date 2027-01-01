@@ -73,6 +73,7 @@ class ActionRuntimeTest {
         JsonObject pre = last("request_inventory");
         JsonObject before = new JsonObject();
         before.addProperty("type", "inventory_snapshot"); before.addProperty("requestId", pre.get("requestId").getAsString());
+        before.addProperty("selectedSlot", 0);
         JsonArray bs = new JsonArray(); JsonObject slot = new JsonObject();
         slot.addProperty("slot", 0); slot.addProperty("itemId", "minecraft:bread"); slot.addProperty("count", 2); bs.add(slot);
         before.add("slots", bs);
@@ -85,6 +86,7 @@ class ActionRuntimeTest {
         JsonObject post = last("request_inventory");
         JsonObject after = new JsonObject();
         after.addProperty("type", "inventory_snapshot"); after.addProperty("requestId", post.get("requestId").getAsString());
+        after.addProperty("selectedSlot", 0);
         JsonArray as = new JsonArray(); JsonObject slot2 = new JsonObject();
         slot2.addProperty("slot", 0); slot2.addProperty("itemId", "minecraft:bread"); slot2.addProperty("count", 1); as.add(slot2);
         after.add("slots", as);
@@ -98,6 +100,7 @@ class ActionRuntimeTest {
             JsonObject req = sent.get(sent.size() - 1);
             JsonObject inv = new JsonObject();
             inv.addProperty("type", "inventory_snapshot"); inv.addProperty("requestId", req.get("requestId").getAsString());
+            inv.addProperty("selectedSlot", 0);
             JsonArray s2 = new JsonArray(); JsonObject e = new JsonObject();
             e.addProperty("slot", 0); e.addProperty("itemId", "minecraft:bread"); e.addProperty("count", 2); s2.add(e);
             inv.add("slots", s2);
@@ -112,6 +115,7 @@ class ActionRuntimeTest {
         JsonObject post2 = last("request_inventory");
         JsonObject inv2 = new JsonObject();
         inv2.addProperty("type", "inventory_snapshot"); inv2.addProperty("requestId", post2.get("requestId").getAsString());
+        inv2.addProperty("selectedSlot", 0);
         JsonArray s3 = new JsonArray(); JsonObject e2 = new JsonObject();
         e2.addProperty("slot", 0); e2.addProperty("itemId", "minecraft:bread"); e2.addProperty("count", 2); s3.add(e2);
         inv2.add("slots", s3);
@@ -124,6 +128,7 @@ class ActionRuntimeTest {
             JsonObject req = last("request_inventory");
             JsonObject invR = new JsonObject();
             invR.addProperty("type", "inventory_snapshot"); invR.addProperty("requestId", req.get("requestId").getAsString());
+            invR.addProperty("selectedSlot", 0);
             JsonArray sR = new JsonArray(); JsonObject eR = new JsonObject();
             eR.addProperty("slot", 0); eR.addProperty("itemId", "minecraft:bread"); eR.addProperty("count", 2); sR.add(eR);
             invR.add("slots", sR);
