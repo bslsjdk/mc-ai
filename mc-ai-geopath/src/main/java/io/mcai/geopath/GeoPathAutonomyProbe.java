@@ -789,7 +789,7 @@ public final class GeoPathAutonomyProbe {
         }
         boolean toolsOk = toolNames.contains("state.get") && toolNames.contains("inventory.get")
                 && toolNames.contains("entities.get") && toolNames.contains("blocks.get")
-                && toolNames.contains("container.get")
+                && toolNames.contains("container.get") && toolNames.contains("capabilities.get")
                 && toolNames.contains("task.submit") && toolNames.contains("task.get");
         scenario("observation_tools_listed", toolsOk, "tools=" + toolNames);
 
@@ -844,6 +844,26 @@ public final class GeoPathAutonomyProbe {
         scenario("state_environment_values", envOk,
                 "timeOfDay=" + stPlayer.get("timeOfDay") + " rainLevel=" + stPlayer.get("rainLevel")
                         + " thunderLevel=" + stPlayer.get("thunderLevel") + " difficulty=" + stPlayer.get("difficulty"));
+
+        JsonObject caps = mcpTool("capabilities.get", new JsonObject());
+        JsonObject capsGeo = caps.has("geopath3d") && caps.get("geopath3d").isJsonObject()
+                ? caps.getAsJsonObject("geopath3d") : new JsonObject();
+        JsonObject capsModes = capsGeo.has("requestModeSupported") && capsGeo.get("requestModeSupported").isJsonObject()
+                ? capsGeo.getAsJsonObject("requestModeSupported") : new JsonObject();
+        boolean capsOk = caps.has("geopath3dVersion") && caps.get("geopath3dVersion").isJsonPrimitive()
+                && "0.6.0".equals(caps.get("geopath3dVersion").getAsString())
+                && capsGeo.has("entries") && capsGeo.get("entries").isJsonArray()
+                && capsGeo.get("entries").getAsJsonArray().size() > 0
+                && capsGeo.has("unsupported") && capsGeo.get("unsupported").isJsonArray()
+                && capsModes.has("WALK") && capsModes.get("WALK").getAsBoolean()
+                && capsModes.has("SWIM") && !capsModes.get("SWIM").getAsBoolean()
+                && caps.has("mcai") && caps.getAsJsonObject("mcai").has("actions")
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").size() >= 5;
+        scenario("capabilities_get", capsOk,
+                "version=" + caps.get("geopath3dVersion") + " entries="
+                        + (capsGeo.has("entries") ? capsGeo.getAsJsonArray("entries").size() : "?")
+                        + " swimRequestMode=" + capsModes.get("SWIM")
+                        + " actions=" + (caps.has("mcai") ? caps.getAsJsonObject("mcai").get("actions") : "?"));
 
         JsonObject invObs = observeInventory();
         JsonObject slot0 = slotByIndex(invObs, 0), slot1 = slotByIndex(invObs, 1);
