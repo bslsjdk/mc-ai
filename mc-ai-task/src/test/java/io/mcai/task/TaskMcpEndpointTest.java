@@ -148,4 +148,40 @@ class TaskMcpEndpointTest {
         assertTrue(result.get("isError").getAsBoolean());
         assertTrue(result.getAsJsonArray("content").get(0).getAsJsonObject().get("text").getAsString().contains("INVALID_ARGUMENT"));
     }
+
+    @Test
+    void testCommandsOnlyWhenEnabledAndWhitelisted() throws Exception {
+        TaskManager mgr = new TaskManager(new TaskProgramParser(), new TaskManagerTest.FakeHost());
+        java.util.List<String> cmds = new ArrayList<>();
+        TaskMcpEndpoint enabled = new TaskMcpEndpoint(mgr, "tok2", cmds::add, true);
+        enabled.start();
+        try {
+            String base = enabled.url();
+            HttpClient c = HttpClient.newHttpClient();
+            JsonObject cmd = new JsonObject();
+            cmd.addProperty("protocolVersion", "1.0"); cmd.addProperty("requestId", "c1");
+            cmd.addProperty("method", "client.command");
+            JsonObject p = new JsonObject(); p.addProperty("type", "open_inventory"); cmd.add("params", p);
+            HttpResponse<String> r = c.send(HttpRequest.newBuilder(URI.create(base + "/rpc"))
+                    .header("Authorization", "Bearer tok2").header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(cmd.toString())).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, r.statusCode());
+            assertTrue(JsonParser.parseString(r.body()).getAsJsonObject().get("ok").getAsBoolean());
+            assertEquals(List.of("open_inventory"), cmds);
+            p.addProperty("type", "drop_item"); cmd.add("params", p);
+            HttpResponse<String> bad = c.send(HttpRequest.newBuilder(URI.create(base + "/rpc"))
+                    .header("Authorization", "Bearer tok2").header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(cmd.toString())).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals("INVALID_ARGUMENT", JsonParser.parseString(bad.body()).getAsJsonObject().getAsJsonObject("error").get("code").getAsString());
+            // disabled endpoint rejects
+            TaskMcpEndpoint disabled = new TaskMcpEndpoint(mgr, "tok3", cmds::add, false);
+            disabled.start();
+            try {
+                HttpResponse<String> dr = c.send(HttpRequest.newBuilder(URI.create(disabled.url() + "/rpc"))
+                        .header("Authorization", "Bearer tok3").header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(cmd.toString())).build(), HttpResponse.BodyHandlers.ofString());
+                assertEquals("TASK_STATE_INVALID", JsonParser.parseString(dr.body()).getAsJsonObject().getAsJsonObject("error").get("code").getAsString());
+            } finally { disabled.close(); }
+        } finally { enabled.close(); }
+    }
 }
