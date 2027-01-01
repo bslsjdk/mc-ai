@@ -746,6 +746,22 @@ public final class GeoPathAutonomyProbe {
         return rpc("inventory.get", new JsonObject());
     }
 
+    private JsonObject observeContainer() throws Exception {
+        return rpc("container.get", new JsonObject());
+    }
+
+    private static int containerSlotOf(JsonObject snap, String itemId) {
+        if (snap == null || !snap.has("slots") || !snap.get("slots").isJsonArray()) return -1;
+        for (JsonElement e : snap.getAsJsonArray("slots")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("slot") && o.has("itemId") && itemId.equals(o.get("itemId").getAsString())) {
+                return o.get("slot").getAsInt();
+            }
+        }
+        return -1;
+    }
+
     private JsonObject observeEntities(int radius) throws Exception {
         JsonObject q = new JsonObject();
         q.addProperty("radius", radius);
@@ -1162,6 +1178,105 @@ public final class GeoPathAutonomyProbe {
                         + " lastErrorCode=" + lastErrorCode(retryDone)
                         + " actions=[" + verificationDetail(retryDone) + "]"
                         + " blockBefore=" + retryObsBefore + " blockAfter=" + retryObsAfter);
+
+        // 5b) new mission actions: OPEN_INVENTORY -> 2x2 planks -> QUICK_MOVE -> EQUIP_ITEM -> CLOSE_SCREEN -> DROP_ITEM
+        List<String> actFixture = new ArrayList<>(resetBase(bx, by, bz));
+        actFixture.add("item replace entity Tester hotbar.4 with minecraft:oak_log 2");
+        actFixture.add("item replace entity Tester hotbar.5 with minecraft:bread 2");
+        actFixture.add("item replace entity Tester hotbar.6 with minecraft:diamond_chestplate 1");
+        fixture(actFixture);
+        JsonObject openNode = node("OPEN_INVENTORY");
+        JsonObject openTask = submit("mission-open-inv-" + System.nanoTime(), programOf(openNode), null, 15000L);
+        JsonObject openDone = waitTerminal(taskId(openTask), 10000L);
+        JsonObject ct = observeContainer();
+        boolean openOk = "COMPLETED".equals(state(openDone))
+                && "VERIFIED".equals(actionVerification(openDone, "open_inventory"))
+                && ct.has("open") && ct.get("open").getAsBoolean() && ct.has("size") && ct.get("size").getAsInt() > 0;
+        int logSlot = containerSlotOf(ct, "minecraft:oak_log");
+        int chestSlot = containerSlotOf(ct, "minecraft:diamond_chestplate");
+        boolean craftMoveOk = false, craftTakeOk = false, equipOk = false, closeOk = false, dropOk = false, itemEntitySeen = false;
+        int planksAfter = 0, breadBefore = invCount(observeInventory(), "minecraft:bread"), breadAfter = breadBefore;
+        JsonObject resultBefore = containerSlotOf(ct, "minecraft:oak_log") >= 0 ? slotByIndex(ct, 0) : null;
+        if (openOk && logSlot >= 0) {
+            JsonObject moveNode = node("MOVE_ITEM");
+            moveNode.addProperty("fromSlot", logSlot); moveNode.addProperty("toSlot", 1);
+            moveNode.addProperty("button", 0); moveNode.addProperty("timeoutMs", 15000L);
+            JsonObject moveTask = submit("mission-2x2-move-" + System.nanoTime(), programOf(moveNode), null, 20000L);
+            JsonObject moveDone = waitTerminal(taskId(moveTask), 15000L);
+            saveSnapshot("mission_2x2_move", moveDone);
+            JsonObject ct2 = observeContainer();
+            JsonObject res = slotByIndex(ct2, 0);
+            craftMoveOk = "COMPLETED".equals(state(moveDone))
+                    && "VERIFIED".equals(actionVerification(moveDone, "move_item"))
+                    && res != null && res.has("itemId") && "minecraft:oak_planks".equals(res.get("itemId").getAsString())
+                    && res.has("count") && res.get("count").getAsInt() >= 4;
+            if (craftMoveOk) {
+                JsonObject clickNode = node("CLICK_SLOT");
+                clickNode.addProperty("slot", 0); clickNode.addProperty("button", 0);
+                clickNode.addProperty("clickType", "QUICK_MOVE"); clickNode.addProperty("timeoutMs", 15000L);
+                JsonObject clickTask = submit("mission-2x2-take-" + System.nanoTime(), programOf(clickNode), null, 20000L);
+                JsonObject clickDone = waitTerminal(taskId(clickTask), 15000L);
+                saveSnapshot("mission_2x2_take", clickDone);
+                JsonObject invAfter = observeInventory();
+                planksAfter = invCount(invAfter, "minecraft:oak_planks");
+                JsonObject ctAfter = observeContainer();
+                craftTakeOk = "COMPLETED".equals(state(clickDone))
+                        && "VERIFIED".equals(actionVerification(clickDone, "click_slot"))
+                        && planksAfter >= 4 && slotByIndex(ctAfter, 0) == null;
+            }
+            if (chestSlot >= 0) {
+                JsonObject equipNode = node("EQUIP_ITEM");
+                equipNode.addProperty("slot", chestSlot); equipNode.addProperty("armorSlot", 6);
+                equipNode.addProperty("button", 0); equipNode.addProperty("timeoutMs", 15000L);
+                JsonObject equipTask = submit("mission-equip-" + System.nanoTime(), programOf(equipNode), null, 20000L);
+                JsonObject equipDone = waitTerminal(taskId(equipTask), 15000L);
+                saveSnapshot("mission_equip", equipDone);
+                JsonObject ctEquip = observeContainer();
+                JsonObject armor = slotByIndex(ctEquip, 6);
+                equipOk = "COMPLETED".equals(state(equipDone))
+                        && "VERIFIED".equals(actionVerification(equipDone, "equip_item"))
+                        && armor != null && armor.has("itemId")
+                        && "minecraft:diamond_chestplate".equals(armor.get("itemId").getAsString());
+            }
+            JsonObject closeNode = node("CLOSE_SCREEN");
+            JsonObject closeTask = submit("mission-close-inv-" + System.nanoTime(), programOf(closeNode), null, 15000L);
+            JsonObject closeDone = waitTerminal(taskId(closeTask), 10000L);
+            JsonObject ctClosed = observeContainer();
+            closeOk = "COMPLETED".equals(state(closeDone))
+                    && "VERIFIED".equals(actionVerification(closeDone, "close_screen"))
+                    && ctClosed.has("open") && !ctClosed.get("open").getAsBoolean();
+        }
+        JsonObject dropNode = node("DROP_ITEM");
+        dropNode.addProperty("item", "minecraft:bread"); dropNode.addProperty("slot", 5);
+        dropNode.addProperty("fullStack", false); dropNode.addProperty("timeoutMs", 15000L);
+        JsonObject dropTask = submit("mission-drop-bread-" + System.nanoTime(),
+                programOf(seq(selectSlot(5), dropNode)), null, 25000L);
+        JsonObject dropDone = waitTerminal(taskId(dropTask), 20000L);
+        saveSnapshot("mission_drop_bread", dropDone);
+        Thread.sleep(300);
+        breadAfter = invCount(observeInventory(), "minecraft:bread");
+        JsonObject dropEnts = observeEntities(8);
+        if (dropEnts.has("entities") && dropEnts.get("entities").isJsonArray()) {
+            for (JsonElement e : dropEnts.getAsJsonArray("entities")) {
+                if (e.isJsonObject() && e.getAsJsonObject().has("type")
+                        && "minecraft:item".equals(e.getAsJsonObject().get("type").getAsString())) {
+                    itemEntitySeen = true;
+                    break;
+                }
+            }
+        }
+        dropOk = "COMPLETED".equals(state(dropDone))
+                && "VERIFIED".equals(actionVerification(dropDone, "drop_item"))
+                && breadAfter == breadBefore - 1;
+        boolean actionsOk = openOk && craftMoveOk && craftTakeOk && equipOk && closeOk && dropOk;
+        scenario("mission_inventory_actions", actionsOk,
+                "open=" + openOk + " logSlot=" + logSlot + " chestSlot=" + chestSlot
+                        + " move2x2=" + craftMoveOk + " resultBefore=" + resultBefore
+                        + " takePlanks=" + craftTakeOk + " planks=" + planksAfter
+                        + " equip=" + equipOk + " close=" + closeOk
+                        + " drop=" + dropOk + " bread=" + breadBefore + "->" + breadAfter
+                        + " itemEntitySeen=" + itemEntitySeen
+                        + " actions=[" + verificationDetail(openDone) + "]");
 
         // 6) disconnect + auto reconnect: kill client, relaunch -> old task failed, service reconnects, observe/new task work
         fixture(resetBase(bx, by, bz));
