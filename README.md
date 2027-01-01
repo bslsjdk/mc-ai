@@ -132,3 +132,7 @@ three-version E2E run 53117016287: 1.21.1/26.3/26.4.1 all 17/17 TASK_ACTION_E2E_
 (artifacts 18391758580/18393210336/18392981186); 15.5min soak job 164483491993 success
 (artifact 18392828717): 159/159 tasks, 0 failures/exceptions/input_not_released/state_inconsistencies,
 RSS 81MB->282MB peak, threads 6->14, actionHistory max 32, requestIdCache max 460.
+
+Stage 7 client fixture evidence and lessons: `tools/STAGE7-B-EVIDENCE.md` (milk_bucket stack=1 slot
+replacement, hunger/bread, interact settle/retry, in-flight `currentAction.clientAccepted`, dimension
+effects→tp→fill→close_screen).
