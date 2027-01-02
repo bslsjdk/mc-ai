@@ -91,3 +91,5 @@
 - full 三版本 run `53229660786`（@06721e1，窗口 ±12/±6/±12）1.21.1/26.3/26.4.1 全 success（窗口全局无回归）；随后窗口调整到 ±8/±12/±8，需重跑 full 回归。
 
 - **reference observe + action_replan 真机通过**：run `53235258134`（@dbaf2cd，job 164857603247，artifact 18440500929）1.21.1：observe termination OK（observations=6/tool_calls=7）；action_replan termination OK（observations=5/tool_calls=19/**repairs=1**/errors=0），真实 FAILED/PRECONDITION_FAILED → repair → COMPLETED；只公开 MCP/RPC。60min soak 3600s 已由 lead dispatch（结果未出）。
+
+- **natural seed=2 log→planks 真机通过（部分）**：run `53236039085`（ref mission/natural-test @dbaf2cd，job 164860183120，art 18439703778）：termination OK mode=natural_partial observations=4 tool_calls=57 repairs=0 errors=0；自然 log 采 1→planks 4；无 setblock/give/teleport/effect；仅部分，非完整自然链。本地 natural 探针已扩到 3 logs→2x2/sticks/table→工作台→木镐→自然 stone 11→石镐/熔炉（未真机，local commit pending soak）。

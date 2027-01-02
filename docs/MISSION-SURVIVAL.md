@@ -48,3 +48,9 @@
 - 工具 `tools/screen_spawn_seeds.py`：读取 server 生成的 level.dat + region 文件，在 spawn ±8x/±12y/±8z 内统计 natural oak_log 与可站相邻候选（stand 规则同 probe；**不包含实际寻路可达性**，因此仅作候选初筛）。
 - 结果（本地 server 1.21.1，seed -> spawn/logs/standable_logs/stone）：0 -> (-32,67,0)/34/6/1125（但真机 @ab6250 实际 spawn/寻路仍 NO_PATH，说明需真机验证）；2 -> (-32,66,0)/156/25/1717；999 -> (16,63,16)/32/12/1816；3 -> (0,80,0)/16/1/230；42/1/123/777/555/314159 -> 0~3 个日志或 0 可站候选。
 - **候选建议先真机验证 seed 2、999**（未验证，不声称可用）；若仍 NO_PATH/GOAL_BLOCKED，则如实记录 natural 模式仅能部分/限制，staged 全链有效不冒充从零。
+
+
+## natural seed=2 真机通过（仅 log→planks 部分，@dbaf2cd）
+- run `53236039085`（ref mission/natural-test @dbaf2cd，job 164860183120，art 18439703778）：`survival-client.out` `{"termination":"OK","mode":"natural_partial","observations":4,"tool_calls":57,"repairs":0,"errors":0}`；player (-24,67,1)，`natural_scan` 自然树；`natural_move_done log [-27,67,2] COMPLETED` → `natural_break_done COMPLETED` → `segment_ok logs=1` → `segment_ok planks=4`；无 setblock/give/teleport/effect。**仅 natural log→planks 部分，不是完整自然生存链。**
+- 本地已扩展 natural probe（未推、未真机）：采集 3 根自然 log（同/相邻自然树，候选遍历/stand 检查）→ 2x2 planks 12 → sticks/table（helper 修复）→ 放置工作台到相邻 air 地面（不用玩家脚下）→ USE_BLOCK→3x3 木镐 → 当前窗口重新 blocks.get 找自然 stone 并按距离+standable 选候选 → 选木镐 BREAK 石头/collect_items 拾取 11 cobble → 回工作台石镐 + 熔炉；成功输出 `mode=natural_complete`，若石不可达/不够则 `NATURAL_LIMITATION`（含 stoneFound/tried/broken/cobble）；不 setblock/give；11 cobble=石镐3+熔炉8。
+- 仍限制：自然石需窗口内且可站立可达；若 `NO_PATH/GOAL_BLOCKED`/石不足如实 limitation；装备/铁/深层矿/Nether 未含；本地 commit 待 soak 结束后推。
