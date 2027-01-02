@@ -93,3 +93,6 @@
 - **reference observe + action_replan 真机通过**：run `53235258134`（@dbaf2cd，job 164857603247，artifact 18440500929）1.21.1：observe termination OK（observations=6/tool_calls=7）；action_replan termination OK（observations=5/tool_calls=19/**repairs=1**/errors=0），真实 FAILED/PRECONDITION_FAILED → repair → COMPLETED；只公开 MCP/RPC。60min soak 3600s 已由 lead dispatch（结果未出）。
 
 - **natural seed=2 log→planks 真机通过（部分）**：run `53236039085`（ref mission/natural-test @dbaf2cd，job 164860183120，art 18439703778）：termination OK mode=natural_partial observations=4 tool_calls=57 repairs=0 errors=0；自然 log 采 1→planks 4；无 setblock/give/teleport/effect；仅部分，非完整自然链。本地 natural 探针已扩到 3 logs→2x2/sticks/table→工作台→木镐→自然 stone 11→石镐/熔炉（未真机，local commit pending soak）。
+
+- **natural 随机 spawn 限制结论**：seed=2 run 53236039085 成功 natural log→planks（partial）；同 seed run 53237308727（@7f70a46，art 18441057671）随机 spawn (-37,73,6) 20 候选全 NO_PATH，outbound drop 0、非 reliability；自然世界从零不作为阻塞/CI 必过，保留为限制/部分模式，成功/失败日志都记录，不用 console/give 冒充；staged 全链是世界夹具。
+- 本地最终验证：Java `io.mcai.task` **50/50**（bdeb310 起无 Java 语义改动）、agent 边界扫描 0 命中、Python/bash 语法通过；最终 full 三版本回归在临时 ref @7f70a46 待结果；60min soak run 53235739811 待结果，不预填。

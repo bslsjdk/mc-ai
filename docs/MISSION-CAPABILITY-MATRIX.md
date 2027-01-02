@@ -11,10 +11,10 @@
 | GeoPath3D 能力/导航 | SUPPORTED WALK/SPRINT/SNEAK + steps/jump/fall；SWIM/CLIMB/载具 UNSUPPORTED | 同左 | 同左 | pin v0.6.0 SHA256；`capabilities.get` 三版本 0.6.0/17 entries/SWIM requestMode false；真实复杂地形（密林/悬崖/树冠）可达性仍受 GeoPath 判定 NO_PATH/UNREACHABLE |
 | outbound/可靠流 | 限制：queue 1024；突发 block_delta 曾 drop 1（staged）/629（natural）；修 flush 128 deltas/64 chunk events per tick（自然 53233788696 无 drop，BLOCK_FLUSH_BACKLOG 1803/642/1142）；auto-resync 真机有效 53226185279；极端突发仍可能 unreliable→resync | 同左 | 同左 | 不盲目加容量；fake-bridge auto-resync 回归在 TaskServiceObservationReconnectFakeBridgeTest |
 | staged survival 分段（世界夹具，非从零） | SUPPORTED | 待 full 回归 | 待 full 回归 | 1.21.1 run 53226185279/art 18436471050：logs→planks→sticks→table→放/use→木镐→stone→石镐→furnace 全 segment_ok；等三版本回归 |
-| natural 自然世界从零 | UNVERIFIED/限制 | UNVERIFIED | UNVERIFIED | 仅代码 natural log→gather→planks 部分；seed 424242/12345/42/2024/0 真机分别树无/高度/NO_PATH/GOAL_BLOCKED；本地扫描候选 seed 2 (logs156/standable25) /999 (32/12) 未真机；natural stone/石镐/熔炉/装备未实现；不拿 staged 冒充从零 |
-| reference external client | SUPPORTED（observe + action_replan） | 待真机（full job 可跑） | 待真机 | 独立 Python stdlib 仅 /rpc+/mcp；observe run 53218394377；action_replan run 53235258134（obs5/calls19/repairs1/errors0，PRECONDITION_FAILED→repair→COMPLETED；只公开接口） |
+| natural 自然世界从零 | 限制/部分（不作为CI阻塞） | 未验证 | 未验证 | seed 2 同 seed 两次：53236039085 成功 log→planks（natural_partial）；53237308727 随机 spawn (-37,73,6) 20 候选全 NO_PATH（地形/树冠，非 reliability，drop 0）；seed 424242/12345/42/2024/0 均 limitation/NO_PATH；本地代码已扩 3log→...→石镐/熔炉但未真机；随机 spawn 不稳定，如实保留限制，不 setblock/give/teleport/effect；staged 夹具不冒充从零 |
+| reference external client | SUPPORTED（observe + action_replan） | 待真机（full job 可跑；26.x e2e 曾在 53219457773 跑 observe） | 待真机 | 独立 Python stdlib 仅 /rpc+/mcp；observe 53218394377 + action_replan 53235258134（obs5/calls19/repairs1/errors0，PRECONDITION_FAILED→repair→COMPLETED；只公开接口） |
 | OpenAI-compatible model adapter | IMPLEMENTED，未真实模型运行 | 未运行 | 未运行 | `--model --goal`，env `MCAI_MODEL_BASE_URL/MCAI_MODEL_API_KEY/MCAI_MODEL_NAME`，不记录/打印 key；缺凭据报错退出；等用户凭据，不能算模型层证据 |
-| 60min+ 混合长稳 + 15s RSS 时间序列 | 待结果（run 53235739811 26.3 soak 3600s） | 同左 | 未跑 | rss-timeseries.tsv 每 15s client/service RSS+threads；artifact 已接线；不预填成功 |
+| 60min+ 混合长稳 + 15s RSS 时间序列 | 待结果（run 53235739811 26.3 soak 3600s，job 164859205407 in_progress） | 同左 | 未跑 | rss-timeseries.tsv 每 15s client/service RSS+threads；artifact 已接线；不预填成功 |
 
 ## 已知限制/风险
 - staged survival 是世界夹具（console floor/log/stone），不是从零自然生存；自然 spawn 随机/树冠/地形可达性使简单 MOVE 常 NO_PATH；后续可换 seed 2/999 或做探索/动态窗口；不 setblock/give/teleport/effect。

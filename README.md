@@ -173,9 +173,11 @@ B-side Stage8 evidence: `tools/STAGE8-B-EVIDENCE.md` (authoritative code tree `5
 Capability/version matrix: `docs/MISSION-CAPABILITY-MATRIX.md`. Observation tools 5, actions 13;
 block window ±8x/±12y/±8z (7225); GeoPath3D pin v0.6.0 + `capabilities.get`. Staged survival
 fixture chain (logs→planks→sticks→table→pickaxe→stone→stone pickaxe→furnace) passed on 1.21.1
-run 53226185279 (world-fixture, NOT natural from-zero). Natural-world mode currently covers only
-natural log search→gather→planks and has not passed real runs (terrain/tree reachability limits);
-it is reported honestly as NATURAL_LIMITATION, never replaced by console/give cheats.
+run 53226185279 (world-fixture, NOT natural from-zero). Natural-world mode is kept as an experimental/limited mode: seed=2 passed natural log→planks once
+(run 53236039085) but a repeat run with a different random spawn failed with NO_PATH (53237308727);
+it is reported honestly as NATURAL_LIMITATION and never replaced by console/give cheats. Local natural
+code extends further (3 logs→table→wooden pickaxe→natural stone→stone pickaxe/furnace) but is not
+claimed as real-client verified.
 Reference external client observe + multi-step action_replan benchmark passed 1.21.1 (run 53235258134,
 repairs=1); OpenAI-compatible `--model` adapter is implemented but NOT run with real credentials.
 60min soak/RSS timeseries and final full CI are pending lead-run evidence; see docs/MISSION-AUDIT/-

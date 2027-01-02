@@ -54,3 +54,9 @@
 - run `53236039085`（ref mission/natural-test @dbaf2cd，job 164860183120，art 18439703778）：`survival-client.out` `{"termination":"OK","mode":"natural_partial","observations":4,"tool_calls":57,"repairs":0,"errors":0}`；player (-24,67,1)，`natural_scan` 自然树；`natural_move_done log [-27,67,2] COMPLETED` → `natural_break_done COMPLETED` → `segment_ok logs=1` → `segment_ok planks=4`；无 setblock/give/teleport/effect。**仅 natural log→planks 部分，不是完整自然生存链。**
 - 本地已扩展 natural probe（未推、未真机）：采集 3 根自然 log（同/相邻自然树，候选遍历/stand 检查）→ 2x2 planks 12 → sticks/table（helper 修复）→ 放置工作台到相邻 air 地面（不用玩家脚下）→ USE_BLOCK→3x3 木镐 → 当前窗口重新 blocks.get 找自然 stone 并按距离+standable 选候选 → 选木镐 BREAK 石头/collect_items 拾取 11 cobble → 回工作台石镐 + 熔炉；成功输出 `mode=natural_complete`，若石不可达/不够则 `NATURAL_LIMITATION`（含 stoneFound/tried/broken/cobble）；不 setblock/give；11 cobble=石镐3+熔炉8。
 - 仍限制：自然石需窗口内且可站立可达；若 `NO_PATH/GOAL_BLOCKED`/石不足如实 limitation；装备/铁/深层矿/Nether 未含；本地 commit 待 soak 结束后推。
+
+
+## 自然世界随机 spawn 结论（限制/部分，不作为 CI 阻塞）
+- seed=2 同 seed 两次真机：run `53236039085`（@dbaf2cd，art 18439703778）成功 natural log→planks（`mode=natural_partial`）；run `53237308727`（@7f70a46，art 18441057671）随机 spawn 变为 `(-37,73,6)`，20 候选 MOVE 全 `NO_PATH`（自然树在山地/树冠不可达；errors 非 reliability；outbound drop 0）。
+- 结论：Minecraft 正常世界随机 spawn/地形/树冠使当前简单 MOVE 的 natural 从零链不稳定；**不再无限调窗口/seed**；保留 `mission_survival_natural` 作为可试用/限制模式，成功 partial run 与失败 limitation/seed 日志都如实记录；不把 natural 全链作为阻塞/CI 必过；不 setblock/give/teleport/effect；staged 全链是世界夹具（非从零）但有效，不冒充从零。
+- 当前 natural 代码本地已扩到 3 log→planks12/sticks/table→放工作台→木镐→自然 stone 11→石镐+熔炉（未真机）；因随机 spawn 可达性不宣称完成；最终 full 三版本回归在临时 ref `mission/natural-test @7f70a46` 待结果。
