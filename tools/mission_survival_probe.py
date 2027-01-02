@@ -353,25 +353,57 @@ def main():
             if table_slot < 0 or table_slot > 8:
                 raise RuntimeError("natural crafting_table not in hotbar: %s" % table_slot)
             act(c, "natural-select-table", {"type": "SELECT_SLOT", "slot": table_slot})
-            # place table on an adjacent verified air ground cell (not player's feet)
+            # place table on an adjacent verified air ground cell relative to the CURRENT player position
+            # (player moved to the natural tree during gathering; initial spawn coords may be out of reach).
+            st_t = observe(c, "state.get")
+            tp = st_t.get("player") or {}
+            tbx, tby, tbz = int(tp.get("x", 0) // 1), int(tp.get("y", 0) // 1), int(tp.get("z", 0) // 1)
             table_pos = None
+            cell_checks = []
             for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                tx, tz = bx + dx, bz + dz
+                tx, tz = tbx + dx, tbz + dz
                 try:
-                    if block_at(c, tx, by, tz) == "minecraft:air":
-                        below = block_at(c, tx, by - 1, tz)
-                        if below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and "leaves" not in below and not below.endswith("_log"):
-                            table_pos = (tx, by, tz)
-                            break
+                    target = block_at(c, tx, tby, tz)
+                    above = block_at(c, tx, tby + 1, tz)
+                    below = block_at(c, tx, tby - 1, tz)
+                    ok_cell = (target == "minecraft:air" and above == "minecraft:air"
+                               and below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava")
+                               and "leaves" not in below and not below.endswith("_log"))
+                    cell_checks.append({"pos": [tx, tby, tz], "target": target, "above": above, "below": below, "ok": ok_cell})
+                    c.log("natural_table_cell", player=[tbx, tby, tbz], pos=[tx, tby, tz],
+                          target=target, above=above, below=below, ok=ok_cell)
+                    if ok_cell:
+                        table_pos = (tx, tby, tz)
+                        break
                 except Exception as e:
-                    c.log("natural_table_cell_warning", pos=[tx, by, tz], message=str(e))
+                    cell_checks.append({"pos": [tx, tby, tz], "error": str(e)})
+                    c.log("natural_table_cell_warning", pos=[tx, tby, tz], message=str(e))
             if table_pos is None:
-                raise RuntimeError("NATURAL_LIMITATION no adjacent verified air ground cell to place crafting_table (player=%s,by=%d,bz=%d)" % ([bx,by,bz], by, bz))
+                raise RuntimeError("NATURAL_LIMITATION no adjacent verified air ground cell (target air + above air + solid non-leaf below) to place crafting_table; player=%s checks=%s"
+                                   % ([tbx, tby, tbz], cell_checks))
             table_x, table_y, table_z = table_pos
-            act(c, "natural-place-table", {"type": "PLACE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
-                                           "block": "minecraft:crafting_table", "face": "UP", "timeoutMs": 20000}, 25000)
-            if block_at(c, table_x, table_y, table_z) != "minecraft:crafting_table":
-                raise RuntimeError("natural table not placed at %s" % (table_pos,))
+            c.log("natural_table_place_target", pos=list(table_pos), player=[tbx, tby, tbz], checks=cell_checks)
+            place_snap = act(c, "natural-place-table", {"type": "PLACE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                                                        "block": "minecraft:crafting_table", "face": "UP", "timeoutMs": 20000}, 25000)
+            c.log("natural_table_place_action", state=place_snap.get("state"),
+                  verificationDetails=place_snap.get("verificationDetails"),
+                  lastActionResult=place_snap.get("lastActionResult"),
+                  lastErrorCode=place_snap.get("lastErrorCode"),
+                  actions=place_snap.get("actions"))
+            post_table = None
+            for _ in range(10):
+                time.sleep(0.2)
+                try:
+                    post_table = block_at(c, table_x, table_y, table_z)
+                except Exception as e:
+                    post_table = "ERROR:%s" % e
+                if post_table == "minecraft:crafting_table":
+                    break
+            c.log("natural_table_post", pos=list(table_pos), block=post_table)
+            if post_table != "minecraft:crafting_table":
+                raise RuntimeError("natural table not placed at %s: before=%s after=%s action=%s verificationDetails=%s"
+                                   % (list(table_pos), cell_checks, post_table,
+                                      place_snap.get("lastActionResult"), place_snap.get("verificationDetails")))
             c.log("segment_ok", segment="natural_crafting_table", placed=list(table_pos))
             # 3x3 wooden pickaxe
             segment = "natural_wooden_pickaxe"
