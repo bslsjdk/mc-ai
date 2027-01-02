@@ -36,3 +36,10 @@
 - 候选 21 根，stand 检查通过但 MOVE 失败详情为 `GOAL_BLOCKED`/`UNREACHABLE`/`NO_PATH`（自然山地 spawn 玩家高、树在悬崖/树叶下方，GeoPath3D 正常判定不可达），非 reliability/窗口 bug。
 - 改进候选排序：同层±1 优先，再水平距离/高度/3D 距离；stand 检查拒绝 leaves/_log 地面与上方 head 非 air（避免树冠/树干上误站），并记录 checks；仍不可达则如实 NATURAL_LIMITATION/换 seed（2024 等由 lead/后续真实 run 验证，不预填）。
 - 自然 stone/石镐/熔炉/装备仍待自然 log→planks 真机通过后扩展；reference action_replan/60min+ soak+15s RSS 待真机。
+
+
+## natural seed 2024 / 后续候选
+- seed `2024`（run `53234150026` @bdeb310, art 18438539046）：37 候选，MOVE `NO_PATH`/`GOAL_BLOCKED`（山地/树冠不可达，非 reliability；outbound drop 0，限流有效）。
+- seed `0`（@ab6250）已由 lead dispatch 待结果；不预填。
+- natural 候选排序已改为同层±1优先、再水平/高度/3D 距离；stand 拒绝 leaves/_log 地面与 head 非 air。
+- 若多个自然 seed 均不可达：如实 `NATURAL_LIMITATION`，不 setblock/give/teleport/effect；可继续换正常世界 seed（要求平坦 spawn + 附近可站自然树）。natural stone/石镐/熔炉/装备仍待自然 log→planks 通过后扩。

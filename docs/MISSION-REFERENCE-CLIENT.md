@@ -33,3 +33,9 @@ python3 tools/mission_reference_client.py --api-endpoint /path/api-endpoint.json
 - `tools/mission_benchmarks/action_replan.json`：观察 state/inventory → 真实提交 WAIT 任务(COMPLETED) → 提交 SELECT_SLOT 0 + USE_ITEM barrier（真实任务，前置校验 EXPECTED `FAILED/PRECONDITION_FAILED`，无副作用）→ 观察 inventory → `repair` 重新规划提交 SELECT_SLOT 0(COMPLETED) → 观察 + service.metrics 停止。只走公开 MCP/RPC；JSONL 记录 `repair`/`action`/`observation`/`termination`。
 - `run_geopath_autonomy_probe.sh` 真机 job 在 observe 之后运行该 benchmark，输出 `reference-actions.jsonl/.out` 并纳入 artifacts；缺失 repair 事件或非 OK 则 job 失败。模型 adapter 仍未真实模型运行（等凭据），脚本策略与模型策略分开记录。
 - 60min+ soak/周期 RSS：runner 在 probe 循环每 15s 采样 `client_rss_kb/client_threads/service_rss_kb/service_threads` 到 `rss-timeseries.tsv`（artifact）；可用 workflow `stage8_soak=true, stage8_soak_seconds=3600` 或 2×1800s 跑；真机长稳结果未出前不写已验证。
+
+
+## 真机待跑/已就绪项（不预填结果）
+- 标准 Stage8 1.21.1 default e2e（`stage8_action=true, full=false, soak=false`，不设 mission_survival）将运行 reference observe + `action_replan` benchmark（`reference-client.jsonl/.out`、`reference-actions.jsonl/.out`）与 15s `rss-timeseries.tsv`；当前 @ab6250/head 尚未有该 run 结果。
+- 60min+ soak：`stage8-autonomy-soak` job timeout-minutes=120 足够 3600s（+setup）；dispatch `stage8_action=true, stage8_soak=true, stage8_soak_seconds=3600`（或两轮 1800）；artifacts 已含 `rss-timeseries.tsv` 与 reference benchmark 日志；真实结果待跑，不预填。
+- 真实模型层仍未运行（等用户/lead 提供 endpoint/key）；不能算真实模型证据。
