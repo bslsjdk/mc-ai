@@ -83,5 +83,5 @@
 ## 10. USE_BLOCK/3x3 与 reference observe 真机
 - run `53219144824`（@f7d147e，job 164805397591，art 18432513320）1.21.1 success：`mission_use_block_3x3_pickaxe ok=true placeTable=COMPLETED useBlock=true menuCid=1 planksSlots=[10,11,12] sticksSlots=[13,14] craft3x3=true takePick=true close=true`；`mission_attack_entity ok=true cow health 10→9`；`mission_inventory_actions` 全 true。**夹具语义，非从零生存**。
 - reference external client 真机 observe：run `53218394377`（@b5fafcb，job 164803028625，art 18432544420）：`termination=OK observations=6 tool_calls=7 repairs=0 errors=0`，公开 MCP `tools/call`（state/inventory/entities/blocks/container），未 import Java；run `53218723214`/art 18432273484 亦确认 observe。
-- full 三版本 run `53219457773`（@f7d147e）除 26.4.1 待确认（lead 后续报）外记录以 lead 核对为准；本文件只记已确认。
+- **full 三版本 run `53219457773`（@f7d147e）三 jobs 全 success**：1.21.1 art 18432719029、26.3 art 18433771088、26.4.1 job 164806381617 success（artifact 见 run 页）；三版本 ATTACK/3x3/2x2/capabilities 13/reference client observe 均通过（夹具语义，非从零生存）。
 - survival 探针（staged 夹具 + natural 部分）新增见 docs/MISSION-SURVIVAL.md，均未真机，未写已验证。
