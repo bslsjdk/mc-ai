@@ -19,3 +19,10 @@
 - run `53226185279`（@92daf39，job 164828256991，artifact 18436471050）success：`survival-client.out` `{"termination":"OK","segment":"furnace","observations":3,"tool_calls":419,"repairs":0,"errors":0}`；segments `logs/planks/sticks/crafting_table/wooden_pickaxe/stone/stone_pickaxe/furnace` 全 `segment_ok`；`GEO...` 无错误。
 - **明确口径**：staged 世界夹具（console 7x7? 11x11 floor + oak_log×3 + stone×11；clear player/time/weather；无 give/xp/advancement）；**不是从零自然生存/不是全通关**；自然世界模式仅 log→planks 部分，待真机。
 - **可靠标志真机根因/恢复**：`MC_AI_AGENT_WORLD_STATE reliableChunkVersions=true droppedOutbound=0 epoch=2 hooksFailed=false` → `MC_AI_AGENT_OUTBOUND_DROP droppedOutbound=1 capacity=1024 type=block_delta`（121 fill+破坏突发）→ `WORLD_STATE epoch=3 droppedOutbound=1` → `MC_AI_TASK_SERVICE_RESYNC reason=unreliable after=player_state pendingBlockReq=...` → 后续拾取/石镐/熔炉全成功。outbound 队列 1024 在突发 block_delta 下 drop 1 条是真限制（不隐藏）；auto-resync 恢复路径真机有效；若 soak 中频繁 drop 再评估背压/容量（不盲目加）。
+
+
+## natural 世界 seed 记录（资源必须自然存在，无 setblock/give/teleport/effect）
+- seed `424242`（首跑 run 53226737776 @92daf39, art 18434919652）：spawn 玩家 (8,110,7)，窗口内自然 oak_log 仅在 y=108（比玩家低 2 层，超出 ±2y blocks 窗口/stand target 下方不可观察）；修复后按 `NATURAL_LIMITATION` 如实拒绝低 2 层树。
+- seed `12345`（run 53227644767 @87e4fc2, art 18436751709）：玩家 (93,145,-33)，窗口内 `oakLogsAll=[]`，无自然树邻接 → `NATURAL_LIMITATION`。
+- 候选待真机筛选（尚未验证，不声称可用）：`42`（lead 已 dispatch @f30c558 待结果）、`123`、`2024`、`777`；要求 normal 世界 spawn 附近 ±16x/±2y/±16z 有与玩家同层/±1 层自然 oak_log 且相邻可站立。可用 workflow input `mission_survival_seed=<seed>` 逐个验证。
+- natural 当前仅实现自然 log 搜索→MOVE→BREAK→拾取→2x2 planks；自然 stone/石镐/熔炉/装备扩展待 natural log→planks 真机通过后继续（自然石头需同窗口/可站立可达，否则如实 limitation）。
