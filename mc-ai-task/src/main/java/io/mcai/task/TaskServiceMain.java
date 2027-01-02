@@ -244,7 +244,7 @@ public final class TaskServiceMain {
                     // GeoPath navigation refuses MOVE while reliableChunkVersions=false, so staying false
                     // forever would turn a transient drop into a permanent EXECUTOR_ERROR.
                     String type0 = msg.has("type") && msg.get("type").isJsonPrimitive() ? msg.get("type").getAsString() : "";
-                    if (!source.reliableChunkVersions() && now - lastAutoResyncAt[0] > 2000L
+                    if (source.reliabilityKnown() && !source.reliableChunkVersions() && now - lastAutoResyncAt[0] > 2000L
                             && host.lastState() != null && host.lastState().controllable()) {
                         lastAutoResyncAt[0] = now;
                         try {

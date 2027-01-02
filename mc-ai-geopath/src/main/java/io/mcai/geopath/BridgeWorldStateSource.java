@@ -49,6 +49,7 @@ public final class BridgeWorldStateSource implements WorldStateSource {
     private long environmentVersion;
     private long epoch;
     private boolean reliable;
+    private boolean reliableKnown;
     private boolean resyncInProgress;
     private boolean historyInvalid = true;
     private long historyFloor = Long.MAX_VALUE;
@@ -95,6 +96,7 @@ public final class BridgeWorldStateSource implements WorldStateSource {
             epoch = message.get("epoch").getAsLong();
         }
         if (message.has("reliableChunkVersions")) {
+            reliableKnown = true;
             reliable = message.get("reliableChunkVersions").getAsBoolean() && !resyncInProgress;
         }
     }
@@ -141,7 +143,10 @@ public final class BridgeWorldStateSource implements WorldStateSource {
         if (message.has("environmentVersion")) {
             environmentVersion = Math.max(environmentVersion, message.get("environmentVersion").getAsLong());
         }
-        reliable = message.has("reliable") && message.get("reliable").getAsBoolean();
+        if (message.has("reliable")) {
+            reliableKnown = true;
+            reliable = message.get("reliable").getAsBoolean();
+        }
         history.clear();
         historyInvalid = false;
         historyFloor = environmentVersion;
@@ -204,6 +209,7 @@ public final class BridgeWorldStateSource implements WorldStateSource {
             epoch = snapshotEpoch;
         }
         if (message.has("reliable")) {
+            reliableKnown = true;
             reliable = message.get("reliable").getAsBoolean() && !resyncInProgress;
         }
         if (message.has("chunkVersions")) {
@@ -336,8 +342,11 @@ public final class BridgeWorldStateSource implements WorldStateSource {
             }
             lastDropped = dropped;
         }
-        if (message.has("reliable") && !message.get("reliable").getAsBoolean()) {
-            ok = false;
+        if (message.has("reliable")) {
+            reliableKnown = true;
+            if (!message.get("reliable").getAsBoolean()) {
+                ok = false;
+            }
         }
         if (!ok) {
             reliable = false;
@@ -422,6 +431,11 @@ public final class BridgeWorldStateSource implements WorldStateSource {
     @Override
     public boolean reliableChunkVersions() {
         return reliable && !resyncInProgress;
+    }
+
+    /** True once a world_state/snapshot/delta explicitly reported reliability (legacy/fake streams may omit it). */
+    public boolean reliabilityKnown() {
+        return reliableKnown;
     }
 
     @Override
