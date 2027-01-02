@@ -43,3 +43,8 @@
 - seed `0`（@ab6250）已由 lead dispatch 待结果；不预填。
 - natural 候选排序已改为同层±1优先、再水平/高度/3D 距离；stand 拒绝 leaves/_log 地面与 head 非 air。
 - 若多个自然 seed 均不可达：如实 `NATURAL_LIMITATION`，不 setblock/give/teleport/effect；可继续换正常世界 seed（要求平坦 spawn + 附近可站自然树）。natural stone/石镐/熔炉/装备仍待自然 log→planks 通过后扩。
+
+## 本地 1.21.1 server spawn 附近自然树筛选（不跑客户端；非真机证据）
+- 工具 `tools/screen_spawn_seeds.py`：读取 server 生成的 level.dat + region 文件，在 spawn ±8x/±12y/±8z 内统计 natural oak_log 与可站相邻候选（stand 规则同 probe；**不包含实际寻路可达性**，因此仅作候选初筛）。
+- 结果（本地 server 1.21.1，seed -> spawn/logs/standable_logs/stone）：0 -> (-32,67,0)/34/6/1125（但真机 @ab6250 实际 spawn/寻路仍 NO_PATH，说明需真机验证）；2 -> (-32,66,0)/156/25/1717；999 -> (16,63,16)/32/12/1816；3 -> (0,80,0)/16/1/230；42/1/123/777/555/314159 -> 0~3 个日志或 0 可站候选。
+- **候选建议先真机验证 seed 2、999**（未验证，不声称可用）；若仍 NO_PATH/GOAL_BLOCKED，则如实记录 natural 模式仅能部分/限制，staged 全链有效不冒充从零。

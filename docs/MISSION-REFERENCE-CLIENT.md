@@ -39,3 +39,11 @@ python3 tools/mission_reference_client.py --api-endpoint /path/api-endpoint.json
 - 标准 Stage8 1.21.1 default e2e（`stage8_action=true, full=false, soak=false`，不设 mission_survival）将运行 reference observe + `action_replan` benchmark（`reference-client.jsonl/.out`、`reference-actions.jsonl/.out`）与 15s `rss-timeseries.tsv`；当前 @ab6250/head 尚未有该 run 结果。
 - 60min+ soak：`stage8-autonomy-soak` job timeout-minutes=120 足够 3600s（+setup）；dispatch `stage8_action=true, stage8_soak=true, stage8_soak_seconds=3600`（或两轮 1800）；artifacts 已含 `rss-timeseries.tsv` 与 reference benchmark 日志；真实结果待跑，不预填。
 - 真实模型层仍未运行（等用户/lead 提供 endpoint/key）；不能算真实模型证据。
+
+
+## 真机结果（已跑）
+- **标准 Stage8 1.21.1 e2e**：run `53235258134`（@dbaf2cd，job 164857603247，artifact 18440500929）success：
+  - observe `termination=OK observations=6 tool_calls=7 repairs=0 errors=0`
+  - **action_replan benchmark** `termination=OK observations=5 tool_calls=19 repairs=1 errors=0`；JSONL 记录 `wrong_item_failure FAILED/PRECONDITION_FAILED` → `repair` → 重提 `COMPLETED`；只公开 MCP/RPC
+  - `rss-timeseries.tsv` 格式正常（client_rss_kb/threads/service_rss_kb/threads，15s 采样）；capabilities 13 actions、attack/workbench/2x2 等 Stage8 场景全过
+- 60min soak：lead 已 dispatch `stage8_action=true, stage8_full=false, stage8_soak=true, stage8_soak_seconds=3600`（26.3 soak job；artifact 将含 rss-timeseries.tsv）；**结果未出，不预填**。

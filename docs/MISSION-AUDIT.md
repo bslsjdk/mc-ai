@@ -89,3 +89,5 @@
 - **staged survival 1.21.1 全链真机通过**：run `53226185279`（@92daf39，job 164828256991，artifact 18436471050）：logs/planks/sticks/crafting_table/wooden_pickaxe/stone/stone_pickaxe/furnace 全 segment_ok，termination OK；outbound drop 1（block_delta 突发）→ auto-resync 恢复有效；staged 夹具非从零生存，不冒充 DoD；natural 模式仅 log→planks 部分待真机；equip/iron/深层矿/Nether 未覆盖。
 
 - full 三版本 run `53229660786`（@06721e1，窗口 ±12/±6/±12）1.21.1/26.3/26.4.1 全 success（窗口全局无回归）；随后窗口调整到 ±8/±12/±8，需重跑 full 回归。
+
+- **reference observe + action_replan 真机通过**：run `53235258134`（@dbaf2cd，job 164857603247，artifact 18440500929）1.21.1：observe termination OK（observations=6/tool_calls=7）；action_replan termination OK（observations=5/tool_calls=19/**repairs=1**/errors=0），真实 FAILED/PRECONDITION_FAILED → repair → COMPLETED；只公开 MCP/RPC。60min soak 3600s 已由 lead dispatch（结果未出）。
