@@ -182,3 +182,14 @@ Reference external client observe + multi-step action_replan benchmark passed 1.
 repairs=1); OpenAI-compatible `--model` adapter is implemented but NOT run with real credentials.
 60min soak/RSS timeseries and final full CI are pending lead-run evidence; see docs/MISSION-AUDIT/-
 SURVIVAL/REFERENCE-CLIENT and docs/MISSION-CAPABILITY-MATRIX.md.
+
+
+## 60min soak status (not yet passed)
+Two 3600s soak attempts FAILED and are kept in docs: 53235739811 (16/807 place failures,
+fixture ack race suspect) and 53242984512 (4/918 consecutive place Fail/actual air; hypothesis:
+wild passive mob obstructing placement; not claimed as confirmed). Fix 1300991 cleans all
+non-player entities per fixture (`kill @e[type=!minecraft:player]`) and adds pre-use
+`PLACE_DIAG_BEFORE` nearby-entity diagnostics. Third 3600s run 53251011054 @1300991 is pending;
+no soak success is claimed until verified. Final-window full 53237851002, Stage7 53238529413,
+Stage6 53238788719, reference action_replan 53235258134, natural partial 53236039085 and
+natural limitations are recorded; real model adapter remains unrun (credentials pending).

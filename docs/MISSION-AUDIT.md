@@ -101,3 +101,6 @@
 - **Stage7 1.21.1 回归**：run `53238529413` / job `164868121183` success。
 - **Stage6 回归**：run `53238788719` 全 5 jobs success（1.21.1 job 164868950689、26.3、26.4.1 job 164868950961、soak r1 164868950913、soak r2；Stage7/8 skipped）。
 - 60min soak run `53235739811`（26.3 job 164859205407）仍 in_progress；结果/指标待补，不预填。
+
+- **60min soak 尝试记录（均未通过，保留）**：① run 53235739811/art18442927941：tasks807 success791 failed16（fixture ack race 嫌疑，加 server-side barrier 92bae44）；② run 53242984512/art18446085941：tasks918 success914 failed4（连续 place_block FAIL/actual air；假设=野生被动生物阻挡 placement AABB，1300991 改为每轮 kill @e[type=!minecraft:player]+PLACE_DIAG_BEFORE 使用前诊断，待验证）；③ run 53251011054 @1300991 第三次 3600s 待结果（1.21.1 e2e job 164908068045 已 success；26.3 soak job 164908068304 in progress，不预填成功）。
+- **最终回归与证据汇总**：final-window full 三版本 53237851002（临时 ref @7f70a46）三 jobs success；Stage7 1.21.1 53238529413/job164868121183 success；Stage6 53238788719 五 jobs success（1.21.1 164868950689、26.4.1 164868950961、soak r1 164868950913/r2；Stage7/8 skipped）；reference observe 53218394377、action_replan 53235258134；natural partial 53236039085（seed2）+ 失败 53237308727；本地 Java task 50/50（bdeb310 起语义未变）；真实模型未运行（等凭据）。
