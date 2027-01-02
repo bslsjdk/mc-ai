@@ -172,6 +172,14 @@ for LOOP in $(seq 1 1400); do
         echo "give Tester minecraft:diamond_chestplate 1" >&3
         echo "give Tester minecraft:bucket 1" >&3
         echo "summon minecraft:cow $(awk -v x="$EX" 'BEGIN{printf "%.3f", x+1.5}') $EY $EZ {NoAI:1b,Silent:1b,PersistenceRequired:1b}" >&3
+        OPS_MARK="MCAI_OPS_EQUIP_DONE_${LOOP}"
+        echo "say $OPS_MARK" >&3
+        for _ in $(seq 1 150); do
+          grep -q "$OPS_MARK" "$SERVER_DIR/server.log" 2>/dev/null && break
+          kill -0 "${SERVER_PID:-0}" 2>/dev/null || break
+          sleep 0.1
+        done
+        grep -q "$OPS_MARK" "$SERVER_DIR/server.log" 2>/dev/null || { echo "ops equip server barrier timeout $OPS_MARK" >&2; exit 1; }
         GIVEN_EQUIP=1
       fi
     fi

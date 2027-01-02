@@ -256,10 +256,31 @@ public final class GeoPathOpsProbe {
                 System.err.println("GEO_OPS_PROBE_FAILED chestplate/bucket were not supplied");
                 return 1;
             }
-            JsonObject containerBefore = requestContainer(client, source, "ops-eq-before", deadline);
-            int chestSlot = findContainerSlot(containerBefore, "minecraft:diamond_chestplate");
-            if (chestSlot < 0 || chestSlot == 6) {
-                System.err.println("GEO_OPS_PROBE_FAILED chestplate slot not found: " + chestSlot);
+            // The container snapshot is only populated while a screen is open (closed => open=false,
+            // size=0, slots=[]). Open the inventory screen first, wait for open=true + the chestplate slot,
+            // then do the real container move_item click; close the screen afterwards.
+            client.send(BridgeClient.message("open_inventory"));
+            drainTicks(client, source, 8, deadline);
+            JsonObject containerBefore = null;
+            int chestSlot = -1;
+            long equipOpenDeadline = Math.min(deadline, System.currentTimeMillis() + 6000L);
+            while (System.currentTimeMillis() < equipOpenDeadline) {
+                containerBefore = requestContainer(client, source, "ops-eq-before", equipOpenDeadline);
+                if (containerBefore != null && containerBefore.has("open")
+                        && containerBefore.get("open").getAsBoolean()) {
+                    chestSlot = findContainerSlot(containerBefore, "minecraft:diamond_chestplate");
+                    if (chestSlot >= 0 && chestSlot != 6) break;
+                }
+                drainTicks(client, source, 4, equipOpenDeadline);
+            }
+            if (containerBefore == null || !containerBefore.has("open")
+                    || !containerBefore.get("open").getAsBoolean()
+                    || chestSlot < 0 || chestSlot == 6) {
+                System.err.println("GEO_OPS_PROBE_FAILED chestplate slot not found: " + chestSlot
+                        + " containerOpen=" + (containerBefore != null && containerBefore.has("open")
+                        ? containerBefore.get("open").getAsBoolean() : null)
+                        + " size=" + (containerBefore != null && containerBefore.has("size")
+                        ? containerBefore.get("size").getAsInt() : -1));
                 return 1;
             }
             JsonObject move = BridgeClient.message("move_item");
@@ -274,6 +295,8 @@ public final class GeoPathOpsProbe {
             boolean equipOk = "minecraft:diamond_chestplate".equals(armorItem) && sourceAfter == null;
             System.out.println("GEO_OPS_PROBE_EQUIP fromSlot=" + chestSlot + " toSlot=6 armorItem=" + armorItem
                     + " sourceAfter=" + sourceAfter + " ok=" + equipOk);
+            client.send(BridgeClient.message("close_screen"));
+            drainTicks(client, source, 8, deadline);
             if (!equipOk) {
                 System.err.println("GEO_OPS_PROBE_FAILED equipment move verification failed");
                 return 1;
