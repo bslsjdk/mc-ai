@@ -122,7 +122,10 @@ def natural_log_candidates(blk, bx, by, bz):
             x, y, z = int(b["x"]), int(b["y"]), int(b["z"])
             if abs(y - by) <= 12:
                 logs.append((x, y, z))
-    logs.sort(key=lambda p: ((p[0] - bx) ** 2 + (p[2] - bz) ** 2 + (p[1] - by) ** 2, p[1], p[0], p[2]))
+    # Prefer same-level (±1 y) logs first, then horizontal closeness, then height/distance.
+    logs.sort(key=lambda p: (0 if abs(p[1] - by) <= 1 else 1, abs(p[1] - by),
+                             (p[0] - bx) ** 2 + (p[2] - bz) ** 2,
+                             (p[0] - bx) ** 2 + (p[2] - bz) ** 2 + (p[1] - by) ** 2, p[1], p[0], p[2]))
     return logs
 
 
@@ -134,8 +137,11 @@ def natural_stand_target(c, lx, ly, lz):
         try:
             below = block_at(c, tx, ly - 1, tz)
             feet = block_at(c, tx, ly, tz)
-            ok_here = below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and not below.startswith("unknown#") and feet == "minecraft:air"
-            checks.append({"pos": [tx, ly, tz], "below": below, "feet": feet, "ok": ok_here})
+            head = block_at(c, tx, ly + 1, tz)
+            bad_ground = (below in ("", "minecraft:air", "minecraft:water", "minecraft:lava")
+                          or below.startswith("unknown#") or "leaves" in below or below.endswith("_log"))
+            ok_here = (not bad_ground) and feet == "minecraft:air" and head == "minecraft:air"
+            checks.append({"pos": [tx, ly, tz], "below": below, "feet": feet, "head": head, "ok": ok_here})
             if ok_here:
                 return (tx + 0.5, float(ly), tz + 0.5), checks
         except Exception as e:

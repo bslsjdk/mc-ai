@@ -30,3 +30,9 @@
 ## 背压/可靠流修复（natural outbound drop 629）
 - 真机 natural @20256e0 出现 629 次 `OUTBOUND_DROP block_delta`（capacity 1024）：自然世界初始/地形更新突发 block_delta，`IncrementalTracker.flush` 一 tick 无界发送 pendingBlocks（上限 4096）> 出站队列。
 - 修复：agent flush 每 tick 最多发 128 个 block_delta / 64 个 chunk_event，剩余保留到后续 tick（`MC_AI_AGENT_BLOCK_FLUSH_BACKLOG` 每 20 tick 记录积压）；不盲目增容量；pending 上限仍 4096，极端突发仍可能 unreliable→auto-resync 恢复。outbound capacity 仍 1024；真实 drop 计数/blocks flush backlog 待新 run 验证。
+
+## natural 真机进展与限制（@bdeb310）
+- run `53233788696`/art `18438409047`：outbound drop 修复生效（无 OUTBOUND_DROP；`BLOCK_FLUSH_BACKLOG pendingBlocks=1803/642/1142... perTickLimit=128 dropped=0`）。
+- 候选 21 根，stand 检查通过但 MOVE 失败详情为 `GOAL_BLOCKED`/`UNREACHABLE`/`NO_PATH`（自然山地 spawn 玩家高、树在悬崖/树叶下方，GeoPath3D 正常判定不可达），非 reliability/窗口 bug。
+- 改进候选排序：同层±1 优先，再水平距离/高度/3D 距离；stand 检查拒绝 leaves/_log 地面与上方 head 非 air（避免树冠/树干上误站），并记录 checks；仍不可达则如实 NATURAL_LIMITATION/换 seed（2024 等由 lead/后续真实 run 验证，不预填）。
+- 自然 stone/石镐/熔炉/装备仍待自然 log→planks 真机通过后扩展；reference action_replan/60min+ soak+15s RSS 待真机。
