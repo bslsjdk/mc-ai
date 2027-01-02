@@ -313,31 +313,164 @@ def main():
                     continue
                 time.sleep(0.4)
                 gathered = count(inv(c), "minecraft:oak_log")
-                if gathered >= 1:
+                if gathered >= 3:
                     break
-            if gathered < 1:
+            if gathered < 3:
                 try:
-                    gathered = collect_items(c, "minecraft:oak_log", 1, 10)
+                    gathered = collect_items(c, "minecraft:oak_log", 3, 15)
                 except Exception as e:
-                    raise RuntimeError("NATURAL_LIMITATION no natural log gathered after trying %d candidates (navigation/reach/pickup failed): %s" % (tried, e))
+                    raise RuntimeError("NATURAL_LIMITATION natural logs gathered=%d (<3) after trying %d candidates: %s" % (gathered, tried, e))
             c.log("segment_ok", segment="natural_gather", logs=gathered)
             segment = "natural_planks"
             act(c, "open-inv", {"type": "OPEN_INVENTORY"})
-            m = container(c)
-            log_slot = slot_of(m, "minecraft:oak_log")
-            if log_slot < 0:
-                raise RuntimeError("natural log not in inventory menu")
-            move(c, "natural-log-grid", log_slot, 1)
-            click(c, "natural-take-planks", 0, 0, "QUICK_MOVE")
-            act(c, "close-inv", {"type": "CLOSE_SCREEN"})
-            if count(inv(c), "minecraft:oak_planks") < 4:
-                raise RuntimeError("natural 2x2 planks failed")
+            for pi in range(3):
+                m = container(c)
+                log_slot = slot_of(m, "minecraft:oak_log")
+                if log_slot < 0:
+                    break
+                move(c, "natural-log-grid-%d" % pi, log_slot, 1)
+                click(c, "natural-take-planks-%d" % pi, 0, 0, "QUICK_MOVE")
+            if count(inv(c), "minecraft:oak_planks") < 12:
+                raise RuntimeError("natural 2x2 planks failed: %s" % inv(c))
             c.log("segment_ok", segment="natural_planks", planks=count(inv(c), "minecraft:oak_planks"))
-            c.log("natural_limitations", items=["natural stone/furnace/equipment chain not yet automated; needs natural exposed stone + further navigation"],
-                  claim="segmented_natural_partial_no_fixture_no_give")
+            # sticks (2 planks vertical) and crafting_table (4 planks 2x2) in the same open inventory screen
+            segment = "natural_sticks"
+            split_to_grid(c, "natural-sticks-grid", "minecraft:oak_planks", [1, 3])
+            res = next((x for x in container(c).get("slots", []) if x.get("slot") == 0), None)
+            if res is None or res.get("itemId") != "minecraft:stick":
+                raise RuntimeError("natural sticks result missing: %s" % res)
+            click(c, "natural-take-sticks", 0, 0, "QUICK_MOVE")
+            c.log("segment_ok", segment="natural_sticks", sticks=count(inv(c), "minecraft:stick"))
+            segment = "natural_table"
+            split_to_grid(c, "natural-table-grid", "minecraft:oak_planks", [1, 2, 3, 4])
+            res = next((x for x in container(c).get("slots", []) if x.get("slot") == 0), None)
+            if res is None or res.get("itemId") != "minecraft:crafting_table":
+                raise RuntimeError("natural crafting_table result missing: %s" % res)
+            click(c, "natural-take-table", 0, 0, "QUICK_MOVE")
+            act(c, "natural-close-inv", {"type": "CLOSE_SCREEN"})
+            inv2 = inv(c)
+            table_slot = slot_of(inv2, "minecraft:crafting_table")
+            if table_slot < 0 or table_slot > 8:
+                raise RuntimeError("natural crafting_table not in hotbar: %s" % table_slot)
+            act(c, "natural-select-table", {"type": "SELECT_SLOT", "slot": table_slot})
+            # place table on an adjacent verified air ground cell (not player's feet)
+            table_pos = None
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                tx, tz = bx + dx, bz + dz
+                try:
+                    if block_at(c, tx, by, tz) == "minecraft:air":
+                        below = block_at(c, tx, by - 1, tz)
+                        if below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and "leaves" not in below and not below.endswith("_log"):
+                            table_pos = (tx, by, tz)
+                            break
+                except Exception as e:
+                    c.log("natural_table_cell_warning", pos=[tx, by, tz], message=str(e))
+            if table_pos is None:
+                raise RuntimeError("NATURAL_LIMITATION no adjacent verified air ground cell to place crafting_table (player=%s,by=%d,bz=%d)" % ([bx,by,bz], by, bz))
+            table_x, table_y, table_z = table_pos
+            act(c, "natural-place-table", {"type": "PLACE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                                           "block": "minecraft:crafting_table", "face": "UP", "timeoutMs": 20000}, 25000)
+            if block_at(c, table_x, table_y, table_z) != "minecraft:crafting_table":
+                raise RuntimeError("natural table not placed at %s" % (table_pos,))
+            c.log("segment_ok", segment="natural_crafting_table", placed=list(table_pos))
+            # 3x3 wooden pickaxe
+            segment = "natural_wooden_pickaxe"
+            act(c, "natural-use-table-w", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                                           "face": "UP", "hand": "main", "timeoutMs": 15000})
+            split_to_grid(c, "natural-wp-grid", "minecraft:oak_planks", [1, 2, 3])
+            split_to_grid(c, "natural-wp-sticks", "minecraft:stick", [5, 8])
+            res = next((x for x in container(c).get("slots", []) if x.get("slot") == 0), None)
+            if res is None or res.get("itemId") != "minecraft:wooden_pickaxe":
+                raise RuntimeError("natural wooden pickaxe result missing: %s" % res)
+            click(c, "natural-take-wp", 0, 0, "QUICK_MOVE")
+            act(c, "natural-close-wp", {"type": "CLOSE_SCREEN"})
+            inv_wp = inv(c)
+            wp_slot = next((i for i in range(9) if any(x.get("slot") == i and x.get("itemId") == "minecraft:wooden_pickaxe" for x in inv_wp.get("slots", []))), -1)
+            if wp_slot < 0:
+                raise RuntimeError("natural wooden pickaxe not in hotbar: %s" % inv_wp)
+            act(c, "natural-select-wp", {"type": "SELECT_SLOT", "slot": wp_slot})
+            c.log("segment_ok", segment="natural_wooden_pickaxe", hotbar=wp_slot)
+            # natural stone: search current window, sort nearest, try standable candidates, break with wooden pickaxe, collect 11
+            segment = "natural_stone"
+            stn = observe(c, "state.get")
+            sp = stn.get("player") or {}
+            nbx, nby, nbz = int(sp.get("x", 0) // 1), int(sp.get("y", 0) // 1), int(sp.get("z", 0) // 1)
+            qs = {"minX": nbx - 8, "minY": nby - 12, "minZ": nbz - 8, "maxX": nbx + 8, "maxY": nby + 12, "maxZ": nbz + 8}
+            nblk = observe(c, "blocks.get", qs)
+            stones = []
+            for b in nblk.get("blocks", []):
+                if isinstance(b, dict) and b.get("blockId") == "minecraft:stone":
+                    stones.append((int(b["x"]), int(b["y"]), int(b["z"])))
+            stones.sort(key=lambda p: ((p[0]-nbx)**2 + (p[2]-nbz)**2, abs(p[1]-nby), p[1]))
+            c.log("natural_stone_scan", player=[nbx,nby,nbz], stoneCount=len(stones), stoneSample=stones[:8])
+            broken = 0
+            tried_stones = 0
+            for (sx, sy, sz) in stones:
+                if count(inv(c), "minecraft:cobblestone") >= 11 or tried_stones >= 25:
+                    break
+                target, checks = natural_stand_target(c, sx, sy, sz)
+                if target is None:
+                    c.log("natural_stone_skip", stone=[sx,sy,sz], checks=checks)
+                    continue
+                tried_stones += 1
+                tx, ty, tz = target
+                try:
+                    act(c, "natural-stone-move-%d" % tried_stones, {"type": "MOVE", "mode": "WALK",
+                        "target": {"type": "WORLD_POSITION", "x": tx, "y": ty, "z": tz}}, 30000)
+                except Exception as e:
+                    c.log("natural_stone_move_warning", stone=[sx,sy,sz], message=str(e))
+                    continue
+                try:
+                    act(c, "natural-stone-break-%d" % tried_stones, {"type": "BREAK_BLOCK",
+                        "position": {"x": sx, "y": sy, "z": sz}, "face": "UP", "timeoutMs": 30000}, 35000)
+                except Exception as e:
+                    c.log("natural_stone_break_warning", stone=[sx,sy,sz], message=str(e))
+                    continue
+                broken += 1
+                time.sleep(0.3)
+                try:
+                    collect_items(c, "minecraft:cobblestone", min(11, broken), 10)
+                except Exception as e:
+                    c.log("natural_stone_pickup_warning", stone=[sx,sy,sz], have=count(inv(c), "minecraft:cobblestone"), message=str(e))
+            cobble = count(inv(c), "minecraft:cobblestone")
+            if cobble < 11:
+                raise RuntimeError("NATURAL_LIMITATION natural stone chain: stoneFound=%d tried=%d broken=%d cobblestone=%d (<11 needed for stone pickaxe+furnace); no setblock/give fallback" % (len(stones), tried_stones, broken, cobble))
+            c.log("segment_ok", segment="natural_stone", cobblestone=cobble, tried=tried_stones)
+            # walk back to table and craft stone pickaxe + furnace
+            target, checks = natural_stand_target(c, table_x, table_y, table_z)
+            if target is None:
+                raise RuntimeError("NATURAL_LIMITATION cannot find standable cell near placed crafting table %s: %s" % (table_pos, checks))
+            act(c, "natural-return-table", {"type": "MOVE", "mode": "WALK",
+                "target": {"type": "WORLD_POSITION", "x": target[0], "y": target[1], "z": target[2]}}, 30000)
+            segment = "natural_stone_pickaxe"
+            act(c, "natural-use-table-s", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                                           "face": "UP", "hand": "main", "timeoutMs": 15000})
+            split_to_grid(c, "natural-sp-grid", "minecraft:cobblestone", [1, 2, 3])
+            split_to_grid(c, "natural-sp-sticks", "minecraft:stick", [5, 8])
+            res = next((x for x in container(c).get("slots", []) if x.get("slot") == 0), None)
+            if res is None or res.get("itemId") != "minecraft:stone_pickaxe":
+                raise RuntimeError("natural stone pickaxe result missing: %s" % res)
+            click(c, "natural-take-sp", 0, 0, "QUICK_MOVE")
+            act(c, "natural-close-sp", {"type": "CLOSE_SCREEN"})
+            if count(inv(c), "minecraft:stone_pickaxe") < 1:
+                raise RuntimeError("natural stone pickaxe not in inventory")
+            c.log("segment_ok", segment="natural_stone_pickaxe")
+            segment = "natural_furnace"
+            act(c, "natural-use-table-f", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
+                                           "face": "UP", "hand": "main", "timeoutMs": 15000})
+            split_to_grid(c, "natural-f-grid", "minecraft:cobblestone", [1, 2, 3, 4, 6, 7, 8, 9])
+            res = next((x for x in container(c).get("slots", []) if x.get("slot") == 0), None)
+            if res is None or res.get("itemId") != "minecraft:furnace":
+                raise RuntimeError("natural furnace result missing: %s" % res)
+            click(c, "natural-take-furnace", 0, 0, "QUICK_MOVE")
+            act(c, "natural-close-f", {"type": "CLOSE_SCREEN"})
+            if count(inv(c), "minecraft:furnace") < 1:
+                raise RuntimeError("natural furnace not in inventory")
+            c.log("segment_ok", segment="natural_furnace")
+            c.log("natural_limitations", items=["equipment/iron/deep mining/Nether not covered; natural tree/stone limited to current ±8x/±12y/±8z window; world resources natural only"], claim="segmented_natural_complete_no_fixture_no_give")
             observe(c, "state.get"); observe(c, "inventory.get")
-            c.log("termination", status="OK", mode="natural_partial", elapsedMs=int((time.time() - started) * 1000), stats=c.stats)
-            print(json.dumps({"termination": "OK", "mode": "natural_partial", **c.stats}))
+            c.log("termination", status="OK", mode="natural_complete", elapsedMs=int((time.time() - started) * 1000), stats=c.stats)
+            print(json.dumps({"termination": "OK", "mode": "natural_complete", **c.stats}))
             return 0
         # 1) empty-hand logs -> real drops -> pickup (STAGED fixture: 3 orthogonal ground-level adjacent logs)
         segment = "logs"
