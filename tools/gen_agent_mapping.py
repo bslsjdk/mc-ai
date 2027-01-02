@@ -276,6 +276,9 @@ def main():
         upd = try_pick(bi, "net.minecraft.world.item.context.BlockPlaceContext updatePlacementContext(net.minecraft.world.item.context.BlockPlaceContext)")
         if upd is not None:
             put("blockitem.updatePlacementContext", upd)
+        cp = try_pick(bi, "boolean canPlace(net.minecraft.world.item.context.BlockPlaceContext,net.minecraft.world.level.block.state.BlockState)")
+        if cp is not None:
+            put("blockitem.canPlace", cp)
     if has_class(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen"):
         put("receivingscreen.class", need(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen")["obf"])
     if has_class(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket"):

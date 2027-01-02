@@ -479,7 +479,9 @@ public final class GeoPathAutonomyProbe {
 
     private List<String> baseFixture(int bx, int by, int bz) {
         List<String> cmds = new ArrayList<>();
-        cmds.add("kill @e[type=minecraft:item]");
+        // Kill ALL non-player entities (items, cow, and wild passive mobs that could occupy the
+        // placement target and make client BlockItem.canPlace fail with placement=null).
+        cmds.add("kill @e[type=!minecraft:player]");
         cmds.add("clear Tester");
         // Deterministic hotbar slots: slots 0/1/2/3. milk_bucket max stack is 1, so never give 2
         // with /give (it would occupy two slots and push the empty bucket out of slot 3).
@@ -491,7 +493,6 @@ public final class GeoPathAutonomyProbe {
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz + 2) + " minecraft:air");
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz - 2) + " minecraft:stone");
         cmds.add("setblock " + (bx + 1) + " " + by + " " + (bz - 3) + " minecraft:cobblestone");
-        cmds.add("kill @e[type=minecraft:cow]");
         cmds.add("summon minecraft:cow " + (bx + 0.5) + " " + by + " " + (bz + 2.5)
                 + " {NoAI:1b,Silent:1b,PersistenceRequired:1b}");
         return cmds;

@@ -143,6 +143,11 @@ public final class BridgeHooks {
     private static Method levelIsInValidBounds;
     private static Constructor<?> blockPlaceContextCtor;
     private static Method blockPlaceContextCanPlace;
+    private static Method blockItemCanPlace;
+    private static Method levelEntitiesForRendering;
+    private static Method entityGetX;
+    private static Method entityGetY;
+    private static Method entityGetZ;
     private static Method blockPlaceContextGetClickedPos;
     private static Class<?> blockItemClass;
     private static Method blockItemGetPlacementState;
@@ -2235,6 +2240,66 @@ public final class BridgeHooks {
                             precheck = "precheckError=" + failure;
                         }
                         log("MC_AI_AGENT_USE_PRECHECK tick=" + tickCount + " " + precheck);
+                        try {
+                            Object levelD = levelField.get(client);
+                            String targetIdD = blockId(getBlockState.invoke(levelD, pos));
+                            String pre = "target=" + bx + "," + by + "," + (face == directionUp ? bz : bz + 1) + " targetId=" + targetIdD;
+                            try {
+                                String px = "?";
+                                if (entityGetX != null && entityGetY != null && entityGetZ != null) {
+                                    px = entityGetX.invoke(player) + "," + entityGetY.invoke(player) + "," + entityGetZ.invoke(player);
+                                }
+                                pre += " player=" + px;
+                            } catch (Throwable t) { pre += " playerError=" + t; }
+                            Object inventoryD = getInventory.invoke(player);
+                            Object itemsD = inventoryItemsField.get(inventoryD);
+                            int idxD = inventorySelectedField.getInt(inventoryD);
+                            Object stackD = ((java.util.List<?>) itemsD).get(idxD);
+                            if (stackD != null && !(Boolean) stackIsEmpty.invoke(stackD)
+                                    && blockItemClass != null && blockPlaceContextCtor != null) {
+                                Object itemD = stackGetItem.invoke(stackD);
+                                pre += " item=" + registryGetKey.invoke(itemRegistry, itemD);
+                                if (blockItemClass.isInstance(itemD)) {
+                                    Object pctxD = blockPlaceContextCtor.newInstance(player, hand, stackD, hit);
+                                    boolean canPlaceD = (Boolean) blockPlaceContextCanPlace.invoke(pctxD);
+                                    Object updatedD = blockItemUpdatePlacementContext.invoke(itemD, pctxD);
+                                    boolean updCanD = updatedD != null && (Boolean) blockPlaceContextCanPlace.invoke(updatedD);
+                                    Object placementD = updatedD == null ? null
+                                            : blockItemGetPlacementState.invoke(itemD, updatedD);
+                                    pre += " canPlace=" + canPlaceD + " updatedCanPlace=" + updCanD
+                                            + " placement=" + (placementD == null ? "null" : blockId(placementD));
+                                }
+                            }
+                            StringBuilder near = new StringBuilder();
+                            if (levelEntitiesForRendering != null && entityGetX != null && entityGetY != null && entityGetZ != null) {
+                                try {
+                                    Object iterable = levelEntitiesForRendering.invoke(levelD);
+                                    int listed = 0;
+                                    for (Object ent : (Iterable<?>) iterable) {
+                                        double ex = ((Number) entityGetX.invoke(ent)).doubleValue();
+                                        double ey = ((Number) entityGetY.invoke(ent)).doubleValue();
+                                        double ez = ((Number) entityGetZ.invoke(ent)).doubleValue();
+                                        int txD = bx, tyD = by, tzD = bz;
+                                        if (face == directionUp) tyD++;
+                                        else if (face == directionDown) tyD--;
+                                        else if (face == directionNorth) tzD--;
+                                        else if (face == directionSouth) tzD++;
+                                        else if (face == directionWest) txD--;
+                                        else if (face == directionEast) txD++;
+                                        if (ex >= txD - 2 && ex <= txD + 3 && ey >= tyD - 2 && ey <= tyD + 3
+                                                && ez >= tzD - 2 && ez <= tzD + 3) {
+                                            near.append(ent.getClass().getSimpleName()).append("@")
+                                                .append(String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f", ex, ey, ez)).append(";");
+                                            listed++;
+                                            if (listed >= 12) break;
+                                        }
+                                    }
+                                } catch (Throwable t) { near.append("error=").append(t); }
+                            }
+                            log("MC_AI_AGENT_PLACE_DIAG_BEFORE tick=" + tickCount + " " + pre + " nearby=[" + near + "]");
+                        } catch (Throwable failure) {
+                            log("MC_AI_AGENT_PLACE_DIAG_BEFORE_ERROR tick=" + tickCount + " " + failure);
+                        }
                         Object result = gameModeUseItemOn.invoke(gameMode, player, hand, hit);
                         String clickedId = "";
                         try {
@@ -3482,6 +3547,24 @@ public final class BridgeHooks {
                     blockItemGetPlacementState = gps;
                     blockItemUpdatePlacementContext = blockItemClass.getMethod(
                             required("blockitem.updatePlacementContext"), bpcClass);
+                    if (MAPPING.getProperty("blockitem.canPlace") != null) {
+                        blockItemCanPlace = blockItemClass.getMethod(required("blockitem.canPlace"),
+                                bpcClass, Class.forName(required("blockstate.class"), false, loader));
+                    }
+                }
+                try {
+                    if (MAPPING.getProperty("level.entitiesForRendering") != null) {
+                        levelEntitiesForRendering = levelField.getType().getMethod(
+                                required("level.entitiesForRendering"));
+                    }
+                    Class<?> entDiagClass = Class.forName(required("entity.class"), false, loader);
+                    if (MAPPING.getProperty("entity.getX") != null) {
+                        entityGetX = entDiagClass.getMethod(required("entity.getX"));
+                        entityGetY = entDiagClass.getMethod(required("entity.getY"));
+                        entityGetZ = entDiagClass.getMethod(required("entity.getZ"));
+                    }
+                } catch (Throwable failure) {
+                    log("MC_AI_AGENT_PLACE_DIAG_ENTITY_RESOLVE_ERROR " + failure);
                 }
                 if (MAPPING.getProperty("featureelement.isEnabled") != null) {
                     featureElementIsEnabled = Class.forName(required("featureelement.class"), false, loader)

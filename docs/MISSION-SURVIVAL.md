@@ -72,3 +72,9 @@
 - artifact 内 `rss-timeseries.tsv` 241 samples / 3600s（15s）。
 - client RSS：起步 ~1,415,860 KB，前 ~450s 升至 ~1,810,804 KB，之后 1.78–1.83GB 平台，末 1,832,840 KB；后 1800s 从 1,780,528→1,832,840 KB（+52MB，约+3%，末段略有上升但非快速线性增长，需新 run 复核）；client threads 37→33 稳定。高 RSS 主要是 26.3 客户端 + 软渲染/JVM 堆基线；service RSS 79MB→290MB 后稳定 ~290MB，service threads 26→29–32。
 - 该 run 因 fixture race 16 failures 失败，不当作 60min 通过证据；仅作为 RSS 基线和泄漏趋势参考；新 3600s run 需再次核对完整时间序列并如实写。
+
+
+## 第二次 60min soak 失败（run 53242984512/art 18446085941，未通过；新假设待短 run 验证）
+- run `53242984512`（@92bae44，26.3 job 164882369784，art 18446085941）FAILED：tasks=918 success=914 failed=4，replays184/obs_requests4408/obs_errors0/elapsed3604959；4 个连续失败 iter 843/846/847/848 为 place_block MISMATCH actual air（`MC_AI_AGENT_USE_BLOCK result=Fail[] target=-8,-60,-4 targetId=air selected=cobblestonex64`；`PLACE_DIAG` 为使用后日志：target air → canPlace=true/placement=null；成功时 target=cobblestone→canPlace=false/placement=cobblestone）。玩家位置 (-8.68,-5.68)/(-8.74,-5.78)/(-9.44,-5.67) 轻微漂移；fixture barrier 生效（无 timeout），outbound drop 0/reconnects 0。
+- **假设（尚未验证，不写入成功/根因定论）**：superflat `spawn-animals=true` 会自然生成野生被动生物；`baseFixture` 原先只 kill item+cow，未清其它生物；长跑到 iter843 时野生生物走到 placement target (-8,-60,-4) 内，客户端 `BlockItem.canPlace`/`isUnobstructed` 检测 LivingEntity 碰撞 → `gameModeUseItemOn Fail[]`/placement=null，生物走开后恢复；第一轮 16 次亦呈簇状。
+- 本地修复：`baseFixture` 改为 `kill @e[type=!minecraft:player]`（每轮清 item/cow/野生被动生物，之后再 summon 测试 cow；保留 spawn-animals=true 以免影响其它 Stage6/7/8 预期）；agent action_use 增加使用前 `MC_AI_AGENT_PLACE_DIAG_BEFORE`（target/targetId/player/item/canPlace/updatedCanPlace/placement + target 附近实体列表）；gen mapping 增 optional `blockitem.canPlace`。**待短 run 验证后再确认根因/是否 0 failed，不提前写 60min 成功**；旧两次失败（53235739811/art18442927941、53242984512/art18446085941）保留。
