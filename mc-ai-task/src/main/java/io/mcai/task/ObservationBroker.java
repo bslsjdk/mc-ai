@@ -25,7 +25,7 @@ import java.util.function.Consumer;
  */
 public final class ObservationBroker {
     public static final int MAX_PENDING = 32;
-    public static final int MAX_BLOCKS_VOLUME = 7569; // 29 x 9 x 29 = 7569 <= agent BlockSampler MAX_VOLUME 8192
+    public static final int MAX_BLOCKS_VOLUME = 8125; // 25 x 13 x 25 = 8125 <= agent BlockSampler MAX_VOLUME 8192
     public static final int MAX_ENTITY_RADIUS = 32;
     public static final long DEFAULT_TIMEOUT_MS = 3000L;
     public static final long MAX_TIMEOUT_MS = 9000L;
@@ -385,11 +385,11 @@ public final class ObservationBroker {
         double py = player.has("y") ? player.get("y").getAsDouble() : 0;
         double pz = player.has("z") ? player.get("z").getAsDouble() : 0;
         int fx = (int) Math.floor(px), fy = (int) Math.floor(py), fz = (int) Math.floor(pz);
-        if (minX < fx - 14 || maxX > fx + 14 || minY < fy - 4 || maxY > fy + 4
-                || minZ < fz - 14 || maxZ > fz + 14) {
+        if (minX < fx - 12 || maxX > fx + 12 || minY < fy - 6 || maxY > fy + 6
+                || minZ < fz - 12 || maxZ > fz + 12) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT,
                     "block observation outside tracked player window",
-                    "player=" + fx + "," + fy + "," + fz + " window=+-14,+-4,+-14");
+                    "player=" + fx + "," + fy + "," + fz + " window=+-12,+-6,+-12");
         }
         JsonObject req = new JsonObject();
         req.addProperty("type", "request_blocks");
