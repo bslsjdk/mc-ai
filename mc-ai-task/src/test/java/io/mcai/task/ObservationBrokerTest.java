@@ -115,7 +115,7 @@ class ObservationBrokerTest {
                 "{\"minX\":30,\"minY\":-61,\"minZ\":20,\"maxX\":31,\"maxY\":-60,\"maxZ\":21}")));
         assertEquals(TaskErrorCode.INVALID_ARGUMENT, win.code());
         Future<JsonObject> bf = pool.submit(() -> broker.blocksGet(js(
-                "{\"minX\":0,\"minY\":-61,\"minZ\":10,\"maxX\":2,\"maxY\":-59,\"maxZ\":12}")));
+                "{\"minX\":8,\"minY\":-61,\"minZ\":16,\"maxX\":10,\"maxY\":-59,\"maxZ\":18}")));
         while (last("request_blocks") == null) Thread.sleep(10);
         JsonObject shape = new JsonObject();
         shape.addProperty("type", "shape_entry"); shape.addProperty("stateId", 6); shape.addProperty("blockId", "minecraft:stone");
@@ -123,7 +123,7 @@ class ObservationBrokerTest {
         JsonObject req = last("request_blocks");
         assertTrue(req.get("requestId").getAsString().startsWith("obs-api-"));
         JsonObject snap = js("{\"type\":\"blocks_snapshot\",\"requestId\":\"" + req.get("requestId").getAsString()
-                + "\",\"minX\":0,\"minY\":-61,\"minZ\":10,\"sizeX\":3,\"sizeY\":3,\"sizeZ\":3,\"states\":[],\"chunkVersions\":[]}");
+                + "\",\"minX\":8,\"minY\":-61,\"minZ\":16,\"sizeX\":3,\"sizeY\":3,\"sizeZ\":3,\"states\":[],\"chunkVersions\":[]}");
         broker.onMessage(snap, 3000);
         JsonObject got = bf.get(2, TimeUnit.SECONDS);
         assertEquals(3, got.get("sizeX").getAsInt());

@@ -195,7 +195,10 @@ def slot_count(snap, slot):
 def act(c, key, node, timeout_ms=20000):
     snap = submit(c, key, [node] if node.get("type") != "SEQUENCE" else node.get("steps"), timeout_ms)
     if snap.get("state") != "COMPLETED":
-        raise RuntimeError("%s failed: %s %s" % (key, snap.get("state"), snap.get("errorCode") or snap.get("lastErrorCode")))
+        raise RuntimeError("%s failed: state=%s errorCode=%s error=%s lastErrorCode=%s currentAction=%s lastActionResult=%s actions=%s"
+                           % (key, snap.get("state"), snap.get("errorCode") or snap.get("lastErrorCode"),
+                              snap.get("error"), snap.get("lastErrorCode"), snap.get("currentAction"),
+                              snap.get("lastActionResult"), snap.get("actions")))
     return snap
 
 

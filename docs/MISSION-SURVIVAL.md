@@ -26,3 +26,7 @@
 - seed `12345`（run 53227644767 @87e4fc2, art 18436751709）：玩家 (93,145,-33)，窗口内 `oakLogsAll=[]`，无自然树邻接 → `NATURAL_LIMITATION`。
 - 候选待真机筛选（尚未验证，不声称可用）：`42`（lead 已 dispatch @f30c558 待结果）、`123`、`2024`、`777`；要求 normal 世界 spawn 附近 ±8x/±12y/±8z 有与玩家同层/±1 层自然 oak_log 且相邻可站立。可用 workflow input `mission_survival_seed=<seed>` 逐个验证。
 - natural 当前仅实现自然 log 搜索→MOVE→BREAK→拾取→2x2 planks；自然 stone/石镐/熔炉/装备扩展待 natural log→planks 真机通过后继续（自然石头需同窗口/可站立可达，否则如实 limitation）。
+
+## 背压/可靠流修复（natural outbound drop 629）
+- 真机 natural @20256e0 出现 629 次 `OUTBOUND_DROP block_delta`（capacity 1024）：自然世界初始/地形更新突发 block_delta，`IncrementalTracker.flush` 一 tick 无界发送 pendingBlocks（上限 4096）> 出站队列。
+- 修复：agent flush 每 tick 最多发 128 个 block_delta / 64 个 chunk_event，剩余保留到后续 tick（`MC_AI_AGENT_BLOCK_FLUSH_BACKLOG` 每 20 tick 记录积压）；不盲目增容量；pending 上限仍 4096，极端突发仍可能 unreliable→auto-resync 恢复。outbound capacity 仍 1024；真实 drop 计数/blocks flush backlog 待新 run 验证。
