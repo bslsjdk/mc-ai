@@ -31,6 +31,10 @@ def container(c):
     return c.rpc("container.get", {})
 
 
+def observe_entities(c, radius=8):
+    return c.mcp_tool("entities.get", {"radius": radius})
+
+
 def count(snap, item):
     return sum(int(s.get("count", 0)) for s in snap.get("slots", []) if s.get("itemId") == item)
 
@@ -225,18 +229,24 @@ def main():
         segment = "stone"
         wp_slot = next(i for i in range(9) if any(s.get("slot") == i and s.get("itemId") == "minecraft:wooden_pickaxe" for s in inv(c).get("slots", [])))
         act(c, "select-wp", {"type": "SELECT_SLOT", "slot": wp_slot})
-        stone_coords = []
-        for y in range(0, 3):
-            stone_coords += [(bx - 1, by + y, bz), (bx, by + y, bz + 1), (bx, by + y, bz - 1), (bx + 1, by + 3 + y, bz)]
+        stone_offsets = [(-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 0), (0, 2), (0, -2), (-2, 0), (2, 1), (2, -1)]
+        stone_coords = [(bx + dx, by, bz + dz) for dx, dz in stone_offsets]
         for i, (x, y, z) in enumerate(stone_coords):
-            act(c, "break-stone-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": x, "y": y, "z": z},
-                                          "face": "UP", "timeoutMs": 30000}, 35000)
+            snap = act(c, "break-stone-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": x, "y": y, "z": z},
+                                                 "face": "UP", "timeoutMs": 30000}, 35000)
+            c.log("break_done", kind="stone", index=i, pos=[x, y, z], state=snap.get("state"))
+            time.sleep(0.1)
         deadline = time.time() + 15
-        while time.time() < deadline and count(inv(c), "minecraft:cobblestone") < 12:
-            time.sleep(0.25)
-        if count(inv(c), "minecraft:cobblestone") < 12:
-            raise RuntimeError("cobblestone pickup failed: %s" % inv(c))
-        c.log("segment_ok", segment="stone", cobblestone=count(inv(c), "minecraft:cobblestone"))
+        cobble_now = count(inv(c), "minecraft:cobblestone")
+        while time.time() < deadline and cobble_now < 12:
+            time.sleep(0.5)
+            cobble_now = count(inv(c), "minecraft:cobblestone")
+        if cobble_now < 12:
+            ents = observe_entities(c, 8)
+            items = [e for e in ents.get("entities", []) if isinstance(e, dict) and e.get("type") == "minecraft:item"]
+            c.log("pickup_shortfall", kind="stone", inventory=inv(c), itemEntities=items)
+            raise RuntimeError("cobblestone pickup failed: have=%d expected=12 inventory=%s itemEntities=%s" % (cobble_now, inv(c), items))
+        c.log("segment_ok", segment="stone", cobblestone=cobble_now)
         # stone pickaxe: 3 cobble + 2 sticks
         segment = "stone_pickaxe"
         act(c, "use-table-s", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},

@@ -95,7 +95,7 @@ def submit_and_wait(c, name, key, program, timeout_ms=30000):
         st = snap.get("state", "")
         if st in ("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT"):
             break
-        time.sleep(0.15)
+        time.sleep(0.5)
     c.log("action", task=name, taskId=task_id, finalState=snap.get("state"),
           errorCode=snap.get("errorCode") or snap.get("lastErrorCode"))
     return snap

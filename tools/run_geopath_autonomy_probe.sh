@@ -151,16 +151,15 @@ if [ "$MODE" = "survival" ] || [ "$MODE" = "survival-natural" ]; then
     echo "== mission SURVIVAL natural generated world: no setblock/give/item/teleport/effect; natural resources only"
     SURV_ARGS+=(--natural)
   else
-    echo "== mission survival STAGED WORLD FIXTURE (console places oak_log/stone; NOT from-zero survival; segmented benchmark only)"
-    for y in 0 1 2; do
-    Y="$([ "$y" = 0 ] && echo "~" || echo "~$y")"
-    echo "execute at Tester run setblock ~1 $Y ~ minecraft:oak_log" >&3 || true
-    echo "execute at Tester run setblock ~-1 $Y ~ minecraft:stone" >&3 || true
-    echo "execute at Tester run setblock ~ $Y ~1 minecraft:stone" >&3 || true
-    echo "execute at Tester run setblock ~ $Y ~-1 minecraft:stone" >&3 || true
+    echo "== mission survival STAGED WORLD FIXTURE (console places oak_log/stone at ground level; NOT from-zero survival; segmented benchmark only)"
+    # Logs: 3 orthogonal ground-level adjacent cells. Stones: 12 ground-level cells within reach/pickup radius (no elevated y+ cells).
+    for pos in "1 0" "0 1" "0 -1"; do
+      set -- $pos
+      echo "execute at Tester run setblock ~$1 ~ ~$2 minecraft:oak_log" >&3 || true
     done
-    for y in 3 4 5; do
-      echo "execute at Tester run setblock ~1 ~$y ~ minecraft:stone" >&3 || true
+    for pos in "-1 0" "1 1" "1 -1" "-1 1" "-1 -1" "2 0" "0 2" "0 -2" "-2 0" "2 1" "2 -1"; do
+      set -- $pos
+      echo "execute at Tester run setblock ~$1 ~ ~$2 minecraft:stone" >&3 || true
     done
   fi
   sleep 2
