@@ -167,3 +167,16 @@ Stage8 evidence (A 64a6a2c + B 3513409, integration 5e547ffb):
 
 B-side Stage8 evidence: `tools/STAGE8-B-EVIDENCE.md` (authoritative code tree `5e547ffb` = A `64a6a2c`
 + B `3513409`; later commits docs/evidence only).
+
+
+## Mission autonomy status
+Capability/version matrix: `docs/MISSION-CAPABILITY-MATRIX.md`. Observation tools 5, actions 13;
+block window ±8x/±12y/±8z (7225); GeoPath3D pin v0.6.0 + `capabilities.get`. Staged survival
+fixture chain (logs→planks→sticks→table→pickaxe→stone→stone pickaxe→furnace) passed on 1.21.1
+run 53226185279 (world-fixture, NOT natural from-zero). Natural-world mode currently covers only
+natural log search→gather→planks and has not passed real runs (terrain/tree reachability limits);
+it is reported honestly as NATURAL_LIMITATION, never replaced by console/give cheats.
+Reference external client observe + multi-step action_replan benchmark passed 1.21.1 (run 53235258134,
+repairs=1); OpenAI-compatible `--model` adapter is implemented but NOT run with real credentials.
+60min soak/RSS timeseries and final full CI are pending lead-run evidence; see docs/MISSION-AUDIT/-
+SURVIVAL/REFERENCE-CLIENT and docs/MISSION-CAPABILITY-MATRIX.md.
