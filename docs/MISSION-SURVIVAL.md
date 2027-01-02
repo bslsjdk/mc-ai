@@ -2,7 +2,7 @@
 
 ## 明确区分（禁止混淆）
 - **staged 世界夹具模式**（`mission_survival=true`，默认）：runner 用 server console 在玩家周围 y=by-1 铺 7×7 stone 地板接住掉落物（防止掉洞穴/水），再在玩家相邻地面放 oak_log×3 + stone×11（石镐3+熔炉8），`clear Tester`/time/weather 后由 `tools/mission_survival_probe.py` 从空背包执行真实动作。**这是分段基准/环境夹具，不是“从零生存”，不是全通关**；artifact/日志不标 fromZero=true；不得当作总任务书“从零生存”证据。用途：先验证真实采集/拾取/2x2/工作台/3x3/熔炉链路。
-- **自然生成世界模式**（`mission_survival=true && mission_survival_natural=true`）：normal 世界（seed 424242），只 `clear Tester`/kill item/time/weather；**无 setblock/give/item replace/teleport/effect/经验/进度作弊**；`mission_survival_probe.py --natural` 只用公开 `blocks.get` 搜索玩家 ±10x/±8y/±10z 窗口内自然 oak_log，`MOVE` 走近，真实 `BREAK_BLOCK` 采集/拾取，再做 2x2 planks；找不到自然树或不可达/拾取失败会返回 `NATURAL_LIMITATION`/`ERROR` 如实失败。当前自然模式**仅覆盖 natural log→gather→planks 部分**；自然 stone/石镐/熔炉/装备链路尚未自动化（需自然暴露石头+导航/挖掘），未写全通关；不同 seed/出生点可调整，但资源必须自然存在。
+- **自然生成世界模式**（`mission_survival=true && mission_survival_natural=true`）：normal 世界（seed 424242），只 `clear Tester`/kill item/time/weather；**无 setblock/give/item replace/teleport/effect/经验/进度作弊**；`mission_survival_probe.py --natural` 只用公开 `blocks.get` 搜索玩家 ±8x/±12y/±8z 窗口内自然 oak_log，`MOVE` 走近，真实 `BREAK_BLOCK` 采集/拾取，再做 2x2 planks；找不到自然树或不可达/拾取失败会返回 `NATURAL_LIMITATION`/`ERROR` 如实失败。当前自然模式**仅覆盖 natural log→gather→planks 部分**；自然 stone/石镐/熔炉/装备链路尚未自动化（需自然暴露石头+导航/挖掘），未写全通关；不同 seed/出生点可调整，但资源必须自然存在。
 - 拾取：共享 `collect_items`（staged/natural）：有界等待 + `entities.get` 找 `minecraft:item` 实体并 MOVE 到其位置拾取，打印 pickup_move/pickup_shortfall/剩余 item；不再只站着轮询。
 - **staged 覆盖段**：空手采 3 logs→拾取→2x2 planks→sticks→crafting_table→放工作台→USE_BLOCK 3x3→木镐→选木镐破 11 stone→拾取→石镐→熔炉 craft；未含装备/熔炼/下界末地；世界夹具 stone 部分在 y+3..5，真实可达/拾取可能失败，按 artifacts 修。
 
@@ -24,5 +24,5 @@
 ## natural 世界 seed 记录（资源必须自然存在，无 setblock/give/teleport/effect）
 - seed `424242`（首跑 run 53226737776 @92daf39, art 18434919652）：spawn 玩家 (8,110,7)，窗口内自然 oak_log 仅在 y=108（比玩家低 2 层，超出 ±4y blocks 窗口/stand target 下方不可观察）；修复后按 `NATURAL_LIMITATION` 如实拒绝低 2 层树。
 - seed `12345`（run 53227644767 @87e4fc2, art 18436751709）：玩家 (93,145,-33)，窗口内 `oakLogsAll=[]`，无自然树邻接 → `NATURAL_LIMITATION`。
-- 候选待真机筛选（尚未验证，不声称可用）：`42`（lead 已 dispatch @f30c558 待结果）、`123`、`2024`、`777`；要求 normal 世界 spawn 附近 ±10x/±8y/±10z 有与玩家同层/±1 层自然 oak_log 且相邻可站立。可用 workflow input `mission_survival_seed=<seed>` 逐个验证。
+- 候选待真机筛选（尚未验证，不声称可用）：`42`（lead 已 dispatch @f30c558 待结果）、`123`、`2024`、`777`；要求 normal 世界 spawn 附近 ±8x/±12y/±8z 有与玩家同层/±1 层自然 oak_log 且相邻可站立。可用 workflow input `mission_survival_seed=<seed>` 逐个验证。
 - natural 当前仅实现自然 log 搜索→MOVE→BREAK→拾取→2x2 planks；自然 stone/石镐/熔炉/装备扩展待 natural log→planks 真机通过后继续（自然石头需同窗口/可站立可达，否则如实 limitation）。
