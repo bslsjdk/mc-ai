@@ -184,12 +184,14 @@ repairs=1); OpenAI-compatible `--model` adapter is implemented but NOT run with 
 SURVIVAL/REFERENCE-CLIENT and docs/MISSION-CAPABILITY-MATRIX.md.
 
 
-## 60min soak status (not yet passed)
-Two 3600s soak attempts FAILED and are kept in docs: 53235739811 (16/807 place failures,
-fixture ack race suspect) and 53242984512 (4/918 consecutive place Fail/actual air; hypothesis:
-wild passive mob obstructing placement; not claimed as confirmed). Fix 1300991 cleans all
-non-player entities per fixture (`kill @e[type=!minecraft:player]`) and adds pre-use
-`PLACE_DIAG_BEFORE` nearby-entity diagnostics. Third 3600s run 53251011054 @1300991 is pending;
-no soak success is claimed until verified. Final-window full 53237851002, Stage7 53238529413,
+## 60min soak status (passed on third attempt; first two failures kept)
+Two earlier 3600s attempts FAILED and remain recorded: 53235739811 (16/807 place failures,
+fixture ack race suspect; fixed by server-side barrier) and 53242984512 (4/918 consecutive place
+Fail/actual air; wild passive mob obstruction hypothesis; fixed by per-fixture
+`kill @e[type=!minecraft:player]` + pre-use PLACE_DIAG_BEFORE diagnostics). Third 3600s run
+53251011054 @1300991 (26.3 job 164908068304, artifact 18449441962) PASSED: tasks=916 success=916
+failed=0, elapsed 3600985ms, reconnects 0, no OUTBOUND_DROP/RESYNC/BACKLOG. RSS: client
+1.44→1.59GB plateau (+1.9MB/+0.12% last 30min), service 84→297MB, threads stable; high client
+RSS is 26.3+soft-render/JVM baseline. Final-window full 53237851002, Stage7 53238529413,
 Stage6 53238788719, reference action_replan 53235258134, natural partial 53236039085 and
 natural limitations are recorded; real model adapter remains unrun (credentials pending).
