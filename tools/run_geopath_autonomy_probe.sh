@@ -261,7 +261,22 @@ while kill -0 "$PROBE_PID" 2>/dev/null; do
         echo "$line" >&3 || true
         echo "fixture seq=$FIX_SEQ cmd=$line" >> "$FIX_LOG"
       done < <(sed -n '2,$p' "$FIX_REQ")
-      sleep 0.2
+      # Server-side execution barrier: barrier marker is processed by the server after all preceding
+      # fixture commands; only then ack the probe (avoids setblock/clear/summon racing a task under lag).
+      FIX_MARK="MCAI_FIXTURE_DONE_${FIX_SEQ}"
+      echo "say $FIX_MARK" >&3 || true
+      echo "fixture seq=$FIX_SEQ barrier=$FIX_MARK" >> "$FIX_LOG"
+      FIX_BARRIER_OK=0
+      for _ in $(seq 1 120); do
+        if grep -q "$FIX_MARK" "$SERVER_DIR/server.log" 2>/dev/null; then FIX_BARRIER_OK=1; break; fi
+        if ! kill -0 "${SERVER_PID:-0}" 2>/dev/null; then break; fi
+        sleep 0.1
+      done
+      if [ "$FIX_BARRIER_OK" != 1 ]; then
+        echo "fixture server barrier timeout seq=$FIX_SEQ marker=$FIX_MARK"
+        echo "fixture seq=$FIX_SEQ barrier_timeout" >> "$FIX_LOG"
+        exit 1
+      fi
       printf '%s\n' "$FIX_SEQ" > "$FIX_ACK.tmp" && mv "$FIX_ACK.tmp" "$FIX_ACK"
       FIX_LAST="$FIX_SEQ"
     fi

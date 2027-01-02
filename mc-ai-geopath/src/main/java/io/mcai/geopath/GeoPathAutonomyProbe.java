@@ -43,7 +43,7 @@ public final class GeoPathAutonomyProbe {
     private long fixtureSeq = 0;
     private int failures = 0;
     private int checks = 0;
-    private int fixtureWaitMs = 700;
+    private int fixtureWaitMs = 200;
     private Path snapshotsLog;
     private long servicePid = -1;
 
@@ -1826,9 +1826,15 @@ public final class GeoPathAutonomyProbe {
                         failed++;
                         pcount[2]++;
                         System.err.println("GEO_AUTONOMY_PROBE_SOAK_TASK_FAIL iter=" + iter + " mode=" + mode
+                                + " fixtureSeq=" + fixtureSeq
                                 + " state=" + state(done) + " error=" + errorCode(done)
+                                + " lastErrorCode=" + lastErrorCode(done)
+                                + " errorMessage=" + (done != null && done.has("errorMessage") ? done.get("errorMessage") : "")
+                                + " currentAction=" + (done != null && done.has("currentAction") ? done.get("currentAction") : "")
+                                + " lastActionResult=" + (done != null && done.has("lastActionResult") ? done.get("lastActionResult") : "")
                                 + " placed=" + placed + " cobbleRef=" + cobbleRef
                                 + " milk=" + invCount(postInv, "minecraft:milk_bucket")
+                                + " player=" + obsPlayer(observeState())
                                 + " actions=[" + verificationDetail(done) + "]");
                     }
                     if (done != null) saveSnapshot("soak-" + iter, done);

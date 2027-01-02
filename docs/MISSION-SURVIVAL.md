@@ -60,3 +60,9 @@
 - seed=2 同 seed 两次真机：run `53236039085`（@dbaf2cd，art 18439703778）成功 natural log→planks（`mode=natural_partial`）；run `53237308727`（@7f70a46，art 18441057671）随机 spawn 变为 `(-37,73,6)`，20 候选 MOVE 全 `NO_PATH`（自然树在山地/树冠不可达；errors 非 reliability；outbound drop 0）。
 - 结论：Minecraft 正常世界随机 spawn/地形/树冠使当前简单 MOVE 的 natural 从零链不稳定；**不再无限调窗口/seed**；保留 `mission_survival_natural` 作为可试用/限制模式，成功 partial run 与失败 limitation/seed 日志都如实记录；不把 natural 全链作为阻塞/CI 必过；不 setblock/give/teleport/effect；staged 全链是世界夹具（非从零）但有效，不冒充从零。
 - 当前 natural 代码本地已扩到 3 log→planks12/sticks/table→放工作台→木镐→自然 stone 11→石镐+熔炉（未真机）；因随机 spawn 可达性不宣称完成；最终 full 三版本回归在临时 ref `mission/natural-test @7f70a46` 待结果。
+
+
+## 60min soak 失败尝试（run 53235739811，未通过；修复待重跑）
+- run `53235739811`（@dbaf2cd，26.3 job `164859205407`，artifact `18442927941`）FAILED：`tasks=807 success=791 failed=16 exceptions=0 input_not_released=0 state_inconsistencies=0 replans=161 expected_planA_failures=161 obs_requests=3872 obs_errors=0 elapsed_ms=3601585`；失败多为 mode1/2/3 `place_block=FAILED/MISMATCH expected cobblestone actual air`；server.log 2435 次 `Could not set the block`；iter787 `state=FAILED error=ACTION_FAILED actions=[]`。
+- 根因嫌疑：fixture ack 由脚本写完命令后 sleep 0.2 立即写，不代表 server 执行完成；长稳后期 GC/tick 卡顿 >200ms 时 fixture `setblock air`/clear 与任务动作竞态。
+- 修复（本地未真机）：脚本在 fixture 命令后追加 server 侧唯一屏障 `say MCAI_FIXTURE_DONE_<seq>`，等待 `server.log` 出现该标记后才写 `fixture.ack`（12s 超时则脚本失败不继续）；probe settle 700→200ms；`GEO_AUTONOMY_PROBE_SOAK_TASK_FAIL` 增加 fixtureSeq/lastErrorCode/errorMessage/currentAction/lastActionResult/player；需先短 soak（1200s）验证 0 failed 再 3600s 最终；失败 run/art 保留不删，60min 未通过不写 success。
