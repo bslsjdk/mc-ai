@@ -237,10 +237,18 @@ def main():
             # try to move from main inventory slot to hotbar via open inventory MOVE_ITEM
             raise RuntimeError("crafting_table not in hotbar: %s" % table_hotbar)
         act(c, "select-table", {"type": "SELECT_SLOT", "slot": table_hotbar})
-        table_x, table_y, table_z = bx, by, bz
+        # place on an adjacent freed ground cell (first broken log cell), never the player's own feet cell
+        table_x, table_y, table_z = bx + 1, by, bz
+        before_table = block_at(c, table_x, table_y, table_z)
+        c.log("table_place_target", pos=[table_x, table_y, table_z], blockBefore=before_table)
+        if before_table != "minecraft:air":
+            raise RuntimeError("table placement target not air: %s" % before_table)
         act(c, "place-table", {"type": "PLACE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
                                "block": "minecraft:crafting_table", "face": "UP", "timeoutMs": 20000}, 25000)
-        c.log("segment_ok", segment="crafting_table", placed=[table_x, table_y, table_z])
+        after_table = block_at(c, table_x, table_y, table_z)
+        if after_table != "minecraft:crafting_table":
+            raise RuntimeError("table not placed at [%d,%d,%d]: block=%s" % (table_x, table_y, table_z, after_table))
+        c.log("segment_ok", segment="crafting_table", placed=[table_x, table_y, table_z], blockAfter=after_table)
         # 3x3 wooden pickaxe: planks 1,2,3; sticks 5,8
         segment = "wooden_pickaxe"
         act(c, "use-table-w", {"type": "USE_BLOCK", "position": {"x": table_x, "y": table_y, "z": table_z},
