@@ -3100,6 +3100,9 @@ public final class BridgeHooks {
         world.addProperty("epoch", tracker.epoch());
         world.addProperty("reliableChunkVersions", tracker.reliable() && !hooksFailed);
         world.addProperty("droppedOutbound", server.droppedOutbound());
+        System.out.println("MC_AI_AGENT_WORLD_STATE reliableChunkVersions="
+                + (tracker.reliable() && !hooksFailed) + " droppedOutbound=" + server.droppedOutbound()
+                + " epoch=" + tracker.epoch() + " hooksFailed=" + hooksFailed);
         server.send(world);
     }
 

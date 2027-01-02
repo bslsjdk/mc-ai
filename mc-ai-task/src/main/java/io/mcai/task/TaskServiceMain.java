@@ -184,6 +184,7 @@ public final class TaskServiceMain {
         String lastWorld = host.worldToken();
         String lastDimension = host.dimension();
         long lastBlockReqAt = 0L;
+        long[] lastAutoResyncAt = {0L};
         while (!shuttingDown.get()) {
             boolean bridgeEof = false;
             while (!bridgeEof && !shuttingDown.get()) {
@@ -238,6 +239,33 @@ public final class TaskServiceMain {
                     host.applyMessage(msg);
                     manager.onBridgeMessage(msg, now);
                     observations.onMessage(msg, now);
+                    // Recovery path: if the version stream became unreliable (e.g. outbound queue drop or
+                    // missing packet hook), ask the agent to resync and request a fresh baseline snapshot;
+                    // GeoPath navigation refuses MOVE while reliableChunkVersions=false, so staying false
+                    // forever would turn a transient drop into a permanent EXECUTOR_ERROR.
+                    String type0 = msg.has("type") && msg.get("type").isJsonPrimitive() ? msg.get("type").getAsString() : "";
+                    if (!source.reliableChunkVersions() && now - lastAutoResyncAt[0] > 2000L
+                            && host.lastState() != null && host.lastState().controllable()) {
+                        lastAutoResyncAt[0] = now;
+                        try {
+                            JsonObject rq = new JsonObject();
+                            rq.addProperty("type", "resync");
+                            rq.addProperty("requestId", "auto-resync-" + now);
+                            client.send(rq);
+                            PlayerState psr = host.lastState();
+                            int rpx = (int) Math.floor(psr.x());
+                            int rpy = (int) Math.floor(psr.y());
+                            int rpz = (int) Math.floor(psr.z());
+                            host.replaceWindow(rpx - 16, rpy - 2, rpz - 16, rpx + 16, rpy + 2, rpz + 16);
+                            pendingBlockReq = requestBlocks(client, blockReqSeq, rpx - 16, rpy - 2, rpz - 16,
+                                    rpx + 16, rpy + 2, rpz + 16);
+                            lastBlockReqAt = now;
+                            System.err.println("MC_AI_TASK_SERVICE_RESYNC reason=unreliable after=" + type0
+                                    + " pendingBlockReq=" + pendingBlockReq);
+                        } catch (IOException e) {
+                            System.err.println("MC_AI_TASK_SERVICE_RESYNC_ERROR " + e);
+                        }
+                    }
                     String type = msg.has("type") ? msg.get("type").getAsString() : "";
                     if ("blocks_snapshot".equals(type)) {
                         String rid = msg.has("requestId") && msg.get("requestId").isJsonPrimitive() ? msg.get("requestId").getAsString() : "";
@@ -409,6 +437,7 @@ public final class TaskServiceMain {
                     long now = System.currentTimeMillis();
                     client = candidate;
                     incoming = nextIncoming;
+                    source = nextSource;
                     pendingBlockReq = "";
                     lastBlockReqAt = now;
                     lastWorld = host.worldToken();
