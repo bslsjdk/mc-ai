@@ -90,8 +90,8 @@ public final class TaskServiceMain {
                 ? client.hello().get("clientId").getAsString() : "client-" + endpoint.port();
         AtomicLong sessionSeq = new AtomicLong(1);
         String sessionId = "session-" + sessionSeq.get();
-        DirectTickHost host = new DirectTickHost(client, source, bx - 16, by - 2, bz - 16,
-                bx + 16, by + 2, bz + 16, clientId, sessionId);
+        DirectTickHost host = new DirectTickHost(client, source, bx - 14, by - 4, bz - 14,
+                bx + 14, by + 4, bz + 14, clientId, sessionId);
         host.applyMessage(firstPlayerMsg);
         java.util.concurrent.atomic.AtomicLong blockReqSeq = new java.util.concurrent.atomic.AtomicLong();
         String pendingBlockReq = "";
@@ -99,8 +99,8 @@ public final class TaskServiceMain {
             int px = (int) Math.floor(host.lastState().x());
             int py = (int) Math.floor(host.lastState().y());
             int pz = (int) Math.floor(host.lastState().z());
-            host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-            pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+            host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+            pendingBlockReq = requestBlocks(client, blockReqSeq, px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
         }
         boolean snapshotSeen = false;
         long initialDeadline = System.currentTimeMillis() + 60_000L;
@@ -136,8 +136,8 @@ public final class TaskServiceMain {
                     int px = (int) Math.floor(ps.x());
                     int py = (int) Math.floor(ps.y());
                     int pz = (int) Math.floor(ps.z());
-                    host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                    pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                    host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+                    pendingBlockReq = requestBlocks(client, blockReqSeq, px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
                 }
             }
         }
@@ -256,9 +256,9 @@ public final class TaskServiceMain {
                             int rpx = (int) Math.floor(psr.x());
                             int rpy = (int) Math.floor(psr.y());
                             int rpz = (int) Math.floor(psr.z());
-                            host.replaceWindow(rpx - 16, rpy - 2, rpz - 16, rpx + 16, rpy + 2, rpz + 16);
-                            pendingBlockReq = requestBlocks(client, blockReqSeq, rpx - 16, rpy - 2, rpz - 16,
-                                    rpx + 16, rpy + 2, rpz + 16);
+                            host.replaceWindow(rpx - 14, rpy - 4, rpz - 14, rpx + 14, rpy + 4, rpz + 14);
+                            pendingBlockReq = requestBlocks(client, blockReqSeq, rpx - 14, rpy - 4, rpz - 14,
+                                    rpx + 14, rpy + 4, rpz + 14);
                             lastBlockReqAt = now;
                             System.err.println("MC_AI_TASK_SERVICE_RESYNC reason=unreliable after=" + type0
                                     + " pendingBlockReq=" + pendingBlockReq);
@@ -293,8 +293,8 @@ public final class TaskServiceMain {
                                 int px = (int) Math.floor(ps.x());
                                 int py = (int) Math.floor(ps.y());
                                 int pz = (int) Math.floor(ps.z());
-                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
                                 lastBlockReqAt = now;
                             } else if (worldChanged) {
                                 lastWorld = world;
@@ -307,16 +307,16 @@ public final class TaskServiceMain {
                                 int px = (int) Math.floor(ps.x());
                                 int py = (int) Math.floor(ps.y());
                                 int pz = (int) Math.floor(ps.z());
-                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
                                 lastBlockReqAt = now;
                             }
                             if (ps.controllable() && !host.blocksReady() && (pendingBlockReq.isEmpty() || now - lastBlockReqAt > 3000L)) {
                                 int px = (int) Math.floor(ps.x());
                                 int py = (int) Math.floor(ps.y());
                                 int pz = (int) Math.floor(ps.z());
-                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
+                                host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+                                pendingBlockReq = requestBlocks(client, blockReqSeq, px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
                                 lastBlockReqAt = now;
                             }
                             // Exactly one session tick per real player_state message.
@@ -368,8 +368,8 @@ public final class TaskServiceMain {
                     int rby = (int) Math.floor(rFirst.y());
                     int rbz = (int) Math.floor(rFirst.z());
                     String nextSessionId = "session-" + sessionSeq.incrementAndGet();
-                    host.rebind(candidate, nextSource, rbx - 16, rby - 2, rbz - 16,
-                            rbx + 16, rby + 2, rbz + 16, candidateClientId, nextSessionId);
+                    host.rebind(candidate, nextSource, rbx - 14, rby - 4, rbz - 14,
+                            rbx + 14, rby + 4, rbz + 14, candidateClientId, nextSessionId);
                     host.applyMessage(rFirstMsg);
                     host.setBlocksReady(false);
                     observations.onMessage(rFirstMsg, System.currentTimeMillis());
@@ -380,9 +380,9 @@ public final class TaskServiceMain {
                         int px = (int) Math.floor(rps.x());
                         int py = (int) Math.floor(rps.y());
                         int pz = (int) Math.floor(rps.z());
-                        host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                        rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
-                                px + 16, py + 2, pz + 16);
+                        host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+                        rPending = requestBlocks(candidate, blockReqSeq, px - 14, py - 4, pz - 14,
+                                px + 14, py + 4, pz + 14);
                         rLastReq = System.currentTimeMillis();
                     }
                     boolean rSnapshotSeen = false;
@@ -396,9 +396,9 @@ public final class TaskServiceMain {
                                 int px = (int) Math.floor(rps.x());
                                 int py = (int) Math.floor(rps.y());
                                 int pz = (int) Math.floor(rps.z());
-                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                                rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
-                                        px + 16, py + 2, pz + 16);
+                                host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+                                rPending = requestBlocks(candidate, blockReqSeq, px - 14, py - 4, pz - 14,
+                                        px + 14, py + 4, pz + 14);
                                 rLastReq = rnow;
                             }
                             continue;
@@ -426,9 +426,9 @@ public final class TaskServiceMain {
                                 int px = (int) Math.floor(rps.x());
                                 int py = (int) Math.floor(rps.y());
                                 int pz = (int) Math.floor(rps.z());
-                                host.replaceWindow(px - 16, py - 2, pz - 16, px + 16, py + 2, pz + 16);
-                                rPending = requestBlocks(candidate, blockReqSeq, px - 16, py - 2, pz - 16,
-                                        px + 16, py + 2, pz + 16);
+                                host.replaceWindow(px - 14, py - 4, pz - 14, px + 14, py + 4, pz + 14);
+                                rPending = requestBlocks(candidate, blockReqSeq, px - 14, py - 4, pz - 14,
+                                        px + 14, py + 4, pz + 14);
                                 rLastReq = rnow;
                             }
                         }
