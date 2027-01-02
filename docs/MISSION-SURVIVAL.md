@@ -66,3 +66,9 @@
 - run `53235739811`（@dbaf2cd，26.3 job `164859205407`，artifact `18442927941`）FAILED：`tasks=807 success=791 failed=16 exceptions=0 input_not_released=0 state_inconsistencies=0 replans=161 expected_planA_failures=161 obs_requests=3872 obs_errors=0 elapsed_ms=3601585`；失败多为 mode1/2/3 `place_block=FAILED/MISMATCH expected cobblestone actual air`；server.log 2435 次 `Could not set the block`；iter787 `state=FAILED error=ACTION_FAILED actions=[]`。
 - 根因嫌疑：fixture ack 由脚本写完命令后 sleep 0.2 立即写，不代表 server 执行完成；长稳后期 GC/tick 卡顿 >200ms 时 fixture `setblock air`/clear 与任务动作竞态。
 - 修复（本地未真机）：脚本在 fixture 命令后追加 server 侧唯一屏障 `say MCAI_FIXTURE_DONE_<seq>`，等待 `server.log` 出现该标记后才写 `fixture.ack`（12s 超时则脚本失败不继续）；probe settle 700→200ms；`GEO_AUTONOMY_PROBE_SOAK_TASK_FAIL` 增加 fixtureSeq/lastErrorCode/errorMessage/currentAction/lastActionResult/player；需先短 soak（1200s）验证 0 failed 再 3600s 最终；失败 run/art 保留不删，60min 未通过不写 success。
+
+
+## 60min soak（旧失败 run 53235739811/art 18442927941）RSS 时间序列分析（参考，不算通过）
+- artifact 内 `rss-timeseries.tsv` 241 samples / 3600s（15s）。
+- client RSS：起步 ~1,415,860 KB，前 ~450s 升至 ~1,810,804 KB，之后 1.78–1.83GB 平台，末 1,832,840 KB；后 1800s 末段基本平稳（无持续线性增长）；client threads 37→33 稳定。高 RSS 主要是 26.3 客户端 + 软渲染/JVM 堆基线；service RSS 79MB→290MB 后稳定 ~290MB，service threads 26→29–32。
+- 该 run 因 fixture race 16 failures 失败，不当作 60min 通过证据；仅作为 RSS 基线和泄漏趋势参考；新 3600s run 需再次核对完整时间序列并如实写。
