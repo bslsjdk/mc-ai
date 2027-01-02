@@ -111,17 +111,20 @@ def run_benchmark(c, path):
             last = submit_and_wait(c, step["submit"], step.get("key", "ref-key-%d" % i),
                                    step["program"], step.get("timeoutMs", 30000))
             expect = step.get("expect") or {}
-            if expect and last.get("state") not in (None, expect.get("state")):
-                repair = step.get("repair")
-                if repair and expect.get("onError") and (last.get("errorCode") or last.get("lastErrorCode")) == expect.get("onError"):
-                    c.stats["repairs"] += 1
-                    c.log("repair", reason=expect.get("onError"), task=step["submit"])
-                    for ob in repair.get("observe", []):
-                        observe(c, ob, repair.get("arguments", {}).get(ob, {}) if isinstance(repair.get("arguments"), dict) else {})
-                    last = submit_and_wait(c, step["submit"] + ":repair", step.get("key", "ref-key-%d" % i) + "-repair",
-                                           repair["program"], repair.get("timeoutMs", 30000))
-                elif expect.get("state"):
-                    raise RuntimeError("step %d %s expected %s got %s" % (i, step["submit"], expect.get("state"), last.get("state")))
+            got_code = last.get("errorCode") or last.get("lastErrorCode")
+            repair = step.get("repair")
+            if repair and expect.get("onError") and got_code == expect.get("onError"):
+                # Expected failure (e.g. PRECONDITION_FAILED with no side effect): observe and replan/retry.
+                c.stats["repairs"] += 1
+                c.log("repair", reason=got_code, task=step["submit"], observedFailure=last.get("state"))
+                for ob in repair.get("observe", []):
+                    observe(c, ob, repair.get("arguments", {}).get(ob, {}) if isinstance(repair.get("arguments"), dict) else {})
+                last = submit_and_wait(c, step["submit"] + ":repair", step.get("key", "ref-key-%d" % i) + "-repair",
+                                       repair["program"], repair.get("timeoutMs", 30000))
+                if repair.get("expectState") and last.get("state") != repair.get("expectState"):
+                    raise RuntimeError("step %d repair expected %s got %s" % (i, repair.get("expectState"), last.get("state")))
+            elif expect and last.get("state") not in (None, expect.get("state")):
+                raise RuntimeError("step %d %s expected %s got %s" % (i, step["submit"], expect.get("state"), last.get("state")))
         elif "call" in step:
             last = c.rpc(step["call"], step.get("params") or {})
         else:

@@ -625,6 +625,9 @@ jobs:
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/service-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-client.jsonl
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-client.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-actions.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-actions.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/rss-timeseries.tsv
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/survival-client.jsonl
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/survival-client.out
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/client-metrics.txt
@@ -718,6 +721,9 @@ jobs:
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/service-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-client.jsonl
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-client.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-actions.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-actions.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/rss-timeseries.tsv
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/client-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/fixture.log
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/snapshots.log
@@ -794,6 +800,9 @@ jobs:
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/service-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-client.jsonl
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-client.out
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-actions.jsonl
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-actions.out
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/rss-timeseries.tsv
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/client-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/fixture.log
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/snapshots.log

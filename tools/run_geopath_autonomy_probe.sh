@@ -31,6 +31,8 @@ FIX_REQ="$WORK/fixture.request"
 FIX_ACK="$WORK/fixture.ack"
 FIX_LOG="$WORK/fixture.log"
 JVM_HEAP_LOG="$WORK/jvm-heap.txt"
+RSS_TSV="$WORK/rss-timeseries.tsv"
+NEXT_RSS=0
 RECONNECT_LOG="$WORK/reconnect.log"
 CLIENT_LOG2="$WORK/client-reconnect-stdout.log"
 LAUNCHER_OUT2="$WORK/launcher-reconnect.out"
@@ -39,6 +41,7 @@ mkdir -p "$ROOT" "$GAME" "$SERVER_DIR"
 : > "$FIX_ACK"
 : > "$FIX_LOG"
 : > "$JVM_HEAP_LOG"
+printf 'unix\tclient_rss_kb\tclient_threads\tservice_rss_kb\tservice_threads\n' > "$RSS_TSV"
 : > "$RECONNECT_LOG"
 
 cleanup() {
@@ -188,6 +191,16 @@ if ! python3 "$REF_CLIENT" --api-endpoint "$API_ENDPOINT" --scenario observe --t
 fi
 grep -q '"termination": "OK"' "$REF_OUT" || { echo "reference client termination not OK"; cat "$REF_OUT" || true; exit 1; }
 echo "reference external client: $(cat "$REF_OUT")"
+ACT_LOG="$WORK/reference-actions.jsonl"
+ACT_OUT="$WORK/reference-actions.out"
+BENCH="$(cd "$(dirname "$0")" && pwd)/mission_benchmarks/action_replan.json"
+rm -f "$ACT_LOG" "$ACT_OUT"
+if ! python3 "$REF_CLIENT" --api-endpoint "$API_ENDPOINT" --scenario benchmark --task-file "$BENCH" --timeout 30 --out "$ACT_LOG" > "$ACT_OUT" 2>&1; then
+  echo "reference external client action_replan failed"; cat "$ACT_OUT" || true; exit 1
+fi
+grep -q '"termination": "OK"' "$ACT_OUT" || { echo "reference action benchmark termination not OK"; cat "$ACT_OUT" || true; exit 1; }
+grep -q '"event": "repair"' "$ACT_LOG" || { echo "reference action benchmark repair event missing"; cat "$ACT_OUT" || true; exit 1; }
+echo "reference action benchmark: $(cat "$ACT_OUT")"
 {
   echo "service pid=$TASK_PID (initial)"
   ps -o pid,rss,nlwp,pcpu,etime,cmd -p "$TASK_PID" 2>/dev/null || true
@@ -263,6 +276,14 @@ while kill -0 "$PROBE_PID" 2>/dev/null; do
     DIM=1; DIM_START=$(date +%s)
   fi
   NOW=$(date +%s)
+  if [ "$NOW" -ge "$NEXT_RSS" ]; then
+    NEXT_RSS=$((NOW + 15))
+    CRSS=$(ps -o rss= -p "${CLIENT_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    CTHR=$(ps -o nlwp= -p "${CLIENT_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    SRSS=$(ps -o rss= -p "${TASK_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    STHR=$(ps -o nlwp= -p "${TASK_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    printf '%s\t%s\t%s\t%s\t%s\n' "$NOW" "${CRSS:-}" "${CTHR:-}" "${SRSS:-}" "${STHR:-}" >> "$RSS_TSV"
+  fi
   if [ "$DIM" = 1 ] && [ "$DIM_FILL" = 0 ] && [ $((NOW - DIM_START)) -ge 1 ]; then
     echo "execute in minecraft:the_nether run fill -2 118 -2 2 118 2 minecraft:stone" >&3 || true
     DIM_FILL=1

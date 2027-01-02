@@ -27,3 +27,9 @@ python3 tools/mission_reference_client.py --api-endpoint /path/api-endpoint.json
   4. 熔炉：crafting_table 合成 furnace → 放置 → 打开菜单 → 放木炭/矿石 → 燃料 → 观察输出槽/取出；装备：MOVE_ITEM/EQUIP_ITEM 到 armor 槽并观察。
   5. 交付：inventory + blocks + state 校验子目标；外部 AI 可在失败（PRECONDITION_FAILED/NON_IDEMPOTENT_RETRY/STALE）后重新观察、重新规划（修复事件计数）；下界/末地/末影龙为可选挑战，未做不冒充完成。
 - 当前状态：**仅提供了 reference client + observe benchmark 框架与上述设计；真实生存从零探针/benchmark 真机结果尚未跑出，未写已验证。** 旧 Stage8 fixture 的 give/setblock 场景不能冒充从零。
+
+
+## 多步真实动作/失败修复/终止 benchmark（脚本策略）
+- `tools/mission_benchmarks/action_replan.json`：观察 state/inventory → 真实提交 WAIT 任务(COMPLETED) → 提交 SELECT_SLOT 0 + USE_ITEM barrier（真实任务，前置校验 EXPECTED `FAILED/PRECONDITION_FAILED`，无副作用）→ 观察 inventory → `repair` 重新规划提交 SELECT_SLOT 0(COMPLETED) → 观察 + service.metrics 停止。只走公开 MCP/RPC；JSONL 记录 `repair`/`action`/`observation`/`termination`。
+- `run_geopath_autonomy_probe.sh` 真机 job 在 observe 之后运行该 benchmark，输出 `reference-actions.jsonl/.out` 并纳入 artifacts；缺失 repair 事件或非 OK 则 job 失败。模型 adapter 仍未真实模型运行（等凭据），脚本策略与模型策略分开记录。
+- 60min+ soak/周期 RSS：runner 在 probe 循环每 15s 采样 `client_rss_kb/client_threads/service_rss_kb/service_threads` 到 `rss-timeseries.tsv`（artifact）；可用 workflow `stage8_soak=true, stage8_soak_seconds=3600` 或 2×1800s 跑；真机长稳结果未出前不写已验证。
