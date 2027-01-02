@@ -87,3 +87,5 @@
 - survival 探针（staged 夹具 + natural 部分）新增见 docs/MISSION-SURVIVAL.md，均未真机，未写已验证。
 
 - **staged survival 1.21.1 全链真机通过**：run `53226185279`（@92daf39，job 164828256991，artifact 18436471050）：logs/planks/sticks/crafting_table/wooden_pickaxe/stone/stone_pickaxe/furnace 全 segment_ok，termination OK；outbound drop 1（block_delta 突发）→ auto-resync 恢复有效；staged 夹具非从零生存，不冒充 DoD；natural 模式仅 log→planks 部分待真机；equip/iron/深层矿/Nether 未覆盖。
+
+- full 三版本 run `53229660786`（@06721e1，窗口 ±12/±6/±12）1.21.1/26.3/26.4.1 全 success（窗口全局无回归）；随后窗口调整到 ±10/±8/±10，需重跑 full 回归。

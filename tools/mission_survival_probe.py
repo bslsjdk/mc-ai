@@ -120,7 +120,7 @@ def natural_log_candidates(blk, bx, by, bz):
     for b in blk.get("blocks", []):
         if isinstance(b, dict) and b.get("blockId") == "minecraft:oak_log":
             x, y, z = int(b["x"]), int(b["y"]), int(b["z"])
-            if abs(y - by) <= 6:
+            if abs(y - by) <= 8:
                 logs.append((x, y, z))
     logs.sort(key=lambda p: ((p[0] - bx) ** 2 + (p[2] - bz) ** 2 + (p[1] - by) ** 2, p[1], p[0], p[2]))
     return logs
@@ -258,7 +258,7 @@ def main():
         if args.natural:
             # NATURAL generated world: no console blocks/give; search real blocks within the bounded player window.
             segment = "natural_observe"
-            q = {"minX": bx - 12, "minY": by - 6, "minZ": bz - 12, "maxX": bx + 12, "maxY": by + 6, "maxZ": bz + 12}
+            q = {"minX": bx - 10, "minY": by - 8, "minZ": bz - 10, "maxX": bx + 10, "maxY": by + 8, "maxZ": bz + 10}
             blk = observe(c, "blocks.get", q)
             all_logs = []
             logs = []
@@ -266,13 +266,13 @@ def main():
                 if isinstance(b, dict) and b.get("blockId") == "minecraft:oak_log":
                     x, y, z = int(b["x"]), int(b["y"]), int(b["z"])
                     all_logs.append([x, y, z])
-                    if abs(y - by) <= 6:
+                    if abs(y - by) <= 8:
                         logs.append((x, y, z))
             c.log("natural_scan", player=[bx, by, bz], oakLogsAll=all_logs, oakLogsReachableLevel=logs)
             if not all_logs:
-                raise RuntimeError("NATURAL_LIMITATION no natural oak_log in ±12x/±6y/±12z window (seed/spawn not tree-adjacent)")
+                raise RuntimeError("NATURAL_LIMITATION no natural oak_log in ±10x/±8y/±10z window (seed/spawn not tree-adjacent)")
             if not logs:
-                raise RuntimeError("NATURAL_LIMITATION natural oak_logs at %s are outside player window y±6 (player y=%d; blocks window is ±12x/±6y/±12z) (stand target below outside window). Change natural seed/world or extend bounded vertical window in a tested change." % (all_logs, by))
+                raise RuntimeError("NATURAL_LIMITATION natural oak_logs at %s are outside player window y±8 (player y=%d; blocks window is ±10x/±8y/±10z) (stand target below outside window). Change natural seed/world or extend bounded vertical window in a tested change." % (all_logs, by))
             segment = "natural_gather"
             logs = natural_log_candidates(blk, bx, by, bz)
             c.log("natural_logs_sorted", count=len(logs), logs=logs)
@@ -282,7 +282,7 @@ def main():
                 tried += 1
                 target, checks = natural_stand_target(c, lx, ly, lz)
                 if target is None:
-                    c.log("natural_move_skip", log=[lx, ly, lz], reason="no verified standable adjacent block in player ±12x/±6y/±12z window", checks=checks)
+                    c.log("natural_move_skip", log=[lx, ly, lz], reason="no verified standable adjacent block in player ±10x/±8y/±10z window", checks=checks)
                     continue
                 tx, ty, tz = target
                 mv = {"type": "MOVE", "mode": "WALK", "target": {"type": "WORLD_POSITION", "x": tx, "y": ty, "z": tz}}
