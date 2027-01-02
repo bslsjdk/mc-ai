@@ -2835,11 +2835,25 @@ public final class GeoPathOpsProbe {
                         + " y=" + elState.get("y").getAsDouble() + " z=" + elState.get("z").getAsDouble());
                 drainTicks(client, source, 30, deadline);
                 // move_item uses container slot IDs (armor 5..8, inventory 9..44); an inventory
-                // snapshot's 0-based hotbar index would address the wrong slot.
-                JsonObject elInv = requestContainer(client, source, "ops-elytra-inv", deadline);
+                // snapshot's 0-based hotbar index would address the wrong slot. Open inventory
+                // screen first because closed container snapshots are empty (open=false,size=0).
+                client.send(BridgeClient.message("open_inventory"));
+                drainTicks(client, source, 8, Math.max(deadline, System.currentTimeMillis() + 2000L));
+                JsonObject elInv = null;
+                long elOpenDeadline = Math.min(deadline, System.currentTimeMillis() + 5000L);
+                while (System.currentTimeMillis() < elOpenDeadline) {
+                    elInv = requestContainer(client, source, "ops-elytra-inv", elOpenDeadline);
+                    if (elInv != null && elInv.has("open") && elInv.get("open").getAsBoolean()
+                            && findContainerSlot(elInv, "minecraft:elytra") >= 0) break;
+                    drainTicks(client, source, 4, elOpenDeadline);
+                }
                 int elFrom = findContainerSlot(elInv, "minecraft:elytra");
-                if (elFrom < 0) {
-                    System.err.println("GEO_OPS_PROBE_FAILED elytra missing from container inventory");
+                if (elInv == null || !elInv.has("open") || !elInv.get("open").getAsBoolean() || elFrom < 0) {
+                    client.send(BridgeClient.message("close_screen"));
+                    drainTicks(client, source, 8, Math.max(deadline, System.currentTimeMillis() + 2000L));
+                    System.err.println("GEO_OPS_PROBE_FAILED elytra missing from container inventory: from=" + elFrom
+                            + " containerOpen=" + (elInv != null && elInv.has("open") ? elInv.get("open").getAsBoolean() : null)
+                            + " size=" + (elInv != null && elInv.has("size") ? elInv.get("size").getAsInt() : -1));
                     return 1;
                 }
                 if (elFrom != 6) {
@@ -2856,6 +2870,8 @@ public final class GeoPathOpsProbe {
                         && (elFrom == 6 || isEmptySlot(containerSlotItem(elEq, elFrom)));
                 System.out.println("GEO_OPS_PROBE_ELYTRA_EQUIP from=" + elFrom + " chest="
                         + (elEq == null ? "null" : containerSlotItem(elEq, 6)) + " ok=" + elEquipped);
+                client.send(BridgeClient.message("close_screen"));
+                drainTicks(client, source, 8, Math.max(deadline, System.currentTimeMillis() + 2000L));
                 if (!elEquipped) {
                     System.err.println("GEO_OPS_PROBE_FAILED elytra did not equip in chest slot");
                     return 1;
@@ -3260,12 +3276,17 @@ public final class GeoPathOpsProbe {
 
     private static int awaitHotbarItem(BridgeClient client, BridgeWorldStateSource source, String itemId,
                                        long deadline) throws Exception {
+        // container snapshots only carry slots while the inventory screen is open; open it, wait for
+        // open=true + item/move, then close so subsequent useBlock actions run with no screen.
+        client.send(BridgeClient.message("open_inventory"));
+        drainTicks(client, source, 8, Math.max(deadline, System.currentTimeMillis() + 2000L));
         long limit = Math.min(deadline, System.currentTimeMillis() + 10000L);
+        int result = -1;
         while (System.currentTimeMillis() < limit) {
             JsonObject menu = requestContainer(client, source, "ops-hotbar-" + itemId, limit);
-            if (menu != null) {
+            if (menu != null && menu.has("open") && menu.get("open").getAsBoolean()) {
                 int slot = findContainerSlotInRange(menu, itemId, 36, 44);
-                if (slot >= 0) return slot - 36;
+                if (slot >= 0) { result = slot - 36; break; }
                 // Item may have landed in the main inventory when the hotbar was full
                 // (e.g. many earlier phases); move it into any empty hotbar slot.
                 int invSlot = findContainerSlotInRange(menu, itemId, 9, 35);
@@ -3282,13 +3303,16 @@ public final class GeoPathOpsProbe {
                     move.addProperty("toSlot", emptyHotbar);
                     move.addProperty("button", 0);
                     client.send(move);
-                    drainTicks(client, source, 8, limit);
-                    return emptyHotbar - 36;
+                    drainTicks(client, source, 8, Math.max(limit, System.currentTimeMillis() + 2000L));
+                    result = emptyHotbar - 36;
+                    break;
                 }
             }
             drainTicks(client, source, 6, limit);
         }
-        return -1;
+        client.send(BridgeClient.message("close_screen"));
+        drainTicks(client, source, 8, Math.max(deadline, System.currentTimeMillis() + 2000L));
+        return result;
     }
 
     private static JsonObject awaitTerminalAction(BridgeClient client, BridgeWorldStateSource source,
