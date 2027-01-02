@@ -14,7 +14,7 @@ uses real task actions via public HTTP. Segments: empty-hand logs -> pickup -> 2
 sticks -> crafting_table -> place -> USE_BLOCK 3x3 -> wooden_pickaxe -> break stone/pickup ->
 stone_pickaxe -> furnace craft -> place/use furnace. Equipment/iron/deep mining/Nether not covered.
 """
-import argparse, json, sys, time
+import argparse, json, math, sys, time
 from mission_reference_client import Client, observe, submit_and_wait
 
 
@@ -35,35 +35,80 @@ def observe_entities(c, radius=8):
     return c.mcp_tool("entities.get", {"radius": radius})
 
 
+def pickup_stand_target(c, item_entity):
+    """Snap item entity coordinates to a verified standable block center (solid below, air at feet)."""
+    ix = int(math.floor(float(item_entity.get("x", 0.0))))
+    iy = int(math.floor(float(item_entity.get("y", 0.0))))
+    iz = int(math.floor(float(item_entity.get("z", 0.0))))
+    below = block_at(c, ix, iy - 1, iz)
+    feet = block_at(c, ix, iy, iz)
+    solid_below = below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and not below.startswith("unknown#")
+    if not solid_below or feet != "minecraft:air":
+        return None, {"block": [ix, iy, iz], "below": below, "feet": feet}
+    return (ix + 0.5, float(iy), iz + 0.5), {"block": [ix, iy, iz], "below": below, "feet": feet}
+
+
 def collect_items(c, item, expected, timeout=20.0):
-    """Shared pickup helper (staged + natural): wait bounded, move to observed minecraft:item entities."""
+    """Shared pickup helper (staged + natural): walk to observed item blocks on verified standable floor."""
     deadline = time.time() + timeout
     got = count(inv(c), item)
-    attempts = 0
+    attempts = {}
+    failed = set()
+    last_detail = {}
     while got < expected and time.time() < deadline:
         ents = observe_entities(c, 8)
         items = [e for e in ents.get("entities", []) if isinstance(e, dict) and e.get("type") == "minecraft:item"]
-        if items:
-            t = items[0]
-            attempts += 1
-            tx, ty, tz = float(t.get("x", 0.0)), float(t.get("y", 0.0)), float(t.get("z", 0.0))
-            c.log("pickup_move", item=item, attempt=attempts, pos=[tx, ty, tz], itemEntities=len(items), have=got)
+        chosen = None
+        for it in items:
+            tx, ty, tz, detail = None, None, None, {}
+            target, detail = pickup_stand_target(c, it)
+            if target is None:
+                c.log("pickup_target_invalid", item=item, entity=[it.get("x"), it.get("y"), it.get("z")], detail=detail)
+                continue
+            key = (detail["block"][0], detail["block"][2])
+            if key in failed:
+                continue
+            if attempts.get(key, 0) >= 2:
+                failed.add(key)
+                c.log("pickup_target_failed", item=item, block=detail["block"], attempts=attempts[key])
+                continue
+            chosen = (target, key, detail)
+            break
+        if chosen is not None:
+            (tx, ty, tz), key, detail = chosen
+            attempts[key] = attempts.get(key, 0) + 1
+            c.log("pickup_move", item=item, attempt=attempts[key], target=[tx, ty, tz],
+                  block=detail, itemEntities=len(items), have=got)
             try:
-                snap = submit(c, "pickup-%d-%d" % (attempts, int(time.time() * 1000) % 1000000),
+                snap = submit(c, "pickup-%d-%d" % (attempts[key], int(time.time() * 1000) % 1000000),
                               [{"type": "MOVE", "mode": "WALK",
                                 "target": {"type": "WORLD_POSITION", "x": tx, "y": ty, "z": tz}}], 15000)
-                c.log("pickup_move_done", state=snap.get("state"), errorCode=snap.get("errorCode") or snap.get("lastErrorCode"))
+                last_detail = {"state": snap.get("state"), "error": snap.get("error"),
+                               "errorCode": snap.get("errorCode"), "lastErrorCode": snap.get("lastErrorCode"),
+                               "currentAction": snap.get("currentAction"), "lastActionResult": snap.get("lastActionResult"),
+                               "actions": snap.get("actions")}
+                c.log("pickup_move_done", **last_detail)
+                if snap.get("state") != "COMPLETED" and attempts[key] >= 2:
+                    failed.add(key)
+                    c.log("pickup_target_failed", item=item, block=detail["block"], attempts=attempts[key],
+                          detail=last_detail)
             except Exception as e:
                 c.log("pickup_move_warning", message=str(e))
+                if attempts[key] >= 2:
+                    failed.add(key)
             time.sleep(0.6)
         else:
+            if items and all((int(math.floor(float(it.get("y", 0)))) in failed) for it in items):
+                pass
             time.sleep(0.6)
         got = count(inv(c), item)
     if got < expected:
         ents = observe_entities(c, 8)
         items = [e for e in ents.get("entities", []) if isinstance(e, dict) and e.get("type") == "minecraft:item"]
-        c.log("pickup_shortfall", item=item, have=got, expected=expected, inventory=inv(c), itemEntities=items)
-        raise RuntimeError("%s pickup failed: have=%d expected=%d itemEntities=%s" % (item, got, expected, items))
+        c.log("pickup_shortfall", item=item, have=got, expected=expected, inventory=inv(c),
+              itemEntities=items, failedBlocks=[list(k) for k in failed], lastMove=last_detail)
+        raise RuntimeError("%s pickup failed: have=%d expected=%d itemEntities=%s lastMove=%s"
+                           % (item, got, expected, items, last_detail))
     return got
 
 

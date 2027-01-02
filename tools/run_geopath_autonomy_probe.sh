@@ -153,7 +153,7 @@ if [ "$MODE" = "survival" ] || [ "$MODE" = "survival-natural" ]; then
   else
     echo "== mission survival STAGED WORLD FIXTURE (console places oak_log/stone at ground level; NOT from-zero survival; segmented benchmark only)"
     # World fixture: solid 7x7 floor at y=by-1 catches drops (no caves/water); staged world only, no player items/progress.
-    echo "execute at Tester run fill ~-3 ~-1 ~-3 ~3 ~-1 ~3 minecraft:stone" >&3 || true
+    echo "execute at Tester run fill ~-5 ~-1 ~-5 ~5 ~-1 ~5 minecraft:stone" >&3 || true
     # Logs: 3 orthogonal ground-level adjacent cells. Stones: 11 ground-level cells within reach/pickup radius (no elevated y+ cells).
     for pos in "1 0" "0 1" "0 -1"; do
       set -- $pos
