@@ -143,6 +143,13 @@ def slot_of(snap, item, exclude=None):
     return -1
 
 
+def slot_count(snap, slot):
+    for s in snap.get("slots", []):
+        if s.get("slot") == slot:
+            return int(s.get("count", 0))
+    return 0
+
+
 def act(c, key, node, timeout_ms=20000):
     snap = submit(c, key, [node] if node.get("type") != "SEQUENCE" else node.get("steps"), timeout_ms)
     if snap.get("state") != "COMPLETED":
@@ -159,20 +166,22 @@ def click(c, key, slot, button=0, ctype="PICKUP"):
 
 
 def split_to_grid(c, key, item, targets):
-    """Pick the whole item stack, right-click one into each target grid slot, return remainder."""
+    """Pick the whole stack, right-click exactly one into each target grid slot, return only real remainder.
+
+    The container snapshot excludes the cursor. If source count == len(targets), cursor is empty
+    after the right-clicks, so a return-click would change nothing (ACTION_MISMATCH); skip it.
+    """
     menu = container(c)
     src = slot_of(menu, item)
     if src < 0:
         raise RuntimeError("%s: no %s in container" % (key, item))
+    src_count = slot_count(menu, src)
+    if src_count < len(targets):
+        raise RuntimeError("%s: need %d %s but source slot %d has %d" % (key, len(targets), item, src, src_count))
     click(c, key + "-pick", src, 0, "PICKUP")
     for i, t in enumerate(targets):
         click(c, key + "-place%d" % i, t, 1, "PICKUP")
-    # return remainder if any remains in cursor: click source (if still has leftover it changes)
-    left = count(container(c), item)
-    before = inv(c)
-    # clicking empty source puts cursor remainder back; if cursor is empty this is a no-op -> skip by checking snapshot
-    menu2 = container(c)
-    if count(menu2, item) < left + len(targets):
+    if src_count > len(targets):
         click(c, key + "-return", src, 0, "PICKUP")
 
 
