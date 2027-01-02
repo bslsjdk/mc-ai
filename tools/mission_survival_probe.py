@@ -15,7 +15,7 @@ sticks -> crafting_table -> place -> USE_BLOCK 3x3 -> wooden_pickaxe -> break st
 stone_pickaxe -> furnace craft -> place/use furnace. Equipment/iron/deep mining/Nether not covered.
 """
 import argparse, json, sys, time
-from mission_reference_client import Client
+from mission_reference_client import Client, observe, submit_and_wait
 
 
 def submit(c, key, nodes, timeout_ms=30000):
