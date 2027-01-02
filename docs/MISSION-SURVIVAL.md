@@ -70,5 +70,5 @@
 
 ## 60min soak（旧失败 run 53235739811/art 18442927941）RSS 时间序列分析（参考，不算通过）
 - artifact 内 `rss-timeseries.tsv` 241 samples / 3600s（15s）。
-- client RSS：起步 ~1,415,860 KB，前 ~450s 升至 ~1,810,804 KB，之后 1.78–1.83GB 平台，末 1,832,840 KB；后 1800s 末段基本平稳（无持续线性增长）；client threads 37→33 稳定。高 RSS 主要是 26.3 客户端 + 软渲染/JVM 堆基线；service RSS 79MB→290MB 后稳定 ~290MB，service threads 26→29–32。
+- client RSS：起步 ~1,415,860 KB，前 ~450s 升至 ~1,810,804 KB，之后 1.78–1.83GB 平台，末 1,832,840 KB；后 1800s 从 1,780,528→1,832,840 KB（+52MB，约+3%，末段略有上升但非快速线性增长，需新 run 复核）；client threads 37→33 稳定。高 RSS 主要是 26.3 客户端 + 软渲染/JVM 堆基线；service RSS 79MB→290MB 后稳定 ~290MB，service threads 26→29–32。
 - 该 run 因 fixture race 16 failures 失败，不当作 60min 通过证据；仅作为 RSS 基线和泄漏趋势参考；新 3600s run 需再次核对完整时间序列并如实写。
