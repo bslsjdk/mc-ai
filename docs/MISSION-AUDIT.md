@@ -96,3 +96,8 @@
 
 - **natural 随机 spawn 限制结论**：seed=2 run 53236039085 成功 natural log→planks（partial）；同 seed run 53237308727（@7f70a46，art 18441057671）随机 spawn (-37,73,6) 20 候选全 NO_PATH，outbound drop 0、非 reliability；自然世界从零不作为阻塞/CI 必过，保留为限制/部分模式，成功/失败日志都记录，不用 console/give 冒充；staged 全链是世界夹具。
 - 本地最终验证：Java `io.mcai.task` **50/50**（bdeb310 起无 Java 语义改动）、agent 边界扫描 0 命中、Python/bash 语法通过；最终 full 三版本回归在临时 ref @7f70a46 待结果；60min soak run 53235739811 待结果，不预填。
+
+- **final-window 三版本回归通过**：临时 ref `mission/natural-test @7f70a46`，run `53237851002`，1.21.1/26.3/26.4.1 三 jobs 全 success（窗口 ±8/±12/±8、flush 限流、13 actions、observations、reference observe+action_replan、2x2/3x3/ATTACK 全过）。
+- **Stage7 1.21.1 回归**：run `53238529413` / job `164868121183` success。
+- **Stage6 回归**：run `53238788719` 全 5 jobs success（1.21.1 job 164868950689、26.3、26.4.1 job 164868950961、soak r1 164868950913、soak r2；Stage7/8 skipped）。
+- 60min soak run `53235739811`（26.3 job 164859205407）仍 in_progress；结果/指标待补，不预填。
