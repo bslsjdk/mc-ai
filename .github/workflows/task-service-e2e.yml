@@ -60,6 +60,20 @@ on:
         description: 'Stage8 soak seconds (>=1200 strict; default 1800)'
         required: false
         default: '1800'
+      mission_survival:
+        description: 'Run survival segmented probe instead of normal Stage8 E2E (dispatch with stage8_action=true)'
+        required: false
+        type: boolean
+        default: false
+      mission_survival_natural:
+        description: 'With mission_survival: use natural generated world (no console setblock/give) instead of staged fixture'
+        required: false
+        type: boolean
+        default: false
+      mission_survival_seed:
+        description: 'Natural/staged normal-world seed (default 424242); changing seed is allowed, resources must be natural'
+        required: false
+        default: '424242' 
 concurrency:
   group: task-service-e2e-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
@@ -81,11 +95,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -164,11 +178,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -238,11 +252,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -306,11 +320,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -392,11 +406,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -473,11 +487,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -544,11 +558,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -584,13 +598,14 @@ jobs:
               MCAI_JAVA="${{ steps.env.outputs.java }}" \
               MCAI_LAUNCHER_ARGS="${{ steps.env.outputs.launcher_args }}" \
               MCAI_AUTONOMY_MODE=e2e \
+              MCAI_SURVIVAL_SEED="${{ inputs.mission_survival_seed }}" \
             tools/run_geopath_autonomy_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \
               "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
               "${{ steps.env.outputs.mapping }}" \
               "$PWD/mc-ai-task/build/install/mc-ai-task/bin/mc-ai-task" \
-              "$RUNNER_TEMP/mcai-autonomy-e2e-1.21.1" e2e
+              "$RUNNER_TEMP/mcai-autonomy-e2e-1.21.1" "${{ inputs.mission_survival == true && (inputs.mission_survival_natural == true && 'survival-natural' || 'survival') || 'e2e' }}"
       - name: Upload Stage7 action E2E artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -608,6 +623,13 @@ jobs:
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/launcher-reconnect.out
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reconnect.log
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/service-metrics.txt
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-client.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-client.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-actions.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/reference-actions.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/rss-timeseries.tsv
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/survival-client.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/survival-client.out
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/client-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/fixture.log
             ${{ runner.temp }}/mcai-autonomy-e2e-1.21.1/snapshots.log
@@ -633,11 +655,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -697,6 +719,11 @@ jobs:
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/launcher-reconnect.out
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reconnect.log
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/service-metrics.txt
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-client.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-client.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-actions.jsonl
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/reference-actions.out
+            ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/rss-timeseries.tsv
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/client-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/fixture.log
             ${{ runner.temp }}/mcai-autonomy-e2e-${{ matrix.version }}/snapshots.log
@@ -717,11 +744,11 @@ jobs:
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Download pinned GeoPath3D jar (v0.5.0, sha256 verified)
+      - name: Download pinned GeoPath3D jar (v0.6.0, sha256 verified)
         run: |
           mkdir -p libs
-          curl -fSL -o libs/geopath3d-0.5.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.5.0/geopath3d-0.5.0.jar
-          echo "0b790f7c6b64faa4f5c3ac825770111d0f3df243b4b3c87ddfff5d8ca7ce7b44  libs/geopath3d-0.5.0.jar" | sha256sum -c -
+          curl -fSL -o libs/geopath3d-0.6.0.jar https://github.com/bslsjdk/GeoPath3D/releases/download/v0.6.0/geopath3d-0.6.0.jar
+          echo "138f35fae5b0daaa52e5ff39a8f2aa417c567a3293caa9ca2ce181fcd5e9e805  libs/geopath3d-0.6.0.jar" | sha256sum -c -
       - name: Build launcher, agent, geopath and task service
         run: ./gradlew :mc-ai-launcher:installDist :mc-ai-bridge-agent:jar :mc-ai-geopath:installDist :mc-ai-task:installDist --no-daemon
       - name: Install Xvfb, Mesa software GL/SDL/EGL and narrator native libs
@@ -771,6 +798,11 @@ jobs:
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/launcher-reconnect.out
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/reconnect.log
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/service-metrics.txt
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-client.jsonl
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-client.out
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-actions.jsonl
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/reference-actions.out
+            ${{ runner.temp }}/mcai-autonomy-soak-26.3/rss-timeseries.tsv
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/client-metrics.txt
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/fixture.log
             ${{ runner.temp }}/mcai-autonomy-soak-26.3/snapshots.log

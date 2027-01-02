@@ -31,6 +31,8 @@ class ObservationBrokerTest {
         broker.updateSession("c1", session, "w1", "minecraft:overworld", true, 1000);
         JsonObject p = new JsonObject();
         p.addProperty("type", "player_state"); p.addProperty("x", 10.5); p.addProperty("y", -60.0); p.addProperty("z", 20.5); p.addProperty("tick", 5);
+        p.addProperty("health", 17.5f); p.addProperty("foodLevel", 14); p.addProperty("timeOfDay", 6000L);
+        p.addProperty("rainLevel", 0.0f); p.addProperty("thunderLevel", 0.0f); p.addProperty("difficulty", "normal");
         broker.onMessage(p, 1000);
     }
     private JsonObject last(String type) {
@@ -55,6 +57,9 @@ class ObservationBrokerTest {
         assertTrue(st.get("connected").getAsBoolean());
         assertTrue(st.get("fresh").getAsBoolean());
         assertEquals(200, st.get("ageMs").getAsLong());
+        assertEquals(17.5f, st.getAsJsonObject("player").get("health").getAsFloat(), 0.001f);
+        assertEquals(6000L, st.getAsJsonObject("player").get("timeOfDay").getAsLong());
+        assertEquals("normal", st.getAsJsonObject("player").get("difficulty").getAsString());
         JsonObject stale = broker.stateGet(5000);
         assertFalse(stale.get("fresh").getAsBoolean());
     }
@@ -110,7 +115,7 @@ class ObservationBrokerTest {
                 "{\"minX\":30,\"minY\":-61,\"minZ\":20,\"maxX\":31,\"maxY\":-60,\"maxZ\":21}")));
         assertEquals(TaskErrorCode.INVALID_ARGUMENT, win.code());
         Future<JsonObject> bf = pool.submit(() -> broker.blocksGet(js(
-                "{\"minX\":0,\"minY\":-61,\"minZ\":10,\"maxX\":2,\"maxY\":-59,\"maxZ\":12}")));
+                "{\"minX\":8,\"minY\":-61,\"minZ\":16,\"maxX\":10,\"maxY\":-59,\"maxZ\":18}")));
         while (last("request_blocks") == null) Thread.sleep(10);
         JsonObject shape = new JsonObject();
         shape.addProperty("type", "shape_entry"); shape.addProperty("stateId", 6); shape.addProperty("blockId", "minecraft:stone");
@@ -118,7 +123,7 @@ class ObservationBrokerTest {
         JsonObject req = last("request_blocks");
         assertTrue(req.get("requestId").getAsString().startsWith("obs-api-"));
         JsonObject snap = js("{\"type\":\"blocks_snapshot\",\"requestId\":\"" + req.get("requestId").getAsString()
-                + "\",\"minX\":0,\"minY\":-61,\"minZ\":10,\"sizeX\":3,\"sizeY\":3,\"sizeZ\":3,\"states\":[],\"chunkVersions\":[]}");
+                + "\",\"minX\":8,\"minY\":-61,\"minZ\":16,\"sizeX\":3,\"sizeY\":3,\"sizeZ\":3,\"states\":[],\"chunkVersions\":[]}");
         broker.onMessage(snap, 3000);
         JsonObject got = bf.get(2, TimeUnit.SECONDS);
         assertEquals(3, got.get("sizeX").getAsInt());
@@ -151,5 +156,59 @@ class ObservationBrokerTest {
         for (String k : List.of("observationsPending", "observationsCompleted", "observationsFailed",
                 "observationsTimedOut", "observationsStale", "observationsIgnored", "observationsRejected",
                 "observationsMaxPending", "observationConnected")) assertTrue(broker.metrics().has(k), k);
+    }
+
+    @Test
+    void containerGetOpenAndUnopenedSemantics() throws Exception {
+        ready("s1");
+        Future<JsonObject> f = pool.submit(() -> broker.containerGet(new JsonObject()));
+        while (last("request_container") == null) Thread.sleep(10);
+        String rid = last("request_container").get("requestId").getAsString();
+        assertTrue(rid.startsWith("obs-api-"));
+        JsonObject snap = js("{\"type\":\"container_snapshot\",\"requestId\":\"" + rid
+                + "\",\"size\":3,\"open\":true,\"slots\":[{\"slot\":0,\"itemId\":\"minecraft:iron_ingot\",\"count\":2}]}");
+        broker.onMessage(snap, 1500);
+        JsonObject got = f.get(2, TimeUnit.SECONDS);
+        assertTrue(got.get("open").getAsBoolean());
+        assertEquals(3, got.get("size").getAsInt());
+        assertTrue(got.get("fresh").getAsBoolean());
+        Future<JsonObject> closed = pool.submit(() -> broker.containerGet(new JsonObject()));
+        long deadline = System.currentTimeMillis() + 2000;
+        while (System.currentTimeMillis() < deadline) {
+            JsonObject req = last("request_container");
+            if (req != null && !req.get("requestId").getAsString().equals(rid)) break;
+            Thread.sleep(10);
+        }
+        String rid2 = last("request_container").get("requestId").getAsString();
+        broker.onMessage(js("{\"type\":\"container_snapshot\",\"requestId\":\"" + rid2
+                + "\",\"size\":0,\"open\":false,\"slots\":[]}"), 1600);
+        JsonObject none = closed.get(2, TimeUnit.SECONDS);
+        assertFalse(none.get("open").getAsBoolean());
+        assertEquals(0, none.get("size").getAsInt());
+    }
+
+    @Test
+    void capabilitiesGetIncludesGeoPath3dMatrixAndMcaiSurface() {
+        JsonObject c = broker.capabilitiesGet();
+        assertEquals("0.6.0", c.get("geopath3dVersion").getAsString());
+        JsonObject geo = c.getAsJsonObject("geopath3d");
+        assertTrue(geo.getAsJsonArray("entries").size() > 0);
+        assertTrue(geo.getAsJsonArray("supported").size() > 0);
+        java.util.Set<String> unsupported = new java.util.HashSet<>();
+        for (var e : geo.getAsJsonArray("unsupported")) unsupported.add(e.getAsString());
+        assertTrue(unsupported.contains("movement.swim"));
+        assertTrue(unsupported.contains("movement.climb"));
+        JsonObject modes = geo.getAsJsonObject("requestModeSupported");
+        assertTrue(modes.get("WALK").getAsBoolean());
+        assertTrue(modes.get("SPRINT").getAsBoolean());
+        assertTrue(modes.get("SNEAK").getAsBoolean());
+        assertFalse(modes.get("SWIM").getAsBoolean());
+        var acts = c.getAsJsonObject("mcai").getAsJsonArray("actions");
+        assertEquals(13, acts.size());
+        java.util.Set<String> as = new java.util.HashSet<>();
+        for (var e : acts) as.add(e.getAsString());
+        assertTrue(as.contains("drop_item") && as.contains("open_inventory") && as.contains("click_slot")
+                && as.contains("move_item") && as.contains("equip_item") && as.contains("close_screen")
+                && as.contains("attack_entity") && as.contains("use_block"));
     }
 }

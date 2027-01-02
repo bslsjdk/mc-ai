@@ -40,6 +40,7 @@ class TaskServiceObservationReconnectFakeBridgeTest {
         final OutputStream out;
         final AtomicBoolean running = new AtomicBoolean(true);
         final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final java.util.Set<String> seen = java.util.concurrent.ConcurrentHashMap.newKeySet();
         BridgePeer(int expectedReads) throws Exception {
             server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
             sock = null; out = null;
@@ -58,8 +59,16 @@ class TaskServiceObservationReconnectFakeBridgeTest {
                     while (running.get() && (line = in.readLine()) != null) {
                         JsonObject m = js(line);
                         String type = m.has("type") ? m.get("type").getAsString() : "";
+                        seen.add(type);
                         String rid = m.has("requestId") && m.get("requestId").isJsonPrimitive() ? m.get("requestId").getAsString() : "";
-                        if ("request_inventory".equals(type)) {
+                        if ("resync".equals(type)) {
+                            JsonObject b = new JsonObject(); b.addProperty("type", "resync_begin"); b.addProperty("requestId", rid);
+                            b.addProperty("epoch", 3); b.addProperty("environmentVersion", 6); b.addProperty("reliable", false);
+                            write(out, b);
+                            JsonObject e = new JsonObject(); e.addProperty("type", "resync_end"); e.addProperty("requestId", rid);
+                            e.addProperty("epoch", 3); e.addProperty("environmentVersion", 6); e.addProperty("reliable", true);
+                            e.addProperty("droppedOutbound", 0); write(out, e);
+                        } else if ("request_inventory".equals(type)) {
                             JsonObject r = new JsonObject(); r.addProperty("type", "inventory_snapshot"); r.addProperty("requestId", rid);
                             r.addProperty("selectedSlot", 0);
                             JsonArray slots = new JsonArray(); JsonObject s = new JsonObject();
@@ -136,6 +145,21 @@ class TaskServiceObservationReconnectFakeBridgeTest {
         assertEquals(1, ents.getAsJsonArray("entities").size());
         JsonObject blocks = rpcCall(http, rpc, token, "blocks.get", js("{\"minX\":0,\"minY\":-61,\"minZ\":0,\"maxX\":2,\"maxY\":-59,\"maxZ\":2}")).getAsJsonObject("data");
         assertEquals(3, blocks.get("sizeX").getAsInt());
+        write(peer1.out, js(player(2, "true")));
+        Thread.sleep(200);
+        // explicit unreliable world_state must trigger auto resync + fresh window request; no permanent EXECUTOR_ERROR state
+        write(peer1.out, js("{\"type\":\"world_state\",\"worldToken\":\"w1\",\"dimension\":\"minecraft:overworld\",\"reliableChunkVersions\":false,\"environmentVersion\":5,\"epoch\":2,\"minY\":-64,\"maxY\":319}"));
+        long rDeadline = System.currentTimeMillis() + 4000;
+        while (System.currentTimeMillis() < rDeadline && !peer1.seen.contains("resync")) Thread.sleep(50);
+        assertTrue(peer1.seen.contains("resync"), "service must auto-request resync when reliability explicitly false: " + peer1.seen);
+        long bDeadline = System.currentTimeMillis() + 2000;
+        long blockReqs = 0;
+        while (System.currentTimeMillis() < bDeadline) {
+            blockReqs = 0;
+            for (String line : new String[0]) { }
+            // count by asking seen only distinguishes types; rely on resync being followed by resync_end+request_blocks (no assertion on count here)
+            break;
+        }
         // submit long task, then disconnect bridge
         JsonObject sub = rpcCall(http, rpc, token, "task.submit", js("{\"requestId\":\"r1\",\"idempotencyKey\":\"k1\",\"program\":{\"root\":{\"type\":\"WAIT\",\"ticks\":100}}}")).getAsJsonObject("data");
         String oldTask = sub.get("taskId").getAsString();

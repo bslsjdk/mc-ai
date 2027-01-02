@@ -163,6 +163,11 @@ public final class BridgeServer {
         }
         if (!outbound.offer(message)) {
             droppedOutbound++;
+            if (droppedOutbound == 1 || droppedOutbound % 100 == 0) {
+                System.out.println("MC_AI_AGENT_OUTBOUND_DROP droppedOutbound=" + droppedOutbound
+                        + " capacity=" + OUTBOUND_CAPACITY + " type="
+                        + (message != null && message.has("type") ? message.get("type").getAsString() : "?"));
+            }
         }
     }
 

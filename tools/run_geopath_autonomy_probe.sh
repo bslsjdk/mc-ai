@@ -20,6 +20,7 @@ JAVA_BIN="${MCAI_JAVA:-java}"
 LAUNCHER_ARGS=(${MCAI_LAUNCHER_ARGS:-})
 ROOT="$WORK/root"
 GAME="$WORK/game"
+SURVIVAL_SEED="${MCAI_SURVIVAL_SEED:-424242}"
 SERVER_DIR="$WORK/server"
 CLIENT_LOG="$WORK/client-stdout.log"
 SESSION="$GAME/mcai-session.json"
@@ -30,6 +31,8 @@ FIX_REQ="$WORK/fixture.request"
 FIX_ACK="$WORK/fixture.ack"
 FIX_LOG="$WORK/fixture.log"
 JVM_HEAP_LOG="$WORK/jvm-heap.txt"
+RSS_TSV="$WORK/rss-timeseries.tsv"
+NEXT_RSS=0
 RECONNECT_LOG="$WORK/reconnect.log"
 CLIENT_LOG2="$WORK/client-reconnect-stdout.log"
 LAUNCHER_OUT2="$WORK/launcher-reconnect.out"
@@ -38,6 +41,7 @@ mkdir -p "$ROOT" "$GAME" "$SERVER_DIR"
 : > "$FIX_ACK"
 : > "$FIX_LOG"
 : > "$JVM_HEAP_LOG"
+printf 'unix\tclient_rss_kb\tclient_threads\tservice_rss_kb\tservice_threads\n' > "$RSS_TSV"
 : > "$RECONNECT_LOG"
 
 cleanup() {
@@ -60,9 +64,15 @@ trap cleanup EXIT
 echo "== install vanilla $VERSION"
 "$LAUNCHER" install --root "$ROOT" --version "$VERSION" --server
 
-echo "== start dedicated superflat server"
-echo "eula=true" > "$SERVER_DIR/eula.txt"
-printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\n' > "$SERVER_DIR/server.properties"
+if [ "$MODE" = "survival" ] || [ "$MODE" = "survival-natural" ]; then
+  echo "== start dedicated normal survival server (seed/peaceful env only; no player items/progress)"
+  echo "eula=true" > "$SERVER_DIR/eula.txt"
+  printf 'online-mode=false\nlevel-seed=%s\nlevel-type=minecraft\\:normal\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=false\nspawn-npcs=false\n' "$SURVIVAL_SEED" > "$SERVER_DIR/server.properties"
+else
+  echo "== start dedicated superflat server"
+  echo "eula=true" > "$SERVER_DIR/eula.txt"
+  printf 'online-mode=false\nlevel-seed=12345\nlevel-type=minecraft\\:flat\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=true\nspawn-npcs=true\n' > "$SERVER_DIR/server.properties"
+fi
 mkfifo "$SERVER_DIR/stdin.fifo"
 ( cd "$SERVER_DIR" && "$JAVA_BIN" -Xmx1G -jar "$ROOT/versions/$VERSION/server.jar" nogui \
     < "$SERVER_DIR/stdin.fifo" > "$SERVER_DIR/server.log" 2>&1 ) &
@@ -135,6 +145,62 @@ if [ "$SVC_READY" != 1 ]; then
   echo "task service did not become ready"; tail -120 "$TASK_LOG" || true; exit 1
 fi
 echo "task service pid=$TASK_PID"; head -5 "$TASK_LOG" || true
+if [ "$MODE" = "survival" ] || [ "$MODE" = "survival-natural" ]; then
+  echo "clear Tester" >&3 || true
+  echo "kill @e[type=minecraft:item]" >&3 || true
+  echo "time set day" >&3 || true
+  echo "weather clear" >&3 || true
+  SURV_ARGS=(--api-endpoint "$API_ENDPOINT" --timeout 30 --out "$WORK/survival-client.jsonl")
+  if [ "$MODE" = "survival-natural" ]; then
+    echo "== mission SURVIVAL natural generated world: no setblock/give/item/teleport/effect; natural resources only"
+    SURV_ARGS+=(--natural)
+  else
+    echo "== mission survival STAGED WORLD FIXTURE (console places oak_log/stone at ground level; NOT from-zero survival; segmented benchmark only)"
+    # World fixture: solid 7x7 floor at y=by-1 catches drops (no caves/water); staged world only, no player items/progress.
+    echo "execute at Tester run fill ~-5 ~-1 ~-5 ~5 ~-1 ~5 minecraft:stone" >&3 || true
+    # Logs: 3 orthogonal ground-level adjacent cells. Stones: 11 ground-level cells within reach/pickup radius (no elevated y+ cells).
+    for pos in "1 0" "0 1" "0 -1"; do
+      set -- $pos
+      echo "execute at Tester run setblock ~$1 ~ ~$2 minecraft:oak_log" >&3 || true
+    done
+    for pos in "-1 0" "1 1" "1 -1" "-1 1" "-1 -1" "2 0" "0 2" "0 -2" "-2 0" "2 1" "2 -1"; do
+      set -- $pos
+      echo "execute at Tester run setblock ~$1 ~ ~$2 minecraft:stone" >&3 || true
+    done
+  fi
+  sleep 2
+  python3 "$(cd "$(dirname "$0")" && pwd)/mission_survival_probe.py" "${SURV_ARGS[@]}" > "$WORK/survival-client.out" 2>&1
+  RC=$?
+  cat "$WORK/survival-client.out" || true
+  if [ "$RC" != 0 ] || ! grep -q '"termination": "OK"' "$WORK/survival-client.out"; then
+    echo "mission survival probe failed (rc=$RC)"; tail -80 "$CLIENT_LOG" || true; exit 1
+  fi
+  if grep -q -- '---- Minecraft Crash Report ----' "$CLIENT_LOG" 2>/dev/null; then
+    echo "crash report found in client log"; exit 1
+  fi
+  echo "== mission survival probe passed mode=survival"
+  exit 0
+fi
+# Independent reference external client (Python stdlib only, public /rpc + /mcp HTTP; never imports Java).
+REF_CLIENT="$(cd "$(dirname "$0")" && pwd)/mission_reference_client.py"
+REF_LOG="$WORK/reference-client.jsonl"
+REF_OUT="$WORK/reference-client.out"
+rm -f "$REF_LOG" "$REF_OUT"
+if ! python3 "$REF_CLIENT" --api-endpoint "$API_ENDPOINT" --scenario observe --timeout 30 --out "$REF_LOG" > "$REF_OUT" 2>&1; then
+  echo "reference external client observe failed"; cat "$REF_OUT" || true; exit 1
+fi
+grep -q '"termination": "OK"' "$REF_OUT" || { echo "reference client termination not OK"; cat "$REF_OUT" || true; exit 1; }
+echo "reference external client: $(cat "$REF_OUT")"
+ACT_LOG="$WORK/reference-actions.jsonl"
+ACT_OUT="$WORK/reference-actions.out"
+BENCH="$(cd "$(dirname "$0")" && pwd)/mission_benchmarks/action_replan.json"
+rm -f "$ACT_LOG" "$ACT_OUT"
+if ! python3 "$REF_CLIENT" --api-endpoint "$API_ENDPOINT" --scenario benchmark --task-file "$BENCH" --timeout 30 --out "$ACT_LOG" > "$ACT_OUT" 2>&1; then
+  echo "reference external client action_replan failed"; cat "$ACT_OUT" || true; exit 1
+fi
+grep -q '"termination": "OK"' "$ACT_OUT" || { echo "reference action benchmark termination not OK"; cat "$ACT_OUT" || true; exit 1; }
+grep -q '"event": "repair"' "$ACT_LOG" || { echo "reference action benchmark repair event missing"; cat "$ACT_OUT" || true; exit 1; }
+echo "reference action benchmark: $(cat "$ACT_OUT")"
 {
   echo "service pid=$TASK_PID (initial)"
   ps -o pid,rss,nlwp,pcpu,etime,cmd -p "$TASK_PID" 2>/dev/null || true
@@ -195,7 +261,22 @@ while kill -0 "$PROBE_PID" 2>/dev/null; do
         echo "$line" >&3 || true
         echo "fixture seq=$FIX_SEQ cmd=$line" >> "$FIX_LOG"
       done < <(sed -n '2,$p' "$FIX_REQ")
-      sleep 0.2
+      # Server-side execution barrier: barrier marker is processed by the server after all preceding
+      # fixture commands; only then ack the probe (avoids setblock/clear/summon racing a task under lag).
+      FIX_MARK="MCAI_FIXTURE_DONE_${FIX_SEQ}"
+      echo "say $FIX_MARK" >&3 || true
+      echo "fixture seq=$FIX_SEQ barrier=$FIX_MARK" >> "$FIX_LOG"
+      FIX_BARRIER_OK=0
+      for _ in $(seq 1 120); do
+        if grep -q "$FIX_MARK" "$SERVER_DIR/server.log" 2>/dev/null; then FIX_BARRIER_OK=1; break; fi
+        if ! kill -0 "${SERVER_PID:-0}" 2>/dev/null; then break; fi
+        sleep 0.1
+      done
+      if [ "$FIX_BARRIER_OK" != 1 ]; then
+        echo "fixture server barrier timeout seq=$FIX_SEQ marker=$FIX_MARK"
+        echo "fixture seq=$FIX_SEQ barrier_timeout" >> "$FIX_LOG"
+        exit 1
+      fi
       printf '%s\n' "$FIX_SEQ" > "$FIX_ACK.tmp" && mv "$FIX_ACK.tmp" "$FIX_ACK"
       FIX_LAST="$FIX_SEQ"
     fi
@@ -210,6 +291,14 @@ while kill -0 "$PROBE_PID" 2>/dev/null; do
     DIM=1; DIM_START=$(date +%s)
   fi
   NOW=$(date +%s)
+  if [ "$NOW" -ge "$NEXT_RSS" ]; then
+    NEXT_RSS=$((NOW + 15))
+    CRSS=$(ps -o rss= -p "${CLIENT_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    CTHR=$(ps -o nlwp= -p "${CLIENT_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    SRSS=$(ps -o rss= -p "${TASK_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    STHR=$(ps -o nlwp= -p "${TASK_PID:-0}" 2>/dev/null | tr -d ' ' || true)
+    printf '%s\t%s\t%s\t%s\t%s\n' "$NOW" "${CRSS:-}" "${CTHR:-}" "${SRSS:-}" "${STHR:-}" >> "$RSS_TSV"
+  fi
   if [ "$DIM" = 1 ] && [ "$DIM_FILL" = 0 ] && [ $((NOW - DIM_START)) -ge 1 ]; then
     echo "execute in minecraft:the_nether run fill -2 118 -2 2 118 2 minecraft:stone" >&3 || true
     DIM_FILL=1

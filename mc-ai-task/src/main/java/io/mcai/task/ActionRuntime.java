@@ -50,6 +50,7 @@ public final class ActionRuntime {
         final Map<String, JsonObject> observations = new LinkedHashMap<>();
         JsonObject inventoryBefore;
         JsonObject entitiesBefore;
+        JsonObject containerBefore;
         String verifyRequestIds = "";
         String verifyType = "";
 
@@ -184,12 +185,18 @@ public final class ActionRuntime {
         a.state = State.RUNNING;
         a.updatedAtMs = nowMs;
         a.stageDeadlineMs = nowMs + a.timeoutMs;
-        if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
-                || "place_block".equals(a.operationType)) {
+        if (isContainerPreOp(a.operationType)) {
+            a.stage = Stage.WAIT_VERIFY;
+            a.verifyType = "pre";
+            sendPreContainer(a, nowMs);
+        } else if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
+                || "place_block".equals(a.operationType) || "drop_item".equals(a.operationType)
+                || "attack_entity".equals(a.operationType)) {
             a.stage = Stage.WAIT_VERIFY;
             a.verifyType = "pre";
             sendPreInventory(a, nowMs);
-            if ("interact_entity".equals(a.operationType) && !a.params.has("entityId")) {
+            if ("attack_entity".equals(a.operationType)
+                    || ("interact_entity".equals(a.operationType) && !a.params.has("entityId"))) {
                 sendPreEntities(a, nowMs);
             }
         } else {
@@ -234,6 +241,52 @@ public final class ActionRuntime {
                 cmd.addProperty("hand", hand);
                 if (holdTicks > 1) cmd.addProperty("ticks", holdTicks);
                 cmd.addProperty("item", p.get("item").getAsString());
+            }
+            case "use_block" -> {
+                JsonObject pos = p.getAsJsonObject("position");
+                cmd.addProperty("type", "action_use");
+                cmd.addProperty("x", pos.get("x").getAsInt());
+                cmd.addProperty("y", pos.get("y").getAsInt());
+                cmd.addProperty("z", pos.get("z").getAsInt());
+                cmd.addProperty("face", p.has("face") ? p.get("face").getAsString().toLowerCase(java.util.Locale.ROOT) : "up");
+                cmd.addProperty("u", 0.5);
+                cmd.addProperty("v", 0.5);
+                cmd.addProperty("hand", p.has("hand") ? p.get("hand").getAsString() : "main");
+            }
+            case "attack_entity" -> {
+                Long entityId = resolveEntityId(a);
+                if (entityId == null) {
+                    finish(a, State.REJECTED, "", "NOT_APPLICABLE", null, TaskErrorCode.ACTION_REJECTED.name(),
+                            "entity not found for entityType " + p.get("entityType"), nowMs);
+                    return;
+                }
+                cmd.addProperty("type", "action_attack");
+                cmd.addProperty("entityId", entityId);
+            }
+            case "open_inventory" -> cmd.addProperty("type", "open_inventory");
+            case "close_screen" -> cmd.addProperty("type", "close_screen");
+            case "click_slot" -> {
+                cmd.addProperty("type", "click_container_slot");
+                cmd.addProperty("slot", p.get("slot").getAsInt());
+                cmd.addProperty("button", p.has("button") ? p.get("button").getAsInt() : 0);
+                cmd.addProperty("clickType", p.has("clickType") ? p.get("clickType").getAsString() : "PICKUP");
+            }
+            case "move_item" -> {
+                cmd.addProperty("type", "inventory_move");
+                cmd.addProperty("fromSlot", p.get("fromSlot").getAsInt());
+                cmd.addProperty("toSlot", p.get("toSlot").getAsInt());
+                cmd.addProperty("button", p.has("button") ? p.get("button").getAsInt() : 0);
+            }
+            case "equip_item" -> {
+                cmd.addProperty("type", "inventory_equip");
+                cmd.addProperty("slot", p.get("slot").getAsInt());
+                cmd.addProperty("armorSlot", p.get("armorSlot").getAsInt());
+                cmd.addProperty("button", p.has("button") ? p.get("button").getAsInt() : 0);
+            }
+            case "drop_item" -> {
+                cmd.addProperty("type", "action_drop");
+                if (p.has("slot")) cmd.addProperty("slot", p.get("slot").getAsInt());
+                if (p.has("fullStack") && p.get("fullStack").getAsBoolean()) cmd.addProperty("fullStack", true);
             }
             case "interact_entity" -> {
                 Long entityId = resolveEntityId(a);
@@ -309,6 +362,32 @@ public final class ActionRuntime {
         req.addProperty("radius", 8);
         registerObs(a, id, "entities");
         sender.accept(req);
+        a.updatedAtMs = nowMs;
+    }
+
+    private static boolean isContainerPreOp(String op) {
+        return "open_inventory".equals(op) || "close_screen".equals(op) || "click_slot".equals(op)
+                || "move_item".equals(op) || "equip_item".equals(op) || "use_block".equals(op);
+    }
+
+    private void sendPreContainer(Action a, long nowMs) {
+        String id = "obs-" + a.actionId + "-pre-container";
+        JsonObject req = new JsonObject();
+        req.addProperty("type", "request_container");
+        req.addProperty("requestId", id);
+        registerObs(a, id, "container");
+        sender.accept(req);
+        a.updatedAtMs = nowMs;
+    }
+
+    private void sendContainerRequest(Action a, String tag, long nowMs) {
+        String id = "obs-" + a.actionId + "-" + tag + "-" + a.verifyAttempts + "-container";
+        JsonObject req = new JsonObject();
+        req.addProperty("type", "request_container");
+        req.addProperty("requestId", id);
+        registerObs(a, id, "container");
+        sender.accept(req);
+        a.stage = Stage.WAIT_VERIFY;
         a.updatedAtMs = nowMs;
     }
 
@@ -414,7 +493,9 @@ public final class ActionRuntime {
             if ("COMPLETED".equals(status)) {
                 a.clientAccepted = true;
                 a.executionResult = "COMPLETED";
-                if ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)) {
+                if (isContainerPreOp(a.operationType) || "use_item".equals(a.operationType)
+                        || "interact_entity".equals(a.operationType) || "drop_item".equals(a.operationType)
+                        || "attack_entity".equals(a.operationType)) {
                     a.stage = Stage.WAIT_VERIFY;
                     a.settleTicksRemaining = 3;
                     a.verifyNotBeforeMs = nowMs + 150L;
@@ -431,15 +512,22 @@ public final class ActionRuntime {
         if (kind == null) return;
         if (("inventory_snapshot".equals(type) && "inventory".equals(kind))
                 || ("blocks_snapshot".equals(type) && "blocks".equals(kind))
-                || ("entities_snapshot".equals(type) && "entities".equals(kind))) {
+                || ("entities_snapshot".equals(type) && "entities".equals(kind))
+                || ("container_snapshot".equals(type) && "container".equals(kind))) {
             pendingByRequest.remove(requestId);
             obsKind.remove(requestId);
             if (requestId.contains("-pre-")) {
                 a.observations.remove(requestId);
                 if ("inventory".equals(kind)) a.inventoryBefore = msg;
+                else if ("container".equals(kind)) a.containerBefore = msg;
                 else a.entitiesBefore = msg;
-                boolean needEntities = "interact_entity".equals(a.operationType) && !a.params.has("entityId");
-                if (a.inventoryBefore != null && (!needEntities || a.entitiesBefore != null)) {
+                boolean needEntities = "attack_entity".equals(a.operationType)
+                        || ("interact_entity".equals(a.operationType) && !a.params.has("entityId"));
+                boolean needContainer = isContainerPreOp(a.operationType);
+                boolean needInventory = !needContainer;
+                if ((!needInventory || a.inventoryBefore != null)
+                        && (!needEntities || a.entitiesBefore != null)
+                        && (!needContainer || a.containerBefore != null)) {
                     if (!preflightItem(a, nowMs)) return;
                     sendActionCommand(a, nowMs);
                 }
@@ -456,13 +544,16 @@ public final class ActionRuntime {
      * rejected without touching the world or consuming the wrong item.
      */
     private boolean preflightItem(Action a, long nowMs) {
-        if (!"use_item".equals(a.operationType) && !"place_block".equals(a.operationType)) return true;
-        String expected = "use_item".equals(a.operationType)
-                ? a.params.get("item").getAsString() : a.params.get("block").getAsString();
+        if (!"use_item".equals(a.operationType) && !"place_block".equals(a.operationType)
+                && !"drop_item".equals(a.operationType)) return true;
+        String expected = "place_block".equals(a.operationType)
+                ? a.params.get("block").getAsString() : a.params.get("item").getAsString();
         String hand = a.params.has("hand") ? a.params.get("hand").getAsString() : "main";
         int slot;
         if ("use_item".equals(a.operationType) && "off".equals(hand)) {
             slot = 40;
+        } else if ("drop_item".equals(a.operationType) && a.params.has("slot")) {
+            slot = a.params.get("slot").getAsInt();
         } else {
             slot = a.inventoryBefore != null && a.inventoryBefore.has("selectedSlot")
                     ? a.inventoryBefore.get("selectedSlot").getAsInt() : -1;
@@ -499,14 +590,16 @@ public final class ActionRuntime {
         a.verifyAttempts++;
         a.observations.clear();
         switch (a.operationType) {
+            case "open_inventory", "close_screen", "click_slot", "move_item", "equip_item", "use_block" ->
+                    sendContainerRequest(a, "ver", nowMs);
             case "select_slot" -> sendInventoryRequest(a, "ver", nowMs);
             case "break_block", "place_block" -> {
                 JsonObject pos = a.params.getAsJsonObject("position");
                 sendBlocksRequest(a, "ver", pos.get("x").getAsInt(), pos.get("y").getAsInt(), pos.get("z").getAsInt(), nowMs);
             }
-            case "use_item" -> sendInventoryRequest(a, "ver", nowMs);
-            case "interact_entity" -> {
-                sendInventoryRequest(a, "ver", nowMs);
+            case "use_item", "drop_item" -> sendInventoryRequest(a, "ver", nowMs);
+            case "attack_entity", "interact_entity" -> {
+                if ("interact_entity".equals(a.operationType)) sendInventoryRequest(a, "ver", nowMs);
                 JsonObject req = new JsonObject();
                 req.addProperty("type", "request_entities");
                 req.addProperty("radius", 8);
@@ -574,6 +667,124 @@ public final class ActionRuntime {
                     ok = false;
                 }
             }
+                        case "open_inventory" -> {
+                JsonObject c = lastObsFor(a, "container");
+                boolean open = c != null && c.has("open") && c.get("open").getAsBoolean();
+                details.addProperty("open", open);
+                ok = open;
+                if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "inventory screen not open"; }
+            }
+            case "use_block" -> {
+                JsonObject c = lastObsFor(a, "container");
+                boolean open = c != null && c.has("open") && c.get("open").getAsBoolean();
+                int cid = c != null && c.has("containerId") ? c.get("containerId").getAsInt() : -1;
+                details.addProperty("open", open);
+                details.addProperty("containerId", cid);
+                ok = open && cid != 0;
+                if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "target block did not open a container/menu"; }
+            }
+            case "close_screen" -> {
+                JsonObject c = lastObsFor(a, "container");
+                boolean open = c != null && c.has("open") && c.get("open").getAsBoolean();
+                details.addProperty("open", open);
+                ok = c != null && !open;
+                if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "screen still open"; }
+            }
+            case "click_slot", "move_item", "equip_item" -> {
+                JsonObject before = a.containerBefore;
+                JsonObject after = lastObsFor(a, "container");
+                boolean open = after != null && after.has("open") && after.get("open").getAsBoolean();
+                String beforeId = before != null && before.has("containerId") ? before.get("containerId").getAsString() : "";
+                String afterId = after != null && after.has("containerId") ? after.get("containerId").getAsString() : "";
+                JsonArray changed = new JsonArray();
+                if (before != null && after != null) {
+                    Map<Integer, String> bm = containerSlots(before), am = containerSlots(after);
+                    java.util.Set<Integer> keys = new java.util.TreeSet<>(bm.keySet());
+                    keys.addAll(am.keySet());
+                    for (int k : keys) {
+                        if (!java.util.Objects.equals(bm.get(k), am.get(k))) changed.add(k);
+                    }
+                }
+                details.addProperty("open", open);
+                details.addProperty("beforeContainerId", beforeId);
+                details.addProperty("afterContainerId", afterId);
+                details.add("changedSlots", changed);
+                boolean idOk = beforeId.isEmpty() || afterId.isEmpty() || beforeId.equals(afterId);
+                ok = before != null && after != null && open && idOk && changed.size() > 0;
+                if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "container state did not change as expected"; }
+            }
+            case "attack_entity" -> {
+                JsonObject before = a.entitiesBefore;
+                JsonObject after = lastObsFor(a, "entities");
+                Long target = a.params.has("entityId") ? a.params.get("entityId").getAsLong() : null;
+                if (target == null && before != null) {
+                    target = entityIdByType(before, a.params.has("entityType") ? a.params.get("entityType").getAsString() : "");
+                }
+                JsonObject b = target == null ? null : entityById(before, target);
+                JsonObject af = target == null ? null : entityById(after, target);
+                details.addProperty("entityId", target == null ? -1 : target);
+                details.addProperty("healthBefore", b != null && b.has("health") ? b.get("health").getAsFloat() : -1f);
+                details.addProperty("healthAfter", af != null && af.has("health") ? af.get("health").getAsFloat() : -1f);
+                details.addProperty("aliveBefore", b != null && b.has("alive") ? b.get("alive").getAsBoolean() : null);
+                details.addProperty("aliveAfter", af != null && af.has("alive") ? af.get("alive").getAsBoolean() : null);
+                if (target == null || b == null) {
+                    code = TaskErrorCode.ACTION_REJECTED.name(); msg = "attack target not observed before action"; ok = false;
+                } else if (after == null) {
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "entities evidence unavailable after attack"; ok = false;
+                } else if (af == null) {
+                    // Target disappeared after attack: could be death OR despawn/unload/out of radius; cannot prove death.
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "target not observable after attack (death/drop not proven)"; ok = false;
+                } else if (b.has("health") && af.has("health")) {
+                    float hb = b.get("health").getAsFloat(), ha = af.get("health").getAsFloat();
+                    boolean aliveAfter = !af.has("alive") || af.get("alive").getAsBoolean();
+                    ok = ha < hb || !aliveAfter;
+                    if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "target health did not decrease"; }
+                } else if (b.has("alive") && af.has("alive")
+                        && b.get("alive").getAsBoolean() && !af.get("alive").getAsBoolean()) {
+                    ok = true;
+                } else {
+                    // Health is not observable and target is still alive; do not claim a hit/death.
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name();
+                    msg = "target health/dead not observable on this version";
+                    ok = false;
+                }
+            }
+            case "drop_item" -> {
+                JsonObject before = a.inventoryBefore;
+                JsonObject after = lastObsFor(a, "inventory");
+                String item = a.params.get("item").getAsString();
+                int b = itemCount(before, item);
+                int af = itemCount(after, item);
+                boolean fullStack = a.params.has("fullStack") && a.params.get("fullStack").getAsBoolean();
+                int slot = a.params.has("slot") ? a.params.get("slot").getAsInt()
+                        : (before != null && before.has("selectedSlot") ? before.get("selectedSlot").getAsInt() : -1);
+                details.addProperty("item", item);
+                details.addProperty("before", b);
+                details.addProperty("after", af);
+                details.addProperty("fullStack", fullStack);
+                details.addProperty("slot", slot);
+                int expectedDrop = 1;
+                if (fullStack) {
+                    expectedDrop = 0;
+                    if (before != null && before.has("slots")) {
+                        for (JsonElement e : before.getAsJsonArray("slots")) {
+                            JsonObject st = e.getAsJsonObject();
+                            if (st.has("slot") && st.get("slot").getAsInt() == slot
+                                    && st.has("itemId") && item.equals(st.get("itemId").getAsString())
+                                    && st.has("count")) {
+                                expectedDrop = st.get("count").getAsInt();
+                            }
+                        }
+                    }
+                }
+                details.addProperty("expectedDrop", expectedDrop);
+                if (b < 0 || af < 0) {
+                    unverified = true; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "inventory evidence incomplete"; ok = false;
+                } else {
+                    ok = expectedDrop > 0 && af <= b - expectedDrop;
+                    if (!ok) { code = TaskErrorCode.ACTION_MISMATCH.name(); msg = "item count did not decrease as expected"; }
+                }
+            }
             case "interact_entity" -> {
                 JsonObject before = a.inventoryBefore;
                 JsonObject after = lastObsFor(a, "inventory");
@@ -611,8 +822,10 @@ public final class ActionRuntime {
             }
             default -> { ok = false; code = TaskErrorCode.ACTION_UNVERIFIED.name(); msg = "no verifier"; }
         }
-        if (!ok && ("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType))
-                && a.verifyAttempts < 5) {
+        boolean containerOp = isContainerPreOp(a.operationType);
+        if (!ok && (("use_item".equals(a.operationType) || "interact_entity".equals(a.operationType)
+                || "drop_item".equals(a.operationType) || "attack_entity".equals(a.operationType)) && a.verifyAttempts < 3
+                || (containerOp && a.verifyAttempts < 3))) {
             // Bounded retry for inventory sync: wait 2 real player_state ticks and re-observe.
             a.verifyInFlight = false;
             a.settleTicksRemaining = 2;
@@ -641,6 +854,7 @@ public final class ActionRuntime {
             if ("inventory".equals(kind) && t.contains("inventory")) return v;
             if ("blocks".equals(kind) && t.contains("block")) return v;
             if ("entities".equals(kind) && t.contains("entit")) return v;
+            if ("container".equals(kind) && t.contains("container")) return v;
         }
         return null;
     }
@@ -651,6 +865,7 @@ public final class ActionRuntime {
         if (id.contains("-inv")) return "inventory";
         if (id.contains("-blocks")) return "blocks";
         if (id.contains("-entities")) return "entities";
+        if (id.contains("-container")) return "container";
         return "";
     }
 
@@ -667,6 +882,42 @@ public final class ActionRuntime {
         int sid = states.get(idx).getAsInt();
         if (sid <= 0) return "minecraft:air";
         return blockIds.getOrDefault(sid, "unknown#" + sid);
+    }
+
+    private static JsonObject entityById(JsonObject snap, long id) {
+        if (snap == null || !snap.has("entities") || !snap.get("entities").isJsonArray()) return null;
+        for (JsonElement e : snap.getAsJsonArray("entities")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("entityId") && o.get("entityId").isJsonPrimitive()
+                    && o.get("entityId").getAsLong() == id) return o;
+        }
+        return null;
+    }
+
+    private static Long entityIdByType(JsonObject snap, String type) {
+        if (snap == null || !snap.has("entities") || !snap.get("entities").isJsonArray()) return null;
+        for (JsonElement e : snap.getAsJsonArray("entities")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("type") && type.equals(o.get("type").getAsString()) && o.has("entityId")) {
+                return o.get("entityId").getAsLong();
+            }
+        }
+        return null;
+    }
+
+    private static Map<Integer, String> containerSlots(JsonObject snap) {
+        Map<Integer, String> out = new java.util.TreeMap<>();
+        if (snap == null || !snap.has("slots") || !snap.get("slots").isJsonArray()) return out;
+        for (JsonElement e : snap.getAsJsonArray("slots")) {
+            JsonObject s = e.getAsJsonObject();
+            int slot = s.has("slot") ? s.get("slot").getAsInt() : -1;
+            String val = (s.has("itemId") ? s.get("itemId").getAsString() : "")
+                    + "/" + (s.has("count") ? s.get("count").getAsInt() : 0);
+            out.put(slot, val);
+        }
+        return out;
     }
 
     private int itemCount(JsonObject inv, String item) {
@@ -776,7 +1027,8 @@ public final class ActionRuntime {
 
     private static boolean isSupported(String op) {
         return "select_slot".equals(op) || "break_block".equals(op) || "place_block".equals(op)
-                || "use_item".equals(op) || "interact_entity".equals(op);
+                || "use_item".equals(op) || "interact_entity".equals(op) || "drop_item".equals(op)
+                || isContainerPreOp(op) || "attack_entity".equals(op);
     }
 
     public JsonObject metrics() {

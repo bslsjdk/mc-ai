@@ -20,6 +20,8 @@ import java.util.Properties;
 final class IncrementalTracker {
     private static final int MAX_PENDING_BLOCKS = 4096;
     private static final int MAX_PENDING_CHUNKS = 1024;
+    private static final int MAX_FLUSH_BLOCK_DELTAS = 128;
+    private static final int MAX_FLUSH_CHUNK_EVENTS = 64;
 
     private final Properties mapping;
     private final BlockSampler sampler;
@@ -154,25 +156,37 @@ final class IncrementalTracker {
             return;
         }
         resolve(loader);
-        for (int[] chunk : pendingLoads) {
+        int chunkEvents = 0;
+        java.util.Iterator<int[]> loadIt = pendingLoads.iterator();
+        while (loadIt.hasNext() && chunkEvents < MAX_FLUSH_CHUNK_EVENTS) {
+            int[] chunk = loadIt.next();
+            loadIt.remove();
             long key = chunkKey(chunk[0], chunk[1]);
             long lifecycle = chunkLifecycleVersions.merge(key, 1L, Long::sum);
             environmentVersion++;
             seq++;
             server.send(chunkEvent(server, "load", chunk[0], chunk[1], lifecycle, tick, worldToken,
                     droppedOutbound));
+            chunkEvents++;
         }
-        pendingLoads.clear();
-        for (int[] chunk : pendingUnloads) {
+        java.util.Iterator<int[]> unloadIt = pendingUnloads.iterator();
+        while (unloadIt.hasNext() && chunkEvents < MAX_FLUSH_CHUNK_EVENTS) {
+            int[] chunk = unloadIt.next();
+            unloadIt.remove();
             long key = chunkKey(chunk[0], chunk[1]);
             long lifecycle = chunkLifecycleVersions.merge(key, 1L, Long::sum);
             environmentVersion++;
             seq++;
             server.send(chunkEvent(server, "unload", chunk[0], chunk[1], lifecycle, tick, worldToken,
                     droppedOutbound));
+            chunkEvents++;
         }
-        pendingUnloads.clear();
-        for (BlockKey key : pendingBlocks) {
+        int blockDeltas = 0;
+        java.util.Iterator<BlockKey> blockIt = pendingBlocks.iterator();
+        while (blockIt.hasNext() && blockDeltas < MAX_FLUSH_BLOCK_DELTAS) {
+            BlockKey key = blockIt.next();
+            blockIt.remove();
+            blockDeltas++;
             int x = key.x();
             int y = key.y();
             int z = key.z();
@@ -206,7 +220,10 @@ final class IncrementalTracker {
             delta.add("pos", position);
             server.send(delta);
         }
-        pendingBlocks.clear();
+        if (!pendingBlocks.isEmpty() && tick % 20 == 0) {
+            System.out.println("MC_AI_AGENT_BLOCK_FLUSH_BACKLOG pendingBlocks=" + pendingBlocks.size()
+                    + " perTickLimit=" + MAX_FLUSH_BLOCK_DELTAS + " droppedOutbound=" + droppedOutbound);
+        }
     }
 
     synchronized void resync(BridgeServer server, String requestId, String worldToken, long tick,

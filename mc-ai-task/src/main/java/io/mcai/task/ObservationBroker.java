@@ -25,7 +25,7 @@ import java.util.function.Consumer;
  */
 public final class ObservationBroker {
     public static final int MAX_PENDING = 32;
-    public static final int MAX_BLOCKS_VOLUME = 5445; // 33 x 5 x 33, same tracked window as Stage 7
+    public static final int MAX_BLOCKS_VOLUME = 7225; // 17 x 25 x 17 = 7225 <= agent BlockSampler MAX_VOLUME 8192
     public static final int MAX_ENTITY_RADIUS = 32;
     public static final long DEFAULT_TIMEOUT_MS = 3000L;
     public static final long MAX_TIMEOUT_MS = 9000L;
@@ -186,7 +186,8 @@ public final class ObservationBroker {
             }
             if ("inventory_snapshot".equals(type) && "inventory".equals(p.kind)
                     || "blocks_snapshot".equals(type) && "blocks".equals(p.kind)
-                    || "entities_snapshot".equals(type) && "entities".equals(p.kind)) {
+                    || "entities_snapshot".equals(type) && "entities".equals(p.kind)
+                    || "container_snapshot".equals(type) && "container".equals(p.kind)) {
                 pending.remove(requestId);
                 completeSnapshot(p, msg, nowMs);
                 return;
@@ -293,6 +294,69 @@ public final class ObservationBroker {
         return request("entities", "entities", req, waitMs);
     }
 
+    /** mc-ai capability query: GeoPath3D capability matrix + mc-ai action/observation/protocol surface. */
+    public JsonObject capabilitiesGet() {
+        JsonObject out = new JsonObject();
+        out.addProperty("protocolVersion", "1.0");
+        out.addProperty("geopath3dVersion", "0.6.0");
+        out.addProperty("mcaiVersion", "0.1.0");
+        io.geopath3d.api.CapabilityMatrix matrix = new io.geopath3d.api.GeoPath3D().capabilityMatrix();
+        JsonObject geo = new JsonObject();
+        JsonArray entries = new JsonArray();
+        JsonArray supported = new JsonArray();
+        JsonArray unverified = new JsonArray();
+        JsonArray unsupported = new JsonArray();
+        for (io.geopath3d.api.CapabilityEntry e : matrix.entries()) {
+            JsonObject je = new JsonObject();
+            je.addProperty("id", e.id());
+            je.addProperty("status", e.status().name());
+            je.addProperty("reason", e.reason() == null ? "" : e.reason());
+            entries.add(je);
+            switch (e.status()) {
+                case SUPPORTED -> supported.add(e.id());
+                case UNVERIFIED -> unverified.add(e.id());
+                case UNSUPPORTED -> unsupported.add(e.id());
+            }
+        }
+        geo.add("entries", entries);
+        geo.add("supported", supported);
+        geo.add("unverified", unverified);
+        geo.add("unsupported", unsupported);
+        JsonObject requestModes = new JsonObject();
+        for (io.geopath3d.api.MovementMode m : new io.geopath3d.api.MovementMode[]{
+                io.geopath3d.api.MovementMode.WALK, io.geopath3d.api.MovementMode.SPRINT,
+                io.geopath3d.api.MovementMode.SNEAK, io.geopath3d.api.MovementMode.SWIM,
+                io.geopath3d.api.MovementMode.CLIMB}) {
+            requestModes.addProperty(m.name(), matrix.requestModeSupported(m));
+        }
+        geo.add("requestModeSupported", requestModes);
+        out.add("geopath3d", geo);
+        JsonObject mcai = new JsonObject();
+        JsonArray actions = new JsonArray();
+        for (String a : List.of("select_slot", "break_block", "place_block", "use_item", "interact_entity",
+                "drop_item", "open_inventory", "close_screen", "click_slot", "move_item", "equip_item",
+                "attack_entity", "use_block")) actions.add(a);
+        mcai.add("actions", actions);
+        JsonArray obs = new JsonArray();
+        for (String o : List.of("state.get", "inventory.get", "entities.get", "blocks.get", "container.get")) obs.add(o);
+        mcai.add("observationTools", obs);
+        mcai.addProperty("taskTools", 8);
+        mcai.addProperty("testCommands", "rpc-only --allow-test-commands");
+        out.add("mcai", mcai);
+        return out;
+    }
+
+    public JsonObject containerGet(JsonObject params) {
+        JsonObject req = new JsonObject();
+        if (params != null) {
+            if (params.has("x")) req.addProperty("x", intReq(params, "x"));
+            if (params.has("y")) req.addProperty("y", intReq(params, "y"));
+            if (params.has("z")) req.addProperty("z", intReq(params, "z"));
+        }
+        long waitMs = timeoutMs(params);
+        return request("container", "container", req, waitMs);
+    }
+
     public JsonObject blocksGet(JsonObject params) {
         if (params == null) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "block bounds required");
         int minX = intReq(params, "minX");
@@ -321,11 +385,11 @@ public final class ObservationBroker {
         double py = player.has("y") ? player.get("y").getAsDouble() : 0;
         double pz = player.has("z") ? player.get("z").getAsDouble() : 0;
         int fx = (int) Math.floor(px), fy = (int) Math.floor(py), fz = (int) Math.floor(pz);
-        if (minX < fx - 16 || maxX > fx + 16 || minY < fy - 2 || maxY > fy + 2
-                || minZ < fz - 16 || maxZ > fz + 16) {
+        if (minX < fx - 8 || maxX > fx + 8 || minY < fy - 12 || maxY > fy + 12
+                || minZ < fz - 8 || maxZ > fz + 8) {
             throw new TaskException(TaskErrorCode.INVALID_ARGUMENT,
                     "block observation outside tracked player window",
-                    "player=" + fx + "," + fy + "," + fz + " window=+-16,+-2,+-16");
+                    "player=" + fx + "," + fy + "," + fz + " window=+-8,+-12,+-8");
         }
         JsonObject req = new JsonObject();
         req.addProperty("type", "request_blocks");

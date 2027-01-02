@@ -33,7 +33,7 @@ Stage 2: minimal vanilla launcher; Stage 3: Java Agent Bridge experiment on the 
   incl. player); motion classification and DynamicRevision stay on the control-side GeoPath3D adapter.
   Stage 4 (cont.): incremental block/chunk packet hooks with environmentVersion/epoch/seq, per-chunk versions and
   lifecycle versions, block_delta/chunk_event, resync_begin/end, snapshot version capture (probe: env 4328 -> resync 4329).
-  Stage 5 (start): `mc-ai-geopath` BridgeWorldStateSource adapter over GeoPath3D 0.5.0 (shape table, chunk states/versions,
+  Stage 5 (start): `mc-ai-geopath` BridgeWorldStateSource adapter over GeoPath3D 0.6.0 (shape table, chunk states/versions,
   3x3x3 BlockChange history, resync/epoch, surface UNKNOWN); real-client probe: LOADED chunk, ground BoxShape, surfaceKnown=true.
   No real block-change delta verification yet (needs Action commands), no snapshot collector/planner wiring, no inventory/container observation or action execution.
 - Not implemented yet: online Microsoft auth, full Bridge IPC/world/block/entity/action support, headless/minimal
@@ -58,7 +58,7 @@ mc-ai-runtime-api/    pure-Java Runtime SPI: state machine, events, snapshot, ad
 mc-ai-client-fabric/  Fabric 1.21.1 client adapter, entrypoint and built-in runtime plugin (Loom)
 mc-ai-launcher/       vanilla launcher: versions/matrix, asset policy, Java, profiles, launch/stop/status/logs (pure Java + Gson)
 mc-ai-bridge-protocol/ pure-Java loopback IPC protocol 1.0 + unified operation DTOs, endpoint/auth, PlayerState, BridgeClient, BridgeProbe
-mc-ai-geopath/        GeoPath3D 0.5.0 adapter: BridgeWorldStateSource (WorldStateSource) + real-client state probe
+mc-ai-geopath/        GeoPath3D 0.6.0 adapter: BridgeWorldStateSource (WorldStateSource) + real-client state probe
 mc-ai-bridge-agent/   Java Agent (Premain + ASM): tick hook, player state read, loopback BridgeServer, input commands
 docs/                 architecture, plugin API and runtime SPI documentation
 ```
@@ -167,3 +167,31 @@ Stage8 evidence (A 64a6a2c + B 3513409, integration 5e547ffb):
 
 B-side Stage8 evidence: `tools/STAGE8-B-EVIDENCE.md` (authoritative code tree `5e547ffb` = A `64a6a2c`
 + B `3513409`; later commits docs/evidence only).
+
+
+## Mission autonomy status
+Capability/version matrix: `docs/MISSION-CAPABILITY-MATRIX.md`. Observation tools 5, actions 13;
+block window ±8x/±12y/±8z (7225); GeoPath3D pin v0.6.0 + `capabilities.get`. Staged survival
+fixture chain (logs→planks→sticks→table→pickaxe→stone→stone pickaxe→furnace) passed on 1.21.1
+run 53226185279 (world-fixture, NOT natural from-zero). Natural-world mode is kept as an experimental/limited mode: seed=2 passed natural log→planks once
+(run 53236039085) but a repeat run with a different random spawn failed with NO_PATH (53237308727);
+it is reported honestly as NATURAL_LIMITATION and never replaced by console/give cheats. Local natural
+code extends further (3 logs→table→wooden pickaxe→natural stone→stone pickaxe/furnace) but is not
+claimed as real-client verified.
+Reference external client observe + multi-step action_replan benchmark passed 1.21.1 (run 53235258134,
+repairs=1); OpenAI-compatible `--model` adapter is implemented but NOT run with real credentials.
+60min soak/RSS timeseries and final full CI are pending lead-run evidence; see docs/MISSION-AUDIT/-
+SURVIVAL/REFERENCE-CLIENT and docs/MISSION-CAPABILITY-MATRIX.md.
+
+
+## 60min soak status (passed on third attempt; first two failures kept)
+Two earlier 3600s attempts FAILED and remain recorded: 53235739811 (16/807 place failures,
+fixture ack race suspect; fixed by server-side barrier) and 53242984512 (4/918 consecutive place
+Fail/actual air; wild passive mob obstruction hypothesis; fixed by per-fixture
+`kill @e[type=!minecraft:player]` + pre-use PLACE_DIAG_BEFORE diagnostics). Third 3600s run
+53251011054 @1300991 (26.3 job 164908068304, artifact 18449441962) PASSED: tasks=916 success=916
+failed=0, elapsed 3600985ms, reconnects 0, no OUTBOUND_DROP/RESYNC/BACKLOG. RSS: client
+1.44→1.59GB plateau (+1.9MB/+0.12% last 30min), service 84→297MB, threads stable; high client
+RSS is 26.3+soft-render/JVM baseline. Final-window full 53237851002, Stage7 53238529413,
+Stage6 53238788719, reference action_replan 53235258134, natural partial 53236039085 and
+natural limitations are recorded; real model adapter remains unrun (credentials pending).

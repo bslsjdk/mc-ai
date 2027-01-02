@@ -276,6 +276,9 @@ def main():
         upd = try_pick(bi, "net.minecraft.world.item.context.BlockPlaceContext updatePlacementContext(net.minecraft.world.item.context.BlockPlaceContext)")
         if upd is not None:
             put("blockitem.updatePlacementContext", upd)
+        cp = try_pick(bi, "boolean canPlace(net.minecraft.world.item.context.BlockPlaceContext,net.minecraft.world.level.block.state.BlockState)")
+        if cp is not None:
+            put("blockitem.canPlace", cp)
     if has_class(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen"):
         put("receivingscreen.class", need(classes, "net.minecraft.client.gui.screens.ReceivingLevelScreen")["obf"])
     if has_class(classes, "net.minecraft.network.protocol.game.ServerboundClientCommandPacket"):
@@ -530,6 +533,63 @@ def main():
 
     level = need(classes, "net.minecraft.client.multiplayer.ClientLevel")
     put("level.class", level["obf"])
+    level_base = need(classes, "net.minecraft.world.level.Level")
+    level_accessor = classes.get("net.minecraft.world.level.LevelAccessor")
+    for key, cls, sig in [
+            ("level.getRainLevel", level_base, "float getRainLevel(float)"),
+            ("level.getThunderLevel", level_base, "float getThunderLevel(float)"),
+            ("level.getDifficulty", level_accessor if level_accessor is not None else level_base,
+             "net.minecraft.world.Difficulty getDifficulty()")]:
+        found = try_pick(cls, sig)
+        if found is None:
+            found = try_pick(level, sig)
+        if found is None and cls is not level_base:
+            found = try_pick(level_base, sig)
+        if found is not None:
+            put(key, found)
+    # day time: 1.21.1 has Level.getDayTime(); 26.x may only expose LevelAccessor.dayTime().
+    day_classes = [level_base, level, level_accessor] if level_accessor is not None else [level_base, level]
+    day_found = None
+    for sig in ("long getDayTime()", "long dayTime()"):
+        for cls in day_classes:
+            day_found = try_pick(cls, sig)
+            if day_found is not None:
+                break
+        if day_found is not None:
+            break
+    if day_found is not None:
+        put("level.getDayTime", day_found)
+    # 26.x: dayTime()/getDayTime() removed; time comes from ClientLevel.clockManager() + registry WorldClocks.OVERWORLD.
+    cm = try_pick(level, "net.minecraft.client.ClientClockManager clockManager()")
+    if cm is None:
+        cm = try_pick(level, "net.minecraft.world.clock.ClockManager clockManager()")
+    if cm is not None and "net.minecraft.world.clock.WorldClocks" in classes:
+        put("level.clockManager", cm)
+        wc = classes["net.minecraft.world.clock.WorldClocks"]
+        if "OVERWORLD" in wc["fields"]:
+            put("worldclocks.class", wc["obf"])
+            put("worldclocks.OVERWORLD", wc["fields"]["OVERWORLD"])
+        for cn in ("net.minecraft.core.RegistryAccess", "net.minecraft.core.HolderGetter",
+                   "net.minecraft.core.HolderGetter$Provider"):
+            rg = classes.get(cn)
+            if rg is None:
+                continue
+            got = try_pick(rg, "net.minecraft.core.Holder$Reference getOrThrow(net.minecraft.resources.ResourceKey)")
+            if got is not None:
+                put("registry.getOrThrow", got)
+                break
+        cc = classes.get("net.minecraft.client.ClientClockManager")
+        if cc is not None:
+            gi = try_pick(cc, "net.minecraft.client.ClientClockManager$ClientClockInstance getInstance(net.minecraft.core.Holder)")
+            if gi is None:
+                gi = try_pick(cc, "net.minecraft.world.clock.ClockInstance getInstance(net.minecraft.core.Holder)")
+            if gi is not None:
+                put("clockmanager.getInstance", gi)
+        ci = classes.get("net.minecraft.client.ClientClockManager$ClientClockInstance")
+        if ci is not None:
+            tt = try_pick(ci, "long totalTicks()")
+            if tt is not None:
+                put("clockinstance.totalTicks", tt)
     put("level.getChunkSource", pick(level, "net.minecraft.client.multiplayer.ClientChunkCache getChunkSource"))
     put("level.getBlockState", pick(need(classes, "net.minecraft.world.level.Level"), "net.minecraft.world.level.block.state.BlockState getBlockState"))
     put("level.getEntity", pick_args(level, "getEntity"))

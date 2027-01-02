@@ -43,7 +43,7 @@ public final class GeoPathAutonomyProbe {
     private long fixtureSeq = 0;
     private int failures = 0;
     private int checks = 0;
-    private int fixtureWaitMs = 700;
+    private int fixtureWaitMs = 200;
     private Path snapshotsLog;
     private long servicePid = -1;
 
@@ -479,7 +479,9 @@ public final class GeoPathAutonomyProbe {
 
     private List<String> baseFixture(int bx, int by, int bz) {
         List<String> cmds = new ArrayList<>();
-        cmds.add("kill @e[type=minecraft:item]");
+        // Kill ALL non-player entities (items, cow, and wild passive mobs that could occupy the
+        // placement target and make client BlockItem.canPlace fail with placement=null).
+        cmds.add("kill @e[type=!minecraft:player]");
         cmds.add("clear Tester");
         // Deterministic hotbar slots: slots 0/1/2/3. milk_bucket max stack is 1, so never give 2
         // with /give (it would occupy two slots and push the empty bucket out of slot 3).
@@ -491,7 +493,6 @@ public final class GeoPathAutonomyProbe {
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz + 2) + " minecraft:air");
         cmds.add("setblock " + (bx + 2) + " " + by + " " + (bz - 2) + " minecraft:stone");
         cmds.add("setblock " + (bx + 1) + " " + by + " " + (bz - 3) + " minecraft:cobblestone");
-        cmds.add("kill @e[type=minecraft:cow]");
         cmds.add("summon minecraft:cow " + (bx + 0.5) + " " + by + " " + (bz + 2.5)
                 + " {NoAI:1b,Silent:1b,PersistenceRequired:1b}");
         return cmds;
@@ -746,6 +747,33 @@ public final class GeoPathAutonomyProbe {
         return rpc("inventory.get", new JsonObject());
     }
 
+    private JsonObject observeContainer() throws Exception {
+        return rpc("container.get", new JsonObject());
+    }
+
+    private static java.util.List<Integer> containerSlotsOf(JsonObject snap, String itemId) {
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        if (snap == null || !snap.has("slots") || !snap.get("slots").isJsonArray()) return out;
+        for (JsonElement e : snap.getAsJsonArray("slots")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("slot") && o.has("itemId") && itemId.equals(o.get("itemId").getAsString())) out.add(o.get("slot").getAsInt());
+        }
+        return out;
+    }
+
+    private static int containerSlotOf(JsonObject snap, String itemId) {
+        if (snap == null || !snap.has("slots") || !snap.get("slots").isJsonArray()) return -1;
+        for (JsonElement e : snap.getAsJsonArray("slots")) {
+            if (!e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            if (o.has("slot") && o.has("itemId") && itemId.equals(o.get("itemId").getAsString())) {
+                return o.get("slot").getAsInt();
+            }
+        }
+        return -1;
+    }
+
     private JsonObject observeEntities(int radius) throws Exception {
         JsonObject q = new JsonObject();
         q.addProperty("radius", radius);
@@ -789,6 +817,7 @@ public final class GeoPathAutonomyProbe {
         }
         boolean toolsOk = toolNames.contains("state.get") && toolNames.contains("inventory.get")
                 && toolNames.contains("entities.get") && toolNames.contains("blocks.get")
+                && toolNames.contains("container.get") && toolNames.contains("capabilities.get")
                 && toolNames.contains("task.submit") && toolNames.contains("task.get");
         scenario("observation_tools_listed", toolsOk, "tools=" + toolNames);
 
@@ -830,6 +859,44 @@ public final class GeoPathAutonomyProbe {
                         + " player=" + obsPlayer(stObs) + " ageMs=" + stObs.get("ageMs")
                         + " fresh=" + stObs.get("fresh") + " connected=" + stObs.get("connected"));
 
+        boolean envOk = stPlayer.has("timeOfDay") && stPlayer.has("rainLevel")
+                && stPlayer.has("thunderLevel") && stPlayer.has("difficulty")
+                && stPlayer.get("timeOfDay").isJsonPrimitive()
+                && stPlayer.get("rainLevel").isJsonPrimitive()
+                && stPlayer.get("thunderLevel").isJsonPrimitive()
+                && stPlayer.get("difficulty").isJsonPrimitive()
+                && stPlayer.get("timeOfDay").getAsLong() >= 0 && stPlayer.get("timeOfDay").getAsLong() <= 24000
+                && stPlayer.get("rainLevel").getAsDouble() >= 0.0 && stPlayer.get("rainLevel").getAsDouble() <= 1.0
+                && stPlayer.get("thunderLevel").getAsDouble() >= 0.0 && stPlayer.get("thunderLevel").getAsDouble() <= 1.0
+                && !stPlayer.get("difficulty").getAsString().isBlank();
+        scenario("state_environment_values", envOk,
+                "timeOfDay=" + stPlayer.get("timeOfDay") + " rainLevel=" + stPlayer.get("rainLevel")
+                        + " thunderLevel=" + stPlayer.get("thunderLevel") + " difficulty=" + stPlayer.get("difficulty"));
+
+        JsonObject caps = mcpTool("capabilities.get", new JsonObject());
+        JsonObject capsGeo = caps.has("geopath3d") && caps.get("geopath3d").isJsonObject()
+                ? caps.getAsJsonObject("geopath3d") : new JsonObject();
+        JsonObject capsModes = capsGeo.has("requestModeSupported") && capsGeo.get("requestModeSupported").isJsonObject()
+                ? capsGeo.getAsJsonObject("requestModeSupported") : new JsonObject();
+        boolean capsOk = caps.has("geopath3dVersion") && caps.get("geopath3dVersion").isJsonPrimitive()
+                && "0.6.0".equals(caps.get("geopath3dVersion").getAsString())
+                && capsGeo.has("entries") && capsGeo.get("entries").isJsonArray()
+                && capsGeo.get("entries").getAsJsonArray().size() > 0
+                && capsGeo.has("unsupported") && capsGeo.get("unsupported").isJsonArray()
+                && capsModes.has("WALK") && capsModes.get("WALK").getAsBoolean()
+                && capsModes.has("SWIM") && !capsModes.get("SWIM").getAsBoolean()
+                && caps.has("mcai") && caps.getAsJsonObject("mcai").has("actions")
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").size() >= 12
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").toString().contains("attack_entity")
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").toString().contains("drop_item")
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").toString().contains("open_inventory")
+                && caps.getAsJsonObject("mcai").getAsJsonArray("actions").toString().contains("click_slot");
+        scenario("capabilities_get", capsOk,
+                "version=" + caps.get("geopath3dVersion") + " entries="
+                        + (capsGeo.has("entries") ? capsGeo.getAsJsonArray("entries").size() : "?")
+                        + " swimRequestMode=" + capsModes.get("SWIM")
+                        + " actions=" + (caps.has("mcai") ? caps.getAsJsonObject("mcai").get("actions") : "?"));
+
         JsonObject invObs = observeInventory();
         JsonObject slot0 = slotByIndex(invObs, 0), slot1 = slotByIndex(invObs, 1);
         JsonObject slot2 = slotByIndex(invObs, 2), slot3 = slotByIndex(invObs, 3);
@@ -866,6 +933,56 @@ public final class GeoPathAutonomyProbe {
                 "breakTarget=" + stoneTok + " airRef=" + airTok + " placeBefore=" + placeTokBefore
                         + " cobbleRef=" + cobbleTok + " fresh=" + blkObs.get("fresh")
                         + " volume=" + ((bx + 4 - (bx - 1) + 1) * 3 * 8));
+
+        // container.get: open=false when no menu, open=true with inventory menu after open_inventory, back to false after close_screen
+        JsonObject cClosed = mcpTool("container.get", new JsonObject());
+        boolean cClosedOk = cClosed.has("open") && !cClosed.get("open").getAsBoolean()
+                && cClosed.has("slots") && cClosed.get("slots").isJsonArray()
+                && cClosed.has("size") && cClosed.get("size").getAsInt() == 0;
+        JsonObject openCmd = new JsonObject();
+        openCmd.addProperty("type", "open_inventory");
+        rpc("client.command", openCmd);
+        JsonObject cOpen = new JsonObject();
+        long cDeadline = System.currentTimeMillis() + 4000L;
+        while (System.currentTimeMillis() < cDeadline) {
+            Thread.sleep(150);
+            try {
+                JsonObject c = mcpTool("container.get", new JsonObject());
+                if (c.has("open") && c.get("open").getAsBoolean()) { cOpen = c; break; }
+            } catch (Exception ignored) {
+                // screen/command may still be settling
+            }
+        }
+        boolean cOpenOk = cOpen.has("open") && cOpen.get("open").getAsBoolean()
+                && cOpen.has("size") && cOpen.get("size").getAsInt() > 0
+                && cOpen.has("slots") && cOpen.get("slots").isJsonArray()
+                && cOpen.has("fresh") && cOpen.get("fresh").getAsBoolean()
+                && cOpen.has("containerId");
+        JsonObject closeCmd = new JsonObject();
+        closeCmd.addProperty("type", "close_screen");
+        rpc("client.command", closeCmd);
+        JsonObject cAfter = new JsonObject();
+        long cAfterDeadline = System.currentTimeMillis() + 4000L;
+        while (System.currentTimeMillis() < cAfterDeadline) {
+            Thread.sleep(150);
+            try {
+                JsonObject c = mcpTool("container.get", new JsonObject());
+                if (c.has("open") && !c.get("open").getAsBoolean()) {
+                    cAfter = c;
+                    JsonObject stNow = observeState();
+                    if (stNow.has("player") && stNow.getAsJsonObject("player").has("controllable")
+                            && stNow.getAsJsonObject("player").get("controllable").getAsBoolean()) break;
+                }
+            } catch (Exception ignored) {
+                // close/state may still be settling
+            }
+        }
+        boolean cAfterOk = cAfter.has("open") && !cAfter.get("open").getAsBoolean()
+                && cAfter.has("slots") && cAfter.get("slots").isJsonArray();
+        scenario("container_get_open_closed", cClosedOk && cOpenOk && cAfterOk,
+                "closed=" + cClosed + " openSize=" + (cOpen.has("size") ? cOpen.get("size") : "?")
+                        + " containerId=" + (cOpen.has("containerId") ? cOpen.get("containerId") : "?")
+                        + " afterOpen=" + (cAfter.has("open") ? cAfter.get("open") : "?"));
 
         // observation error semantics (RPC)
         String errNoToken = "";
@@ -1074,6 +1191,198 @@ public final class GeoPathAutonomyProbe {
                         + " lastErrorCode=" + lastErrorCode(retryDone)
                         + " actions=[" + verificationDetail(retryDone) + "]"
                         + " blockBefore=" + retryObsBefore + " blockAfter=" + retryObsAfter);
+
+        // 5b) new mission actions: OPEN_INVENTORY -> 2x2 planks -> QUICK_MOVE -> EQUIP_ITEM -> CLOSE_SCREEN -> DROP_ITEM
+        List<String> actFixture = new ArrayList<>(resetBase(bx, by, bz));
+        actFixture.add("item replace entity Tester hotbar.4 with minecraft:oak_log 2");
+        actFixture.add("item replace entity Tester hotbar.5 with minecraft:bread 2");
+        actFixture.add("item replace entity Tester hotbar.6 with minecraft:diamond_chestplate 1");
+        fixture(actFixture);
+        JsonObject openNode = node("OPEN_INVENTORY");
+        JsonObject openTask = submit("mission-open-inv-" + System.nanoTime(), programOf(openNode), null, 15000L);
+        JsonObject openDone = waitTerminal(taskId(openTask), 10000L);
+        JsonObject ct = observeContainer();
+        boolean openOk = "COMPLETED".equals(state(openDone))
+                && "VERIFIED".equals(actionVerification(openDone, "open_inventory"))
+                && ct.has("open") && ct.get("open").getAsBoolean() && ct.has("size") && ct.get("size").getAsInt() > 0;
+        int logSlot = containerSlotOf(ct, "minecraft:oak_log");
+        int chestSlot = containerSlotOf(ct, "minecraft:diamond_chestplate");
+        boolean craftMoveOk = false, craftTakeOk = false, equipOk = false, closeOk = false, dropOk = false, itemEntitySeen = false;
+        int planksAfter = 0, breadBefore = invCount(observeInventory(), "minecraft:bread"), breadAfter = breadBefore;
+        JsonObject resultBefore = containerSlotOf(ct, "minecraft:oak_log") >= 0 ? slotByIndex(ct, 0) : null;
+        if (openOk && logSlot >= 0) {
+            JsonObject moveNode = node("MOVE_ITEM");
+            moveNode.addProperty("fromSlot", logSlot); moveNode.addProperty("toSlot", 1);
+            moveNode.addProperty("button", 0); moveNode.addProperty("timeoutMs", 15000L);
+            JsonObject moveTask = submit("mission-2x2-move-" + System.nanoTime(), programOf(moveNode), null, 20000L);
+            JsonObject moveDone = waitTerminal(taskId(moveTask), 15000L);
+            saveSnapshot("mission_2x2_move", moveDone);
+            JsonObject ct2 = observeContainer();
+            JsonObject res = slotByIndex(ct2, 0);
+            craftMoveOk = "COMPLETED".equals(state(moveDone))
+                    && "VERIFIED".equals(actionVerification(moveDone, "move_item"))
+                    && res != null && res.has("itemId") && "minecraft:oak_planks".equals(res.get("itemId").getAsString())
+                    && res.has("count") && res.get("count").getAsInt() >= 4;
+            if (craftMoveOk) {
+                JsonObject clickNode = node("CLICK_SLOT");
+                clickNode.addProperty("slot", 0); clickNode.addProperty("button", 0);
+                clickNode.addProperty("clickType", "QUICK_MOVE"); clickNode.addProperty("timeoutMs", 15000L);
+                JsonObject clickTask = submit("mission-2x2-take-" + System.nanoTime(), programOf(clickNode), null, 20000L);
+                JsonObject clickDone = waitTerminal(taskId(clickTask), 15000L);
+                saveSnapshot("mission_2x2_take", clickDone);
+                JsonObject invAfter = observeInventory();
+                planksAfter = invCount(invAfter, "minecraft:oak_planks");
+                JsonObject ctAfter = observeContainer();
+                craftTakeOk = "COMPLETED".equals(state(clickDone))
+                        && "VERIFIED".equals(actionVerification(clickDone, "click_slot"))
+                        && planksAfter >= 4 && slotByIndex(ctAfter, 0) == null;
+            }
+            if (chestSlot >= 0) {
+                JsonObject equipNode = node("EQUIP_ITEM");
+                equipNode.addProperty("slot", chestSlot); equipNode.addProperty("armorSlot", 6);
+                equipNode.addProperty("button", 0); equipNode.addProperty("timeoutMs", 15000L);
+                JsonObject equipTask = submit("mission-equip-" + System.nanoTime(), programOf(equipNode), null, 20000L);
+                JsonObject equipDone = waitTerminal(taskId(equipTask), 15000L);
+                saveSnapshot("mission_equip", equipDone);
+                JsonObject ctEquip = observeContainer();
+                JsonObject armor = slotByIndex(ctEquip, 6);
+                equipOk = "COMPLETED".equals(state(equipDone))
+                        && "VERIFIED".equals(actionVerification(equipDone, "equip_item"))
+                        && armor != null && armor.has("itemId")
+                        && "minecraft:diamond_chestplate".equals(armor.get("itemId").getAsString());
+            }
+            JsonObject closeNode = node("CLOSE_SCREEN");
+            JsonObject closeTask = submit("mission-close-inv-" + System.nanoTime(), programOf(closeNode), null, 15000L);
+            JsonObject closeDone = waitTerminal(taskId(closeTask), 10000L);
+            JsonObject ctClosed = observeContainer();
+            closeOk = "COMPLETED".equals(state(closeDone))
+                    && "VERIFIED".equals(actionVerification(closeDone, "close_screen"))
+                    && ctClosed.has("open") && !ctClosed.get("open").getAsBoolean();
+        }
+        JsonObject dropNode = node("DROP_ITEM");
+        dropNode.addProperty("item", "minecraft:bread"); dropNode.addProperty("slot", 5);
+        dropNode.addProperty("fullStack", false); dropNode.addProperty("timeoutMs", 15000L);
+        JsonObject dropTask = submit("mission-drop-bread-" + System.nanoTime(),
+                programOf(seq(selectSlot(5), dropNode)), null, 25000L);
+        JsonObject dropDone = waitTerminal(taskId(dropTask), 20000L);
+        saveSnapshot("mission_drop_bread", dropDone);
+        Thread.sleep(300);
+        breadAfter = invCount(observeInventory(), "minecraft:bread");
+        JsonObject dropEnts = observeEntities(8);
+        if (dropEnts.has("entities") && dropEnts.get("entities").isJsonArray()) {
+            for (JsonElement e : dropEnts.getAsJsonArray("entities")) {
+                if (e.isJsonObject() && e.getAsJsonObject().has("type")
+                        && "minecraft:item".equals(e.getAsJsonObject().get("type").getAsString())) {
+                    itemEntitySeen = true;
+                    break;
+                }
+            }
+        }
+        dropOk = "COMPLETED".equals(state(dropDone))
+                && "VERIFIED".equals(actionVerification(dropDone, "drop_item"))
+                && breadAfter == breadBefore - 1;
+        JsonObject cowBefore = findCow(observeEntities(8));
+        boolean attackOk = false;
+        float cowHealthBefore = -1f, cowHealthAfter = -1f;
+        if (cowBefore != null && cowBefore.has("entityId")) {
+            JsonObject atkNode = node("ATTACK_ENTITY");
+            atkNode.addProperty("entityType", "minecraft:cow"); atkNode.addProperty("timeoutMs", 15000L);
+            JsonObject atkTask = submit("mission-attack-cow-" + System.nanoTime(), programOf(atkNode), null, 20000L);
+            JsonObject atkDone = waitTerminal(taskId(atkTask), 15000L);
+            saveSnapshot("mission_attack_cow", atkDone);
+            Thread.sleep(300);
+            JsonObject cowAfter = findCow(observeEntities(8));
+            if (cowBefore.has("health")) cowHealthBefore = cowBefore.get("health").getAsFloat();
+            if (cowAfter != null && cowAfter.has("health")) cowHealthAfter = cowAfter.get("health").getAsFloat();
+            attackOk = "COMPLETED".equals(state(atkDone))
+                    && "VERIFIED".equals(actionVerification(atkDone, "attack_entity"))
+                    && cowHealthBefore > 0f && cowHealthAfter >= 0f && cowHealthAfter < cowHealthBefore;
+        }
+        boolean actionsOk = openOk && craftMoveOk && craftTakeOk && equipOk && closeOk && dropOk;
+        scenario("mission_attack_entity", attackOk,
+                "cowBefore=" + cowBefore + " cowHealthBefore=" + cowHealthBefore
+                        + " cowHealthAfter=" + cowHealthAfter);
+        scenario("mission_inventory_actions", actionsOk,
+                "open=" + openOk + " logSlot=" + logSlot + " chestSlot=" + chestSlot
+                        + " move2x2=" + craftMoveOk + " resultBefore=" + resultBefore
+                        + " takePlanks=" + craftTakeOk + " planks=" + planksAfter
+                        + " equip=" + equipOk + " close=" + closeOk
+                        + " drop=" + dropOk + " bread=" + breadBefore + "->" + breadAfter
+                        + " itemEntitySeen=" + itemEntitySeen
+                        + " actions=[" + verificationDetail(openDone) + "]");
+
+        // 5c) USE_BLOCK on placed crafting_table -> 3x3 wooden_pickaxe via real menu clicks -> QUICK_MOVE -> close
+        List<String> smFixture = new ArrayList<>(resetBase(bx, by, bz));
+        int tableX = bx + 1, tableY = by, tableZ = bz - 1;
+        smFixture.add("setblock " + tableX + " " + tableY + " " + tableZ + " minecraft:air");
+        smFixture.add("item replace entity Tester hotbar.4 with minecraft:crafting_table 1");
+        smFixture.add("item replace entity Tester inventory.0 with minecraft:oak_planks 1");
+        smFixture.add("item replace entity Tester inventory.1 with minecraft:oak_planks 1");
+        smFixture.add("item replace entity Tester inventory.2 with minecraft:oak_planks 1");
+        smFixture.add("item replace entity Tester inventory.3 with minecraft:stick 1");
+        smFixture.add("item replace entity Tester inventory.4 with minecraft:stick 1");
+        fixture(smFixture);
+        boolean useBlockOk = false, craft3x3Ok = false, takePickOk = false, close3x3Ok = false;
+        JsonObject placeTable = submit("mission-place-table-" + System.nanoTime(),
+                programOf(placeBlock(tableX, tableY, tableZ, "minecraft:crafting_table", "UP", 4, 15000L)), null, 20000L);
+        JsonObject placeTableDone = waitTerminal(taskId(placeTable), 15000L);
+        saveSnapshot("mission_place_crafting_table", placeTableDone);
+        JsonObject useNode = node("USE_BLOCK");
+        useNode.add("position", pos(tableX, tableY, tableZ));
+        useNode.addProperty("face", "UP"); useNode.addProperty("hand", "main"); useNode.addProperty("timeoutMs", 15000L);
+        JsonObject useTask = submit("mission-use-table-" + System.nanoTime(), programOf(useNode), null, 20000L);
+        JsonObject useDone = waitTerminal(taskId(useTask), 15000L);
+        saveSnapshot("mission_use_block", useDone);
+        JsonObject tableMenu = observeContainer();
+        int menuCid = tableMenu.has("containerId") ? tableMenu.get("containerId").getAsInt() : -1;
+        useBlockOk = "COMPLETED".equals(state(useDone))
+                && "VERIFIED".equals(actionVerification(useDone, "use_block"))
+                && tableMenu.has("open") && tableMenu.get("open").getAsBoolean() && menuCid != 0;
+        java.util.List<Integer> plankSlots = containerSlotsOf(tableMenu, "minecraft:oak_planks");
+        java.util.List<Integer> stickSlots = containerSlotsOf(tableMenu, "minecraft:stick");
+        if (useBlockOk && plankSlots.size() >= 3 && stickSlots.size() >= 2) {
+            java.util.List<JsonObject> moves = new java.util.ArrayList<>();
+            int[] targets = {1, 2, 3, 5, 8};
+            java.util.List<Integer> froms = new java.util.ArrayList<>();
+            froms.addAll(plankSlots.subList(0, 3)); froms.addAll(stickSlots.subList(0, 2));
+            for (int i = 0; i < 5; i++) {
+                JsonObject mv = node("MOVE_ITEM");
+                mv.addProperty("fromSlot", froms.get(i)); mv.addProperty("toSlot", targets[i]);
+                mv.addProperty("button", 0); mv.addProperty("timeoutMs", 15000L);
+                moves.add(mv);
+            }
+            JsonObject craftTask = submit("mission-3x3-craft-" + System.nanoTime(),
+                    programOf(seq(moves.toArray(new JsonObject[0]))), null, 30000L);
+            JsonObject craftDone = waitTerminal(taskId(craftTask), 25000L);
+            saveSnapshot("mission_3x3_craft", craftDone);
+            JsonObject ctCraft = observeContainer();
+            JsonObject res = slotByIndex(ctCraft, 0);
+            craft3x3Ok = "COMPLETED".equals(state(craftDone))
+                    && res != null && res.has("itemId") && "minecraft:wooden_pickaxe".equals(res.get("itemId").getAsString());
+            if (craft3x3Ok) {
+                JsonObject takeNode = node("CLICK_SLOT");
+                takeNode.addProperty("slot", 0); takeNode.addProperty("button", 0);
+                takeNode.addProperty("clickType", "QUICK_MOVE"); takeNode.addProperty("timeoutMs", 15000L);
+                JsonObject takeTask = submit("mission-3x3-take-" + System.nanoTime(), programOf(takeNode), null, 20000L);
+                JsonObject takeDone = waitTerminal(taskId(takeTask), 15000L);
+                saveSnapshot("mission_3x3_take", takeDone);
+                takePickOk = "COMPLETED".equals(state(takeDone))
+                        && "VERIFIED".equals(actionVerification(takeDone, "click_slot"))
+                        && invCount(observeInventory(), "minecraft:wooden_pickaxe") >= 1;
+            }
+            JsonObject closeNode = node("CLOSE_SCREEN");
+            JsonObject closeTask = submit("mission-3x3-close-" + System.nanoTime(), programOf(closeNode), null, 15000L);
+            JsonObject closeDone = waitTerminal(taskId(closeTask), 10000L);
+            JsonObject ctClosed = observeContainer();
+            close3x3Ok = "COMPLETED".equals(state(closeDone))
+                    && "VERIFIED".equals(actionVerification(closeDone, "close_screen"))
+                    && ctClosed.has("open") && !ctClosed.get("open").getAsBoolean();
+        }
+        boolean smOk = "COMPLETED".equals(state(placeTableDone)) && useBlockOk && craft3x3Ok && takePickOk && close3x3Ok;
+        scenario("mission_use_block_3x3_pickaxe", smOk,
+                "placeTable=" + state(placeTableDone) + " useBlock=" + useBlockOk + " menuCid=" + menuCid
+                        + " planksSlots=" + plankSlots + " sticksSlots=" + stickSlots
+                        + " craft3x3=" + craft3x3Ok + " takePick=" + takePickOk + " close=" + close3x3Ok);
 
         // 6) disconnect + auto reconnect: kill client, relaunch -> old task failed, service reconnects, observe/new task work
         fixture(resetBase(bx, by, bz));
@@ -1518,9 +1827,15 @@ public final class GeoPathAutonomyProbe {
                         failed++;
                         pcount[2]++;
                         System.err.println("GEO_AUTONOMY_PROBE_SOAK_TASK_FAIL iter=" + iter + " mode=" + mode
+                                + " fixtureSeq=" + fixtureSeq
                                 + " state=" + state(done) + " error=" + errorCode(done)
+                                + " lastErrorCode=" + lastErrorCode(done)
+                                + " errorMessage=" + (done != null && done.has("errorMessage") ? done.get("errorMessage") : "")
+                                + " currentAction=" + (done != null && done.has("currentAction") ? done.get("currentAction") : "")
+                                + " lastActionResult=" + (done != null && done.has("lastActionResult") ? done.get("lastActionResult") : "")
                                 + " placed=" + placed + " cobbleRef=" + cobbleRef
                                 + " milk=" + invCount(postInv, "minecraft:milk_bucket")
+                                + " player=" + obsPlayer(observeState())
                                 + " actions=[" + verificationDetail(done) + "]");
                     }
                     if (done != null) saveSnapshot("soak-" + iter, done);

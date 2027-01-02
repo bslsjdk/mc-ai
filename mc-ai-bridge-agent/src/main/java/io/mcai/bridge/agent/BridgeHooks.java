@@ -143,6 +143,11 @@ public final class BridgeHooks {
     private static Method levelIsInValidBounds;
     private static Constructor<?> blockPlaceContextCtor;
     private static Method blockPlaceContextCanPlace;
+    private static Method blockItemCanPlace;
+    private static Method levelEntitiesForRendering;
+    private static Method entityGetX;
+    private static Method entityGetY;
+    private static Method entityGetZ;
     private static Method blockPlaceContextGetClickedPos;
     private static Class<?> blockItemClass;
     private static Method blockItemGetPlacementState;
@@ -290,6 +295,16 @@ public final class BridgeHooks {
     private static Constructor<?> vec3Ctor;
     private static Constructor<?> blockPosCtor;
     private static Method levelGetEntity;
+    private static Method levelGetDayTime;
+    private static Method levelGetRainLevel;
+    private static Method levelGetThunderLevel;
+    private static Method levelGetDifficulty;
+    private static Method levelClockManager;
+    private static Method registryGetOrThrow;
+    private static Object worldClocksOverworldKey;
+    private static Method clockManagerGetInstance;
+    private static Method clockInstanceTotalTicks;
+    private static boolean envErrorLogged;
     private static Field containerMenuField;
     private static Field containerMenuSlotsField;
     private static Method slotGetItem;
@@ -1397,7 +1412,7 @@ public final class BridgeHooks {
                 }
                 server.send(pong);
             } else if ("close_screen".equals(type)) {
-                closeScreen(client, player);
+                closeScreenAck(client, player, command);
             } else if ("request_container".equals(type)) {
                 handleRequestContainer(player, command);
             } else if ("request_inventory".equals(type)) {
@@ -2063,6 +2078,13 @@ public final class BridgeHooks {
         setScreen.invoke(client, (Object) null);
     }
 
+    private static void closeScreenAck(Object client, Object player, JsonObject command) throws Exception {
+        closeScreen(client, player);
+        if (command != null && command.has("requestId")) {
+            sendActionResult(command, "close_screen", "COMPLETED", 0, "", "", new JsonObject());
+        }
+    }
+
     private static String screenName(Object screen) {
         if (containerScreenClass != null && containerScreenClass.isInstance(screen)) {
             return "ContainerScreen";
@@ -2072,9 +2094,10 @@ public final class BridgeHooks {
 
     private static void handleRequestContainer(Object player, JsonObject command) throws Exception {
         Object menu = containerMenuField.get(player);
+        boolean open = activeClient != null && screenOf(activeClient) != null;
         JsonArray slots = new JsonArray();
         int size = 0;
-        if (menu != null) {
+        if (open && menu != null) {
             Object slotList = containerMenuSlotsField.get(menu);
             int index = 0;
             for (Object slot : (Iterable<?>) slotList) {
@@ -2102,10 +2125,11 @@ public final class BridgeHooks {
         if (command.has("y")) snapshot.addProperty("y", command.get("y").getAsInt());
         if (command.has("z")) snapshot.addProperty("z", command.get("z").getAsInt());
         snapshot.addProperty("size", size);
-        if (menu != null && containerMenuIdField != null) {
+        snapshot.addProperty("open", open);
+        if (open && menu != null && containerMenuIdField != null) {
             snapshot.addProperty("containerId", containerMenuIdField.getInt(menu));
         }
-        appendEnchantOptions(snapshot, menu);
+        if (open) appendEnchantOptions(snapshot, menu);
         snapshot.add("slots", slots);
         server.send(snapshot);
     }
@@ -2216,6 +2240,66 @@ public final class BridgeHooks {
                             precheck = "precheckError=" + failure;
                         }
                         log("MC_AI_AGENT_USE_PRECHECK tick=" + tickCount + " " + precheck);
+                        try {
+                            Object levelD = levelField.get(client);
+                            String targetIdD = blockId(getBlockState.invoke(levelD, pos));
+                            String pre = "target=" + bx + "," + by + "," + (face == directionUp ? bz : bz + 1) + " targetId=" + targetIdD;
+                            try {
+                                String px = "?";
+                                if (entityGetX != null && entityGetY != null && entityGetZ != null) {
+                                    px = entityGetX.invoke(player) + "," + entityGetY.invoke(player) + "," + entityGetZ.invoke(player);
+                                }
+                                pre += " player=" + px;
+                            } catch (Throwable t) { pre += " playerError=" + t; }
+                            Object inventoryD = getInventory.invoke(player);
+                            Object itemsD = inventoryItemsField.get(inventoryD);
+                            int idxD = inventorySelectedField.getInt(inventoryD);
+                            Object stackD = ((java.util.List<?>) itemsD).get(idxD);
+                            if (stackD != null && !(Boolean) stackIsEmpty.invoke(stackD)
+                                    && blockItemClass != null && blockPlaceContextCtor != null) {
+                                Object itemD = stackGetItem.invoke(stackD);
+                                pre += " item=" + registryGetKey.invoke(itemRegistry, itemD);
+                                if (blockItemClass.isInstance(itemD)) {
+                                    Object pctxD = blockPlaceContextCtor.newInstance(player, hand, stackD, hit);
+                                    boolean canPlaceD = (Boolean) blockPlaceContextCanPlace.invoke(pctxD);
+                                    Object updatedD = blockItemUpdatePlacementContext.invoke(itemD, pctxD);
+                                    boolean updCanD = updatedD != null && (Boolean) blockPlaceContextCanPlace.invoke(updatedD);
+                                    Object placementD = updatedD == null ? null
+                                            : blockItemGetPlacementState.invoke(itemD, updatedD);
+                                    pre += " canPlace=" + canPlaceD + " updatedCanPlace=" + updCanD
+                                            + " placement=" + (placementD == null ? "null" : blockId(placementD));
+                                }
+                            }
+                            StringBuilder near = new StringBuilder();
+                            if (levelEntitiesForRendering != null && entityGetX != null && entityGetY != null && entityGetZ != null) {
+                                try {
+                                    Object iterable = levelEntitiesForRendering.invoke(levelD);
+                                    int listed = 0;
+                                    for (Object ent : (Iterable<?>) iterable) {
+                                        double ex = ((Number) entityGetX.invoke(ent)).doubleValue();
+                                        double ey = ((Number) entityGetY.invoke(ent)).doubleValue();
+                                        double ez = ((Number) entityGetZ.invoke(ent)).doubleValue();
+                                        int txD = bx, tyD = by, tzD = bz;
+                                        if (face == directionUp) tyD++;
+                                        else if (face == directionDown) tyD--;
+                                        else if (face == directionNorth) tzD--;
+                                        else if (face == directionSouth) tzD++;
+                                        else if (face == directionWest) txD--;
+                                        else if (face == directionEast) txD++;
+                                        if (ex >= txD - 2 && ex <= txD + 3 && ey >= tyD - 2 && ey <= tyD + 3
+                                                && ez >= tzD - 2 && ez <= tzD + 3) {
+                                            near.append(ent.getClass().getSimpleName()).append("@")
+                                                .append(String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f", ex, ey, ez)).append(";");
+                                            listed++;
+                                            if (listed >= 12) break;
+                                        }
+                                    }
+                                } catch (Throwable t) { near.append("error=").append(t); }
+                            }
+                            log("MC_AI_AGENT_PLACE_DIAG_BEFORE tick=" + tickCount + " " + pre + " nearby=[" + near + "]");
+                        } catch (Throwable failure) {
+                            log("MC_AI_AGENT_PLACE_DIAG_BEFORE_ERROR tick=" + tickCount + " " + failure);
+                        }
                         Object result = gameModeUseItemOn.invoke(gameMode, player, hand, hit);
                         String clickedId = "";
                         try {
@@ -2647,7 +2731,7 @@ public final class BridgeHooks {
                         handleInventoryMoveCommand(client, player, command, type);
                 case "click_container_slot" ->
                         handleClickContainerSlotCommand(client, player, command);
-                case "close_screen" -> closeScreen(client, player);
+                case "close_screen" -> closeScreenAck(client, player, command);
                 case "click_menu_button" -> handleClickMenuButton(client, player, command);
                 case "anvil_rename" -> handleAnvilRename(player, command);
                 case "player.respawn", "respawn_player" -> handleRespawn(player, command);
@@ -2659,6 +2743,9 @@ public final class BridgeHooks {
                 case "open_inventory" -> {
                     Object screen = inventoryScreenCtor.newInstance(player);
                     setScreen.invoke(client, screen);
+                    if (command.has("requestId")) {
+                        sendActionResult(command, "open_inventory", "COMPLETED", 0, "", "", new JsonObject());
+                    }
                 }
                 case "request_container" -> handleRequestContainer(player, command);
                 case "request_inventory" -> handleRequestInventory(player, command);
@@ -2979,6 +3066,43 @@ public final class BridgeHooks {
         } catch (Throwable failure) {
             // optional additive survival fields
         }
+        try {
+            if (activeClient != null) {
+                Object level = levelField.get(activeClient);
+                if (level != null) {
+                    if (levelGetRainLevel != null) {
+                        state.addProperty("rainLevel", ((Number) levelGetRainLevel.invoke(level, 1.0f)).floatValue());
+                    }
+                    if (levelGetThunderLevel != null) {
+                        state.addProperty("thunderLevel", ((Number) levelGetThunderLevel.invoke(level, 1.0f)).floatValue());
+                    }
+                    if (levelGetDifficulty != null) {
+                        Object difficulty = levelGetDifficulty.invoke(level);
+                        if (difficulty != null) {
+                            state.addProperty("difficulty", String.valueOf(difficulty).toLowerCase(Locale.ROOT));
+                        }
+                    }
+                    if (levelGetDayTime != null) {
+                        state.addProperty("timeOfDay", ((Number) levelGetDayTime.invoke(level)).longValue());
+                    } else if (levelClockManager != null && levelRegistryAccess != null && registryGetOrThrow != null
+                            && worldClocksOverworldKey != null && clockManagerGetInstance != null
+                            && clockInstanceTotalTicks != null) {
+                        Object registry = levelRegistryAccess.invoke(level);
+                        Object holder = registryGetOrThrow.invoke(registry, worldClocksOverworldKey);
+                        Object clockManager = levelClockManager.invoke(level);
+                        Object clockInstance = clockManagerGetInstance.invoke(clockManager, holder);
+                        long totalTicks = ((Number) clockInstanceTotalTicks.invoke(clockInstance)).longValue();
+                        state.addProperty("timeOfDay", ((totalTicks % 24000L) + 24000L) % 24000L);
+                    }
+                }
+            }
+        } catch (Throwable failure) {
+            // optional additive environment fields; absence means unknown (never fabricated)
+            if (!envErrorLogged) {
+                envErrorLogged = true;
+                log("MC_AI_AGENT_ENV_ERROR " + failure.getClass().getName() + ": " + failure.getMessage());
+            }
+        }
         state.addProperty("sneaking", sneaking);
         state.addProperty("sprinting", sprinting);
         state.addProperty("eyeHeight", eyeHeight);
@@ -3041,6 +3165,9 @@ public final class BridgeHooks {
         world.addProperty("epoch", tracker.epoch());
         world.addProperty("reliableChunkVersions", tracker.reliable() && !hooksFailed);
         world.addProperty("droppedOutbound", server.droppedOutbound());
+        System.out.println("MC_AI_AGENT_WORLD_STATE reliableChunkVersions="
+                + (tracker.reliable() && !hooksFailed) + " droppedOutbound=" + server.droppedOutbound()
+                + " epoch=" + tracker.epoch() + " hooksFailed=" + hooksFailed);
         server.send(world);
     }
 
@@ -3208,6 +3335,55 @@ public final class BridgeHooks {
         vec3Ctor = vec3Class2.getConstructor(double.class, double.class, double.class);
         blockPosCtor = blockPosClass2.getConstructor(int.class, int.class, int.class);
         levelGetEntity = clientLevelClass2.getMethod(required("level.getEntity"), int.class);
+        if (MAPPING.getProperty("level.getDayTime") != null) {
+            levelGetDayTime = clientLevelClass2.getMethod(required("level.getDayTime"));
+        }
+        if (MAPPING.getProperty("level.getRainLevel") != null) {
+            levelGetRainLevel = clientLevelClass2.getMethod(required("level.getRainLevel"), float.class);
+        }
+        if (MAPPING.getProperty("level.getThunderLevel") != null) {
+            levelGetThunderLevel = clientLevelClass2.getMethod(required("level.getThunderLevel"), float.class);
+        }
+        if (MAPPING.getProperty("level.getDifficulty") != null) {
+            levelGetDifficulty = clientLevelClass2.getMethod(required("level.getDifficulty"));
+        }
+        if (MAPPING.getProperty("level.clockManager") != null) {
+            levelClockManager = clientLevelClass2.getMethod(required("level.clockManager"));
+            if (levelRegistryAccess == null && MAPPING.getProperty("level.registryAccess") != null) {
+                levelRegistryAccess = clientLevelClass2.getMethod(required("level.registryAccess"));
+            }
+            Class<?> clockHolderClass = Class.forName(required("holder.class"), false, loader);
+            for (Method m : levelClockManager.getReturnType().getMethods()) {
+                if (m.getName().equals(required("clockmanager.getInstance"))
+                        && m.getParameterCount() == 1 && m.getParameterTypes()[0].isAssignableFrom(clockHolderClass)) {
+                    clockManagerGetInstance = m;
+                    break;
+                }
+            }
+            if (clockManagerGetInstance != null && MAPPING.getProperty("clockinstance.totalTicks") != null) {
+                clockInstanceTotalTicks = clockManagerGetInstance.getReturnType()
+                        .getMethod(required("clockinstance.totalTicks"));
+            }
+            Class<?> wcClass = Class.forName(required("worldclocks.class"), false, loader);
+            worldClocksOverworldKey = wcClass.getField(required("worldclocks.OVERWORLD")).get(null);
+            if (MAPPING.getProperty("registry.getOrThrow") != null && levelRegistryAccess != null) {
+                for (Method m : levelRegistryAccess.getReturnType().getMethods()) {
+                    if (m.getName().equals(required("registry.getOrThrow"))
+                            && m.getParameterCount() == 1
+                            && "ResourceKey".equals(m.getParameterTypes()[0].getSimpleName())) {
+                        registryGetOrThrow = m;
+                        break;
+                    }
+                }
+            }
+            log("MC_AI_AGENT_ENV_DIAG dayTime=" + (levelGetDayTime != null)
+                    + " clockManager=" + (levelClockManager != null)
+                    + " registryAccess=" + (levelRegistryAccess != null)
+                    + " getOrThrow=" + (registryGetOrThrow != null)
+                    + " worldClockKey=" + (worldClocksOverworldKey != null)
+                    + " getInstance=" + (clockManagerGetInstance != null)
+                    + " totalTicks=" + (clockInstanceTotalTicks != null));
+        }
         Class<?> playerClass2 = Class.forName(required("player.class"), false, loader);
         inventoryScreenClass = Class.forName(required("inventoryscreen.class"), false, loader);
         inventoryScreenCtor = inventoryScreenClass.getConstructor(playerClass2);
@@ -3371,6 +3547,24 @@ public final class BridgeHooks {
                     blockItemGetPlacementState = gps;
                     blockItemUpdatePlacementContext = blockItemClass.getMethod(
                             required("blockitem.updatePlacementContext"), bpcClass);
+                    if (MAPPING.getProperty("blockitem.canPlace") != null) {
+                        blockItemCanPlace = blockItemClass.getMethod(required("blockitem.canPlace"),
+                                bpcClass, Class.forName(required("blockstate.class"), false, loader));
+                    }
+                }
+                try {
+                    if (MAPPING.getProperty("level.entitiesForRendering") != null) {
+                        levelEntitiesForRendering = levelField.getType().getMethod(
+                                required("level.entitiesForRendering"));
+                    }
+                    Class<?> entDiagClass = Class.forName(required("entity.class"), false, loader);
+                    if (MAPPING.getProperty("entity.getX") != null) {
+                        entityGetX = entDiagClass.getMethod(required("entity.getX"));
+                        entityGetY = entDiagClass.getMethod(required("entity.getY"));
+                        entityGetZ = entDiagClass.getMethod(required("entity.getZ"));
+                    }
+                } catch (Throwable failure) {
+                    log("MC_AI_AGENT_PLACE_DIAG_ENTITY_RESOLVE_ERROR " + failure);
                 }
                 if (MAPPING.getProperty("featureelement.isEnabled") != null) {
                     featureElementIsEnabled = Class.forName(required("featureelement.class"), false, loader)

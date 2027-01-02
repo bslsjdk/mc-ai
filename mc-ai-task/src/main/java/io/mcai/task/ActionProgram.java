@@ -42,10 +42,55 @@ public final class ActionProgram {
     public record UseItem(String item, String hand, int holdTicks, boolean allowUnverified, long timeoutMs) implements Node { }
     public record InteractEntity(Long entityId, String entityType, String hand, JsonObject expect,
                                  boolean allowUnverified, long timeoutMs) implements Node { }
+    public record DropItem(String item, Integer slot, boolean fullStack, long timeoutMs) implements Node { }
+    public record AttackEntity(Long entityId, String entityType, long timeoutMs) implements Node { }
+    public record UseBlock(int x, int y, int z, String face, String hand, long timeoutMs) implements Node { }
+    public record OpenInventory() implements Node { }
+    public record CloseScreen() implements Node { }
+    public record ClickSlot(int slot, int button, String clickType, long timeoutMs) implements Node { }
+    public record MoveItem(int fromSlot, int toSlot, int button, long timeoutMs) implements Node { }
+    public record EquipItem(int slot, int armorSlot, int button, long timeoutMs) implements Node { }
 
     private final Node root;
     private final Map<String, Node> subs;
     public final boolean hasActions;
+
+    /** True when every action is a screen/container-safe operation (no Move/LookAt/unsafe action). */
+    public boolean screenSafe() {
+        boolean[] anyAction = {false};
+        return scanScreenSafe(root, anyAction, subs, 0) && anyAction[0];
+    }
+
+    private static boolean scanScreenSafe(Node n, boolean[] anyAction, Map<String, Node> subs, int depth) {
+        if (depth > 128) return false;
+        if (n instanceof Seq s) {
+            for (Node c : s.steps()) if (!scanScreenSafe(c, anyAction, subs, depth + 1)) return false;
+            return true;
+        }
+        if (n instanceof Loop l) return scanScreenSafe(l.body(), anyAction, subs, depth + 1);
+        if (n instanceof NestedLoop nl) return scanScreenSafe(nl.body(), anyAction, subs, depth + 1);
+        if (n instanceof Cond c) {
+            return scanScreenSafe(c.then(), anyAction, subs, depth + 1)
+                    && (c.otherwise() == null || scanScreenSafe(c.otherwise(), anyAction, subs, depth + 1));
+        }
+        if (n instanceof Retry r) return scanScreenSafe(r.body(), anyAction, subs, depth + 1);
+        if (n instanceof Fallback f) {
+            for (Node c : f.alts()) if (!scanScreenSafe(c, anyAction, subs, depth + 1)) return false;
+            return true;
+        }
+        if (n instanceof Sub sub) {
+            Node body = subs.get(sub.name());
+            return body != null && scanScreenSafe(body, anyAction, subs, depth + 1);
+        }
+        if (n instanceof OpenInventory || n instanceof CloseScreen || n instanceof ClickSlot
+                || n instanceof MoveItem || n instanceof EquipItem) {
+            anyAction[0] = true;
+            return true;
+        }
+        if (n instanceof Wait || n instanceof Stop) return true;
+        // Any other node (Move/LookAt/SelectSlot/Break/Place/Use/Interact/Drop or unknown) is not safe while a screen is open.
+        return false;
+    }
 
     private ActionProgram(Node root, Map<String, Node> subs, boolean hasActions) {
         this.root = root;
@@ -78,7 +123,9 @@ public final class ActionProgram {
 
     private static boolean isActionType(String raw) {
         return switch (raw.toUpperCase(java.util.Locale.ROOT)) {
-            case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY" -> true;
+            case "SELECT_SLOT", "BREAK_BLOCK", "PLACE_BLOCK", "USE_ITEM", "INTERACT_ENTITY", "DROP_ITEM",
+                 "OPEN_INVENTORY", "CLOSE_SCREEN", "CLICK_SLOT", "MOVE_ITEM", "EQUIP_ITEM", "ATTACK_ENTITY",
+                 "USE_BLOCK" -> true;
             default -> false;
         };
     }
@@ -170,6 +217,65 @@ public final class ActionProgram {
                     int hold = o.has("holdTicks") ? TaskProgramParser.intVal(o, "holdTicks") : 1;
                     if (hold < 1 || hold > 200) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "holdTicks out of range 1..200");
                     yield new UseItem(item, hand, hold, bool(o, "allowUnverified"), optTimeout(o));
+                }
+                case "DROP_ITEM" -> {
+                    actions = true;
+                    String item = TaskProgramParser.str(o, "item");
+                    if (item.isBlank()) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "item required");
+                    Integer slot = null;
+                    if (o.has("slot")) {
+                        slot = TaskProgramParser.intVal(o, "slot");
+                        if (slot < 0 || slot > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..8");
+                    }
+                    yield new DropItem(item, slot, bool(o, "fullStack"), optTimeout(o));
+                }
+                case "USE_BLOCK" -> {
+                    actions = true;
+                    JsonObject pos = TaskProgramParser.obj(o, "position");
+                    String face = o.has("face") ? TaskProgramParser.str(o, "face").toUpperCase(java.util.Locale.ROOT) : "UP";
+                    checkFace(face);
+                    yield new UseBlock(TaskProgramParser.intVal(pos, "x"), TaskProgramParser.intVal(pos, "y"),
+                            TaskProgramParser.intVal(pos, "z"), face, hand(o), optTimeout(o));
+                }
+                case "ATTACK_ENTITY" -> {
+                    actions = true;
+                    Long id = o.has("entityId") ? TaskProgramParser.longVal(o, "entityId") : null;
+                    String etype = o.has("entityType") ? TaskProgramParser.str(o, "entityType") : "";
+                    if (id == null && etype.isBlank()) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "entityId or entityType required");
+                    if (id != null && id < 0) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "entityId must be >= 0");
+                    yield new AttackEntity(id, etype, optTimeout(o));
+                }
+                case "OPEN_INVENTORY" -> { actions = true; yield new OpenInventory(); }
+                case "CLOSE_SCREEN" -> { actions = true; yield new CloseScreen(); }
+                case "CLICK_SLOT" -> {
+                    actions = true;
+                    int slot = TaskProgramParser.intVal(o, "slot");
+                    if (slot < 0 || slot > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..255");
+                    int button = o.has("button") ? TaskProgramParser.intVal(o, "button") : 0;
+                    if (button < 0 || button > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "button out of range 0..8");
+                    String clickType = o.has("clickType") ? TaskProgramParser.str(o, "clickType").toUpperCase(java.util.Locale.ROOT) : "PICKUP";
+                    if (!List.of("PICKUP", "QUICK_MOVE", "SWAP", "THROW", "QUICK_CRAFT", "PICKUP_ALL", "CLONE").contains(clickType)) {
+                        throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "unsupported clickType", clickType);
+                    }
+                    yield new ClickSlot(slot, button, clickType, optTimeout(o));
+                }
+                case "MOVE_ITEM" -> {
+                    actions = true;
+                    int from = TaskProgramParser.intVal(o, "fromSlot"), to = TaskProgramParser.intVal(o, "toSlot");
+                    if (from < 0 || from > 255 || to < 0 || to > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..255");
+                    int button = o.has("button") ? TaskProgramParser.intVal(o, "button") : 0;
+                    if (button < 0 || button > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "button out of range 0..8");
+                    yield new MoveItem(from, to, button, optTimeout(o));
+                }
+                case "EQUIP_ITEM" -> {
+                    actions = true;
+                    int slot = TaskProgramParser.intVal(o, "slot");
+                    int armorSlot = TaskProgramParser.intVal(o, "armorSlot");
+                    if (slot < 0 || slot > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "slot out of range 0..255");
+                    if (armorSlot < 0 || armorSlot > 255) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "armorSlot out of range 0..255");
+                    int button = o.has("button") ? TaskProgramParser.intVal(o, "button") : 0;
+                    if (button < 0 || button > 8) throw new TaskException(TaskErrorCode.INVALID_ARGUMENT, "button out of range 0..8");
+                    yield new EquipItem(slot, armorSlot, button, optTimeout(o));
                 }
                 case "INTERACT_ENTITY" -> {
                     actions = true;
@@ -544,6 +650,42 @@ public final class ActionProgram {
                 p.addProperty("holdTicks", ui.holdTicks());
                 p.addProperty("allowUnverified", ui.allowUnverified());
                 return runAction(prim, "use_item", p, ui.timeoutMs(), nowMs);
+            }
+            if (n instanceof UseBlock ub) {
+                JsonObject p = new JsonObject();
+                p.add("position", pos(ub.x(), ub.y(), ub.z()));
+                p.addProperty("face", ub.face()); p.addProperty("hand", ub.hand());
+                return runAction(prim, "use_block", p, ub.timeoutMs(), nowMs);
+            }
+            if (n instanceof AttackEntity ae) {
+                JsonObject p = new JsonObject();
+                if (ae.entityId() != null) p.addProperty("entityId", ae.entityId());
+                else p.addProperty("entityType", ae.entityType());
+                return runAction(prim, "attack_entity", p, ae.timeoutMs(), nowMs);
+            }
+            if (n instanceof OpenInventory) return runAction(prim, "open_inventory", new JsonObject(), ActionProgram.DEFAULT_ACTION_TIMEOUT_MS, nowMs);
+            if (n instanceof CloseScreen) return runAction(prim, "close_screen", new JsonObject(), ActionProgram.DEFAULT_ACTION_TIMEOUT_MS, nowMs);
+            if (n instanceof ClickSlot cs) {
+                JsonObject p = new JsonObject();
+                p.addProperty("slot", cs.slot()); p.addProperty("button", cs.button()); p.addProperty("clickType", cs.clickType());
+                return runAction(prim, "click_slot", p, cs.timeoutMs(), nowMs);
+            }
+            if (n instanceof MoveItem mi) {
+                JsonObject p = new JsonObject();
+                p.addProperty("fromSlot", mi.fromSlot()); p.addProperty("toSlot", mi.toSlot()); p.addProperty("button", mi.button());
+                return runAction(prim, "move_item", p, mi.timeoutMs(), nowMs);
+            }
+            if (n instanceof EquipItem ei) {
+                JsonObject p = new JsonObject();
+                p.addProperty("slot", ei.slot()); p.addProperty("armorSlot", ei.armorSlot()); p.addProperty("button", ei.button());
+                return runAction(prim, "equip_item", p, ei.timeoutMs(), nowMs);
+            }
+            if (n instanceof DropItem di) {
+                JsonObject p = new JsonObject();
+                p.addProperty("item", di.item());
+                if (di.slot() != null) p.addProperty("slot", di.slot());
+                p.addProperty("fullStack", di.fullStack());
+                return runAction(prim, "drop_item", p, di.timeoutMs(), nowMs);
             }
             if (n instanceof InteractEntity ie) {
                 JsonObject p = new JsonObject();

@@ -43,6 +43,8 @@ final class EntitySampler {
     private Method entityGetEntityData;
     private Method synchedDataGet;
     private Method entityIsInWater;
+    private String healthMethodName;
+    private String maxHealthMethodName;
 
     EntitySampler(Properties mapping) {
         this.mapping = mapping;
@@ -177,6 +179,22 @@ final class EntitySampler {
         object.addProperty("width", ((Number) getBbWidth.invoke(entity)).doubleValue());
         object.addProperty("height", ((Number) getBbHeight.invoke(entity)).doubleValue());
         object.addProperty("alive", (Boolean) isAlive.invoke(entity));
+        if (healthMethodName != null) {
+            try {
+                Object h = entity.getClass().getMethod(healthMethodName).invoke(entity);
+                if (h instanceof Number n) object.addProperty("health", n.floatValue());
+            } catch (Throwable ignored) {
+                // optional additive field; absence means not observable for this entity/version
+            }
+        }
+        if (maxHealthMethodName != null) {
+            try {
+                Object h = entity.getClass().getMethod(maxHealthMethodName).invoke(entity);
+                if (h instanceof Number n) object.addProperty("maxHealth", n.floatValue());
+            } catch (Throwable ignored) {
+                // optional additive field; absence means not observable
+            }
+        }
         boolean finite = Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
                 && Double.isFinite(vx) && Double.isFinite(vy) && Double.isFinite(vz);
         object.addProperty("finite", finite);
@@ -246,6 +264,12 @@ final class EntitySampler {
         getBbHeight = entityClass.getMethod(required("entity.getBbHeight"));
         isAlive = entityClass.getMethod(required("entity.isAlive"));
         isRemoved = entityClass.getMethod(required("entity.isRemoved"));
+        if (mapping.getProperty("livingentity.getHealth") != null) {
+            healthMethodName = required("livingentity.getHealth");
+        }
+        if (mapping.getProperty("livingentity.getMaxHealth") != null) {
+            maxHealthMethodName = required("livingentity.getMaxHealth");
+        }
         Class<?> registryClass = Class.forName(required("registry.class"), false, loader);
         registryGetKey = registryClass.getMethod(required("registry.getKey"), Object.class);
         Class<?> builtinClass = Class.forName(required("builtinregistries.class"), false, loader);

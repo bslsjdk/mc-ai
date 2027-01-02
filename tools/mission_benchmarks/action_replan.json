@@ -1,0 +1,9 @@
+{"name": "action_replan", "description": "Model-independent multi-step closed loop over public MCP/RPC: observe -> WAIT task -> expected PRECONDITION_FAILED (USE_ITEM barrier, no side effect) -> observe inventory -> replanned task -> stop. No world mutation; safe on any connected client.", "steps": [
+  {"observe": "state.get"},
+  {"observe": "inventory.get"},
+  {"submit": "wait_task", "key": "ref-wait", "program": {"root": {"type": "WAIT", "ticks": 2}}, "expect": {"state": "COMPLETED"}},
+  {"observe": "inventory.get"},
+  {"submit": "wrong_item_failure", "key": "ref-wrong-item", "program": {"root": {"type": "SEQUENCE", "steps": [{"type": "SELECT_SLOT", "slot": 0}, {"type": "USE_ITEM", "item": "minecraft:barrier", "hand": "main", "holdTicks": 1}]}}, "expect": {"state": "FAILED", "onError": "PRECONDITION_FAILED"}, "repair": {"observe": ["inventory.get"], "program": {"root": {"type": "SELECT_SLOT", "slot": 0}}, "expectState": "COMPLETED"}},
+  {"observe": "inventory.get"},
+  {"call": "service.metrics", "params": {}}
+]}
