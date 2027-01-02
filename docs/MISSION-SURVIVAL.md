@@ -13,3 +13,9 @@
 
 ## 当前状态
 - staged 版本与 natural 部分版本**均未真机验证**（本轮新增，待 dispatch）；USE_BLOCK/3x3 木镐 staged-fixture 动作语义真机 1.21.1 已通过（run 53219144824 @f7d147e），不是从零证据。
+
+
+## 真机证据（staged survival 1.21.1 全链通过）
+- run `53226185279`（@92daf39，job 164828256991，artifact 18436471050）success：`survival-client.out` `{"termination":"OK","segment":"furnace","observations":3,"tool_calls":419,"repairs":0,"errors":0}`；segments `logs/planks/sticks/crafting_table/wooden_pickaxe/stone/stone_pickaxe/furnace` 全 `segment_ok`；`GEO...` 无错误。
+- **明确口径**：staged 世界夹具（console 7x7? 11x11 floor + oak_log×3 + stone×11；clear player/time/weather；无 give/xp/advancement）；**不是从零自然生存/不是全通关**；自然世界模式仅 log→planks 部分，待真机。
+- **可靠标志真机根因/恢复**：`MC_AI_AGENT_WORLD_STATE reliableChunkVersions=true droppedOutbound=0 epoch=2 hooksFailed=false` → `MC_AI_AGENT_OUTBOUND_DROP droppedOutbound=1 capacity=1024 type=block_delta`（121 fill+破坏突发）→ `WORLD_STATE epoch=3 droppedOutbound=1` → `MC_AI_TASK_SERVICE_RESYNC reason=unreliable after=player_state pendingBlockReq=...` → 后续拾取/石镐/熔炉全成功。outbound 队列 1024 在突发 block_delta 下 drop 1 条是真限制（不隐藏）；auto-resync 恢复路径真机有效；若 soak 中频繁 drop 再评估背压/容量（不盲目加）。

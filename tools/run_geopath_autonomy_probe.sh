@@ -20,6 +20,7 @@ JAVA_BIN="${MCAI_JAVA:-java}"
 LAUNCHER_ARGS=(${MCAI_LAUNCHER_ARGS:-})
 ROOT="$WORK/root"
 GAME="$WORK/game"
+SURVIVAL_SEED="${MCAI_SURVIVAL_SEED:-424242}"
 SERVER_DIR="$WORK/server"
 CLIENT_LOG="$WORK/client-stdout.log"
 SESSION="$GAME/mcai-session.json"
@@ -63,7 +64,7 @@ echo "== install vanilla $VERSION"
 if [ "$MODE" = "survival" ] || [ "$MODE" = "survival-natural" ]; then
   echo "== start dedicated normal survival server (seed/peaceful env only; no player items/progress)"
   echo "eula=true" > "$SERVER_DIR/eula.txt"
-  printf 'online-mode=false\nlevel-seed=424242\nlevel-type=minecraft\\:normal\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=false\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
+  printf 'online-mode=false\nlevel-seed=%s\nlevel-type=minecraft\\:normal\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=false\nspawn-npcs=false\n' "$SURVIVAL_SEED" > "$SERVER_DIR/server.properties"
 else
   echo "== start dedicated superflat server"
   echo "eula=true" > "$SERVER_DIR/eula.txt"

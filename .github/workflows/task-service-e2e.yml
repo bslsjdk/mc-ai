@@ -70,6 +70,10 @@ on:
         required: false
         type: boolean
         default: false
+      mission_survival_seed:
+        description: 'Natural/staged normal-world seed (default 424242); changing seed is allowed, resources must be natural'
+        required: false
+        default: '424242' 
 concurrency:
   group: task-service-e2e-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
@@ -594,6 +598,7 @@ jobs:
               MCAI_JAVA="${{ steps.env.outputs.java }}" \
               MCAI_LAUNCHER_ARGS="${{ steps.env.outputs.launcher_args }}" \
               MCAI_AUTONOMY_MODE=e2e \
+              MCAI_SURVIVAL_SEED="${{ inputs.mission_survival_seed }}" \
             tools/run_geopath_autonomy_probe.sh \
               "$PWD/mc-ai-launcher/build/install/mc-ai-launcher/bin/mc-ai-launcher" \
               "$PWD/mc-ai-bridge-agent/build/libs/mc-ai-bridge-agent-0.1.0-SNAPSHOT.jar" \

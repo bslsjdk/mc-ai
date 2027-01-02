@@ -85,3 +85,5 @@
 - reference external client 真机 observe：run `53218394377`（@b5fafcb，job 164803028625，art 18432544420）：`termination=OK observations=6 tool_calls=7 repairs=0 errors=0`，公开 MCP `tools/call`（state/inventory/entities/blocks/container），未 import Java；run `53218723214`/art 18432273484 亦确认 observe。
 - **full 三版本 run `53219457773`（@f7d147e）三 jobs 全 success**：1.21.1 art 18432719029、26.3 art 18433771088、26.4.1 job 164806381617 success（artifact 见 run 页）；三版本 ATTACK/3x3/2x2/capabilities 13/reference client observe 均通过（夹具语义，非从零生存）。
 - survival 探针（staged 夹具 + natural 部分）新增见 docs/MISSION-SURVIVAL.md，均未真机，未写已验证。
+
+- **staged survival 1.21.1 全链真机通过**：run `53226185279`（@92daf39，job 164828256991，artifact 18436471050）：logs/planks/sticks/crafting_table/wooden_pickaxe/stone/stone_pickaxe/furnace 全 segment_ok，termination OK；outbound drop 1（block_delta 突发）→ auto-resync 恢复有效；staged 夹具非从零生存，不冒充 DoD；natural 模式仅 log→planks 部分待真机；equip/iron/深层矿/Nether 未覆盖。

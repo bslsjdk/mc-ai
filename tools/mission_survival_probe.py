@@ -40,8 +40,11 @@ def pickup_stand_target(c, item_entity):
     ix = int(math.floor(float(item_entity.get("x", 0.0))))
     iy = int(math.floor(float(item_entity.get("y", 0.0))))
     iz = int(math.floor(float(item_entity.get("z", 0.0))))
-    below = block_at(c, ix, iy - 1, iz)
-    feet = block_at(c, ix, iy, iz)
+    try:
+        below = block_at(c, ix, iy - 1, iz)
+        feet = block_at(c, ix, iy, iz)
+    except Exception as e:
+        return None, {"block": [ix, iy, iz], "error": "blocks.get unobservable: %s" % e}
     solid_below = below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and not below.startswith("unknown#")
     if not solid_below or feet != "minecraft:air":
         return None, {"block": [ix, iy, iz], "below": below, "feet": feet}
@@ -218,16 +221,35 @@ def main():
             segment = "natural_observe"
             q = {"minX": bx - 16, "minY": by - 2, "minZ": bz - 16, "maxX": bx + 16, "maxY": by + 2, "maxZ": bz + 16}
             blk = observe(c, "blocks.get", q)
+            all_logs = []
             logs = []
             for b in blk.get("blocks", []):
                 if isinstance(b, dict) and b.get("blockId") == "minecraft:oak_log":
-                    logs.append((int(b["x"]), int(b["y"]), int(b["z"])))
-            c.log("natural_scan", oakLogs=logs)
-            if not logs:
+                    x, y, z = int(b["x"]), int(b["y"]), int(b["z"])
+                    all_logs.append([x, y, z])
+                    if abs(y - by) <= 1:
+                        logs.append((x, y, z))
+            c.log("natural_scan", player=[bx, by, bz], oakLogsAll=all_logs, oakLogsReachableLevel=logs)
+            if not all_logs:
                 raise RuntimeError("NATURAL_LIMITATION no natural oak_log in ±16x/±2y/±16z window (seed/spawn not tree-adjacent)")
+            if not logs:
+                raise RuntimeError("NATURAL_LIMITATION natural oak_logs at %s are more than ±1 y from player y=%d; vertical blocks window is player ±2y (stand target below outside window). Change natural seed/world or extend bounded vertical window in a tested change." % (all_logs, by))
             segment = "natural_gather"
             gathered = 0
             for i, (lx, ly, lz) in enumerate(logs[:3]):
+                # verify a standable block near the log within the current blocks window before moving
+                stand_ok = False
+                for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    tx, tz = lx + dx, lz + dz
+                    try:
+                        if block_at(c, tx, ly - 1, tz) not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and block_at(c, tx, ly, tz) == "minecraft:air":
+                            stand_ok = True
+                            break
+                    except Exception as e:
+                        c.log("natural_stand_check_warning", pos=[tx, ly, tz], message=str(e))
+                if not stand_ok:
+                    c.log("natural_move_skip", log=[lx, ly, lz], reason="no verified standable adjacent block in player ±2y window")
+                    continue
                 mv = {"type": "MOVE", "mode": "WALK", "target": {"type": "WORLD_POSITION", "x": lx + 1.5, "y": ly, "z": lz + 0.5}}
                 try:
                     act(c, "natural-move-%d" % i, mv, 30000)
