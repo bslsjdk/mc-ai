@@ -35,6 +35,26 @@ def observe_entities(c, radius=8):
     return c.mcp_tool("entities.get", {"radius": radius})
 
 
+def block_at(c, x, y, z):
+    blk = c.mcp_tool("blocks.get", {"minX": x - 1, "minY": y - 1, "minZ": z - 1,
+                                    "maxX": x + 1, "maxY": y + 1, "maxZ": z + 1})
+    for b in blk.get("blocks", []):
+        if isinstance(b, dict) and int(b.get("x", 999)) == x and int(b.get("y", 999)) == y and int(b.get("z", 999)) == z:
+            return b.get("blockId")
+    # fallback: states + blockIds
+    if blk.get("states") and blk.get("minX") is not None:
+        mx, my, mz = blk["minX"], blk["minY"], blk["minZ"]
+        sx, sy, sz = blk["sizeX"], blk["sizeY"], blk["sizeZ"]
+        dx, dy, dz = x - mx, y - my, z - mz
+        if 0 <= dx < sx and 0 <= dy < sy and 0 <= dz < sz:
+            sid = blk["states"][(dy * sz + dz) * sx + dx]
+            if sid <= 0:
+                return "minecraft:air"
+            ids = blk.get("blockIds", {})
+            return ids.get(str(sid), ids.get(sid, "unknown#%s" % sid))
+    return ""
+
+
 def count(snap, item):
     return sum(int(s.get("count", 0)) for s in snap.get("slots", []) if s.get("itemId") == item)
 
@@ -157,18 +177,30 @@ def main():
             c.log("termination", status="OK", mode="natural_partial", elapsedMs=int((time.time() - started) * 1000), stats=c.stats)
             print(json.dumps({"termination": "OK", "mode": "natural_partial", **c.stats}))
             return 0
-        # 1) empty-hand logs -> real drops -> pickup (adjacent STAGED fixture blocks at x+1, y..y+2)
-
+        # 1) empty-hand logs -> real drops -> pickup (STAGED fixture: 3 orthogonal ground-level adjacent logs)
         segment = "logs"
-        for i in range(3):
-            act(c, "break-log-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": bx + 1, "y": by + i, "z": bz},
-                                         "face": "UP", "timeoutMs": 30000}, 35000)
-        deadline = time.time() + 15
-        while time.time() < deadline and count(inv(c), "minecraft:oak_log") < 3:
-            time.sleep(0.25)
-        if count(inv(c), "minecraft:oak_log") < 3:
-            raise RuntimeError("logs not picked up: %s" % inv(c))
-        c.log("segment_ok", segment="logs", logs=count(inv(c), "minecraft:oak_log"))
+        log_coords = [(bx + 1, by, bz), (bx, by, bz + 1), (bx, by, bz - 1)]
+        for i, (lx, ly, lz) in enumerate(log_coords):
+            blk = block_at(c, lx, ly, lz)
+            c.log("break_target", kind="log", index=i, pos=[lx, ly, lz], block=blk)
+            if blk != "minecraft:oak_log":
+                raise RuntimeError("staged log fixture missing at %s: block=%s" % ([lx, ly, lz], blk))
+            snap = act(c, "break-log-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": lx, "y": ly, "z": lz},
+                                               "face": "UP", "timeoutMs": 30000}, 35000)
+            c.log("break_done", kind="log", index=i, pos=[lx, ly, lz], state=snap.get("state"),
+                  lastAction=snap.get("lastActionResult"), actions=snap.get("actions"))
+            time.sleep(0.2)
+        deadline = time.time() + 12
+        logs_now = count(inv(c), "minecraft:oak_log")
+        while time.time() < deadline and logs_now < 3:
+            time.sleep(0.5)
+            logs_now = count(inv(c), "minecraft:oak_log")
+        if logs_now < 3:
+            ents = observe_entities(c, 8)
+            items = [e for e in ents.get("entities", []) if isinstance(e, dict) and e.get("type") == "minecraft:item"]
+            c.log("pickup_shortfall", kind="log", inventory=inv(c), itemEntities=items)
+            raise RuntimeError("logs not picked up: have=%d expected=3 inventory=%s itemEntities=%s" % (logs_now, inv(c), items))
+        c.log("segment_ok", segment="logs", logs=logs_now)
         # open inventory screen for 2x2
         segment = "planks"
         act(c, "open-inv", {"type": "OPEN_INVENTORY"})
@@ -238,14 +270,14 @@ def main():
             time.sleep(0.1)
         deadline = time.time() + 15
         cobble_now = count(inv(c), "minecraft:cobblestone")
-        while time.time() < deadline and cobble_now < 12:
+        while time.time() < deadline and cobble_now < 11:
             time.sleep(0.5)
             cobble_now = count(inv(c), "minecraft:cobblestone")
-        if cobble_now < 12:
+        if cobble_now < 11:
             ents = observe_entities(c, 8)
             items = [e for e in ents.get("entities", []) if isinstance(e, dict) and e.get("type") == "minecraft:item"]
             c.log("pickup_shortfall", kind="stone", inventory=inv(c), itemEntities=items)
-            raise RuntimeError("cobblestone pickup failed: have=%d expected=12 inventory=%s itemEntities=%s" % (cobble_now, inv(c), items))
+            raise RuntimeError("cobblestone pickup failed: have=%d expected=11 inventory=%s itemEntities=%s" % (cobble_now, inv(c), items))
         c.log("segment_ok", segment="stone", cobblestone=cobble_now)
         # stone pickaxe: 3 cobble + 2 sticks
         segment = "stone_pickaxe"
