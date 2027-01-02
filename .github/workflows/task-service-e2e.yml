@@ -61,7 +61,12 @@ on:
         required: false
         default: '1800'
       mission_survival:
-        description: 'Run real survival-from-zero segmented probe instead of normal Stage8 E2E (dispatch with stage8_action=true)'
+        description: 'Run survival segmented probe instead of normal Stage8 E2E (dispatch with stage8_action=true)'
+        required: false
+        type: boolean
+        default: false
+      mission_survival_natural:
+        description: 'With mission_survival: use natural generated world (no console setblock/give) instead of staged fixture'
         required: false
         type: boolean
         default: false
@@ -595,7 +600,7 @@ jobs:
               "$PWD/mc-ai-geopath/build/install/mc-ai-geopath/bin/mc-ai-geopath" \
               "${{ steps.env.outputs.mapping }}" \
               "$PWD/mc-ai-task/build/install/mc-ai-task/bin/mc-ai-task" \
-              "$RUNNER_TEMP/mcai-autonomy-e2e-1.21.1" "${{ inputs.mission_survival == true && 'survival' || 'e2e' }}"
+              "$RUNNER_TEMP/mcai-autonomy-e2e-1.21.1" "${{ inputs.mission_survival == true && (inputs.mission_survival_natural == true && 'survival-natural' || 'survival') || 'e2e' }}"
       - name: Upload Stage7 action E2E artifacts
         if: always()
         uses: actions/upload-artifact@v4

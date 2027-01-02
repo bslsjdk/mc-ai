@@ -1,0 +1,14 @@
+# 真实生存/分段基准探针（mission）
+
+## 明确区分（禁止混淆）
+- **staged 世界夹具模式**（`mission_survival=true`，默认）：runner 用 server console 在玩家相邻位置放置 oak_log×3 + stone×12，`clear Tester`/time/weather 后由 `tools/mission_survival_probe.py` 从空背包执行真实动作。**这是分段基准/环境夹具，不是“从零生存”，不是全通关**；artifact/日志不标 fromZero=true；不得当作总任务书“从零生存”证据。用途：先验证真实采集/拾取/2x2/工作台/3x3/熔炉链路。
+- **自然生成世界模式**（`mission_survival=true && mission_survival_natural=true`）：normal 世界（seed 424242），只 `clear Tester`/kill item/time/weather；**无 setblock/give/item replace/teleport/effect/经验/进度作弊**；`mission_survival_probe.py --natural` 只用公开 `blocks.get` 搜索玩家 ±16x/±2y/±16z 窗口内自然 oak_log，`MOVE` 走近，真实 `BREAK_BLOCK` 采集/拾取，再做 2x2 planks；找不到自然树或不可达/拾取失败会返回 `NATURAL_LIMITATION`/`ERROR` 如实失败。当前自然模式**仅覆盖 natural log→gather→planks 部分**；自然 stone/石镐/熔炉/装备链路尚未自动化（需自然暴露石头+导航/挖掘），未写全通关；不同 seed/出生点可调整，但资源必须自然存在。
+- **staged 覆盖段**：空手采 3 logs→拾取→2x2 planks→sticks→crafting_table→放工作台→USE_BLOCK 3x3→木镐→选木镐破 12 stone→拾取→石镐→熔炉 craft；未含装备/熔炼/下界末地；世界夹具 stone 部分在 y+3..5，真实可达/拾取可能失败，按 artifacts 修。
+
+## 运行
+- workflow：`task-service-e2e.yml` dispatch `stage8_action=true, mission_survival=true`（staged）或再加 `mission_survival_natural=true`（natural）；1.21.1 job 运行 `run_geopath_autonomy_probe.sh ... survival|survival-natural`，artifacts 含 `survival-client.jsonl/.out`。
+- 直接：`tools/run_geopath_autonomy_probe.sh <launcher> <agent> <geopath-probe-bin> <mapping> <task-service> <work-dir> survival`（或 `survival-natural`）。
+- probe 仅用公开 `/rpc`+`/mcp` HTTP（同目录 `mission_reference_client.Client`），不 import Java；输出 JSONL `segment_ok`/`error`/`termination`。
+
+## 当前状态
+- staged 版本与 natural 部分版本**均未真机验证**（本轮新增，待 dispatch）；USE_BLOCK/3x3 木镐 staged-fixture 动作语义真机 1.21.1 已通过（run 53219144824 @f7d147e），不是从零证据。

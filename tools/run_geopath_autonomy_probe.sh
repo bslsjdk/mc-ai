@@ -60,7 +60,7 @@ trap cleanup EXIT
 echo "== install vanilla $VERSION"
 "$LAUNCHER" install --root "$ROOT" --version "$VERSION" --server
 
-if [ "$MODE" = "survival" ]; then
+if [ "$MODE" = "survival" ] || [ "$MODE" = "survival-natural" ]; then
   echo "== start dedicated normal survival server (seed/peaceful env only; no player items/progress)"
   echo "eula=true" > "$SERVER_DIR/eula.txt"
   printf 'online-mode=false\nlevel-seed=424242\nlevel-type=minecraft\\:normal\ngenerate-structures=false\nspawn-protection=0\nserver-port=25565\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\ndifficulty=peaceful\nspawn-monsters=false\nspawn-animals=false\nspawn-npcs=false\n' > "$SERVER_DIR/server.properties"
@@ -141,27 +141,30 @@ if [ "$SVC_READY" != 1 ]; then
   echo "task service did not become ready"; tail -120 "$TASK_LOG" || true; exit 1
 fi
 echo "task service pid=$TASK_PID"; head -5 "$TASK_LOG" || true
-if [ "$MODE" = "survival" ]; then
-  # REAL survival-from-zero: clear player/items/time/weather only; NO give/xp/advancement/cheats.
-  # Deterministic WORLD fixture (adjacent oak logs + stone blocks) is placed through the server
-  # console relative to Tester; all acquisition/crafting/placement is driven via public HTTP by
-  # tools/mission_survival_probe.py (empty inventory start, real drops/pickup).
+if [ "$MODE" = "survival" ] || [ "$MODE" = "survival-natural" ]; then
   echo "clear Tester" >&3 || true
   echo "kill @e[type=minecraft:item]" >&3 || true
   echo "time set day" >&3 || true
   echo "weather clear" >&3 || true
-  for y in 0 1 2; do
+  SURV_ARGS=(--api-endpoint "$API_ENDPOINT" --timeout 30 --out "$WORK/survival-client.jsonl")
+  if [ "$MODE" = "survival-natural" ]; then
+    echo "== mission SURVIVAL natural generated world: no setblock/give/item/teleport/effect; natural resources only"
+    SURV_ARGS+=(--natural)
+  else
+    echo "== mission survival STAGED WORLD FIXTURE (console places oak_log/stone; NOT from-zero survival; segmented benchmark only)"
+    for y in 0 1 2; do
     Y="$([ "$y" = 0 ] && echo "~" || echo "~$y")"
     echo "execute at Tester run setblock ~1 $Y ~ minecraft:oak_log" >&3 || true
     echo "execute at Tester run setblock ~-1 $Y ~ minecraft:stone" >&3 || true
     echo "execute at Tester run setblock ~ $Y ~1 minecraft:stone" >&3 || true
     echo "execute at Tester run setblock ~ $Y ~-1 minecraft:stone" >&3 || true
-  done
-  for y in 3 4 5; do
-    echo "execute at Tester run setblock ~1 ~$y ~ minecraft:stone" >&3 || true
-  done
+    done
+    for y in 3 4 5; do
+      echo "execute at Tester run setblock ~1 ~$y ~ minecraft:stone" >&3 || true
+    done
+  fi
   sleep 2
-  python3 "$(cd "$(dirname "$0")" && pwd)/mission_survival_probe.py" --api-endpoint "$API_ENDPOINT" --timeout 30 --out "$WORK/survival-client.jsonl" > "$WORK/survival-client.out" 2>&1
+  python3 "$(cd "$(dirname "$0")" && pwd)/mission_survival_probe.py" "${SURV_ARGS[@]}" > "$WORK/survival-client.out" 2>&1
   RC=$?
   cat "$WORK/survival-client.out" || true
   if [ "$RC" != 0 ] || ! grep -q '"termination": "OK"' "$WORK/survival-client.out"; then

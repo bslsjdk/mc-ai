@@ -79,3 +79,9 @@
 
 ## 9. ATTACK_ENTITY 1.21.1 真机证据
 - run `53218050504`（@788b530，job 164801939609，artifact 18432926963）success：`mission_attack_entity ok=true cowBefore health=10.0/maxHealth=10.0 alive=true → cowHealthBefore=10.0 cowHealthAfter=9.0`；`mission_inventory_actions` 全 true；`GEO_AUTONOMY_PROBE_OK`。ATTACK health 后置 1.21.1 成立；26.3/26.4.1 ATTACK 待 full 回归；USE_BLOCK 仅本地单测 50/50，未真机；reference client 真机 observe 待 @b5fafcb+ run；真实模型未跑。
+
+## 10. USE_BLOCK/3x3 与 reference observe 真机
+- run `53219144824`（@f7d147e，job 164805397591，art 18432513320）1.21.1 success：`mission_use_block_3x3_pickaxe ok=true placeTable=COMPLETED useBlock=true menuCid=1 planksSlots=[10,11,12] sticksSlots=[13,14] craft3x3=true takePick=true close=true`；`mission_attack_entity ok=true cow health 10→9`；`mission_inventory_actions` 全 true。**夹具语义，非从零生存**。
+- reference external client 真机 observe：run `53218394377`（@b5fafcb，job 164803028625，art 18432544420）：`termination=OK observations=6 tool_calls=7 repairs=0 errors=0`，公开 MCP `tools/call`（state/inventory/entities/blocks/container），未 import Java；run `53218723214`/art 18432273484 亦确认 observe。
+- full 三版本 run `53219457773`（@f7d147e）除 26.4.1 待确认（lead 后续报）外记录以 lead 核对为准；本文件只记已确认。
+- survival 探针（staged 夹具 + natural 部分）新增见 docs/MISSION-SURVIVAL.md，均未真机，未写已验证。

@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Real survival-from-zero segmented probe (public /rpc + /mcp HTTP only; no give/items/cheats).
+"""Segmented survival benchmark probe (public /rpc + /mcp HTTP only; no give/items/cheats).
+
+Default mode = STAGED WORLD FIXTURE (runner console places adjacent oak_log/stone; NOT "from zero
+survival", NOT full completion). --natural mode = normal generated world, NO setblock/give; probe
+searches natural blocks via public blocks.get, walks (MOVE) and gathers real logs; no console
+resource placement. Natural mode currently covers natural log search/gather/2x2 planks and reports
+limitations honestly if terrain/window has no tree or stone/furnace chain is not reachable.
 
 Environment setup (runner, before probe): normal survival world, clear Tester empty inventory,
 kill dropped items, time day/weather clear, and place an adjacent oak-log tree + stone blocks
@@ -83,6 +89,7 @@ def main():
     ap.add_argument("--api-endpoint", required=True)
     ap.add_argument("--out", default="survival-client.jsonl")
     ap.add_argument("--timeout", type=float, default=30.0)
+    ap.add_argument("--natural", action="store_true", help="normal generated world, no world fixture; search natural blocks via blocks.get")
     args = ap.parse_args()
     c = Client(args.api_endpoint, args.out, args.timeout)
     started = time.time()
@@ -95,8 +102,59 @@ def main():
         c.log("fixture_origin", bx=bx, by=by, bz=bz)
         before = inv(c)
         if any(int(s.get("count", 0)) > 0 for s in before.get("slots", [])):
-            raise RuntimeError("player inventory is not empty; survival-from-zero requires clear inventory")
-        # 1) empty-hand logs -> real drops -> pickup (adjacent fixture blocks at x+1, y..y+2)
+            raise RuntimeError("player inventory is not empty; probe requires clear inventory (no starter items)")
+        if args.natural:
+            # NATURAL generated world: no console blocks/give; search real blocks within the bounded player window.
+            segment = "natural_observe"
+            q = {"minX": bx - 16, "minY": by - 2, "minZ": bz - 16, "maxX": bx + 16, "maxY": by + 2, "maxZ": bz + 16}
+            blk = observe(c, "blocks.get", q)
+            logs = []
+            for b in blk.get("blocks", []):
+                if isinstance(b, dict) and b.get("blockId") == "minecraft:oak_log":
+                    logs.append((int(b["x"]), int(b["y"]), int(b["z"])))
+            c.log("natural_scan", oakLogs=logs)
+            if not logs:
+                raise RuntimeError("NATURAL_LIMITATION no natural oak_log in ±16x/±2y/±16z window (seed/spawn not tree-adjacent)")
+            segment = "natural_gather"
+            gathered = 0
+            for i, (lx, ly, lz) in enumerate(logs[:3]):
+                mv = {"type": "MOVE", "mode": "WALK", "target": {"type": "WORLD_POSITION", "x": lx + 1.5, "y": ly, "z": lz + 0.5}}
+                try:
+                    act(c, "natural-move-%d" % i, mv, 30000)
+                except Exception as e:
+                    c.log("natural_move_warning", log=[lx, ly, lz], message=str(e))
+                try:
+                    act(c, "natural-break-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": lx, "y": ly, "z": lz},
+                                                    "face": "UP", "timeoutMs": 30000}, 35000)
+                except Exception as e:
+                    c.log("natural_break_warning", log=[lx, ly, lz], message=str(e))
+                time.sleep(0.4)
+                gathered = count(inv(c), "minecraft:oak_log")
+                if gathered >= 1:
+                    break
+            if gathered < 1:
+                raise RuntimeError("NATURAL_LIMITATION no natural log gathered (navigation/reach/pickup failed)")
+            c.log("segment_ok", segment="natural_gather", logs=gathered)
+            segment = "natural_planks"
+            act(c, "open-inv", {"type": "OPEN_INVENTORY"})
+            m = container(c)
+            log_slot = slot_of(m, "minecraft:oak_log")
+            if log_slot < 0:
+                raise RuntimeError("natural log not in inventory menu")
+            move(c, "natural-log-grid", log_slot, 1)
+            click(c, "natural-take-planks", 0, 0, "QUICK_MOVE")
+            act(c, "close-inv", {"type": "CLOSE_SCREEN"})
+            if count(inv(c), "minecraft:oak_planks") < 4:
+                raise RuntimeError("natural 2x2 planks failed")
+            c.log("segment_ok", segment="natural_planks", planks=count(inv(c), "minecraft:oak_planks"))
+            c.log("natural_limitations", items=["natural stone/furnace/equipment chain not yet automated; needs natural exposed stone + further navigation"],
+                  claim="segmented_natural_partial_no_fixture_no_give")
+            observe(c, "state.get"); observe(c, "inventory.get")
+            c.log("termination", status="OK", mode="natural_partial", elapsedMs=int((time.time() - started) * 1000), stats=c.stats)
+            print(json.dumps({"termination": "OK", "mode": "natural_partial", **c.stats}))
+            return 0
+        # 1) empty-hand logs -> real drops -> pickup (adjacent STAGED fixture blocks at x+1, y..y+2)
+
         segment = "logs"
         for i in range(3):
             act(c, "break-log-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": bx + 1, "y": by + i, "z": bz},
