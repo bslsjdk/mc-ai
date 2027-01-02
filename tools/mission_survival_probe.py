@@ -115,6 +115,45 @@ def collect_items(c, item, expected, timeout=20.0):
     return got
 
 
+def natural_log_candidates(blk, bx, by, bz):
+    logs = []
+    for b in blk.get("blocks", []):
+        if isinstance(b, dict) and b.get("blockId") == "minecraft:oak_log":
+            x, y, z = int(b["x"]), int(b["y"]), int(b["z"])
+            if abs(y - by) <= 6:
+                logs.append((x, y, z))
+    logs.sort(key=lambda p: ((p[0] - bx) ** 2 + (p[2] - bz) ** 2 + (p[1] - by) ** 2, p[1], p[0], p[2]))
+    return logs
+
+
+def natural_stand_target(c, lx, ly, lz):
+    """Return a verified adjacent standable block center for a natural log, or None with concrete checks."""
+    checks = []
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        tx, tz = lx + dx, lz + dz
+        try:
+            below = block_at(c, tx, ly - 1, tz)
+            feet = block_at(c, tx, ly, tz)
+            ok_here = below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and not below.startswith("unknown#") and feet == "minecraft:air"
+            checks.append({"pos": [tx, ly, tz], "below": below, "feet": feet, "ok": ok_here})
+            if ok_here:
+                return (tx + 0.5, float(ly), tz + 0.5), checks
+        except Exception as e:
+            checks.append({"pos": [tx, ly, tz], "error": str(e)})
+    return None, checks
+
+
+def natural_choose_target(c, logs):
+    """Walk ALL candidates (nearest first), returning first with a verified standable adjacent block."""
+    rejected = []
+    for (lx, ly, lz) in logs:
+        target, checks = natural_stand_target(c, lx, ly, lz)
+        if target is not None:
+            return (lx, ly, lz), target, rejected
+        rejected.append({"log": [lx, ly, lz], "checks": checks})
+    return None, None, rejected
+
+
 def block_at(c, x, y, z):
     blk = c.mcp_tool("blocks.get", {"minX": x - 1, "minY": y - 1, "minZ": z - 1,
                                     "maxX": x + 1, "maxY": y + 1, "maxZ": z + 1})
@@ -235,37 +274,34 @@ def main():
             if not logs:
                 raise RuntimeError("NATURAL_LIMITATION natural oak_logs at %s are outside player window y±6 (player y=%d; blocks window is ±12x/±6y/±12z) (stand target below outside window). Change natural seed/world or extend bounded vertical window in a tested change." % (all_logs, by))
             segment = "natural_gather"
+            logs = natural_log_candidates(blk, bx, by, bz)
+            c.log("natural_logs_sorted", count=len(logs), logs=logs)
             gathered = 0
-            for i, (lx, ly, lz) in enumerate(logs[:3]):
-                # verify a standable block near the log within the current blocks window before moving
-                stand_ok = False
-                checks = []
-                for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    tx, tz = lx + dx, lz + dz
-                    try:
-                        below = block_at(c, tx, ly - 1, tz)
-                        feet = block_at(c, tx, ly, tz)
-                        ok_here = below not in ("", "minecraft:air", "minecraft:water", "minecraft:lava") and not below.startswith("unknown#") and feet == "minecraft:air"
-                        checks.append({"pos": [tx, ly, tz], "below": below, "feet": feet, "ok": ok_here})
-                        if ok_here:
-                            stand_ok = True
-                            break
-                    except Exception as e:
-                        checks.append({"pos": [tx, ly, tz], "error": str(e)})
-                        c.log("natural_stand_check_warning", pos=[tx, ly, tz], message=str(e))
-                if not stand_ok:
+            tried = 0
+            for (lx, ly, lz) in logs:
+                tried += 1
+                target, checks = natural_stand_target(c, lx, ly, lz)
+                if target is None:
                     c.log("natural_move_skip", log=[lx, ly, lz], reason="no verified standable adjacent block in player ±12x/±6y/±12z window", checks=checks)
                     continue
-                mv = {"type": "MOVE", "mode": "WALK", "target": {"type": "WORLD_POSITION", "x": lx + 1.5, "y": ly, "z": lz + 0.5}}
+                tx, ty, tz = target
+                mv = {"type": "MOVE", "mode": "WALK", "target": {"type": "WORLD_POSITION", "x": tx, "y": ty, "z": tz}}
+                move_ok = False
                 try:
-                    act(c, "natural-move-%d" % i, mv, 30000)
+                    ms = act(c, "natural-move-%d" % tried, mv, 30000)
+                    move_ok = True
+                    c.log("natural_move_done", log=[lx, ly, lz], target=[tx, ty, tz], state=ms.get("state"))
                 except Exception as e:
-                    c.log("natural_move_warning", log=[lx, ly, lz], message=str(e))
+                    c.log("natural_move_warning", log=[lx, ly, lz], target=[tx, ty, tz], message=str(e))
+                if not move_ok:
+                    continue
                 try:
-                    act(c, "natural-break-%d" % i, {"type": "BREAK_BLOCK", "position": {"x": lx, "y": ly, "z": lz},
-                                                    "face": "UP", "timeoutMs": 30000}, 35000)
+                    bs = act(c, "natural-break-%d" % tried, {"type": "BREAK_BLOCK", "position": {"x": lx, "y": ly, "z": lz},
+                                                             "face": "UP", "timeoutMs": 30000}, 35000)
+                    c.log("natural_break_done", log=[lx, ly, lz], state=bs.get("state"))
                 except Exception as e:
                     c.log("natural_break_warning", log=[lx, ly, lz], message=str(e))
+                    continue
                 time.sleep(0.4)
                 gathered = count(inv(c), "minecraft:oak_log")
                 if gathered >= 1:
@@ -274,7 +310,7 @@ def main():
                 try:
                     gathered = collect_items(c, "minecraft:oak_log", 1, 10)
                 except Exception as e:
-                    raise RuntimeError("NATURAL_LIMITATION no natural log gathered (navigation/reach/pickup failed): %s" % e)
+                    raise RuntimeError("NATURAL_LIMITATION no natural log gathered after trying %d candidates (navigation/reach/pickup failed): %s" % (tried, e))
             c.log("segment_ok", segment="natural_gather", logs=gathered)
             segment = "natural_planks"
             act(c, "open-inv", {"type": "OPEN_INVENTORY"})
